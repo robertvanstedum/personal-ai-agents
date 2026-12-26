@@ -20,18 +20,30 @@ chmod +x \
   "$SCRIPTS_DIR/run_curator_cron_ec2.sh" \
   "$SCRIPTS_DIR/run_intelligence_cron_ec2.sh"
 
+# Weekly, on Sundays (#600: the owner reads the briefing weekly, so six of seven paid scoring runs are saved).
+# To restore the daily run, change the last field of both lines from 0 to * and run this script again.
 # Curator starts on the hour. AI Observations checks fifteen minutes later and
 # waits for the next hour if that day's briefing is still running.
-CURATOR_CRON="0 * * * * $SCRIPTS_DIR/run_curator_cron_ec2.sh >> $LOG_DIR/curator_cron.log 2>&1"
-INTELLIGENCE_CRON="15 * * * * $SCRIPTS_DIR/run_intelligence_cron_ec2.sh >> $LOG_DIR/intelligence_cron.log 2>&1"
+CURATOR_CRON="0 * * * 0 $SCRIPTS_DIR/run_curator_cron_ec2.sh >> $LOG_DIR/curator_cron.log 2>&1"
+INTELLIGENCE_CRON="15 * * * 0 $SCRIPTS_DIR/run_intelligence_cron_ec2.sh >> $LOG_DIR/intelligence_cron.log 2>&1"
 
 install_if_missing() {
   local match="$1"
   local line="$2"
-  if crontab -l 2>/dev/null | grep -qF "$match"; then
+  local current
+  # Read the table once: a pipe into grep -q can end early and, under pipefail, read as "not found".
+  current="$(crontab -l 2>/dev/null || true)"
+  if grep -qxF "$line" <<<"$current"; then
     echo "$match already installed — no change."
+  elif grep -qF "$match" <<<"$current"; then
+    # Same job, another schedule: replace that line only, so a schedule change here reaches a host that has the old one.
+    { grep -vF "$match" <<<"$current" || true; echo "$line"; } | crontab -
+    echo "Replaced: $line"
+  elif [ -n "$current" ]; then
+    { echo "$current"; echo "$line"; } | crontab -
+    echo "Installed: $line"
   else
-    (crontab -l 2>/dev/null; echo "$line") | crontab -
+    echo "$line" | crontab -
     echo "Installed: $line"
   fi
 }
