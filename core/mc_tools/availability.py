@@ -7,9 +7,10 @@ DESCRIBING_TOOLS = frozenset({"minimoi_describe_house", "minimoi_describe_domain
 def _planning_on():
     try:
         from core.shared_files.host_inject import enabled
+        from core.shared_files.host_working import enabled as working_enabled
     except ImportError:
         return False
-    return enabled()
+    return enabled() or working_enabled()   # either the sealed lookup or the working-files view (issue 977)
 
 
 def offered_list(value):

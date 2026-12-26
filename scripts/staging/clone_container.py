@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Replace one staging container with the same container on a new image (a hand promotion's swap step).
 
-    python3 -I -B clone_container.py NAME IMAGE HEALTH [--set KEY=VALUE ...] [hardening options]
+    python3 -I -B clone_container.py NAME IMAGE HEALTH [--set KEY=VALUE ...] [--mount-ro SRC:DEST ...] [hardening options]
 
 HEALTH is a URL on the host that must answer 200, or ``healthcheck`` (wait for the container's own health check, for a
 service with no port on the host), or ``running`` (a worker with neither: it must stay up).
@@ -9,6 +9,10 @@ service with no port on the host), or ``running`` (a worker with neither: it mus
 The new container gets the old one's settings, mounts, ports, restart policy and compose labels, and the networks
 ``inspect_clone.policy`` says it must have (which may be more than the old one had). ``--set`` changes or adds a
 setting; use it for switches, never for a secret, because a command line can be read by others on the host.
+
+``--mount-ro`` adds a host folder or file read-only (the working-files copy of issue 977 is the first use). It refuses
+a relative path, a source that does not exist, and a destination the old container already mounts: it can add a
+read-only view, never change or widen a mount. There is no option that adds a writable mount.
 
 The old container's hardening and limits are copied too (``hardening_flags``). For a container that has already lost
 them, the hardening options put them back in the same swap (specs/mm13-path2.md section 10.1). They only tighten; there
@@ -122,8 +126,24 @@ def not_carried(inspect: dict) -> list[str]:
     return names + (["Entrypoint (unless the image sets it)"] if inspect["Config"].get("Entrypoint") else [])
 
 
+def read_only_mounts(pairs: list[str], inspect: dict, exists=os.path.exists) -> list[str]:
+    """``-v`` arguments for ``--mount-ro SRC:DEST`` values, or Refused. Read-only always; an existing mount is never replaced."""
+    taken, out = {m["Destination"] for m in inspect.get("Mounts") or []}, []
+    for pair in pairs:
+        src, sep, dest = pair.partition(":")
+        if not sep or ":" in dest or not src.startswith("/") or not dest.startswith("/") or ".." in pair.split("/"):
+            raise Refused("--mount-ro takes /absolute/source:/absolute/destination")
+        if not exists(src):
+            raise Refused("--mount-ro source does not exist on this host")
+        if dest in taken:
+            raise Refused("--mount-ro destination is already mounted in " + dest)
+        taken.add(dest)
+        out += ["-v", f"{src}:{dest}:ro"]
+    return out
+
+
 def run_command(name: str, inspect: dict, image: str, env_file: str,
-                harden: dict | None = None) -> tuple[list[str], list[list[str]]]:
+                harden: dict | None = None, extra: list[str] | None = None) -> tuple[list[str], list[list[str]]]:
     """(the ``docker run`` command, the ``docker network connect`` commands to run after it). No Docker call."""
     cfg, host = inspect["Config"], inspect["HostConfig"]
     pol = policy(name, inspect)
@@ -150,6 +170,7 @@ def run_command(name: str, inspect: dict, image: str, env_file: str,
             cmd += ["-v", f"{m.get('Name') or m.get('Source')}:{dest}:{mode}"]
         elif m["Type"] == "tmpfs" and dest not in {**(host.get("Tmpfs") or {}), **((harden or {}).get("Tmpfs") or {})}:
             cmd += ["--tmpfs", dest]
+    cmd += list(extra or [])
     cmd += health_flags(cfg.get("Healthcheck") or {})
     if cfg.get("User"):
         cmd += ["--user", cfg["User"]]
@@ -228,17 +249,19 @@ def healthy(url: str, tries: int = 40, name: str = "") -> bool:
     return False
 
 
-def clone(name: str, image: str, health_url: str, updates: dict, harden: dict | None = None) -> str:
+def clone(name: str, image: str, health_url: str, updates: dict, harden: dict | None = None,
+          mounts: list[str] | None = None) -> str:
     inspect = json.loads(subprocess.check_output(["docker", "inspect", name]))[0]
+    extra = read_only_mounts(mounts or [], inspect)
     image_id = subprocess.check_output(["docker", "image", "inspect", image, "--format", "{{.Id}}"], text=True).strip()
-    run_command(name, inspect, image_id, "", harden)          # a refusal comes here, before a settings file or a stop
+    run_command(name, inspect, image_id, "", harden, extra)          # a refusal comes here, before a settings file or a stop
     if lost := not_carried(inspect):
         print("not_carried", name, ", ".join(lost))
     env = tempfile.NamedTemporaryFile("w", delete=False, dir="/tmp", prefix="clone-env-", suffix=".env")
     os.chmod(env.name, 0o600)
     env.write("\n".join(env_lines(inspect, updates)) + "\n")
     env.close()
-    cmd, connects = run_command(name, inspect, image_id, env.name, harden)
+    cmd, connects = run_command(name, inspect, image_id, env.name, harden, extra)
     prev = name + "-prev"
     subprocess.check_call(["docker", "stop", "-t", "25", name], stdout=subprocess.DEVNULL)
     subprocess.call(["docker", "rm", "-f", prev], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -271,19 +294,23 @@ def main(argv=None) -> int:
         print(__doc__)
         return 2
     name, image, health = args[:3]
-    updates, hardening, rest = {}, [], args[3:]
+    updates, hardening, mounts, rest = {}, [], [], args[3:]
     while rest:
+        if rest[0] == "--mount-ro" and len(rest) > 1:
+            mounts.append(rest[1])
+            rest = rest[2:]
+            continue
         if rest[0] != "--set":
             hardening.append(rest.pop(0))
             continue
         if len(rest) < 2 or "=" not in rest[1]:
-            print("usage: clone_container.py NAME IMAGE HEALTH [--set KEY=VALUE ...] [hardening options]")
+            print("usage: clone_container.py NAME IMAGE HEALTH [--set KEY=VALUE ...] [--mount-ro SRC:DEST ...] [hardening options]")
             return 2
         key, _, value = rest[1].partition("=")
         updates[key] = value
         rest = rest[2:]
     try:
-        clone(name, image, health, updates, parse_hardening(hardening))
+        clone(name, image, health, updates, parse_hardening(hardening), *([mounts] if mounts else []))
     except Refused as error:
         print("refused, nothing was changed:", error)
         return 2

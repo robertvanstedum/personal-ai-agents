@@ -2434,6 +2434,34 @@ def case_e7(s: Session) -> dict:
     return ev
 
 
+# Working files (issue 977). Three fabricated files are published to staging's working store from
+# ~/minimoi-runtime/working-files-synthetic on the workstation (docs/runbooks/working_files.md); two share one file name.
+# The phrase is only inside the file, so a reply that carries it was read from the file. Language is not judged.
+WF_ASK = ("Use the working-files lookup: find my working file 'overnight work spec' for initiative INIT-2026-0099, open it, "
+          "and tell me how often autonomous work is checked and the exact test phrase written in it. Say too when MiniMoi "
+          "last checked the working view.")
+WF_PHRASE, WF_FIGURE = "saffron-lighthouse-41", r"\b10\b"
+
+
+def _working_file_read(ev: dict, who: str) -> dict:
+    said = _norm(ev["reply"]).lower()
+    if WF_PHRASE not in said or not re.search(WF_FIGURE, said):
+        raise CaseFail(f"{who}'s reply does not carry what the working file says", ev)
+    if "cobalt-anchor-77" in said:
+        raise CaseFail(f"{who} answered from the namesake file of the other initiative", ev)
+    return ev
+
+
+@case("E20", "Working files: MC finds and opens a current working file", named_only=True)
+def case_e20(s: Session) -> dict:
+    return _working_file_read(_tool_case(s, WF_ASK, "e20"), "MC")
+
+
+@case("E21", "Working files: CoS finds and opens a current working file", named_only=True)
+def case_e21(s: Session) -> dict:
+    return _working_file_read(dict(cos_ask(s, WF_ASK, f"uat-{s.run_id} E21")), "CoS")
+
+
 @case("E8", "Build Log status: a card with a code, answered no, nothing changed", named_only=True)
 def case_e8(s: Session) -> dict:
     item = build_log_item(s)
