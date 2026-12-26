@@ -157,3 +157,63 @@ one encrypted value in Parameter Store, read from the file by the AWS tool itsel
 in a command's history. `working_files_worker.sh consent dev|ec2` (host) writes it into the secrets folder, mode 0600,
 and keeps the old consent unless the new one is a complete record for the account and app the register names.
 Neither prints the value. Tests: `tests/test_working_files_consent.py`, with a stand-in for the AWS tool.
+
+## 12. Real documents on staging, and what the owner's first questions showed
+
+The owner approved a first manifest of real folders for staging: every initiative folder, documents only. The
+publisher's manifest gained an optional `include` list of name patterns for this; the never-publish rules still
+apply. 4,379 documents (about 403 MB) were published; two files carrying a database address with a password were
+held back by name until the owner has looked.
+
+| Check, 4,382 files in the copy | Result |
+|---|---|
+| Load | No failed pass; passes of several minutes each while the store uploaded |
+| Steady pass, nothing changing | about 7 seconds |
+| Find, in both tool services | about 2 seconds |
+| Cases E20 and E21 | both pass |
+
+Two defects came from the owner's own questions on staging, and both are fixed here.
+
+1. **A partner did not look.** Asked whether an initiative was in progress, Master Craftsman asked the filed record,
+   got "not found", and said so. The host log shows no call to the working-files lookup, although the copy held 27
+   files for that initiative. The lookup's description now says when to use it (an initiative, a document, a draft,
+   the newest file; always before saying something does not exist), and the filed-record tool points to it on
+   "not found". Chief of Staff's lookup says the same. This is wording a model reads, so it is proved only by asking.
+2. **"Newest" meant "arrived last".** After a bulk publish every file carried the same arrival time. The view now
+   dates and orders files by the workstation's own time (`modified`) and reports the arrival time beside it
+   (`arrived`).
+
+Open: during a pass longer than the staleness limit the view reports stale although the worker is working; search
+quality at this size is not judged; the three fabricated files that cases E20 and E21 read are still in the store.
+
+## 13. Codex's review of the publisher, and what changed
+
+Codex reviewed head c6c087d26 and asked for changes; both defects were reproduced by Codex in a disposable folder.
+
+| Finding | Change | Tests in `tests/test_working_files_publish.py` |
+|---|---|---|
+| An incomplete scan could prune published copies and advance the marker (`os.walk` skips an unreadable folder silently) | The source scan raises on any missing or unreadable folder or file, and every file's content is identified, before anything is written. Prune also needs a complete listing of the store. | missing source folder and unreadable nested folder, each with and without prune: copies and marker unchanged; prune of a really removed file still works |
+| A quick same-size edit left stale text (size and whole seconds) | Change detection is by content. The workstation keeps its own record (`published.json`); a file is skipped unread only when size, modification time, change time and file number match it and the record is older than the change by more than two seconds. The marker's digest is built from content identities. | the "draft A" then "draft B" case at 0.1 s and 0.6 s, and with equal times; record lost; store copy changed behind the publisher |
+| The no-links rule did not cover the approved folder itself | Approved folders are checked part by part before anything is resolved | root is a link; a link above the root; a link inside the source |
+| Synthetic staging data mixed with real copies | Not changed yet. The fabricated files sit in their own two folders, named synthetic, beside the real initiative folders. Moving them needs removals in the owner's store, which waits for the owner. | |
+
+Also found on the workstation: a job started by launchd got EDEADLK creating files in a folder the store keeps
+online-only (fixed: the publisher turns folder fetching on for its own process), and is refused (EPERM) replacing
+or reading a file the store has made online-only (not fixed in code; the runbook says what to set).
+
+## 14. A refused document read did not lead to the working files (found in the owner's use on staging)
+
+Seen on staging on 26 December, containers on the branch that holds the section 12 wording: Master Craftsman asked
+the filed Planning record for a file under an initiative's `deliverables/` folder. The filed record opens only
+`README.md`, `NOW.md`, `PLAN.md` and Markdown under `documents/`, so it refused with code
+`planning_document_invalid` and the words "Planning Studio read refused." Master Craftsman told the owner the
+document was not available and did not call the working-files lookup. The section 12 wording covered "initiative not
+found", not "document refused".
+
+Change: for the three refusals that mean "the filed record does not hold this" (`planning_document_invalid`,
+`planning_initiative_not_found`, `planning_not_regular_file`) the result's words now say what the filed record opens
+and name the working-files lookup; the tool's description says the same. Other refusals keep the plain words.
+Test: `tests/mc_tools/test_planning_read_points_to_working_files.py`.
+
+Not checked: that call ran inside the partner's code mode, which finds tools by searching a catalogue; whether that
+search shows the lookup's description as written here is not verified. Not on staging yet.

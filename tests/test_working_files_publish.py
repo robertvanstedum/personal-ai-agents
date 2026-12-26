@@ -13,6 +13,12 @@ wfp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wfp)
 
 
+@pytest.fixture(autouse=True)
+def own_home(tmp_path, monkeypatch):
+    """The publisher's own record stays in the test folder, never in the workstation's real one."""
+    monkeypatch.setattr(wfp, "HOME", tmp_path / "wf-home")
+
+
 @pytest.fixture
 def desk(tmp_path):
     src, dst = tmp_path / "planning", tmp_path / "store" / "MiniMoi" / "planning-studio"
@@ -120,3 +126,129 @@ def test_documents_only_publishes_the_named_kinds_and_nothing_else(desk):
     for bad in ("*.md", [""], [3]):
         with pytest.raises(wfp.Refused):
             wfp.load_manifest(desk["write"](include=bad))
+
+
+def test_a_refused_replace_leaves_no_half_made_copy(desk, monkeypatch):
+    manifest = wfp.load_manifest(desk["write"]())
+
+    def refuse(_a, _b):
+        raise PermissionError(1, "refused")
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(PermissionError):
+        wfp.publish(manifest)
+    assert not list(manifest["destination"].rglob("*.publishing"))
+
+
+def _marker(desk):
+    return (desk["dst"] / wfp.MARKER).read_text()
+
+
+@pytest.mark.parametrize("prune", [False, True])
+def test_a_source_folder_that_went_missing_changes_nothing(desk, prune):
+    """Codex's case, PR 983: an incomplete scan must not remove published copies or move the marker."""
+    manifest = wfp.load_manifest(desk["manifest"])
+    wfp.publish(manifest)
+    before, marker = published(desk), _marker(desk)
+    away = desk["tmp"] / "moved-away"
+    desk["approved"].rename(away)
+    with pytest.raises(wfp.Refused):
+        wfp.publish(manifest, prune=prune)
+    assert published(desk) == before and _marker(desk) == marker
+    away.rename(desk["approved"])
+    assert wfp.publish(manifest, prune=prune)["removed"] == 0
+
+
+@pytest.mark.parametrize("prune", [False, True])
+def test_an_unreadable_nested_folder_changes_nothing(desk, prune):
+    manifest = wfp.load_manifest(desk["manifest"])
+    wfp.publish(manifest)
+    before, marker = published(desk), _marker(desk)
+    (desk["approved"] / "notes.txt").write_text("notes, second text\n")
+    nested = desk["approved"] / "docs"
+    nested.chmod(0)
+    try:
+        with pytest.raises(wfp.Refused):
+            wfp.publish(manifest, prune=prune)
+    finally:
+        nested.chmod(0o755)
+    assert published(desk) == before and _marker(desk) == marker
+    assert (desk["dst"] / "initiatives/INIT-2026-0099-harbor/notes.txt").read_text() == "notes\n"
+
+
+def test_prune_still_removes_a_file_the_owner_really_removed(desk):
+    manifest = wfp.load_manifest(desk["manifest"])
+    wfp.publish(manifest)
+    (desk["approved"] / "notes.txt").unlink()
+    assert wfp.publish(manifest)["no_longer_in_source"] == 1
+    out = wfp.publish(manifest, prune=True)
+    assert out["removed"] == 1 and not (desk["dst"] / "initiatives/INIT-2026-0099-harbor/notes.txt").exists()
+    assert (desk["dst"] / "initiatives/INIT-2026-0099-harbor/docs/SPEC_v1.md").exists()
+
+
+@pytest.mark.parametrize("times", [(1700000000.1, 1700000000.6), (1700000000.0, 1700000000.0)])
+def test_a_quick_edit_of_the_same_size_is_published(desk, times):
+    """Codex's case, PR 983: "draft A" then "draft B" within one second, and with equal times."""
+    manifest = wfp.load_manifest(desk["manifest"])
+    note, there = desk["approved"] / "draft.md", desk["dst"] / "initiatives/INIT-2026-0099-harbor/draft.md"
+    note.write_text("draft A")
+    os.utime(note, (times[0], times[0]))
+    first = wfp.publish(manifest)
+    marker = json.loads(_marker(desk))["digest"]
+    note.write_text("draft B")
+    os.utime(note, (times[1], times[1]))
+    out = wfp.publish(manifest)
+    assert first["copied"] >= 1 and out["copied"] == 1 and there.read_text() == "draft B"
+    assert json.loads(_marker(desk))["digest"] != marker
+    assert wfp.publish(manifest)["copied"] == 0
+
+
+def test_a_quick_edit_is_published_even_when_the_record_is_lost(desk):
+    manifest = wfp.load_manifest(desk["manifest"])
+    note, there = desk["approved"] / "draft.md", desk["dst"] / "initiatives/INIT-2026-0099-harbor/draft.md"
+    note.write_text("draft A")
+    os.utime(note, (1700000000, 1700000000))
+    wfp.publish(manifest)
+    (wfp.HOME / wfp.LEDGER).unlink()
+    note.write_text("draft B")
+    os.utime(note, (1700000000, 1700000000))
+    assert wfp.publish(manifest)["copied"] == 1 and there.read_text() == "draft B"
+
+
+def test_a_store_copy_changed_behind_the_publisher_is_put_right(desk):
+    manifest = wfp.load_manifest(desk["manifest"])
+    wfp.publish(manifest)
+    there = desk["dst"] / "initiatives/INIT-2026-0099-harbor/notes.txt"
+    there.write_text("other\n")
+    assert wfp.publish(manifest)["copied"] == 1 and there.read_text() == "notes\n"
+
+
+def test_an_approved_folder_that_is_a_link_or_behind_one_is_refused(desk):
+    real = desk["tmp"] / "elsewhere" / "INIT-2026-0097-linked"
+    real.mkdir(parents=True)
+    (real / "PLAN.md").write_text("reached through a link\n")
+    os.symlink(real, desk["src"] / "initiatives" / "INIT-2026-0097-linked")       # the root itself is a link
+    with pytest.raises(wfp.Refused):
+        wfp.load_manifest(desk["write"](folders=["initiatives/INIT-2026-0097-linked"]))
+    os.symlink(desk["tmp"] / "elsewhere", desk["src"] / "shelf")                  # a link above the root
+    with pytest.raises(wfp.Refused):
+        wfp.load_manifest(desk["write"](folders=["shelf/INIT-2026-0097-linked"]))
+    with pytest.raises(wfp.Refused):                                              # inside the source by a link
+        (desk["src"] / "inner").mkdir()
+        os.symlink(desk["approved"], desk["src"] / "inner" / "again")
+        wfp.load_manifest(desk["write"](folders=["inner/again"]))
+    assert published(desk) == []
+
+
+def test_without_prune_an_unlistable_store_is_counted_from_the_record_and_said(desk, monkeypatch):
+    manifest = wfp.load_manifest(desk["manifest"])
+    wfp.publish(manifest)
+    (desk["approved"] / "notes.txt").unlink()
+
+    def refuse(_manifest, _files):
+        raise PermissionError(1, "refused")
+    monkeypatch.setattr(wfp, "store_listing", refuse)
+    out = wfp.publish(manifest)
+    assert out["store_listed"] is False and out["no_longer_in_source"] == 1
+    with pytest.raises(wfp.Refused):
+        wfp.publish(manifest, prune=True)
+    assert (desk["dst"] / "initiatives/INIT-2026-0099-harbor/notes.txt").exists()
