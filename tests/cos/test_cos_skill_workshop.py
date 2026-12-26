@@ -18,6 +18,7 @@ PINNED = json.loads((IMAGE / "openclaw.json").read_text())
 MC_ACCESS = ROOT / "docker/mc-agent-container/model-access.cjs"
 MC_PLUGIN = ROOT / "services/mc_operations/plugins/minimoi-tools/index.mjs"
 ENTRY = {"enabled": True, "config": {"autonomous": {"mode": "propose", "channelNotices": False}}}
+ENGINE = {"enabled": "auto", "executor": "quickjs"}
 MARKS = {"skillWorkshopPlugin": True, "skillLibraryToolSplit": True}
 PLAN = {"COS_RUNTIME_MODEL_ACCESS": "plan", "COS_PLAN_MODEL": "openai/gpt-6-astra", "COS_PLAN_ROUTES": "openai/gpt-6-sol",
         "COS_PLAN_AUTH_PROFILE": "openai:owner"}
@@ -123,6 +124,15 @@ def test_both_partners_have_the_same_mode_word_and_the_same_actions():
     assert gates[0] == gates[1] and "skill_folder_write" in gates[0]          # the same rules in the same words
 
 
+def test_both_partners_run_code_mode_on_the_same_engine_and_check_it_in_the_same_words():
+    """An object without `enabled` would switch code mode off (OpenClaw's docs/tools/code-mode/configuration.md)."""
+    mc = json.loads((ROOT / "docker/mc-agent-container/openclaw.json").read_text())
+    assert PINNED["tools"]["codeMode"] == mc["tools"]["codeMode"] == ENGINE
+    assert not any("codeMode" in a["tools"] for a in PINNED["agents"]["entries"].values())
+    checks = [re.search(r"const CODE_ENGINE = .*?\nfunction codeEngine\(.*?\n}\n", p.read_text(), re.S)[0] for p in (IMAGE / "plan-access.cjs", MC_ACCESS)]
+    assert checks[0] == checks[1] and "const CODE_ENGINE = 'quickjs';" in checks[0]
+
+
 # ── The start ──
 
 def old_9_6():
@@ -138,6 +148,7 @@ def old_9_6():
 
 def running_now():
     c = copy.deepcopy(PINNED)
+    del c["tools"]["codeMode"]
     c["meta"]["lastTouchedVersion"] = "2026.12.16"
     c["plugins"]["entries"]["skill-workshop"] = {"config": {"autonomous": {"mode": "off"}}}
     return c
@@ -145,6 +156,7 @@ def running_now():
 
 def set_to_auto():
     c = running_now()
+    c["tools"]["codeMode"] = {"enabled": True, "executor": "node"}
     c["plugins"]["entries"]["skill-workshop"] = {"config": {"autonomous": {"mode": "auto"}}}
     return c
 
@@ -157,11 +169,12 @@ def test_every_starting_state_proposes_in_every_model_mode_twice(start, live, en
     for _ in range(2):
         r = start(**env)
         assert r.returncode == 0, r.stderr
-        assert "cos-agent-a: Skill Workshop: mode propose; no heartbeat, no scheduled jobs\n" in r.stderr
+        assert "cos-agent-a: Skill Workshop: mode propose; no heartbeat, no scheduled jobs; code mode engine quickjs\n" in r.stderr
         got = json.loads(start.live.read_text())
         assert got["plugins"] == PINNED["plugins"] and got["meta"] == PINNED["meta"] and got["cron"] == {"enabled": False}
         assert {n: a["tools"] for n, a in got["agents"]["entries"].items()} == {n: a["tools"] for n, a in PINNED["agents"]["entries"].items()}
         assert got["agents"]["ownership"] == "explicit" and gateway_starts(got) == got
+        assert got["tools"]["codeMode"] == ENGINE              # also where the live file had none, or another one
 
 
 @pytest.mark.parametrize("env", MODES.values(), ids=MODES)
@@ -212,6 +225,11 @@ def mode(value):
     (without(["agents", "entries", "cos-agent-a", "skills"]), "agents.entries.cos-agent-a.skills is not a list"),   # it would load every skill it finds
     (without(["cron"]), "cron.enabled must be false"), (lambda c: c["cron"].update(enabled=True), "cron.enabled must be false"),
     (without(["plugins", "entries", "memory-core"]), "dreaming must be disabled"),
+    (without(["tools", "codeMode"]), "must be quickjs: tools.codeMode.executor\n"),
+    (without(["tools", "codeMode", "executor"]), "must be quickjs: tools.codeMode.executor\n"),
+    (lambda c: c["tools"].update(codeMode={"executor": "node"}), "must be quickjs: tools.codeMode.executor\n"),
+    (lambda c: c["tools"].update(codeMode=False), "must be quickjs: tools.codeMode.executor\n"),
+    (lambda c: c["agents"]["entries"]["cos-agent-a"]["tools"].update(codeMode={"executor": "node"}), "must be quickjs: agents.entries.cos-agent-a.tools.codeMode.executor\n"),
 ])
 def test_an_image_that_could_act_on_its_own_does_not_start(start, change, named):
     c = copy.deepcopy(PINNED)

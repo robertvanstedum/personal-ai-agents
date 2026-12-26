@@ -2134,6 +2134,7 @@ investigation of 25 December saw this. Taking the old settings out was not enoug
 | `agents.ownership` | `explicit` | Needed with more than one agent |
 | `plugins.allow` | also `skill-workshop` | The gateway added it itself before |
 | `plugins.entries.skill-workshop` | enabled, mode `propose`, no notices | The decision |
+| `tools.codeMode` | `executor: "quickjs"`, `enabled: "auto"` | A program that a model writes runs on the isolated engine only (section 20) |
 | `meta.migrations.skillWorkshopPlugin` | true | Without it the gateway deletes the mode, or a deny, and learns in "auto" |
 | `meta.migrations.skillLibraryToolSplit` | true | Without it the gateway gives `skill_library` to an agent that has `skill_workshop`. That tool publishes skills at once |
 
@@ -2175,8 +2176,10 @@ gate covers the tools, not what a command in that shell does. A skill file writt
 - Every agent has its own list of skills. Without one it would load every skill it finds.
 - No agent has a `heartbeat` setting. `cron.enabled` is false. The nightly memory turn is disabled.
 - OpenClaw's database has no enabled scheduled job. If the database can't be read, the start is refused.
+- Code mode's engine is `quickjs`, and no agent has another one of its own. Nothing set is refused too. The check and its message are the same as Master Craftsman's (section 20, "Code mode runs
+  on the isolated engine"). Her file is replaced whole at each start, so a host gets the setting with the image, and a change made by hand does not last.
 
-The log then says `Skill Workshop: mode propose; no heartbeat, no scheduled jobs`. The approved word is `WORKSHOP_MODE`, once in each partner's image. A
+The log then says `Skill Workshop: mode propose; no heartbeat, no scheduled jobs; code mode engine quickjs`. The approved word is `WORKSHOP_MODE`, once in each partner's image. A
 test holds the two together, and the list of allowed actions too.
 
 **What keeps heartbeat off.** Four things, and any one is enough today: no heartbeat setting to make a job from; `cron.enabled: false`, so no job runs;
@@ -2232,9 +2235,11 @@ the last web chat OpenClaw's debug log was on. A review started about 30 seconds
 - **So allowing `list` and `view` does not by itself give drafts on that route** while depth proof is on. It helps where `skill_workshop` is called directly, as on the Grok tiers.
   Staging's log has since named the refused call: `cos-bound: tool call refused {"tool":"exec","code_mode":true,"rule":"proof_review","review":true}`.
 - **Looked at and kept closed (25 December).** Author: Claude Code builder. Calls from inside code mode do meet her gate: staging refused a `skill_workshop` create and an `apply_patch` into a skills folder there,
-  each under its own name. But the program that makes the calls is not contained by the engine her image uses, and OpenClaw says so itself. So a review still may not call `exec` or `wait`, and no code changed.
+  each under its own name. But OpenClaw's default engine does not contain the program that makes the calls, and OpenClaw says so itself. So a review could still not call `exec` or `wait`, and no code changed.
   Section 20, "Looked at and kept closed", has the reasons, the sources and the three ways on. It matters more for her where her chats run on GPT-6, as on staging: those give no draft while depth proof is on.
-  The recommended way is the isolated engine for `cos-agent-a`, with a check at her start.
+  The recommended way was the isolated engine, with a check at her start.
+- **Code mode runs on the isolated engine (25 December).** Author: Claude Code builder. The owner chose that way. It is built for all three of her agents, with the check above, and not run on staging yet. Section 20
+  has the sources, what happens if the engine can't load, and the steps to prove it.
 - **Why the Grok conversation gave no draft is not known.** No debug log was on. The review may not have run, may have been refused at `list`, or may have found nothing to save.
 
 One way to a host missed the file. The quick staging update (`beta_dev_deploy.py update`) copies only listed files into the running image, and this file was
@@ -2312,5 +2317,6 @@ read-only where the conversation is, and it then only suggests in words.
 **Tests.** `tests/cos/test_cos_skill_workshop.py` runs the real start script from each starting state in each model mode, twice, with every config and job it
 must refuse. What the gateway does to the file is a stand-in written from OpenClaw's source. `tests/cos/cos_bound_plugin.test.mjs`: the gate, and, with
 depth proof on, that a review's `list`, `view` and `draft` pass for her conversation agent and nothing else does, and that each refusal is one line without arguments.
+`test_cos_skill_workshop.py` also holds the engine of code mode, and that both partners check it in the same words.
 `tests/cos/test_cos_access_mounts.py`: the start log's line for each source of her gateway key. `tests/staging/test_beta_dev_deploy.py`: the quick update carries the depth-proof file.
 `tests/cos/test_cos_agent_a_runtime_config.py`: the rule "no model turn unasked" now allows this one kind, and names what stays forbidden.

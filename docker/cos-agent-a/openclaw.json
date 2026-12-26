@@ -144,7 +144,11 @@
     "exec": {
       "mode": "full"
     },
-    "toolSearch": false
+    "toolSearch": false,
+    "codeMode": {
+      "enabled": "auto",
+      "executor": "quickjs"
+    }
   },
   "agents": {
     "ownership": "explicit",
