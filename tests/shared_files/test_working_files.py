@@ -480,3 +480,11 @@ def test_a_host_may_name_the_owner_as_its_own_service_knows_them(world, tmp_path
     registry(tmp_path)
     plain = host_working.working(env_for(world, tmp_path, **{host_working.PRINCIPAL_ENV: ""}))
     assert plain.allowed("CoS", "fixture") and plain.allowed("CoS", "signed-7") is False
+
+
+def test_newest_means_when_the_owner_wrote_it_not_when_the_copy_arrived():
+    from core.shared_files import working_view
+    old = {"modified": "2026-12-25T19:51:31Z", "client_modified": "2026-11-02T08:00:00Z"}
+    new = {"modified": "2026-12-25T19:51:31Z", "client_modified": "2026-12-24T08:00:00Z"}
+    assert working_view._written(old) < working_view._written(new)
+    assert working_view._written({"modified": "2026-12-25T19:51:31Z"}) == "2026-12-25T19:51:31Z"

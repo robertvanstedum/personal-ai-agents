@@ -105,3 +105,18 @@ def test_the_command_prints_counts_and_no_file_name(desk):
     missing = subprocess.run(["/usr/bin/python3", str(ROOT / "scripts/operations/working_files_publish.py"),
                               "--manifest", str(desk["tmp"] / "none.json")], env=env, capture_output=True, text=True)
     assert missing.returncode == 1 and "ok=False" in missing.stdout
+
+
+def test_documents_only_publishes_the_named_kinds_and_nothing_else(desk):
+    (desk["approved"] / "run.log").write_text("log\n")
+    (desk["approved"] / "tool.py").write_text("code\n")
+    (desk["approved"] / "docs" / "PLAN.MD").write_text("upper case\n")
+    out = wfp.publish(wfp.load_manifest(desk["write"](include=["*.md"])))
+    assert published(desk) == ["_minimoi_publish.json", "initiatives/INIT-2026-0099-harbor/docs/PLAN.MD",
+                               "initiatives/INIT-2026-0099-harbor/docs/SPEC_v1.md"]
+    assert out["files"] == 2
+    (desk["approved"] / "secret_notes.md").write_text("still never published\n")      # the never rules stay on top
+    assert wfp.publish(wfp.load_manifest(desk["write"](include=["*.md"])))["files"] == 2
+    for bad in ("*.md", [""], [3]):
+        with pytest.raises(wfp.Refused):
+            wfp.load_manifest(desk["write"](include=bad))

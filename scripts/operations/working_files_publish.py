@@ -49,6 +49,11 @@ def load_manifest(path: Path) -> dict:
         raise Refused("manifest missing or unreadable") from exc
     source, dest = Path(str(data.get("source", ""))), Path(str(data.get("destination", "")))
     folders, exclude = data.get("folders"), data.get("exclude", [])
+    # "include": optional name patterns such as "*.md". When given, only matching file names are published
+    # (the owner's "documents only" choice, 25 December); the never-publish rules still apply on top.
+    include = data.get("include", [])
+    if not isinstance(include, list) or not all(isinstance(i, str) and i for i in include):
+        raise Refused("manifest invalid")
     if (not source.is_absolute() or not dest.is_absolute() or not isinstance(folders, list) or not folders
             or not all(isinstance(f, str) and f for f in folders)
             or not isinstance(exclude, list) or not all(isinstance(e, str) for e in exclude)):
@@ -69,7 +74,8 @@ def load_manifest(path: Path) -> dict:
         if source not in root.parents or not root.is_dir() or root.is_symlink():
             raise Refused("an approved folder is missing or lies outside the source")
         roots.append(root)
-    return {"source": source, "destination": dest, "roots": roots, "exclude": tuple(exclude)}
+    return {"source": source, "destination": dest, "roots": roots, "exclude": tuple(exclude),
+            "include": tuple(i.lower() for i in include)}
 
 
 def skipped(name: str, exclude) -> bool:
@@ -94,6 +100,10 @@ def walk(manifest):
             for name in sorted(names):
                 full = Path(here) / name
                 if skipped(name, manifest["exclude"]) or full.is_symlink() or not full.is_file():
+                    left_out += 1
+                    continue
+                wanted = manifest.get("include") or ()
+                if wanted and not any(fnmatch.fnmatch(name.lower(), pattern) for pattern in wanted):
                     left_out += 1
                     continue
                 if full.stat().st_size > MAX_FILE:

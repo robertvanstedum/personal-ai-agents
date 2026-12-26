@@ -103,8 +103,8 @@ its build, identity, time and Codex as the independent reviewer. A local pass is
 - **A file removed on the workstation stays in the store** until the owner prunes it.
 - **The production schedule entry and the production host-script entry** are added with the production step, so
   production's schedule does not show a job that is not installed.
-- **Withdrawing one partner's grant alone** is not possible with the present register format (it requires both
-  partners on both workspaces); an invalid register refuses both.
+- **The filed view's "commits behind"** is counted against whichever branch holds the newest commit, so the number
+  can change when another branch becomes the newest. The dates it reports do not have that limit.
 
 ## 7. Before production
 
@@ -131,3 +131,29 @@ granted. Test: `test_a_host_may_name_the_owner_as_its_own_service_knows_them`.
 
 Also fixed: the worker script's `status`, run by hand from its installed place, read production's folder on staging.
 New staging cases E20 and E21 in `tests/uat/staging_uat.py` ask each partner for the fabricated file.
+
+## 10. Staging results, 25 December 2026 (fabricated files only)
+
+Combined branch `claude/staging-combined-977` (this branch merged with the staging line), portal and CoS scheduler at
+9b2a69778, both partner containers at 7e72b5246. Run by Claude Code, the builder, through SSM as the deploy identity.
+Codex has not tested or reviewed.
+
+| Check of the plan | How | Result |
+|---|---|---|
+| 1. Each partner finds and opens a working file | Cases E20 and E21, run `wf977b-170627`, 17:06 UTC | Both pass. The reply must carry a phrase that exists only inside the file and not the namesake's. |
+| 2. A replaced revision | A line added on the workstation, published, read in both tool services | New text served under a new reference; the old reference refused as not current. |
+| 3. Staleness | Timer removed, read after 328 seconds | Both services: stale, with the sentence "last checked ... has not managed since ... last confirmed copy"; fresh again 47 seconds after the timer was reinstalled. |
+| 4. A withdrawn grant | Chief of Staff's read grant removed from the staging register in place, then restored byte for byte | While withdrawn: Chief of Staff refused, Master Craftsman still allowed. After restore: both allowed. |
+| 5. No write scope | The owner gave a read-only consent (the store's page listed view permissions only); sent with the two scripts of section 11; read and write tried with it from a throwaway container, 18:47 UTC | Listing the folder: 200. Creating a folder and deleting: both refused, `missing_scope`. The worker passes with it. The earlier, wider consent is no longer on the host; it stays valid at the store until the owner disconnects the app. |
+| 8. The way back | Timer removed and installed again | Works. Switching the two tool services off was not run on the host (it restarts them); the tests cover it. |
+
+Checks 2 to 4 were read in the tool services themselves, not through a partner's reply. One partner's grant can be
+withdrawn alone: the register accepts it, and section 6 said otherwise before this run.
+
+## 11. The consent's way to the host (added 25 December)
+
+`scripts/operations/working_files_consent_put.sh dev|ec2` (workstation) stores the owner's read-only consent file as
+one encrypted value in Parameter Store, read from the file by the AWS tool itself so it is never on a command line or
+in a command's history. `working_files_worker.sh consent dev|ec2` (host) writes it into the secrets folder, mode 0600,
+and keeps the old consent unless the new one is a complete record for the account and app the register names.
+Neither prints the value. Tests: `tests/test_working_files_consent.py`, with a stand-in for the AWS tool.

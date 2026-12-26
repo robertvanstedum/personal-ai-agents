@@ -44,11 +44,24 @@ Production needs the owner's explicit word and the ticket first. Staging is cove
    - `oauth.json` (0600): written by the consent step below.
    `<base>` is `/opt/minimoi-staging` on staging and `/opt/minimoi` on production. A different folder can be named
    with `MINIMOI_WF_SECRETS` when installing.
-2. Consent, read only. The owner runs this on the workstation and signs in to the store in the browser; no agent
-   sees the password. Then the resulting file is placed on the host as `oauth.json`.
+2. Consent, read only. The owner runs this on the workstation, opens the address it prints and allows it in the
+   browser; the page must list view permissions only. No agent sees the password, and no token is printed.
    ```bash
-   MINIMOI_DROPBOX_OAUTH_STORE="$HOME/minimoi-runtime/secrets/working-files-oauth.json" venv/bin/python scripts/dropbox_oauth_authorize.py --read-only
+   MINIMOI_DROPBOX_OAUTH_STORE="$HOME/minimoi-runtime/secrets/working-files-oauth.json" PYTHONPATH=. venv/bin/python scripts/dropbox_oauth_authorize.py --read-only
    ```
+   Then send it to the host, encrypted, as one value in Parameter Store (`/minimoi/staging/working_files_consent`
+   or `/minimoi/production/working_files_consent`):
+   ```bash
+   bash scripts/operations/working_files_consent_put.sh dev
+   ```
+   and on the host, as root, take it into the secrets folder (the old consent stays unless the new one is a
+   complete record for the store account the register names):
+   ```bash
+   bash <base>/scripts/working_files_worker.sh consent dev
+   ```
+   The host's role must be allowed to read that one parameter. An earlier consent with wider permissions stays
+   valid at the store until the owner disconnects the app there; disconnecting also ends this one, so do it before
+   a new consent, not after.
 3. Install the timer on the host (as root):
    ```bash
    bash scripts/operations/working_files_worker.sh install dev
@@ -70,8 +83,11 @@ Only after the owner approves the first manifest of real folders.
    {"source": "/absolute/path/to/the/planning/folder",
     "destination": "/absolute/path/to/the/store/folder/Apps/MiniMoi Working Files/MiniMoi/planning-studio",
     "folders": ["initiatives/<the approved initiative folder>"],
+    "include": ["*.md", "*.txt", "*.docx", "*.pdf"],
     "exclude": []}
    ```
+   `include` is optional: with it, only file names that match are published (documents only). Without it,
+   every ordinary file in the approved folders is.
 2. Count what would be copied, without writing:
    ```bash
    python3 scripts/operations/working_files_publish.py --dry-run
