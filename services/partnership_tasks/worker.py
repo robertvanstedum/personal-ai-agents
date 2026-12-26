@@ -140,8 +140,24 @@ def main() -> int:  # pragma: no cover - wiring, exercised on Dev by the package
     wake_port, publication_port = configured_ports(env, drainer)
     _log.info("partnership worker up (%s; runner seats %s; notices %s)", task_env, sorted(seats),
               "on" if notices else "off")
+    # The Action Log's reminders (specs/action-log.md): once a minute, through the same notice door. Off by itself
+    # while the service has no Action Log or this seat has no ``deliver`` permission; it then asks every ten minutes.
+    from services.partnership_tasks import action_log_reminders
+    reminder_door = (action_log_reminders.NoticeDoor(env["PARTNERSHIP_NOTICES_URL"],
+                                                     lambda: read_token(env["PARTNERSHIP_NOTICES_TOKEN_FILE"]))
+                     if notices else None)
+    next_reminders = 0.0
     delay = 5.0
     while True:
+        if reminder_door is not None and time.monotonic() >= next_reminders:
+            try:
+                told = action_log_reminders.one_pass(drainer, reminder_door)
+                if told["sent"] or told["cleared"]:
+                    _log.info("action log reminders: %s", json.dumps(told))
+                next_reminders = time.monotonic() + (600 if told["off"] else 60)
+            except Exception:
+                _log.exception("partnership worker: action log reminders failed; the next pass tries again")
+                next_reminders = time.monotonic() + 60
         try:
             report = one_pass(drainer=drainer, svc=svc, harness=harness, notices=notices, door=door,
                               lead_wake=wake_port, publication=publication_port)

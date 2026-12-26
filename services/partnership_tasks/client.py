@@ -79,6 +79,13 @@ def _refusal(response):
     return None
 
 
+def _error_code(response):
+    try:
+        return response.json().get("error")
+    except (ValueError, AttributeError):
+        return None
+
+
 def read_token(path: str | os.PathLike) -> str:
     """A seat token from a private file (owner-only permissions). Refuses anything else."""
     p = Path(path)
@@ -185,11 +192,13 @@ class TaskClient:
         except (ValueError, TypeError) as exc:
             raise TaskServiceUnavailable('owner control outcome unconfirmed') from exc
 
-    def _call(self, method: str, path: str, body=None):
+    def _call(self, method: str, path: str, body=None, *, also=None):
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = self._headers()
         if self._signer is not None:
             headers.update(self._signer(method, path, (data or b"")))
+        if also is not None:                         # one more signature over this exact request, for this call only
+            headers.update(also(method, path, (data or b"")))
         return self.session.request(method, self.base + path, headers=headers, data=data, timeout=self.timeout,
                                     allow_redirects=False)
 
@@ -206,6 +215,26 @@ class TaskClient:
             return r.json()
         except (requests.RequestException, ValueError) as exc:
             raise TaskServiceUnavailable("work artifact outcome unconfirmed") from exc
+
+    def action_log(self, operation, arguments, *, operation_id=None, context=None):
+        """One attempt at the Action Log (specs/action-log.md). A write carries ``operation_id``; repeating it with
+        the same id is safe and returns the first result. Raises TaskServiceRefused(code) for a definite refusal
+        (nothing was written) and TaskServiceUnavailable when the outcome is not known."""
+        payload = {"operation": operation, "arguments": arguments}
+        if operation_id is not None:
+            payload["operation_id"] = operation_id
+        try:
+            r = self._call("POST", "/v1/action-log", payload, also=context)
+            if r.status_code == 200:
+                return r.json()
+            code = r.json().get("error") if r.status_code in (400, 401, 403, 404, 409) else None
+        except (requests.RequestException, ValueError, AttributeError) as exc:
+            raise TaskServiceUnavailable("action log outcome unconfirmed") from exc
+        if r.status_code == 503 and _error_code(r) == "action_log_disabled":
+            raise TaskServiceRefused("action_log_disabled")
+        if isinstance(code, str):
+            raise TaskServiceRefused(code)
+        raise TaskServiceUnavailable(f"action log failed: HTTP {r.status_code}")
 
     def planning_initiatives(self, operation, arguments, *, scope):
         """Formal INIT repository, not PI. No blind retries after unknown remote outcomes."""

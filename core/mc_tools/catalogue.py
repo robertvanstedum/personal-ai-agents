@@ -120,7 +120,8 @@ def validate(name: str, arguments) -> dict:
     if type(arguments) is not dict:
         raise ArgumentsRefused("tool_arguments_invalid")
     if name.startswith("minimoi_board_") or name in ("minimoi_clarify_action", "minimoi_working_write",
-                                                      "minimoi_publish_update"):
+                                                      "minimoi_publish_update", "minimoi_actions_read",
+                                                      "minimoi_actions_write"):
         from jsonschema import Draft202012Validator
         errors = list(Draft202012Validator(schema).iter_errors(arguments))
         if errors:
