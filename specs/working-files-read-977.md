@@ -200,3 +200,20 @@ Codex reviewed head c6c087d26 and asked for changes; both defects were reproduce
 Also found on the workstation: a job started by launchd got EDEADLK creating files in a folder the store keeps
 online-only (fixed: the publisher turns folder fetching on for its own process), and is refused (EPERM) replacing
 or reading a file the store has made online-only (not fixed in code; the runbook says what to set).
+
+## 14. A refused document read did not lead to the working files (found in the owner's use on staging)
+
+Seen on staging on 26 December, containers on the branch that holds the section 12 wording: Master Craftsman asked
+the filed Planning record for a file under an initiative's `deliverables/` folder. The filed record opens only
+`README.md`, `NOW.md`, `PLAN.md` and Markdown under `documents/`, so it refused with code
+`planning_document_invalid` and the words "Planning Studio read refused." Master Craftsman told the owner the
+document was not available and did not call the working-files lookup. The section 12 wording covered "initiative not
+found", not "document refused".
+
+Change: for the three refusals that mean "the filed record does not hold this" (`planning_document_invalid`,
+`planning_initiative_not_found`, `planning_not_regular_file`) the result's words now say what the filed record opens
+and name the working-files lookup; the tool's description says the same. Other refusals keep the plain words.
+Test: `tests/mc_tools/test_planning_read_points_to_working_files.py`.
+
+Not checked: that call ran inside the partner's code mode, which finds tools by searching a catalogue; whether that
+search shows the lookup's description as written here is not verified. Not on staging yet.
