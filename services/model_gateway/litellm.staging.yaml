@@ -4,14 +4,15 @@
 # (scripts/staging/build.sh copies it to $MINIMOI_ROOT/config/). Production
 # never reads this file: the model-gateway image bakes litellm.prod.yaml.
 #
-# Same tiers, role routes, router_settings, litellm_settings and
-# general_settings as litellm.prod.yaml, so callers (Agent A, cos-bot,
-# cos-scheduler) cannot tell the difference; a role switch is proved here
-# before production takes it (docs/runbooks/model_tiers.md).
+# Logical names, router_settings and general_settings match production so
+# callers (Agent A, cos-bot, cos-scheduler) keep the same route strings.
+# #995: the staging xAI-named tiers and voice summary/intent backends serve
+# Claude Haiku 5.5 on GATEWAY_ANTHROPIC_API_KEY. A copy of this file must not
+# restore grok-4.7. Production still bakes litellm.prod.yaml (Grok).
 #
-# Production routes/fallbacks remain unchanged. Two explicit staging-only
-# routes support MC and the approved local-model regression:
-#   minimoi-mc-agent: MC's bounded provider route, Claude when xAI cannot serve.
+# Two explicit staging-only routes:
+#   minimoi-mc-agent: MC's bounded provider route (Haiku via the xai-strong
+#   name; Opus when that route cannot serve).
 #   minimoi-cos-agent-local: Ollama llama3.2:3b on the host, called by name
 #   only. It is never in a fallback chain and is absent from production.
 #
@@ -81,20 +82,19 @@ model_list:
       api_key: os.environ/GATEWAY_OPENAI_API_KEY
       reasoning_effort: low
     model_info: {id: tier-openai-low, mode: chat, supports_function_calling: true}
+  # #995: these names stay so env routes do not change. The backend is Haiku.
   - model_name: minimoi-xai-strong
     litellm_params: &xai-strong
-      model: xai/grok-4.7
-      api_key: os.environ/GATEWAY_XAI_API_KEY
-      # Low while chat (MC, CoS) is this tier's only user: at high, Grok 4.7 spent 45-67 s a call reasoning and MC's
-      # turns outran the page's connection (10 Nov). Raise it for work that needs depth.
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/GATEWAY_ANTHROPIC_API_KEY
       reasoning_effort: low
     model_info: {id: tier-xai-strong, mode: chat, supports_function_calling: true}
   # A separate alias makes depth a real routing choice; production carries the same one since #586. Activation
   # requires the caller's capped key and runtime allowlist to name this alias.
   - model_name: minimoi-xai-strong-deep
     litellm_params:
-      model: xai/grok-4.7
-      api_key: os.environ/GATEWAY_XAI_API_KEY
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/GATEWAY_ANTHROPIC_API_KEY
       reasoning_effort: high
     model_info: {id: tier-xai-strong-deep, mode: chat, supports_function_calling: true}
   # Short everyday turns (#593): a greeting or a short general question, chosen at admission by
@@ -102,29 +102,27 @@ model_list:
   # caller's capped key allows it; otherwise nothing routes here. Same model as minimoi-xai-strong, minimal reasoning.
   - model_name: minimoi-xai-strong-light
     litellm_params:
-      model: xai/grok-4.7
-      api_key: os.environ/GATEWAY_XAI_API_KEY
-      reasoning_effort: minimal   # xAI refuses `none` on Grok 4.7 (Dev check, 14 Nov)
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/GATEWAY_ANTHROPIC_API_KEY
+      reasoning_effort: minimal
     model_info: {id: tier-xai-strong-light, mode: chat, supports_function_calling: true}
   - model_name: minimoi-xai-mid
     litellm_params: &xai-mid
-      model: xai/grok-4.6
-      api_key: os.environ/GATEWAY_XAI_API_KEY
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/GATEWAY_ANTHROPIC_API_KEY
       reasoning_effort: medium
     model_info: {id: tier-xai-mid, mode: chat, supports_function_calling: true}
   - model_name: minimoi-xai-low
     litellm_params: &xai-low
-      model: xai/grok-4.3
-      api_key: os.environ/GATEWAY_XAI_API_KEY
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/GATEWAY_ANTHROPIC_API_KEY
       reasoning_effort: low
     model_info: {id: tier-xai-low, mode: chat, supports_function_calling: true}
 
-  # Active roles use Grok, with Claude at the same level as failover (#466). Legacy
-  # alias/receipt IDs remain stable; usage records report the actual provider/model.
+  # Staging roles keep historical names; usage records report the served model.
   # ── Roles: the names callers ask for. To switch one, change its `<<:` line. ──
-  # All xAI for now (#466), Claude at the same level when xAI cannot serve. The route
-  # names keep their history (`-xai-fast`, `cos-xai-*` ids) so callers, fallbacks
-  # and receipts stay continuous; the merge line is what serves them.
+  # Route names keep their history (`-xai-fast`, `cos-xai-*` ids) so callers,
+  # fallbacks and receipts stay continuous; the merge line is what serves them.
   # A role sets only what is its own: timeout, effort where it must differ from
   # its tier (the latency routes run without reasoning), and its receipt
   # identity (model_info.id, fallback_position), which stays put across switches.
@@ -154,13 +152,13 @@ model_list:
   # each attempt at 35 s.
   - model_name: minimoi-voice-summary
     litellm_params:
-      model: xai/grok-4.3
-      api_key: os.environ/GATEWAY_XAI_API_KEY
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/GATEWAY_ANTHROPIC_API_KEY
       timeout: 30
       reasoning_effort: none
     model_info:
       id: voice-summary-xai
-      base_model: xai/grok-4.3
+      base_model: anthropic/claude-haiku-5-5
       mode: chat
 
   # The voice understanding call (confirm by voice, v3; core/realtime_voice/intent_gateway.py): one plain completion of a
@@ -169,13 +167,13 @@ model_list:
   # bounds each call at 2.5 s and never retries.
   - model_name: minimoi-voice-intent
     litellm_params:
-      model: xai/grok-4.3
-      api_key: os.environ/GATEWAY_XAI_API_KEY
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/GATEWAY_ANTHROPIC_API_KEY
       timeout: 5
       reasoning_effort: none
     model_info:
       id: voice-intent-xai
-      base_model: xai/grok-4.3
+      base_model: anthropic/claude-haiku-5-5
       mode: chat
 
   # Claude's answer to the same one word, only when xAI cannot serve (router_settings.fallbacks), so a busy xAI does not turn
@@ -195,7 +193,7 @@ model_list:
 
   - model_name: minimoi-mc-agent
     # Staging only (MC spec v0.9 stage C). MC's capped virtual key remains the
-    # admission boundary. Claude at the same level when xAI cannot serve.
+    # admission boundary. #995: primary is Haiku via the xai-strong name.
     litellm_params: {<<: *xai-strong, timeout: 120}
     model_info: {id: mc-xai-grok43, mode: chat, supports_function_calling: true}
 

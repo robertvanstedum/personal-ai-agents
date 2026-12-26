@@ -539,13 +539,19 @@ def test_staging_gateway_keeps_production_names_and_settings():
         [m["model_name"] for m in prod["model_list"]] + ["minimoi-cos-agent-local"]
     deep = {name: _routes(path)["minimoi-xai-strong-deep"]["litellm_params"] for name, path in
             (("prod", GATEWAY_PROD), ("staging", GATEWAY_STAGING))}
-    assert deep["prod"] == {**deep["staging"], "api_key": "os.environ/XAI_API_KEY"}
+    assert deep["prod"]["model"] == "xai/grok-4.7"
     assert deep["prod"]["reasoning_effort"] == "high"
-    # #593: the light route for short turns, the same model with no reasoning, on both the same way.
+    # #995: staging xAI names serve Haiku; production stays Grok.
+    assert deep["staging"]["model"] == "anthropic/claude-haiku-5-5"
+    assert deep["staging"]["api_key"] == "os.environ/GATEWAY_ANTHROPIC_API_KEY"
+    assert deep["staging"]["reasoning_effort"] == "high"
+    # #593: the light route for short turns, the same model with no reasoning.
     light = {name: _routes(path)["minimoi-xai-strong-light"]["litellm_params"] for name, path in
              (("prod", GATEWAY_PROD), ("staging", GATEWAY_STAGING))}
-    assert light["prod"] == {**light["staging"], "api_key": "os.environ/XAI_API_KEY"}
     assert light["prod"]["model"] == "xai/grok-4.7" and light["prod"]["reasoning_effort"] == "minimal"
+    assert light["staging"]["model"] == "anthropic/claude-haiku-5-5"
+    assert light["staging"]["api_key"] == "os.environ/GATEWAY_ANTHROPIC_API_KEY"
+    assert light["staging"]["reasoning_effort"] == "minimal"
     for block in ("router_settings", "general_settings"):
         assert staging[block] == prod[block], block
     # litellm_settings: production's, and both now carry the usage recorder (usage-record U1).
@@ -553,6 +559,17 @@ def test_staging_gateway_keeps_production_names_and_settings():
     assert staged.pop("callbacks") == prod["litellm_settings"]["callbacks"]
     assert "usage_recorder.usage_recorder" in staged_callbacks_of(staging)
     assert staged == {k: v for k, v in prod["litellm_settings"].items() if k != "callbacks"}
+
+
+def test_staging_xai_named_routes_serve_haiku_and_production_stays_grok():
+    """#995: a git copy of the staging gateway must not restore grok-4.7."""
+    assert "xai/grok" not in GATEWAY_STAGING.read_text()
+    assert "xai/grok-4.7" in GATEWAY_PROD.read_text()
+    staging = _routes(GATEWAY_STAGING)
+    for name in ("minimoi-xai-strong", "minimoi-xai-mid", "minimoi-xai-low",
+                 "minimoi-voice-summary", "minimoi-voice-intent", "minimoi-cos-web-search"):
+        assert staging[name]["litellm_params"]["model"] == "anthropic/claude-haiku-5-5", name
+        assert staging[name]["litellm_params"]["api_key"] == "os.environ/GATEWAY_ANTHROPIC_API_KEY", name
 
 
 def test_staging_cos_agent_route_is_sonnet_and_other_routes_stay_stable():
@@ -570,9 +587,11 @@ def test_staging_cos_agent_route_is_sonnet_and_other_routes_stay_stable():
                "os.environ/GATEWAY_OPENAI_API_KEY": "os.environ/OPENAI_API_KEY",
                "os.environ/GATEWAY_XAI_API_KEY": "os.environ/XAI_API_KEY"}
     for name in staging:
-        if name in ("minimoi-cos-agent", "minimoi-cos-agent-anthropic", "minimoi-xai-strong-deep",
-                    "minimoi-xai-strong-light") or name.startswith("minimoi-mc-"):
-            continue                                   # the deep (#586) and light (#593) routes are not in the local config
+        if name in ("minimoi-cos-agent", "minimoi-cos-agent-anthropic", "minimoi-xai-strong",
+                    "minimoi-xai-strong-deep", "minimoi-xai-strong-light", "minimoi-xai-mid",
+                    "minimoi-xai-low", "minimoi-cos-web-search", "minimoi-voice-summary",
+                    "minimoi-voice-intent") or name.startswith("minimoi-mc-"):
+            continue                                   # #995 Haiku remap; deep (#586) and light (#593) are not in local config
         route = __import__("copy").deepcopy(staging[name])
         if name != "minimoi-cos-agent-local":
             route["litellm_params"]["api_key"] = renamed[route["litellm_params"]["api_key"]]
