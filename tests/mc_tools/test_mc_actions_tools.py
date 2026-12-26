@@ -222,3 +222,30 @@ def test_a_saved_action_carries_the_thread_of_its_own_conversation_and_no_other(
     bare = service._actions_write(dict(PLAN, title="Saved without a signing key"), CALLER, None)
     assert bare["code"] == "actions_saved" and tasks.log.read("owner", "list", {})["total"] == 3
     assert actions.context_from_environ({}) is None
+
+
+def test_mc_s_container_allows_both_tools_wherever_it_allows_his_other_tools():
+    """Found on staging, 25 December 2026: the plugin carried both tools and MC's configuration allowed neither, so he
+    was never offered them and said he could not save."""
+    config = (ROOT / "docker/mc-agent-container/openclaw.json").read_text()
+    blocks = config.count('"minimoi_working_write"')
+    assert blocks == 2
+    for tool in ("minimoi_actions_read", "minimoi_actions_write"):
+        assert config.count(f'"{tool}"') == blocks, tool
+    plugin = json.loads((ROOT / "services/mc_operations/plugins/minimoi-tools/openclaw.plugin.json").read_text())
+    assert {"minimoi_actions_read", "minimoi_actions_write"} <= set(plugin["contracts"]["tools"])
+
+
+def test_the_staging_policy_tool_can_add_both_rules_and_treats_the_write_as_the_owners_standing_decision():
+    """Found on staging, 25 December 2026: the installed policy had neither rule, so his save was refused
+    (tool_not_in_policy)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mc_policy_add_actions", ROOT / "scripts/staging/mc_policy_add.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    assert "actions_read_v1" in tool.ALLOWED and "actions_write_v1" in tool.STANDING
+    rows = {r["handler"]: r for r in json.loads((ROOT / "services/mc_operations/policy/mc-policy.example.json").read_text())["rules"]
+            if r.get("handler", "").startswith("actions_")}
+    assert (rows["actions_read_v1"]["tier"], rows["actions_read_v1"]["approval"]) == (1, "none")
+    assert (rows["actions_write_v1"]["tier"], rows["actions_write_v1"]["approval"]) == (2, "standing")
+
