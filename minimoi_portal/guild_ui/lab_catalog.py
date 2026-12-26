@@ -36,6 +36,7 @@ IOT_CONNECT = {
     "description": ("IoT Connect is a full-stack BSS/OSS platform for connectivity services. This POC runs a real "
                     "database, internal APIs, synthetic external APIs, and condensed order-management and billing workflows."),
     "repo_path": _IOT,
+    "runbook": "HANDS_ON_RUNBOOK.md",
     # A hosted copy exists behind the portal's own sign-in. This page does not check it.
     "hosted_url": "https://minimoi.ai/app/iotconnect/",
     "cover": "prototypes/iot-connect/slide-4.png",
@@ -121,7 +122,63 @@ IOT_CONNECT = {
     },
 }
 
-CATALOG = (IOT_CONNECT,)
+_MS = "prototype-lab/projects/project-machine-signals"
+
+MACHINE_SIGNALS = {
+    "slug": "machine-signals",
+    "title": "Machine Signals",
+    "subtitle": "Machine faults to one timely alert",
+    "icon": "M",
+    "kind": "demo",
+    "status": "Paused",
+    "description": ("A fault on a piece of heavy equipment travels through Kafka to one correct, timely and traceable "
+                    "text to a supervisor, with escalation, acknowledgement and a readable case trail. The first slice "
+                    "is built and runs on this Mac with invented data and an emulated text provider. Work is paused: "
+                    "slice 1 is not yet accepted and later slices are not started."),
+    "repo_path": _MS,
+    "hosted_url": None,
+    "cover": None,
+    "shows": [
+        "One fault gives one case and one text, however many times the machine repeats it.",
+        "An unanswered case escalates to an alternate and then a duty manager.",
+        "A fault that clears is told to everyone who was told of it; one that returns quickly reopens the same case.",
+        "A message limit holds further alarms and sends one summary; standing and chattering faults raise a work order.",
+        "Every step is on a case trail, and each story is checked against expected results written before the code.",
+    ],
+    "slides": [],
+    "app_screens": [],
+    "docs": [
+        ("README", f"{_MS}/README.md"),
+        ("Slice 1", f"{_MS}/slice1/README.md"),
+        ("AWS setup", f"{_MS}/AWS_SETUP.md"),
+        ("Lessons from the lab", f"{_MS}/lab/LESSONS.md"),
+    ],
+    "run": {
+        "where": "Run every command from the project folder.",
+        "caution": ("It starts its own small virtual machine (4 GB) with Kafka and PostgreSQL. This Mac has 8 GB, so "
+                    "stop other stacks first."),
+        "steps": [
+            {"title": "First time only", "text": "Make the Python environment.", "commands": ["make slice1-venv"]},
+            {"title": "Start it", "text": "Waits until Kafka and PostgreSQL answer.", "commands": ["make slice1-up"]},
+            {"title": "Check that it works", "text": "Every run is compared with its expected results. Each resets the lab.",
+             "commands": ["make slice1-test", "make slice1-probes"]},
+            {"title": "Try the story",
+             "text": "A fault at 14:02, no answer for five minutes, then the alternate acknowledges.",
+             "commands": ['make ms ARGS="begin --profile realistic"', 'make ms ARGS="emit --at 14:02"',
+                          'make ms ARGS="advance --by 5m"', 'make ms ARGS="acknowledge --case 41 --as Lee"',
+                          'make ms ARGS="status"', 'make ms ARGS="trail"']},
+            {"title": "Stop it", "text": "Stops the containers.", "commands": ["make slice1-down"]},
+        ],
+        "urls": [],
+        "urls_note": "",
+        "trouble": [
+            ("Docker is unavailable", "Run make slice1-up again; it starts the virtual machine."),
+            ("The last command says refused", "Start again from the begin command."),
+        ],
+    },
+}
+
+CATALOG = (IOT_CONNECT, MACHINE_SIGNALS)
 KIND_LABEL = {"demo": "Demo", "capability": "Capability", "practice": "Practice"}
 
 

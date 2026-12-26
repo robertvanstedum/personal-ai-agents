@@ -651,6 +651,12 @@ class AgentAsker:
         self.earlier_notes = earlier_notes
         self.handoffs = handoffs                 # #756: handoff_reader's ``read``, or None (no pasted text ever travels)
 
+    def instruction(self, note_request_id, note_text):
+        """The part of a note that came through CoS that he says to MC (cos_delivery.instruction); any other note as it is.
+        The caller passes this, never the whole delivered message, to ``admit`` and to the call itself."""
+        from .cos_delivery import instruction
+        return instruction(note_request_id, note_text)
+
     def admit(self, conversation_id, note_request_id, note_text, to):
         """(the words to send, None) or (None, (code, plain words)). His note itself first; failing that, a note that only
         names an agent, answering MC's question, sends his instruction from just before it (agent_ask.answered_ask)."""
@@ -713,6 +719,10 @@ class AgentAsker:
         composed = attached_item(note_text, earlier, note_request_id, hint) if earlier is not None else None
         if composed is None:
             return (None, ("no_referent", ITEM_UNAVAILABLE)) if hint is not None else (note_text, None)
+        from core.agent_requests import ACTION_MAX
+        if len(composed) > ACTION_MAX:           # a message through CoS may fill the whole request: never drop its items unsaid
+            return None, ("request_too_long", "Not sent. His message is too long to go to an agent together with the earlier "
+                          "messages it leans on. Nothing was put to any agent. Ask him for a shorter one.")
         return composed, None
 
     def _already_asked(self, conversation_id, words, to):

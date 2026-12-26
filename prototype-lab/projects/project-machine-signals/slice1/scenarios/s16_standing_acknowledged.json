@@ -1,0 +1,35 @@
+{
+ "name": "s16_standing_acknowledged",
+ "title": "A standing alarm raises one work order, acknowledged",
+ "stories": [
+  "S16"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Dana",
+   "at": "14:04"
+  },
+  {
+   "do": "advance",
+   "to": "14:33"
+  }
+ ]
+}

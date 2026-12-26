@@ -1,0 +1,37 @@
+{
+ "name": "s20_emulator_caps",
+ "title": "The emulator refuses to start above its fleet, rate and time caps",
+ "stories": [
+  "S18"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emulator",
+   "fleet": 51,
+   "rate": 5,
+   "minutes": 5
+  },
+  {
+   "do": "emulator",
+   "fleet": 10,
+   "rate": 51,
+   "minutes": 5
+  },
+  {
+   "do": "emulator",
+   "fleet": 10,
+   "rate": 5,
+   "minutes": 16
+  },
+  {
+   "do": "emulator",
+   "fleet": 50,
+   "rate": 50,
+   "minutes": 15
+  }
+ ]
+}

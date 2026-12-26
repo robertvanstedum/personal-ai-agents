@@ -1,0 +1,19 @@
+# Slice 1 overlay: PostgreSQL beside the existing Kafka 3.9.1 broker.
+# Use with the base file:  docker compose -f docker-compose.yml -f docker-compose.slice1.yml up -d
+# Loopback only. Invented data only. The password is a local throwaway for this lab.
+name: machine-signals
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: machine-signals-postgres
+    environment:
+      POSTGRES_USER: ms
+      POSTGRES_PASSWORD: ms-local-only
+      POSTGRES_DB: ms
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ms -d ms"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

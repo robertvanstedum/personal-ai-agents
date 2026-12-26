@@ -129,3 +129,25 @@ def test_fresh_owner_source_never_inherits_legacy_history(door):
     assert len(runtime.sent) == 2
     assert "legacy-clarification" not in json.dumps(runtime.sent[1])
     assert not _floor(services, b["conversation_id"]).get_note(a["note_request_id"])
+
+
+def test_a_whole_message_and_its_exchange_are_kept_as_separate_notes(door):
+    """The /3 delivery of issue 991 on the real notes store: his words whole, each quoted message apart, oldest first."""
+    client, runtime, ledger, replies, services, principal = door
+    services.principal_for_test = principal
+    whole = "can you ask MC to do it and if not, can you put it o the action log.  do that anyhow now"
+    items = [{"author": who, "label": label, "text": text, "cut": False, "full_chars": len(text)} for who, label, text in
+             (("robert", "Robert's message at 10:01 UTC", "Is the reader ready?"), ("cos", "CoS's reply at 10:02 UTC", "Not yet."))]
+    raw = json.dumps({"schema": "minimoi.cos.to_mc/3", "delivery_id": "c" * 40, "words": whole, "attachments": items, "origin": "owner",
+                      "source": "4" * 40}).encode()
+    header = PA.sign(KEY, audience=cos_delivery.AUDIENCE, subject=cos_delivery.SUBJECT, method="POST", target=cos_delivery.PATH, body=raw, env="test")
+    r = client.post(cos_delivery.PATH, data=raw, headers={cos_delivery.HEADER: header})
+    body = r.get_json()
+    assert r.status_code == 202 and body["attached"] == 2, body
+    floor = _floor(services, body["conversation_id"])
+    note = floor.get_note(body["note_request_id"])
+    kept = [floor.get_note(key) for key in cos_delivery.attachment_keys(body["note_request_id"])]
+    assert note["text"] == whole and note["author_kind"] == "owner" and kept[2] is None
+    assert [k["author_kind"] for k in kept[:2]] == ["platform"] * 2 and kept[0]["id"] < kept[1]["id"] < note["id"]
+    assert "Is the reader ready?" in kept[0]["text"] and "CoS's reply" in kept[1]["text"]
+    assert whole in json.loads(json.dumps(str(runtime.sent[0]))) and "Do not ask which agent" in str(runtime.sent[0])

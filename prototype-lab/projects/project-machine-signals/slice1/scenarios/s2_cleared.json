@@ -1,0 +1,40 @@
+{
+ "name": "s2_cleared",
+ "title": "The cleared notice goes to those who were told, not to Ruiz",
+ "stories": [
+  "S2"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "advance",
+   "to": "14:07"
+  },
+  {
+   "do": "emit",
+   "at": "14:10",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "advance",
+   "to": "14:20"
+  }
+ ]
+}

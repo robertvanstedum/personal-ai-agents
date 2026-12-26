@@ -1,0 +1,118 @@
+{
+ "name": "rt_chattering",
+ "title": "Chattering on the demo profile: three quick cycles, then a fourth, then the work order is completed",
+ "stories": [
+  "S15"
+ ],
+ "seed": 17,
+ "profile": "demo",
+ "clock": "real",
+ "same_as": "s15_chattering",
+ "timing_seconds": {
+  "step1_after_decision": 30,
+  "step2_after_decision": 90,
+  "close_after_clear": 60,
+  "standing_after_confirm": 180,
+  "max_timer_lateness": 3
+ },
+ "max_run_seconds": 900,
+ "steps": [
+  {
+   "do": "emit",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "wait",
+   "seconds": 3
+  },
+  {
+   "do": "emit",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "wait",
+   "seconds": 62
+  },
+  {
+   "do": "emit",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "wait",
+   "seconds": 3
+  },
+  {
+   "do": "emit",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "wait",
+   "seconds": 62
+  },
+  {
+   "do": "emit",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "wait",
+   "seconds": 3
+  },
+  {
+   "do": "emit",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "wait",
+   "seconds": 62
+  },
+  {
+   "do": "emit",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "acknowledge",
+   "case": 44,
+   "as": "Dana"
+  },
+  {
+   "do": "complete_work_order",
+   "work_order": 1,
+   "as": "Nolan",
+   "note": "thermostat replaced"
+  }
+ ]
+}

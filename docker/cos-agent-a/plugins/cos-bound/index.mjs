@@ -90,11 +90,11 @@ export const BOARD_SPEC = {
               properties: {text: note, label, done: {type: 'boolean'}}}}},
 };
 
-// Robert's own words to MC, who handles it from there, including asking Claude Code. It takes no text: the host reads his words
-// from this bound turn, and refuses unless they tell CoS to send to MC.
+// Robert's own words to MC, who handles it from there, including asking Claude Code (specs/cos-to-mc.md). It takes no text: the
+// host reads his words from this bound turn, and refuses unless they tell CoS to send to MC or speak to MC by name.
 export const SEND_TO_MC_SPEC = {
   name: 'cos_send_to_mc', label: 'Send to MC',
-  description: 'Send Robert\u2019s own words to Master Craftsman (MC), who answers on his own and can ask Claude Code, Codex or Grok. Use it only when Robert\u2019s current message tells you to send, tell or ask something to MC, including "send this to MC", or when he says yes to your own last reply\u2019s offer to ask MC (then the host sends his message before that, with your reply attached). You write nothing: the host carries his exact words from this turn and, for "send this", attaches the latest earlier message of this conversation with its true author. Sends once per message. The answer says sent, not sent or unknown: repeat exactly that. On unknown do not try again. MC\u2019s answer comes back as a note in this chat, and it is in MC\u2019s history under Through CoS. Not available in meetings or Private conversations.',
+  description: 'Send Robert\u2019s own words to Master Craftsman (MC), who answers on his own and can ask Claude Code, Codex or Grok. Use it only when Robert\u2019s current message tells you to send, tell or ask something to MC, including "send this to MC", when he speaks to MC by name ("Master Craftsman, I want your view on ...", also after a "No," that corrects you), or when he says yes to your own last reply\u2019s offer to ask MC (then the host sends his message before that, with your reply attached). You write nothing: the host carries his whole message from this turn, unchanged, and when it leans on something earlier ("it", "this", "what I asked") attaches the last exchange of this conversation, each message with its true author. Nothing you write in this reply goes with it. Sends once per message. The answer says sent, not sent or unknown, and what was attached and what was not: report exactly that, and never say that something was attached, or went with your view, unless the answer names it. On unknown do not try again. MC\u2019s answer comes back as a note in this chat, and it is in MC\u2019s history under Through CoS. Not available in meetings or Private conversations.',
   parameters: {type: 'object', additionalProperties: false, required: ['operation'], properties: {
     operation: {type: 'string', enum: ['send']}}},
 };

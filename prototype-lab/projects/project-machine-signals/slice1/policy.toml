@@ -1,0 +1,56 @@
+# Policy settings. Names match PRD v0.4 section 8, the single source for every number.
+# All are emulator settings to challenge, not service commitments.
+# Two profiles, one switch. `demo` is the default while this is in the Prototype Lab: artificial short
+# times so a scenario plays out in minutes. `realistic` holds plausible field values and is what the
+# virtual-clock tests use (their stories are written in these times: 14:02, +5 min, 10 minutes).
+# The rules are identical; only the numbers differ. Values not yet used by this build are kept so the
+# file mirrors the table.
+policy_version = "prd-v0.4"
+policy_profile = "demo"
+
+[common]
+critical_uncertain_retries = 1  # slice 2
+routine_uncertain_retries = 0   # slice 2
+latency_target_p95 = "10s"      # gateway receipt to provider acceptance
+baseline_rate = 5               # events per second
+backlog_alarm = "20s"           # within, of a 30 s stall; slice 2
+
+[profile.demo]
+escalation_step_1 = "30s"       # after the first decision
+escalation_step_2 = "90s"
+quiet_interval = "60s"          # from the latest trusted clear; a return inside it reopens the same case
+chattering_count = 3
+chattering_window = "10m"
+standing_alarm_after = "3m"
+delayed_label_after = "20s"     # slice 2
+retry_temporary_failure = ["2s", "5s"]    # slice 2
+receipt_missing_to_support = "20s"        # slice 2
+verification_after_reconnect = "10s"      # slice 3
+evidence_expiry = "20s"         # slice 3; changes state only, sends nothing
+message_window = "60s"          # the window behind max_messages_per_recipient; compressed with the other times
+
+[profile.realistic]
+escalation_step_1 = "5m"
+escalation_step_2 = "15m"
+quiet_interval = "10m"
+chattering_count = 3
+chattering_window = "24h"
+standing_alarm_after = "30m"
+delayed_label_after = "120s"
+retry_temporary_failure = ["5s", "15s"]
+receipt_missing_to_support = "2m"
+verification_after_reconnect = "30s"
+evidence_expiry = "60s"
+message_window = "10m"
+
+# Guard rails: hard caps so a demo cannot run away. Reaching one is written to the case trail.
+[limits]
+max_escalation_steps = 2
+max_open_work_orders_per_machine_fault = 1
+max_messages_per_recipient = 6      # in any window of message_window (a profile time); further ones become one summary
+max_occurrences_per_case = 5
+max_send_attempts_per_message = 3   # belongs to provider failure, slice 2; recorded, not exercised
+max_fleet_size = 50                 # emulator
+max_event_rate = 50                 # events per second, emulator
+max_run_time = "15m"                # emulator
+max_open_cases = 200

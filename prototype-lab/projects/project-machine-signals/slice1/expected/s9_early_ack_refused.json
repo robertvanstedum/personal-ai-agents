@@ -1,0 +1,107 @@
+{
+ "scenario": "s9_early_ack_refused",
+ "clock": "14:04",
+ "events": {
+  "applied": 1,
+  "repeat": 0,
+  "stale": 0,
+  "duplicate": 0,
+  "replay_skipped": 0
+ },
+ "conditions": [
+  {
+   "machine": "M-17",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Confirmed active"
+  }
+ ],
+ "cases": [
+  {
+   "case": 41,
+   "machine": "M-17",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Acknowledged",
+   "candidate": "Dana",
+   "acknowledged_by": "Dana",
+   "acknowledged": "14:04",
+   "exhausted": false,
+   "fleeting": false,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": null,
+   "closed": null,
+   "events": {
+    "count": 1,
+    "first": "E-0001",
+    "last": "E-0001"
+   }
+  }
+ ],
+ "intents": [
+  {
+   "case": 41,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  }
+ ],
+ "timers": [
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "cancelled"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "cancelled"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "pending"
+  }
+ ],
+ "actions": [
+  {
+   "case": 41,
+   "kind": "acknowledge",
+   "actor": "Lee",
+   "result": "refused",
+   "at": "14:03",
+   "reason": "not asked about this case"
+  },
+  {
+   "case": 41,
+   "kind": "acknowledge",
+   "actor": "Dana",
+   "result": "done",
+   "at": "14:04",
+   "reason": null
+  }
+ ],
+ "provider": [
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "M-17, North Pit \u00b7 Critical coolant fault confirmed 14:02. Contact the operator under site procedure. Acknowledge case 41.",
+   "duplicate": false
+  }
+ ],
+ "work_orders": [],
+ "limits": [],
+ "rejected": 0
+}

@@ -1,0 +1,30 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Machine Signals steps 1 and 3. A firewall for the brokers in the staging network. The staging host is not changed.
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetA:
+    Type: AWS::EC2::Subnet::Id
+    Description: The staging host's subnet.
+  SubnetB:
+    Type: AWS::EC2::Subnet::Id
+    Description: A second subnet in another availability zone; MSK needs two.
+  ClientSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: The staging host's security group.
+
+Resources:
+  BrokerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Kafka brokers. Admits only the staging host on the IAM port.
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 9098, ToPort: 9098, SourceSecurityGroupId: !Ref ClientSecurityGroupId }
+      Tags: [{ Key: Name, Value: machine-signals-brokers }]
+
+Outputs:
+  SubnetA: { Value: !Ref SubnetA, Export: { Name: machine-signals-subnet-a } }
+  SubnetB: { Value: !Ref SubnetB, Export: { Name: machine-signals-subnet-b } }
+  BrokerSecurityGroup: { Value: !Ref BrokerSecurityGroup, Export: { Name: machine-signals-broker-sg } }

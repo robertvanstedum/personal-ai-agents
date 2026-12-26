@@ -12,6 +12,7 @@ This table also defines the proposed path-to-spec map for advisory checks. Cover
 | [master-craftsman-tools](#master-craftsman-tools) | Expose approved tools and trustworthy build and release evidence | [Master Craftsman tools spec](../core/mc_tools/SPEC.md) | `core/mc_tools/`, `minimoi_portal/guild_ui/mc_tools_wiring.py`, `scripts/operations/write_production_delivery_record.py` | Starter |
 | [in-flight-notes](#in-flight-notes) | Show a line sent during a reply at once and answer it when the reply ends, on any runtime | [In-flight notes build spec](in-flight-notes.md) | `domains/cos/held_lines.py`, `domains/cos/history.py`, `domains/cos/templates/cos_ui.html`, `core/running_reply.py`, `minimoi_portal/guild_ui/static/js/mc_queue.js`, `minimoi_portal/guild_ui/static/js/mc_queue_words.js` | Draft, not yet reviewed |
 | [action-log](#action-log) | One list of actions and notes between the owner and any agent, kept by the partnership task service | [Action Log spec](action-log.md); how the path was chosen: [Action Log: which path](action-log-options.md) | `services/partnership_tasks/action_log.py`, `docker-compose.action-log.yml` | Partly built, not deployed |
+| [cos-to-mc](#from-chief-of-staff-to-master-craftsman) | Carry what the owner means from Chief of Staff's chat to Master Craftsman, and the answer back | [Chief of Staff to Master Craftsman build spec](cos-to-mc.md) | `domains/cos/mc_send.py`, `core/owner_referent.py`, `minimoi_portal/guild_ui/cos_delivery.py`, `docker/cos-agent-a/plugins/cos-bound/` | Draft, not yet run on staging |
 
 ### Release path
 
@@ -28,6 +29,14 @@ See the [in-flight notes build spec](in-flight-notes.md). Read it before changin
 ### Action Log
 
 See the [Action Log spec](action-log.md). Start here before building any shared list of actions or notes, or anything that several agents read and change.
+
+## Decisions and architecture
+
+See [architecture decision records](../decisions/README.md) and the [architecture overview](../ARCHITECTURE.md).
+
+### From Chief of Staff to Master Craftsman
+
+See the [build spec](cos-to-mc.md). Read it before changing what travels between the two, what counts as the owner's instruction to send, or what the receipt lets Chief of Staff say.
 
 ## Decisions and architecture
 

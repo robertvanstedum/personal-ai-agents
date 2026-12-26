@@ -26,6 +26,7 @@
 <section class="proto-sec" id="look" aria-labelledby="look-h">
 <h2 id="look-h">Look inside</h2>
 <p class="proto-muted">Real pictures of this prototype, in the order you would meet them. Open one to see it full size.</p>
+{% if p.slides %}
 <h3 class="proto-sub">The presentation · {{ p.slides|length }} slides</h3>
 <div class="proto-shots">
 {% for s in p.slides %}
@@ -33,6 +34,7 @@
 <figcaption><b><span class="proto-num">{{ loop.index }}</span>{{ s.title }}</b><span>{{ s.caption }}</span></figcaption></figure>
 {% endfor %}
 </div>
+{% endif %}
 <h3 class="proto-sub">The application</h3>
 {% if p.app_screens %}
 <div class="proto-shots">{% for s in p.app_screens %}<figure class="proto-shot"><a href="{{ url_for('.asset', filename=s.file) }}" target="_blank" rel="noopener"><img src="{{ url_for('.asset', filename=s.file) }}" alt="{{ s.title }}" loading="lazy"></a><figcaption><b>{{ s.title }}</b><span>{{ s.caption }}</span></figcaption></figure>{% endfor %}</div>
@@ -68,7 +70,9 @@
 <table class="proto-table"><thead><tr><th scope="col">You see</th><th scope="col">Do this</th></tr></thead><tbody>
 {% for what, fix in p.run.trouble %}<tr><td>{{ what }}</td><td>{{ fix }}</td></tr>{% endfor %}
 </tbody></table>
-<p class="proto-muted">The full run book, with the recovery matrix, SQL access and a fallback without Docker, is <a href="{{ blob(p.repo_path ~ '/HANDS_ON_RUNBOOK.md') }}" target="_blank" rel="noopener">HANDS_ON_RUNBOOK.md on GitHub ↗</a>.</p>
+{% if p.runbook %}
+<p class="proto-muted">The full run book, with the recovery matrix, SQL access and a fallback without Docker, is <a href="{{ blob(p.repo_path ~ '/' ~ p.runbook) }}" target="_blank" rel="noopener">HANDS_ON_RUNBOOK.md on GitHub ↗</a>.</p>
+{% endif %}
 </section>
 
 <section class="proto-sec" id="docs" aria-labelledby="docs-h">

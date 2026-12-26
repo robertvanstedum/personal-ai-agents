@@ -1,0 +1,29 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Machine Signals step 9. SNS topic with one email subscriber, and permission for the lab host to publish.
+
+Parameters:
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    AllowedPattern: "^[^@ ]+@[^@ ]+$"
+
+Resources:
+  Topic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: machine-signals-critical-alerts
+  EmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties: { TopicArn: !Ref Topic, Protocol: email, Endpoint: !Ref AlertEmail }
+  PublishPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: machine-signals-publish-alerts
+      Roles: [!ImportValue machine-signals-host-role]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Action: "sns:Publish", Resource: !Ref Topic }
+
+Outputs:
+  TopicArn: { Value: !Ref Topic, Export: { Name: machine-signals-topic-arn } }

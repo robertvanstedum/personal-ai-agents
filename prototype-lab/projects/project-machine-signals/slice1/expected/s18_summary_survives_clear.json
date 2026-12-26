@@ -1,0 +1,639 @@
+{
+ "scenario": "s18_summary_survives_clear",
+ "clock": "14:12",
+ "events": {
+  "applied": 9,
+  "repeat": 0,
+  "stale": 0,
+  "duplicate": 0,
+  "replay_skipped": 0
+ },
+ "conditions": [
+  {
+   "machine": "L-0001",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Confirmed active"
+  },
+  {
+   "machine": "L-0002",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Confirmed active"
+  },
+  {
+   "machine": "L-0003",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Confirmed active"
+  },
+  {
+   "machine": "L-0004",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Confirmed active"
+  },
+  {
+   "machine": "L-0005",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Cleared"
+  },
+  {
+   "machine": "L-0006",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Confirmed active"
+  },
+  {
+   "machine": "M-17",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Confirmed active"
+  },
+  {
+   "machine": "M-22",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Confirmed active"
+  }
+ ],
+ "cases": [
+  {
+   "case": 41,
+   "machine": "M-17",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Acknowledged",
+   "candidate": "Dana",
+   "acknowledged_by": "Dana",
+   "acknowledged": "14:03",
+   "exhausted": false,
+   "fleeting": false,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": null,
+   "closed": null,
+   "events": {
+    "count": 1,
+    "first": "E-0001",
+    "last": "E-0001"
+   }
+  },
+  {
+   "case": 42,
+   "machine": "M-22",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Acknowledged",
+   "candidate": "Dana",
+   "acknowledged_by": "Dana",
+   "acknowledged": "14:03",
+   "exhausted": false,
+   "fleeting": false,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": null,
+   "closed": null,
+   "events": {
+    "count": 1,
+    "first": "E-0002",
+    "last": "E-0002"
+   }
+  },
+  {
+   "case": 43,
+   "machine": "L-0001",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Acknowledged",
+   "candidate": "Dana",
+   "acknowledged_by": "Dana",
+   "acknowledged": "14:03",
+   "exhausted": false,
+   "fleeting": false,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": null,
+   "closed": null,
+   "events": {
+    "count": 1,
+    "first": "E-0003",
+    "last": "E-0003"
+   }
+  },
+  {
+   "case": 44,
+   "machine": "L-0002",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Acknowledged",
+   "candidate": "Dana",
+   "acknowledged_by": "Dana",
+   "acknowledged": "14:03",
+   "exhausted": false,
+   "fleeting": false,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": null,
+   "closed": null,
+   "events": {
+    "count": 1,
+    "first": "E-0004",
+    "last": "E-0004"
+   }
+  },
+  {
+   "case": 45,
+   "machine": "L-0003",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Acknowledged",
+   "candidate": "Dana",
+   "acknowledged_by": "Dana",
+   "acknowledged": "14:03",
+   "exhausted": false,
+   "fleeting": false,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": null,
+   "closed": null,
+   "events": {
+    "count": 1,
+    "first": "E-0005",
+    "last": "E-0005"
+   }
+  },
+  {
+   "case": 46,
+   "machine": "L-0004",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Acknowledged",
+   "candidate": "Dana",
+   "acknowledged_by": "Dana",
+   "acknowledged": "14:03",
+   "exhausted": false,
+   "fleeting": false,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": null,
+   "closed": null,
+   "events": {
+    "count": 1,
+    "first": "E-0006",
+    "last": "E-0006"
+   }
+  },
+  {
+   "case": 47,
+   "machine": "L-0005",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Returned to normal",
+   "candidate": "Dana",
+   "acknowledged_by": null,
+   "acknowledged": null,
+   "exhausted": false,
+   "fleeting": true,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": "14:04",
+   "closed": null,
+   "events": {
+    "count": 2,
+    "first": "E-0007",
+    "last": "E-0009"
+   }
+  },
+  {
+   "case": 48,
+   "machine": "L-0006",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Unacknowledged",
+   "candidate": "Dana",
+   "acknowledged_by": null,
+   "acknowledged": null,
+   "exhausted": false,
+   "fleeting": false,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": null,
+   "closed": null,
+   "events": {
+    "count": 1,
+    "first": "E-0008",
+    "last": "E-0008"
+   }
+  }
+ ],
+ "intents": [
+  {
+   "case": 41,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 42,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 43,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 44,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 45,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 46,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 47,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Cancelled",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 48,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Held",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 48,
+   "occ": 1,
+   "purpose": "escalation",
+   "step": 1,
+   "recipient": "Lee",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 48,
+   "occ": 1,
+   "purpose": "summary",
+   "step": 1,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  }
+ ],
+ "timers": [
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "cancelled"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "cancelled"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "pending"
+  },
+  {
+   "case": 42,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "cancelled"
+  },
+  {
+   "case": 42,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "cancelled"
+  },
+  {
+   "case": 42,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "pending"
+  },
+  {
+   "case": 43,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "cancelled"
+  },
+  {
+   "case": 43,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "cancelled"
+  },
+  {
+   "case": 43,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "pending"
+  },
+  {
+   "case": 44,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "cancelled"
+  },
+  {
+   "case": 44,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "cancelled"
+  },
+  {
+   "case": 44,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "pending"
+  },
+  {
+   "case": 45,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "cancelled"
+  },
+  {
+   "case": 45,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "cancelled"
+  },
+  {
+   "case": 45,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "pending"
+  },
+  {
+   "case": 46,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "cancelled"
+  },
+  {
+   "case": 46,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "cancelled"
+  },
+  {
+   "case": 46,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "pending"
+  },
+  {
+   "case": 47,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "cancelled"
+  },
+  {
+   "case": 47,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "cancelled"
+  },
+  {
+   "case": 47,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "cancelled"
+  },
+  {
+   "case": 47,
+   "occ": 1,
+   "kind": "summary",
+   "due": "14:12",
+   "status": "fired"
+  },
+  {
+   "case": 48,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "fired"
+  },
+  {
+   "case": 48,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "pending"
+  },
+  {
+   "case": 48,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "pending"
+  },
+  {
+   "case": 47,
+   "occ": 1,
+   "kind": "close_check",
+   "due": "14:14",
+   "status": "pending"
+  }
+ ],
+ "actions": [
+  {
+   "case": 41,
+   "kind": "acknowledge",
+   "actor": "Dana",
+   "result": "done",
+   "at": "14:03",
+   "reason": null
+  },
+  {
+   "case": 42,
+   "kind": "acknowledge",
+   "actor": "Dana",
+   "result": "done",
+   "at": "14:03",
+   "reason": null
+  },
+  {
+   "case": 43,
+   "kind": "acknowledge",
+   "actor": "Dana",
+   "result": "done",
+   "at": "14:03",
+   "reason": null
+  },
+  {
+   "case": 44,
+   "kind": "acknowledge",
+   "actor": "Dana",
+   "result": "done",
+   "at": "14:03",
+   "reason": null
+  },
+  {
+   "case": 45,
+   "kind": "acknowledge",
+   "actor": "Dana",
+   "result": "done",
+   "at": "14:03",
+   "reason": null
+  },
+  {
+   "case": 46,
+   "kind": "acknowledge",
+   "actor": "Dana",
+   "result": "done",
+   "at": "14:03",
+   "reason": null
+  }
+ ],
+ "provider": [
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "M-17, North Pit \u00b7 Critical coolant fault confirmed 14:02. Contact the operator under site procedure. Acknowledge case 41.",
+   "duplicate": false
+  },
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "M-22, North Pit \u00b7 Critical coolant fault confirmed 14:02. Contact the operator under site procedure. Acknowledge case 42.",
+   "duplicate": false
+  },
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "L-0001, North Pit \u00b7 Critical coolant fault confirmed 14:02. Contact the operator under site procedure. Acknowledge case 43.",
+   "duplicate": false
+  },
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "L-0002, North Pit \u00b7 Critical coolant fault confirmed 14:02. Contact the operator under site procedure. Acknowledge case 44.",
+   "duplicate": false
+  },
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "L-0003, North Pit \u00b7 Critical coolant fault confirmed 14:02. Contact the operator under site procedure. Acknowledge case 45.",
+   "duplicate": false
+  },
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "L-0004, North Pit \u00b7 Critical coolant fault confirmed 14:02. Contact the operator under site procedure. Acknowledge case 46.",
+   "duplicate": false
+  },
+  {
+   "recipient": "Lee",
+   "channel": "text",
+   "body": "L-0006 \u00b7 Case 48 has not been acknowledged since 14:02. Acknowledge it. Escalation step 1.",
+   "duplicate": false
+  },
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "North Pit \u00b7 1 more alarm, see the list.",
+   "duplicate": false
+  }
+ ],
+ "work_orders": [],
+ "limits": [
+  {
+   "limit": "max_messages_per_recipient",
+   "case": 47,
+   "at": "14:02"
+  },
+  {
+   "limit": "max_messages_per_recipient",
+   "case": 48,
+   "at": "14:02"
+  }
+ ],
+ "rejected": 0
+}
