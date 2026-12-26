@@ -71,8 +71,17 @@ def load_manifest(path: Path) -> dict:
         probe = probe.parent
     roots = []
     for folder in folders:
-        root = (source / folder).resolve()
-        if source not in root.parents or not root.is_dir() or root.is_symlink():
+        # Checked part by part before anything is resolved, so the no-links rule covers the approved folder
+        # itself and every folder above it, not only what lies inside it.
+        parts = Path(folder).parts
+        if Path(folder).is_absolute() or not parts or any(part in ("..", ".") for part in parts):
+            raise Refused("an approved folder is missing or lies outside the source")
+        root = source
+        for part in parts:
+            root = root / part
+            if root.is_symlink():
+                raise Refused("an approved folder is a link or lies behind one")
+        if not root.is_dir():
             raise Refused("an approved folder is missing or lies outside the source")
         roots.append(root)
     return {"source": source, "destination": dest, "roots": roots, "exclude": tuple(exclude),
@@ -85,11 +94,22 @@ def skipped(name: str, exclude) -> bool:
             or any(fnmatch.fnmatch(name, p) for p in exclude) or any(ord(c) < 32 for c in name) or "\\" in name)
 
 
+def _unreadable(_error):
+    raise Refused("a folder could not be read; nothing was changed")
+
+
 def walk(manifest):
-    """(relative path, source file) for every file to publish, and how many were left out."""
+    """(relative path, source file) for every file to publish, and how many were left out.
+
+    Guarantees the scan is complete or the run stops: a folder that is missing or cannot be read raises, so a
+    half-seen source can never be taken for "the owner removed these files" (os.walk on its own skips such a
+    folder silently).
+    """
     files, left_out = {}, 0
     for root in manifest["roots"]:
-        for here, dirs, names in os.walk(root, followlinks=False):
+        if root.is_symlink() or not root.is_dir():
+            raise Refused("an approved folder is missing; nothing was changed")
+        for here, dirs, names in os.walk(root, followlinks=False, onerror=_unreadable):
             keep = []
             for d in sorted(dirs):
                 full = Path(here) / d
@@ -107,19 +127,73 @@ def walk(manifest):
                 if wanted and not any(fnmatch.fnmatch(name.lower(), pattern) for pattern in wanted):
                     left_out += 1
                     continue
-                if full.stat().st_size > MAX_FILE:
+                try:
+                    size = full.stat().st_size
+                except OSError as exc:
+                    raise Refused("a file could not be read; nothing was changed") from exc
+                if size > MAX_FILE:
                     left_out += 1
                     continue
                 files[full.relative_to(manifest["source"]).as_posix()] = full
     return files, left_out
 
 
-def same(a: Path, b: Path) -> bool:
+LEDGER = "published.json"                 # beside the manifest: what this workstation last published, by content
+
+
+def content_id(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def read_ledger(home: Path) -> dict:
     try:
-        sa, sb = a.stat(), b.stat()
+        data = json.loads((home / LEDGER).read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return {}                         # lost or damaged: every file is compared by content again
+
+
+def write_ledger(home: Path, ledger: dict) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+    tmp = home / ("." + LEDGER + ".tmp")
+    tmp.write_text(json.dumps(ledger, sort_keys=True))
+    os.replace(tmp, home / LEDGER)
+
+
+def source_id(src: Path, seen, now_ns: int) -> tuple:
+    """(content id, stamp) of a source file. Reads the file unless it is certainly the one read last time.
+
+    Size and time alone cannot tell a quick edit from no edit: two saves within a second, or an edit whose time
+    was set back, look the same. A file is skipped without reading only when its size, its modification time,
+    its change time and its file number all match what was recorded, and the record was made more than two
+    seconds after that change time. Anything else is read and compared by content.
+    """
+    st = src.stat()
+    stamp = [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+    if (isinstance(seen, dict) and seen.get("stamp") == stamp and isinstance(seen.get("sha"), str)
+            and isinstance(seen.get("at"), int) and seen["at"] - max(st.st_mtime_ns, st.st_ctime_ns) > 2_000_000_000):
+        return seen["sha"], stamp
+    return content_id(src), stamp
+
+
+def in_store(target: Path, sha: str, size: int, seen) -> bool:
+    """Whether the store folder already holds this content at this path."""
+    try:
+        there = target.stat()
     except OSError:
         return False
-    return sa.st_size == sb.st_size and int(sa.st_mtime) == int(sb.st_mtime)
+    if target.is_symlink() or there.st_size != size:
+        return False
+    if isinstance(seen, dict) and seen.get("sha") == sha and seen.get("stored") == [there.st_size, there.st_mtime_ns]:
+        return True                        # the copy this workstation put there, untouched since
+    try:
+        return content_id(target) == sha   # no record, or the copy changed: compare the content itself
+    except OSError:
+        return False                       # cannot be read here (kept online-only): publish it again
 
 
 def allow_store_folders():
@@ -139,57 +213,102 @@ def allow_store_folders():
         pass
 
 
-def publish(manifest, *, prune=False, dry_run=False, clock=time.time) -> dict:
-    """Copy what changed, then write the marker. Guarantees a file appears in the store folder whole or not at
-    all (copy beside, then rename), and that nothing outside the destination is written."""
+def store_listing(manifest, files):
+    """Store files under the approved folders that the source no longer has. Raises if the store cannot be listed."""
+    extra, dest = [], manifest["destination"]
+    for root in manifest["roots"]:
+        there = dest / root.relative_to(manifest["source"])
+        if there.is_dir():
+            for here, _dirs, names in os.walk(there, onerror=_unreadable):
+                for name in names:
+                    full = Path(here) / name
+                    if full.relative_to(dest).as_posix() not in files and not name.startswith("."):
+                        extra.append(full)
+    return extra
+
+
+def publish(manifest, *, prune=False, dry_run=False, clock=time.time, home=None) -> dict:
+    """Copy what changed, then write the marker.
+
+    Guarantees, in this order: the whole source is scanned and every file's content identified before anything is
+    written, so a scan that fails changes nothing (no copy, no removal, no new marker); a file appears in the
+    store folder whole or not at all (copy beside, then rename); nothing outside the destination is written; a
+    file is removed from the store only with prune, and only after a complete scan of both sides.
+    """
+    home = HOME if home is None else home
     files, left_out = walk(manifest)
     dest = manifest["destination"]
-    copied = 0
+    ledger, now_ns = read_ledger(home), int(clock() * 1e9)
+    plan = {}
     for rel, src in files.items():
         target = dest / rel
         if dest not in target.resolve().parents:
             raise Refused("a path would leave the destination")
-        if same(src, target):
-            continue
-        copied += 1
-        if dry_run:
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name("." + target.name + ".publishing")
         try:
-            shutil.copy2(src, tmp)
-            os.replace(tmp, target)
-        except OSError:
-            # Leave nothing half-made in the store folder: the copy beside the target is ours to remove.
+            sha, stamp = source_id(src, ledger.get(rel), now_ns)
+        except OSError as exc:
+            raise Refused("a file could not be read; nothing was changed") from exc
+        plan[rel] = (src, target, sha, stamp)
+    try:
+        extra, listed = store_listing(manifest, files), True
+    except (Refused, OSError):
+        if prune:
+            raise Refused("the store folder could not be listed, so nothing was removed or changed")
+        # Not asked to remove anything: count from this workstation's own record instead, and say so.
+        extra, listed = [dest / rel for rel in ledger if rel not in files], False
+    copied, fresh = 0, {}
+    try:
+        for rel, (src, target, sha, stamp) in plan.items():
+            if in_store(target, sha, stamp[0], ledger.get(rel)):
+                there = target.stat()
+                fresh[rel] = {"sha": sha, "stamp": stamp, "at": now_ns, "stored": [there.st_size, there.st_mtime_ns]}
+                continue
+            copied += 1
+            if dry_run:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_name("." + target.name + ".publishing")
             try:
-                os.remove(tmp)
+                shutil.copy2(src, tmp)
+                if content_id(tmp) != sha:                 # the owner saved again while it was being copied
+                    raise Refused("a file changed while it was being copied; the next run takes it")
+                os.replace(tmp, target)
+            except (OSError, Refused):
+                # Leave nothing half-made in the store folder: the copy beside the target is ours to remove.
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
+            there = target.stat()
+            fresh[rel] = {"sha": sha, "stamp": stamp, "at": now_ns, "stored": [there.st_size, there.st_mtime_ns]}
+    finally:
+        if not dry_run and fresh:
+            # Kept even when a later copy fails, so the next run does not read every file again. Entries for
+            # files not reached this run stay as they were.
+            try:
+                write_ledger(home, dict(ledger, **fresh))
             except OSError:
                 pass
-            raise
-    extra = []
-    for root in manifest["roots"]:
-        there = dest / root.relative_to(manifest["source"])
-        if there.is_dir():
-            for here, _dirs, names in os.walk(there):
-                for name in names:
-                    full = Path(here) / name
-                    rel = full.relative_to(dest).as_posix()
-                    if rel not in files and not name.startswith("."):
-                        extra.append(full)
     removed = 0
     if prune and not dry_run:
         for full in extra:
             full.unlink()
             removed += 1
-    listing = "\n".join("%s\0%d\0%d" % (rel, src.stat().st_size, int(src.stat().st_mtime))
-                        for rel, src in sorted(files.items()))
+        try:
+            write_ledger(home, {k: v for k, v in dict(ledger, **fresh).items() if k in files})
+        except OSError:
+            pass
+    # Content identity, not size and time: two different texts of the same length never share a digest.
+    listing = "\n".join("%s\0%d\0%s" % (rel, plan[rel][3][0], plan[rel][2]) for rel in sorted(plan))
     marker = {"published": clock(), "files": len(files), "digest": hashlib.sha256(listing.encode()).hexdigest()}
     if not dry_run:
         tmp = dest / ("." + MARKER + ".publishing")
         tmp.write_text(json.dumps(marker) + "\n")
         os.replace(tmp, dest / MARKER)
     return {"files": len(files), "copied": copied, "left_out": left_out,
-            "no_longer_in_source": len(extra) - removed, "removed": removed, "dry_run": dry_run}
+            "no_longer_in_source": len(extra) - removed, "removed": removed, "dry_run": dry_run,
+            "store_listed": listed}
 
 
 def main(argv=None) -> int:

@@ -185,3 +185,18 @@ Two defects came from the owner's own questions on staging, and both are fixed h
 
 Open: during a pass longer than the staleness limit the view reports stale although the worker is working; search
 quality at this size is not judged; the three fabricated files that cases E20 and E21 read are still in the store.
+
+## 13. Codex's review of the publisher, and what changed
+
+Codex reviewed head c6c087d26 and asked for changes; both defects were reproduced by Codex in a disposable folder.
+
+| Finding | Change | Tests in `tests/test_working_files_publish.py` |
+|---|---|---|
+| An incomplete scan could prune published copies and advance the marker (`os.walk` skips an unreadable folder silently) | The source scan raises on any missing or unreadable folder or file, and every file's content is identified, before anything is written. Prune also needs a complete listing of the store. | missing source folder and unreadable nested folder, each with and without prune: copies and marker unchanged; prune of a really removed file still works |
+| A quick same-size edit left stale text (size and whole seconds) | Change detection is by content. The workstation keeps its own record (`published.json`); a file is skipped unread only when size, modification time, change time and file number match it and the record is older than the change by more than two seconds. The marker's digest is built from content identities. | the "draft A" then "draft B" case at 0.1 s and 0.6 s, and with equal times; record lost; store copy changed behind the publisher |
+| The no-links rule did not cover the approved folder itself | Approved folders are checked part by part before anything is resolved | root is a link; a link above the root; a link inside the source |
+| Synthetic staging data mixed with real copies | Not changed yet. The fabricated files sit in their own two folders, named synthetic, beside the real initiative folders. Moving them needs removals in the owner's store, which waits for the owner. | |
+
+Also found on the workstation: a job started by launchd got EDEADLK creating files in a folder the store keeps
+online-only (fixed: the publisher turns folder fetching on for its own process), and is refused (EPERM) replacing
+or reading a file the store has made online-only (not fixed in code; the runbook says what to set).

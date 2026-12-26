@@ -107,6 +107,19 @@ store until the owner runs:
 python3 scripts/operations/working_files_publish.py --prune
 ```
 
+How the publisher decides, and what can stop it:
+
+- **A complete scan or nothing.** If an approved folder is missing, or any folder or file in it cannot be read,
+  the run stops with `ok=False` and changes nothing: no copy, no removal, no new marker. `--prune` also needs
+  the store folder to be listable; without `--prune` an unlistable store is reported as `store_listed=False`.
+- **Changes are found by content.** The publisher keeps its own record of what it last published, by content,
+  in `~/minimoi-runtime/working-files/published.json`. A file is skipped without reading only when its size,
+  times and file number all match that record. If the record is lost, every file is read and compared once.
+- **Online-only store folders on macOS.** The background job cannot replace or read a file the store's client
+  has made online-only (`reason=copy failed: PermissionError (EPERM)`). Set the app folder to stay on the disk
+  in the store's client, or run the publisher from a terminal.
+- **Links.** An approved folder that is a link, or lies behind one, is refused, like links inside it.
+
 ## What the partners say
 
 Every answer carries three facts, and the tool's description tells the partner to pass them on:
