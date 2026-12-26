@@ -2,15 +2,16 @@
 
 Robert, 6 Nov: "CoS should send to MC. MC can handle the claude part."
 
-The model supplies nothing but the wish to send: the tool takes no text at all. On the host:
+Spec: specs/cos-to-mc.md. The model supplies nothing but the wish to send: the tool takes no text at all. On the host:
 - the words come from the bound owner turn (origin ``owner``: his saved history turn; ``service:telegram``: the text of
   the signed request, kept against the binding), never from model text;
-- those words must clearly tell CoS to send to MC (``parse``). Meetings, Private conversations and turns MC itself relayed
+- MC gets his WHOLE message, unchanged (issue 991: a slice after "MC" lost what he meant);
+- those words must clearly tell CoS to send to MC, or speak to MC by name (``parse``). Meetings, Private conversations and turns MC itself relayed
   (``service:mc``, so no loops) are refused;
-- "send this to MC" attaches the latest prior message of that conversation with its true author. It is quoted material and
-  a separate part, never his words (core/owner_referent.py);
+- when they point at or lean on something earlier, the last exchange of that conversation goes with them, each message a
+  separate quoted part with its true author, never his words (core/owner_referent.py);
 - one delivery per CoS turn, recorded before the POST: a retry reads the record and never posts again. An unknown outcome
-  stays unknown. CoS reports only what the receipt says.
+  stays unknown. CoS reports only what the receipt says, and the receipt names what was attached.
 
 Signing: the same assertion format as owner_assertion, in the other direction. cos-scheduler already holds the key it shares
 with the portal; audience ``mc-from-cos`` and subject ``service:cos`` keep this direction apart from the portal's own
@@ -39,9 +40,10 @@ AUDIENCE = "mc-from-cos"
 SUBJECT = "service:cos"
 HEADER = "X-CoS-Assertion"
 TARGET_PATH = "/internal/mc/v1/from-cos"
-SCHEMA = "minimoi.cos.to_mc/1"
-WORDS_MAX = 2000                 # MC keeps an owner note up to this (guild_ui.stores.NOTE_MAX)
-ATTACH_MAX = 3000                # the attached item; a longer one is cut visibly
+SCHEMA = "minimoi.cos.to_mc/3"  # whole words and a list of items; MC's side still takes /1 and /2 (one item)
+WORDS_MAX = 4000                 # what the notes table holds for an owner (sql/006). Over it nothing goes: his words are never cut
+ATTACH_MAX = 3000                # each attached item; a longer one is cut visibly
+LOOK_BACK = 6                    # earlier turns read to find what he means
 TIMEOUT_S = 10                   # the plugin allows a tool call 15 s
 REPLY_NOTE_MAX = 8000            # the stream note contract
 NOTE_PREFIX = "consult:mc-"      # MC's answers among a conversation's notes
@@ -61,6 +63,10 @@ NOT_ASKED_TELEGRAM = (NOT_ASKED + "If he does want it sent, say that it has not 
 PAUSED = ("Not sent. Sending again will not help yet: MC is holding new messages because an earlier one failed or has an unknown "
           "outcome, and only Robert can lift that. Tell him: open Craft in the Guild, MC's own page, and press Continue above the "
           "message box. Then he asks you again here in a new message.")
+TOO_LONG = (f"Nothing was sent: Robert's message is over {WORDS_MAX:,} characters, and his words are never cut. Ask him to shorten "
+            "it or attach it in MC.")
+OLDER_MC = ("Not sent. MC's side did not accept the delivery, so MC received nothing. This happens while a new version is being put "
+            "in place. Tell Robert plainly, and that he can send it again in a new message in a few minutes.")
 WHERE = "MC's answer comes back into this CoS chat as a note, and it is always in MC's history under Through CoS."
 _DELIVERY = re.compile(r"[0-9a-f]{40}")
 _log = logging.getLogger("cos_tools")
@@ -93,6 +99,20 @@ _YES_LEAD = re.compile(r"\A\W*(?:yes|yeah|yep|yup|ok(?:ay)?|sure|please(?:\s+do)
 _DECLINE = re.compile(r"\b(?:no|nope|don'?t|don’t|do\s+not|not\s+now|never\s*mind|cancel|stop|nein|forget\s+it)\b", re.I)
 _OFFER_TO_MC = re.compile(r"\b(?:(?:do\s+you\s+)?want\s+me\s+to|would\s+you\s+like\s+me\s+to|shall\s+i|should\s+i|soll\s+ich)"
                           r"\s+(?:ask|tell|send|pass|forward|check\s+with|message|put)\b[^?]*\?\s*\Z", re.I)
+
+# Speaking to MC by name in CoS's chat ("No, Master Craftsman, I want your view on ..."). Only at the very start of his
+# message, and only when what follows is said TO MC: "MC, by the way, said ..." is about him.
+_ADDRESS = re.compile(r"\A\s*(?:(?:no|nope|nah|wait|actually|sorry|well|yes|yeah|hey|hi|hello|ok|okay|so|and|then|also|please|thanks|now"
+                      r"|but)\b[\s,.!:;\u2013\u2014-]*)*" + _MC + r"(?:\s*[,:;!]|\s+[\u2013\u2014-]\s)\s*(?P<said>\S.*)\Z", re.I | re.S)
+_TO_YOU = re.compile(r"\b(?:you|your|yours|yourself|du|dein\w*|dich|dir|voc\u00ea)\b", re.I)
+_ABOUT_HIM = re.compile(r"\b(?:he|him|his)\b", re.I)
+_REQUEST = re.compile(r"(?:please|kindly|can|could|would|will|should|what|how|why|when|where|who|which|give|tell|show|look|check|take|"
+                      r"have|review|evaluate|assess|compare|explain|help|read|find|see|answer|add|put|save|make|create|start|open|ask|"
+                      r"let|do|fix|build|write|draft|run|verify|confirm|i\s+(?:want|need|would)|i['\u2019]d)\b", re.I)
+_YES_NO = re.compile(r"(?:is|are|was|were|does|did|has)\b[^.!;\n]*\?", re.I)
+# "No, MC, never mind" declines; "MC, don't deploy yet" is said to MC and goes.
+_CALLED_OFF = re.compile(r"\W*(?:never\s*mind|forget\s+(?:it|that|about)|cancel|stop|nothing|no\b|not\s+(?:now|needed|necessary)"
+                         r"|(?:don['\u2019]?t|do\s+not)(?:\s*(?:[.!,]|\Z)|\s+(?:send|forward|pass|bother|worry)\b))", re.I)
 
 
 def enabled(environ=None) -> bool:
@@ -127,12 +147,34 @@ def _instruction(text: str):
     return None
 
 
+def _addressed(text: str) -> str | None:
+    """What he says to MC in a message that opens by speaking to MC by name, verbatim, or None. Quoted text is no address,
+    and calling it off sends nothing."""
+    masked = _masked(text)
+    found = _ADDRESS.match(masked)
+    if not found or says_keep_here(text):
+        return None
+    said = masked[found.start("said"):]
+    first = re.split(r"(?<=[.!?;\n])", said, maxsplit=1)[0]
+    if _CALLED_OFF.match(said) or not (_TO_YOU.search(first) or (
+            (_REQUEST.match(first) or _YES_NO.match(first)) and not _ABOUT_HIM.search(first))):
+        return None
+    return text[found.start("said"):].strip()
+
+
 def parse(text) -> dict | None:
-    """What his words ask, from his words alone. None: they do not clearly tell CoS to send to MC. Otherwise
+    """What his words ask, from his words alone. None: they do not clearly tell CoS to send to MC, or speak to MC. Otherwise
     {"words": <a verbatim slice of them>, "pointer": <the phrase pointing at an earlier message, or None>}; "words" None means
-    he asked and named nothing to send."""
+    he asked and named nothing to send.
+
+    The slice is what he says TO MC, without the part that tells CoS to pass it on. It is never what is delivered (that is
+    his whole message): it is what MC's owner-intent check reads (guild_ui.cos_delivery.instruction), so both sides judge
+    the same words the same way."""
     if not isinstance(text, str) or not text.strip():
         return None
+    said = _addressed(text)
+    if said is not None:
+        return {"words": said, "pointer": said if R.is_bare_pointer(said) else R.pointer_inside(said)}
     via = _VIA_MC.match(text)
     if via:
         if not _VIA_MC.match(_masked(text)) or _DECLINE.search(text) or says_keep_here(text):
@@ -160,9 +202,27 @@ def parse(text) -> dict | None:
     if mid and points_only(mid):                               # "send a message to MC: ..." names nothing by itself
         mid = ""
     words = tail if not mid else text[clause_start + match.start("mid"):].strip() if tail else mid
-    if not words or points_only(words):
+    if not re.search(r"\w", words) or points_only(words):          # "Can you ask MC?" leaves only the mark
         return {"words": None, "pointer": None}
     return {"words": words, "pointer": R.pointer_inside(words)}
+
+
+def leaning(text) -> frozenset:
+    """Whose earlier messages a message for MC leans on (core.owner_referent.leans_on), from its own words outside quotes."""
+    asked = parse(text)
+    if asked is None:
+        return R.leans_on(text, _masked(text))
+    words = asked["words"] or ""
+    found = R.leans_on(words, _masked(words), to_partner=_addressed(text) is None)
+    # What he says to MC may be too short to say what it is about: "This looks wrong. Ask MC to check." Not when his words
+    # came first ("GitHub is down. Send that to MC."): there they are the subject.
+    short = len(words.split()) <= 3 and not (words and text.lstrip().startswith(words))
+    return R.leans_on(text, _masked(text)) if short and not found else found
+
+
+def speaks_to_mc(text) -> bool:
+    """He opens by speaking to MC by name, in CoS's chat. The platform then tells CoS that this is an instruction to send."""
+    return isinstance(text, str) and _addressed(text) is not None
 
 
 def delivery_id(environment: str, turn_id: str) -> str:
@@ -262,23 +322,14 @@ class CosMcSend:
                                    "'Ask MC to ask Codex: ' or 'Ask MC to ask Claude Code: ' followed by his question. "
                                    "A bare yes does not choose a recipient.")
                 return _refuse(403, "not_asked", NOT_ASKED_CHAT if binding.origin == "owner" else NOT_ASKED_TELEGRAM)
-            words, attached = accepted
-            if len(words) > WORDS_MAX:
-                return _refuse(422, "words_too_long", f"Nothing was sent: that is over {WORDS_MAX} characters. Ask Robert to shorten it or attach it in MC.")
-            return self._deliver(binding, did, words, attached, conversation)
-        words = asked["words"]
-        if not words:
-            return _refuse(422, "nothing_to_send", "Nothing was sent: Robert did not say what to send. Ask him what MC should get.")
-        if words not in source:                                # the check that makes "verbatim" true, whatever parse did
-            return _refuse(409, "words_not_verbatim", "Nothing was sent: those words are not Robert's, exactly.")
-        if len(words) > WORDS_MAX:
-            return _refuse(422, "words_too_long", f"Nothing was sent: that is over {WORDS_MAX} characters. Ask Robert to shorten it or attach it in MC.")
-        attached = None
-        if asked["pointer"]:
-            attached, refusal = self._referent(conversation, asked["pointer"])
+            words, items, missing = accepted
+        else:
+            words, (items, missing, refusal) = source, self._earlier(conversation, source, asked)
             if refusal:
                 return refusal
-        return self._deliver(binding, did, words, attached, conversation)
+        if len(words) > WORDS_MAX:
+            return _refuse(422, "words_too_long", TOO_LONG)
+        return self._deliver(binding, did, words, items, missing, conversation)
 
     def _words(self, binding):
         if binding.origin == "service:telegram":
@@ -306,8 +357,8 @@ class CosMcSend:
         it, by voice and in writing alike. A yes is a send only here: his message opens with a plain yes and declines
         nothing, and the turn just before it in this conversation is CoS's answered reply that names MC and ends by
         offering to ask, tell or send to MC. What goes is HIS message before that, verbatim (his question), with CoS's
-        reply attached as quoted material under its true author. Never the reply's words as his. Returns (words,
-        attachment) or None."""
+        reply attached as quoted material under its true author, and the exchange before it when his message leans on
+        one. Never the reply's words as his. Returns (words, items, what is missing) or None."""
         if binding.origin != "owner" or conversation is None:
             return None
         choice = _MC_CHOICE.fullmatch(source.strip())
@@ -342,53 +393,84 @@ class CosMcSend:
                     or not _OWNER_QUESTION.fullmatch(words.strip())
                     or re.search(r"\b(?:private|confidential|attached|ask|tell|send|forward|delegate|contact|deploy|publish|delete)\b", words, re.I)):
                 return None
-            return words.strip(), None
+            return words.strip(), [], None
         offer = [part for part in re.split(r"(?<=[.!?])\s+", reply.strip()) if part.strip()]
         if not offer or not _OFFER_TO_MC.search(offer[-1]) or not re.search(_MC, reply, re.I):
             return None
-        cut_text, was_cut = R.cut(reply, ATTACH_MAX)
-        return words.strip(), {"author": "cos", "label": "CoS's reply" + R.time_label(last), "text": cut_text,
-                               "cut": was_cut, "full_chars": len(reply)}
+        before, missing = [], None
+        if leaning(words):
+            before, missing, _ = self._exchange(dict(conversation, turn=prior), leaning(words))
+        return words.strip(), [*before, _item("cos", reply, last)], missing if before else None
 
-    def _referent(self, conversation, phrase):
+    def _earlier(self, conversation, source, asked):
+        """(items, what is missing and why, refusal) for his message. A message that is only a pointer, or names nothing, is
+        refused when nothing can be found; one that merely leans on something goes, and the receipt says what did not."""
+        pointer = asked["pointer"]
+        if pointer:
+            return self._exchange(conversation, None, pointer)
+        if not asked["words"]:
+            nothing = _refuse(422, "nothing_to_send", "Nothing was sent: Robert did not say what to send. Ask him what MC should get.")
+            if conversation is None or re.search(r"\b(?:something|anything|message|note|task|reminder)\b", _masked(source), re.I):
+                return [], None, nothing
+            items, missing, _ = self._exchange(conversation, frozenset(("owner", "agent")))
+            return (items, missing, None) if items else ([], None, nothing)
+        leans = leaning(source)
+        return self._exchange(conversation, leans) if leans else ([], None, None)
+
+    def _exchange(self, conversation, leans, phrase=None):
+        """The last exchange of this conversation as quoted items, oldest first: his message, then CoS's reply to it.
+
+        ``phrase`` is a pointer his message rests on ("send this to MC"): without its item nothing goes, and "my last message"
+        brings only his. Otherwise ``leans`` says whose are wanted, and a missing one is told, never a refusal."""
         ask = _refuse(409, "no_referent", "Nothing was sent: I can't tell what that points at. Ask Robert what to send, or to say it in this message.")
+
+        def none(why, refusal):
+            return [], why, refusal if phrase else None
         if conversation is None:                               # Telegram keeps no conversation record here
-            return None, _refuse(409, "no_referent", "Nothing was sent: Telegram has no earlier message on record here. Ask Robert to say it in this message.")
+            return none("Telegram keeps no earlier messages on record here", _refuse(
+                409, "no_referent", "Nothing was sent: Telegram has no earlier message on record here. Ask Robert to say it in this message."))
         turn = conversation["turn"]
         try:
-            page = self.history.turns(conversation["conversation_id"], before_seq=turn["seq"], limit=1)
+            page = self.history.turns(conversation["conversation_id"], before_seq=turn["seq"], limit=LOOK_BACK)
         except Exception:
-            return None, ask
+            return none("the earlier messages could not be read", ask)
         if not page["items"]:
-            return None, ask
-        prior = page["items"][-1]
-        last = prior.get("answered_at") or prior["created_at"]
-        # A note arrived after that turn: "this" could be either, so ask.
-        if any(_after(n["created_at"], last) and not _after(n["created_at"], turn["created_at"]) for n in page.get("notes") or ()):
-            return None, _refuse(409, "ambiguous_referent", "Nothing was sent: \"this\" could be the note or the message before it. Ask Robert which, or to say it in this message.")
+            return none("there is no earlier message in this conversation", ask)
+        newest = page["items"][-1]
+        last = newest.get("answered_at") or newest["created_at"]
+        # A note arrived after that turn: "this" could be either, so ask. Words that only lean still go, and it is said.
+        later = any(_after(n["created_at"], last) and not _after(n["created_at"], turn["created_at"]) for n in page.get("notes") or ())
+        if later and phrase:
+            return [], None, _refuse(409, "ambiguous_referent", "Nothing was sent: \"this\" could be the note or the message before it. Ask Robert which, or to say it in this message.")
         hint = R.author_hint(phrase)
+        named_last = re.search(r"\b(?:last|previous|latest)\b", phrase or "", re.I)
+        prior = newest if named_last else next((t for t in reversed(page["items"]) if not _only_passed_on(t)), newest)
         reply = prior.get("reply_text") if prior.get("status") in ("answered", "recovered") else None
-        if hint == "owner" or (hint is None and not (isinstance(reply, str) and reply.strip())):
-            text, author, at = prior.get("user_text"), "Robert's message", prior["created_at"]
-        else:
-            text, author, at = reply, "CoS's reply", last
-        if not isinstance(text, str) or not text.strip():
-            return None, ask
-        cut_text, was_cut = R.cut(text, ATTACH_MAX)
-        return {"author": "robert" if author.startswith("Robert") else "cos", "label": author + R.time_label(at),
-                "text": cut_text, "cut": was_cut, "full_chars": len(text)}, None
+        has_reply = isinstance(reply, str) and bool(reply.strip())
+        his = prior.get("user_text")
+        has_his = isinstance(his, str) and bool(his.strip())
+        reply_wanted = hint != "owner" if phrase else "agent" in leans
+        if phrase and not (has_reply if hint == "agent" else has_his if hint == "owner" else has_reply or has_his):
+            return [], None, ask
+        items = [_item("robert", his, prior["created_at"])] if has_his else []
+        if reply_wanted and has_reply:
+            items.append(_item("cos", reply, prior.get("answered_at") or prior["created_at"]))
+        missing = ["CoS has no kept reply to it"] if reply_wanted and not has_reply else []
+        if later:
+            missing.append("a later note in this chat did not go")
+        return items, "; ".join(missing) or None, None
 
-    def _deliver(self, binding, did, words, attached, conversation):
+    def _deliver(self, binding, did, words, items, missing, conversation):
         key = PA.load_key(self.key_file)
         if key is None or not self.env:
             return _refuse(503, "signing_unavailable", "Nothing was sent: the link to MC is not set up here.")
-        record = {"schema": SCHEMA, "delivery_id": did, "words": words, "attachment": attached, "origin": binding.origin}
+        record = {"schema": SCHEMA, "delivery_id": did, "words": words, "attachments": items, "origin": binding.origin, "source": None}
         # Bind the signed envelope to the authenticated chat, never to model text.
         if binding.origin == "owner":
             if not conversation or not conversation.get("conversation_id"):
                 return _refuse(403, "missing_source", "Nothing was sent. The source chat is unavailable.")
             source = digest(["cos-to-mc-source", binding.environment, conversation["conversation_id"]])[7:47]
-            record.update(schema="minimoi.cos.to_mc/2", source=source)
+            record["source"] = source
         raw = json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
         cid = conversation["conversation_id"] if conversation else None
         if not self.bindings.claim_delivery(did, binding.turn_id, cid):
@@ -404,6 +486,10 @@ class CosMcSend:
             _log.warning("cos to mc: outcome unknown")
             return self._close(did, "unknown", {"code": "outcome_unknown"})
         state, receipt = _classify(response)
+        if state == "sent":                                    # what CoS may say went: only what MC's receipt counts
+            confirmed = receipt.pop("attached", None) == len(items)
+            receipt["attached"] = [{k: item[k] for k in ("author", "label", "cut")} for item in items] if confirmed else None
+            receipt["not_attached"] = missing
         return self._close(did, state, receipt)
 
     def _close(self, did, state, receipt):
@@ -535,12 +621,46 @@ def _classify(response) -> tuple[str, dict]:
         body = None
     body = body if isinstance(body, dict) else {}
     if status in (200, 202) and body.get("state") == "accepted" and isinstance(body.get("conversation_id"), str):
-        return "sent", {k: body.get(k) for k in ("conversation_id", "note_request_id", "ledger_id", "replayed")}
+        return "sent", {k: body.get(k) for k in ("conversation_id", "note_request_id", "ledger_id", "replayed", "attached")}
     if body.get("state") == "refused":
         return "refused", {"code": str(body.get("code") or "refused")[:60], "words": str(body.get("message") or "")[:400]}
     if status in (401, 403, 404, 413, 415):                    # never admitted: the route, signature or size turned it away
         return "refused", {"code": f"http_{status}"}
     return "unknown", {"code": "outcome_unknown"}
+
+
+def _item(author, text, at):
+    kept, was_cut = R.cut(text, ATTACH_MAX)
+    return {"author": author, "label": ("Robert's message" if author == "robert" else "CoS's reply") + R.time_label(at),
+            "text": kept, "cut": was_cut, "full_chars": len(text)}
+
+
+def _only_passed_on(turn) -> bool:
+    """An earlier message that only told CoS to pass something on is not what he means by "it" or "what I asked": the one
+    before it is. Not when CoS answered with an offer to send, for then her reply holds the substance."""
+    text = turn.get("user_text")
+    return parse(text) is not None and _addressed(text) is None and bool(leaning(text)) \
+        and not _OFFER_TO_MC.search(str(turn.get("reply_text") or "").strip())
+
+
+def _attached_words(receipt) -> str:
+    """What the receipt lets CoS say about attachments: who wrote each, how many, what is missing; never their content."""
+    if "attached" not in receipt:                              # a record from before receipts named them
+        return "This receipt does not say what was attached, so do not say that anything was."
+    items, missing = receipt["attached"], receipt.get("not_attached")
+    if items is None:
+        return "MC's receipt does not confirm the attachments: say that you cannot tell whether they arrived."
+    if items:
+        told = "Attached as quoted material (%d): %s." % (len(items), "; ".join(
+            item["label"] + (", cut because it is long" if item["cut"] else "") for item in items))
+    else:
+        told = "Nothing was attached."
+    if missing:
+        told += f" Not attached: {missing}."
+        if not items:
+            told += " If he meant something earlier, ask him to say it in a message."
+    return told + (" Nothing else went: not this reply, nor any view you give in it. If you mention attachments, say exactly this and "
+                   "claim no more.")
 
 
 def _refuse(status, error, message):
@@ -551,9 +671,12 @@ def _from_record(row, *, replayed):
     state, receipt = row["state"], row.get("receipt") or {}
     if state == "sent":
         return {"status": 200, "body": {"schema": SCHEMA, "state": "sent", **receipt, "replayed": replayed,
-                                        "message": "Sent to MC, with a receipt. " + WHERE}}
+                                        "message": "Sent to MC, with a receipt: Robert's own message, whole and unchanged. "
+                                                   + _attached_words(receipt) + " " + WHERE}}
     if state == "refused" and receipt.get("code") == "paused":
         return _refuse(409, "paused", PAUSED)
+    if state == "refused" and receipt.get("code") == "delivery_invalid":
+        return _refuse(409, "delivery_invalid", OLDER_MC)
     if state == "refused":
         words = receipt.get("words") or "MC could not take it just now."
         return _refuse(409, receipt.get("code") or "refused", f"Not sent. {words} Tell Robert plainly; he can send it again in a new message.")
