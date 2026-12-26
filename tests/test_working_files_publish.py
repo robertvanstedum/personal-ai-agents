@@ -120,3 +120,14 @@ def test_documents_only_publishes_the_named_kinds_and_nothing_else(desk):
     for bad in ("*.md", [""], [3]):
         with pytest.raises(wfp.Refused):
             wfp.load_manifest(desk["write"](include=bad))
+
+
+def test_a_refused_replace_leaves_no_half_made_copy(desk, monkeypatch):
+    manifest = wfp.load_manifest(desk["write"]())
+
+    def refuse(_a, _b):
+        raise PermissionError(1, "refused")
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(PermissionError):
+        wfp.publish(manifest)
+    assert not list(manifest["destination"].rglob("*.publishing"))

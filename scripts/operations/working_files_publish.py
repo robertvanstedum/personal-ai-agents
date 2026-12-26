@@ -122,6 +122,23 @@ def same(a: Path, b: Path) -> bool:
     return sa.st_size == sb.st_size and int(sa.st_mtime) == int(sb.st_mtime)
 
 
+def allow_store_folders():
+    """Let this process open folders the store keeps online-only. macOS only; does nothing elsewhere.
+
+    A job started by launchd may not make macOS fetch an online-only folder, and creating a file inside one then
+    fails with EDEADLK, while the same script in a terminal works. The system call below turns that fetching on
+    for this process alone. A failure here is ignored: the copy then fails as before and says so.
+    """
+    if sys.platform != "darwin":
+        return
+    try:
+        import ctypes
+        # IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES = 3, IOPOL_SCOPE_PROCESS = 0, ..._ON = 2
+        ctypes.CDLL(None, use_errno=True).setiopolicy_np(3, 0, 2)
+    except Exception:
+        pass
+
+
 def publish(manifest, *, prune=False, dry_run=False, clock=time.time) -> dict:
     """Copy what changed, then write the marker. Guarantees a file appears in the store folder whole or not at
     all (copy beside, then rename), and that nothing outside the destination is written."""
@@ -139,8 +156,16 @@ def publish(manifest, *, prune=False, dry_run=False, clock=time.time) -> dict:
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name("." + target.name + ".publishing")
-        shutil.copy2(src, tmp)
-        os.replace(tmp, target)
+        try:
+            shutil.copy2(src, tmp)
+            os.replace(tmp, target)
+        except OSError:
+            # Leave nothing half-made in the store folder: the copy beside the target is ours to remove.
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
     extra = []
     for root in manifest["roots"]:
         there = dest / root.relative_to(manifest["source"])
@@ -177,6 +202,7 @@ def main(argv=None) -> int:
     status = HOME / "status.json"
     started = time.time()
     try:
+        allow_store_folders()
         out = publish(load_manifest(Path(args.manifest)), prune=args.prune, dry_run=args.dry_run)
         record = dict(out, ok=True, reason=None)
     except Refused as exc:
