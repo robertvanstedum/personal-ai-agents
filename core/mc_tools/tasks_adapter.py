@@ -42,6 +42,15 @@ CARD_PLACE = "on Chief of Staff's Actions page (/app/cos/ui/flight)"
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ("minimoi_task_list", "minimoi_task_delegate", "minimoi_task_submit", "minimoi_task_accept",
          "minimoi_task_adopt", "minimoi_build_item", "minimoi_helper_ask", "minimoi_helper_result", "minimoi_helper_review", "minimoi_work_read", "minimoi_work_save", "minimoi_initiative_read", "minimoi_planning_read", "minimoi_planning_write", "minimoi_repository_read", "minimoi_repository_save")
+# What a refused planning read tells the partner to do next. The filed record opens only an initiative's README.md,
+# NOW.md, PLAN.md and Markdown under documents/; everything else an initiative holds is in the owner's working files.
+_WORKING = ("The owner's working files hold every file of every initiative: call minimoi_shared_lookup (find, then "
+            "open) before telling the owner it is not available.")
+PLANNING_READ_REFUSED = {
+    "planning_document_invalid": "The filed record opens only README.md, NOW.md, PLAN.md and Markdown under documents/. " + _WORKING,
+    "planning_initiative_not_found": "The filed record has no such initiative. " + _WORKING,
+    "planning_not_regular_file": "The filed record does not hold that document. " + _WORKING,
+}
 CAPABILITY = {"minimoi_repository_read": "team.repository.read", "minimoi_repository_save": "team.repository.save", "minimoi_planning_read": "planning.initiative.read", "minimoi_planning_write": "planning.initiative.write", "minimoi_initiative_read": "professional.initiative.read", "minimoi_work_read": "work.artifact.read", "minimoi_work_save": "work.artifact.save", "minimoi_task_list": "partnership.task.read", "minimoi_task_delegate": "partnership.task.delegate_child",
               "minimoi_task_submit": "partnership.task.submit_parent", "minimoi_task_accept": "partnership.task.accept",
               "minimoi_task_adopt": "partnership.task.adopt_interpretation",
@@ -321,7 +330,7 @@ class TasksAdapter:
                     data = dict(data, **extra)
             return result("done", "planning_read", "Formal INIT records from the authoritative private repository; no changes.", data)
         except TaskServiceRefused as exc:
-            return result("refused", exc.code, "Planning Studio read refused.")
+            return result("refused", exc.code, PLANNING_READ_REFUSED.get(exc.code, "Planning Studio read refused."))
         except TaskServiceUnavailable:
             return result("unknown", "planning_unavailable", "Planning Studio could not be read; do not infer no initiative exists.")
 

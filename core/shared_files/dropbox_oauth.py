@@ -27,6 +27,8 @@ SCOPES = (
     "account_info.read files.metadata.read files.metadata.write "
     "files.content.read files.content.write sharing.read"
 )
+# Issue 977: the first delivery only reads, so its consent carries no write scope.
+READ_SCOPES = "account_info.read files.metadata.read files.content.read sharing.read"
 APP_KEY_ENV = "MINIMOI_DROPBOX_APP_KEY"
 APP_KEY_FILE_ENV = "MINIMOI_DROPBOX_APP_KEY_FILE"
 STORE_ENV = "MINIMOI_DROPBOX_OAUTH_STORE"
@@ -163,7 +165,7 @@ def refresh_access(record: dict, *, client_id: str, now=None, post=None) -> dict
     return _record(payload, now=time.time() if now is None else now)
 
 
-def begin(environ=None) -> dict:
+def begin(environ=None, *, scopes: str = SCOPES) -> dict:
     env = os.environ if environ is None else environ
     client_id = app_key(env)
     redirect = (env.get(REDIRECT_ENV) or REDIRECT).strip()
@@ -175,7 +177,7 @@ def begin(environ=None) -> dict:
         "verifier": verifier,
         "state": state,
         "url": authorize_url(client_id=client_id, redirect_uri=redirect,
-                             state=state, challenge=challenge),
+                             state=state, challenge=challenge, scopes=scopes),
     }
 
 

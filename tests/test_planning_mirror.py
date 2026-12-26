@@ -266,3 +266,24 @@ def test_index_lists_each_now_md_newest_first_and_git_ignores_it(host):
     assert "scorers-only" not in ix.read_text()
     assert "PLANNING_INDEX" not in git("--git-dir", str(host["root"] / "git"), "--work-tree", str(host["root"] / "tree"),
                                        "status", "--porcelain", cwd=host["tmp"])
+
+
+def test_it_records_how_far_it_is_behind_the_newest_branch(host):
+    """Issue 977: "ok" only means main was fetched. The copy also says what the newest planning work is."""
+    assert refresh(host).returncode == 0
+    behind = lambda: dict(kv.split("=", 1) for kv in (host["root"] / "tree/PLANNING_BEHIND.txt").read_text().split())
+    first = behind()
+    assert first["behind"] == "0" and first["newest_branch"] == "main" and first["commit_date"] == first["newest"]
+    git("checkout", "-q", "-b", "claude/working", cwd=host["src"])
+    env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", HOME=str(host["src"]), GIT_COMMITTER_DATE="2031-01-02T03:04:05Z")
+    for n in range(2):
+        (host["src"] / f"draft{n}.md").write_text("draft\n")
+        git("add", "-A", cwd=host["src"])
+        git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-qm", f"draft {n}", cwd=host["src"], env=env)
+    git("checkout", "-q", "main", cwd=host["src"])
+    assert refresh(host).returncode == 0
+    later = behind()
+    assert later["behind"] == "2" and later["newest_branch"] == "claude/working" and later["newest"].startswith("2031-01-02")
+    assert later["commit_date"] == first["commit_date"]
+    assert status(host)["status"] == "ok" and set(status(host)) == {"status", "commit", "fetched"}  # the old line is unchanged
+    assert not (host["root"] / "tree/draft0.md").exists()             # the other branch's files are not fetched

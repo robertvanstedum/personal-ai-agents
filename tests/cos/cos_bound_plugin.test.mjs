@@ -1,8 +1,9 @@
 import {test} from 'node:test';
-import {readFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
-import {toolFactory, hook, endpointUrl} from '../../docker/cos-agent-a/plugins/cos-bound/index.mjs';
-import {runSealer} from '../../docker/cos-agent-a/plugins/cos-bound/shared.mjs';
+import plugin, {toolFactory, hook, endpointUrl, workshopGate} from '../../docker/cos-agent-a/plugins/cos-bound/index.mjs';
+import {runSealer, writesSkillFolder} from '../../docker/cos-agent-a/plugins/cos-bound/shared.mjs';
 
 const TOKEN = 't'.repeat(40);
 const RUN = 'chatcmpl_00000001-0000-0000-0000-000000000000';
@@ -60,7 +61,7 @@ test('the hook blocks cos_actions without a complete identity or for another age
   assert.equal(h({toolName: 'cos_actions', params: {}}, {...context, agentId: 'mc-chat', runId: RUN, toolCallId: 'c'}).block, true);
 });
 
-test('native write and exec are logged and never blocked', async () => {
+test('native write and exec are logged and not blocked', async () => {
   const {h, context, fetchImpl} = rig();
   assert.equal(h({toolName: 'exec', params: {command: 'python3 make_deck.py'}}, {...context, runId: RUN, toolCallId: 'n1'}), undefined);
   assert.equal(h({toolName: 'write', params: {path: '/minimoi/outbox/deck.pptx'}}, {...context, runId: RUN, toolCallId: 'n2'}), undefined);
@@ -224,6 +225,163 @@ test('an answer failing the existing checks is still unknown and adds none of it
   const out = await tool.execute('call-3', params);
   assert.equal(out.details.status, 'unknown');
   assert.ok(!JSON.stringify(out).includes('SERVER WORDS'));
+});
+
+test('skills: the conversation agent may list, view and draft; a change, a publish or a discard is refused, and meetings get nothing', () => {
+  const {h, context} = rig();
+  const call = (params, toolName = 'skill_workshop', agentId = 'cos-agent-a') => h({toolName, params}, {...context, agentId, runId: 'review-1', toolCallId: 'c'});
+  for (const action of ['list', 'view', 'draft']) assert.equal(call({action, name: 'x'}), undefined);
+  for (const action of ['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard', 'Draft', 'new', undefined]) {
+    assert.equal(call({action, name: 'x'}).block, true);
+    assert.match(call({action, name: 'x'}).blockReason, /action=draft/);
+  }
+  assert.equal(call(undefined).block, true);
+  for (const action of ['list', 'create', 'draft']) assert.equal(call({action}, 'skill_library').block, true);
+  for (const agentId of ['cos-meeting', 'cos-closed']) assert.equal(call({action: 'draft', name: 'x'}, 'skill_workshop', agentId).block, true);
+  assert.equal(workshopGate({toolName: 'read', params: {action: 'create'}}), undefined);
+});
+
+test('the skill gate is there without the credential, and with this plugin switched off', () => {
+  for (const pluginConfig of [{enabled: false}, {enabled: true, endpoint: ENDPOINT, tokenFile: '/nonexistent/token'}]) {
+    const hooks = [];
+    plugin.register({pluginConfig, on: (name, handler) => hooks.push([name, handler]), registerTool: () => assert.fail('registered'), logger: {warn: () => {}}});
+    assert.deepEqual(hooks, [['before_tool_call', workshopGate]]);
+  }
+});
+
+// specs/mm13-path2.md section 21: the plugin as it registers itself, with the depth-proof rules her image shares with MC's.
+const PRIVATE = 'PRIVATE-WORDS';
+/** Runs fn and gives back what it wrote with console.warn. */
+function warned(fn) {
+  const lines = [], real = console.warn;
+  console.warn = (...a) => lines.push(a.join(' '));
+  try { fn(); } finally { console.warn = real; }
+  return lines;
+}
+test('a refusal is one line with names only: tool, skill action, rule, review; never an argument, an id or a session', () => {
+  const h = hook({sealer: runSealer(Buffer.alloc(32, 7)), agents: ['cos-agent-a', 'cos-meeting'], url: endpointUrl(ENDPOINT), token: TOKEN, fetchImpl: fakeFetch()});
+  const ctx = {agentId: 'cos-agent-a', sessionKey: SESSION, runId: RUN, toolCallId: 'call-secret'};
+  const params = {action: 'create', name: PRIVATE, content: PRIVATE, command: PRIVATE};
+  const cases = [
+    [{toolName: 'skill_workshop', params}, ctx, '{"tool":"skill_workshop","action":"create","rule":"skill_gate","review":false}'],
+    [{toolName: 'skill_workshop', params}, {...ctx, runId: 'skill-workshop-review:x'}, '{"tool":"skill_workshop","action":"create","rule":"skill_gate","review":true}'],
+    [{toolName: 'skill_library', params: {action: 'share'}}, ctx, '{"tool":"skill_library","action":"share","rule":"skill_gate","review":false}'],
+    [{toolName: 'skill_workshop', params: {action: PRIVATE}}, ctx, '{"tool":"skill_workshop","action":"other","rule":"skill_gate","review":false}'],
+    [{toolName: 'skill_workshop'}, ctx, '{"tool":"skill_workshop","action":"none","rule":"skill_gate","review":false}'],
+    [{toolName: 'exec', params}, {...ctx, agentId: 'cos-meeting'}, '{"tool":"exec","rule":"meeting_tools","review":false}'],
+    [{toolName: 'cos_actions', params}, {...ctx, agentId: 'main'}, '{"tool":"cos_actions","rule":"agent_not_allowed","review":false}'],
+    [{toolName: 'cos_actions', params}, {...ctx, runId: 'run-1'}, '{"tool":"cos_actions","rule":"turn_not_confirmed","review":false}'],
+  ];
+  for (const [event, c, line] of cases) assert.deepEqual(warned(() => assert.equal(h(event, c).block, true)), ['cos-bound: tool call refused ' + line]);
+  assert.deepEqual(warned(() => { h({toolName: 'exec', params}, ctx); h({toolName: 'skill_workshop', params: {...params, action: 'draft'}}, ctx); }), []);
+});
+
+// The same cases in tests/mc_tools/test_minimoi_tools_plugin.mjs: the partners share one rule.
+const W = '/home/node/.openclaw/workspace-x';
+const patch = (...lines) => ({input: ['*** Begin Patch', ...lines, '*** End Patch'].join('\n')});
+const INTO_SKILLS = [
+  `${W}/skills/probe/SKILL.md`, 'skills/probe/SKILL.md', './skills/probe/SKILL.md', 'notes/../skills/x.md', `${W}//skills///x.md`, `${W}/notes/../skills/x`,
+  '../workspace-x/skills/x', '@skills/x.md', `@${W}/skills/x.md`, '~/.openclaw/skills/x/SKILL.md', '~/.agents/skills/x/SKILL.md', `${W}/.agents/skills/x/SKILL.md`,
+  `file://${W}/skills/x.md`, `FILE://${W}/%73kills/x.md`, `${W}/Skills/x.md`, `${W}/skills`, `${W}/skills/`, '/home/node/.openclaw/skills/x/SKILL.md',
+  '/home/node/.openclaw/plugin-skills/x', '/home/node/.openclaw/agents/a/agent/workshop-skills/x/SKILL.md', '/home/node/.openclaw/agents/a/workshop-skills/.drafts/x/SKILL.md',
+  '/app/skills/x/SKILL.md', '/proc/self/cwd/skills/x', '/proc/self/root/home/node/.openclaw/skills/x', 'skills/a\u2028b\rc.md'];
+const ELSEWHERE = [`${W}/notes.md`, 'skills.md', 'notes/my-skills/x.md', 'skills/../notes.md', `${W}/skills/../notes.md`, '/minimoi/work/repo/skills/x.md', '/tmp/skills/x', '', undefined, 7];
+
+test('a direct write, edit or patch into a skills folder is refused; elsewhere, and reading, is not', () => {
+  for (const path of INTO_SKILLS) {
+    for (const event of [{toolName: 'write', params: {path, content: 'x'}}, {toolName: 'edit', params: {path, edits: []}},
+      {toolName: 'apply_patch', params: patch(`*** Add File: ${path}`, '+x')}, {toolName: 'apply_patch', params: patch(`*** Delete File: ${path}`)},
+      {toolName: 'apply_patch', params: patch(`*** Update File: ${path}`, '@@', '-a', '+b')},
+      {toolName: 'apply_patch', params: patch('*** Add File: notes.md', '+x', '*** Update File: a.md', `  *** Move to: ${path}  `, '@@', '-a', '+b')}])
+      assert.equal(writesSkillFolder(event), true, `${event.toolName} ${path}`);
+    for (const toolName of ['read', 'ls', 'exec', 'skills_read']) assert.equal(writesSkillFolder({toolName, params: {path, command: `ls ${path}`}}), false);
+  }
+  for (const path of ELSEWHERE) {
+    assert.equal(writesSkillFolder({toolName: 'write', params: {path}}), false, String(path));
+    assert.equal(writesSkillFolder({toolName: 'apply_patch', params: patch(`*** Add File: ${path}`, '+x')}), false, String(path));
+  }
+  // Text inside a file is no target; OpenClaw's own reading of the targets counts too; a broken call is left to the tool to refuse.
+  assert.equal(writesSkillFolder({toolName: 'apply_patch', params: patch('*** Add File: notes.md', '+*** Add File: skills/x.md')}), false);
+  assert.equal(writesSkillFolder({toolName: 'write', params: {path: 'notes.md', content: '*** Add File: skills/x.md'}}), false);
+  assert.equal(writesSkillFolder({toolName: 'apply_patch', params: patch('*** Add File: x.md'), derivedPaths: [`${W}/skills/x.md`]}), true);
+  assert.equal(writesSkillFolder({toolName: 'apply_patch', params: {input: patch('*** Add File: skills/x.md').input.replaceAll('\n', '\r\n')}}), true);
+  for (const event of [undefined, {}, {toolName: 'write'}, {toolName: 'apply_patch', params: null}, {toolName: 'apply_patch', params: {input: 7}}]) assert.equal(writesSkillFolder(event), false);
+});
+
+test('the refusal of a skill file names the draft, also for a call inside code mode, logs no path, and is not reported as run', async () => {
+  const {h, context, fetchImpl} = rig();
+  for (const gate of [h, workshopGate]) for (const [toolName, params] of [
+    ['write', {path: `skills/${PRIVATE}/SKILL.md`, content: PRIVATE}], ['edit', {path: `skills/${PRIVATE}/SKILL.md`, edits: []}],
+    ['apply_patch', patch(`*** Add File: ${W}/skills/${PRIVATE}/SKILL.md`, `+${PRIVATE}`)]]) {
+    let out;
+    const ctx = {...context, agentId: 'cos-agent-a', runId: RUN, toolCallId: `tool_call:call_1:${toolName}:1`};     // OpenClaw's id for a call from exec's program
+    assert.deepEqual(warned(() => { out = gate({toolName, params}, ctx); }),
+      [`cos-bound: tool call refused {"tool":"${toolName}","rule":"skill_folder_write","review":false}`]);
+    assert.equal(out.block, true);
+    assert.match(out.blockReason, /skill_workshop with action=draft/);
+  }
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(fetchImpl.calls.filter(c => c.url.endsWith('/native')).length, 0);
+  assert.equal(h({toolName: 'apply_patch', params: patch('*** Add File: notes.md', '+x')}, {...context, runId: RUN, toolCallId: 'n'}), undefined);
+});
+
+test('with depth proof on, a review of her own conversations may list, view and save a draft, from a program on the isolated engine too, and nothing else gets through', async t => {
+  const dir = mkdtempSync(realpathSync(tmpdir()) + '/cos-bound-'), saved = {proof: process.env.MINIMOI_DEPTH_PROOF, module: process.env.MINIMOI_RUNTIME_PROOF_MODULE, fetch: globalThis.fetch};
+  t.after(() => {
+    rmSync(dir, {recursive: true});
+    globalThis.fetch = saved.fetch;
+    for (const [name, value] of [['MINIMOI_DEPTH_PROOF', saved.proof], ['MINIMOI_RUNTIME_PROOF_MODULE', saved.module]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  writeFileSync(dir + '/token', TOKEN, {mode: 0o600});
+  process.env.MINIMOI_DEPTH_PROOF = '1';
+  delete process.env.MINIMOI_RUNTIME_PROOF_MODULE;                       // the repository's file, the one her Dockerfile copies
+  globalThis.fetch = fakeFetch();
+  const hooks = {};
+  let current = {};                                                      // the gateway's config at the moment of the call
+  plugin.register({pluginConfig: {enabled: true, endpoint: ENDPOINT, tokenFile: dir + '/token'}, registerTool: () => {},
+                   config: {tools: {codeMode: {executor: 'quickjs'}}}, runtime: {config: {current: () => current}},
+                   on: (name, handler) => { (hooks[name] ??= []).push(handler); }, logger: {warn: m => assert.fail(m)}});
+  assert.equal(hooks.before_tool_call.length, 1);
+  const reviewOf = agentId => ({agentId, runId: 'skill-workshop-review:55555555-3333-4333-8333-333333333333', toolCallId: 'r1',
+    // The digest is written out (sha256 of the run's name, first 16 digits), so the test does not repeat the module's own sum.
+    sessionKey: `agent:${agentId}:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c`});
+  const call = (toolName, params, ctx = reviewOf('cos-agent-a')) => hooks.before_tool_call[0]({toolName, params}, ctx);
+  for (const action of ['list', 'view', 'draft']) assert.equal(call('skill_workshop', {action, name: 'x'}), undefined);
+  for (const action of ['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard', undefined]) assert.match(call('skill_workshop', {action}).blockReason, /action=draft/);
+  for (const tool of ['skill_library', 'exec', 'wait', 'write', 'cos_actions', 'cos_send_telegram'])
+    for (const action of ['list', 'view', 'draft']) assert.equal(call(tool, {action}).block, true);
+  // Code mode's exec and wait: only while the config names the isolated engine for her, asked at each call. Never the shell, never in a meeting.
+  const program = {toolName: 'exec', toolKind: 'code_mode_exec', params: {code: PRIVATE, command: PRIVATE}}, wait = {toolName: 'wait', params: {runId: 'cm_1'}};
+  const ask = (event, agentId = 'cos-agent-a') => hooks.before_tool_call[0](event, reviewOf(agentId));
+  for (current of [{tools: {codeMode: {executor: 'quickjs'}}}, undefined]) {
+    for (const event of [program, wait]) {
+      assert.equal(ask(event), undefined);
+      for (const agentId of ['cos-meeting', 'cos-closed']) assert.match(ask(event, agentId).blockReason, /not available in this meeting/);
+    }
+    assert.equal(ask({toolName: 'exec', params: {command: PRIVATE}}).block, true);
+  }
+  for (current of [{tools: {codeMode: {executor: 'quickjs'}}, agents: {entries: {'cos-agent-a': {tools: {codeMode: {executor: 'node'}}}}}}, {tools: {codeMode: {executor: 'node'}}}, {}])
+    for (const event of [program, wait]) assert.match(ask(event).blockReason, /action=draft/);
+  // Each refusal is one line that names what was refused. Here the config names no engine, so code mode's exec is refused too.
+  const said = (event, ctx = reviewOf('cos-agent-a')) => warned(() => assert.equal(hooks.before_tool_call[0](event, ctx).block, true));
+  assert.deepEqual(said({toolName: 'exec', toolKind: 'code_mode_exec', params: {code: PRIVATE, command: PRIVATE}}), ['cos-bound: tool call refused {"tool":"exec","code_mode":true,"rule":"proof_review","review":true}']);
+  assert.deepEqual(said({toolName: 'skill_workshop', params: {action: 'patch', name: PRIVATE}}), ['cos-bound: tool call refused {"tool":"skill_workshop","action":"patch","rule":"proof_review","review":true}']);
+  assert.deepEqual(said({toolName: 'skill_workshop', params: {action: 'list'}}, {...reviewOf('cos-agent-a'), sessionKey: SESSION}), ['cos-bound: tool call refused {"tool":"skill_workshop","action":"list","rule":"proof_untracked","review":true}']);
+  for (const agentId of ['cos-meeting', 'cos-closed']) for (const action of ['list', 'view', 'draft'])
+    assert.match(call('skill_workshop', {action}, reviewOf(agentId)).blockReason, /not available in this meeting/);
+  // The session of her conversation, or another agent's review session, does not make a run a review.
+  for (const sessionKey of [SESSION, reviewOf('mc-chat').sessionKey]) for (const action of ['list', 'view', 'draft'])
+    assert.match(call('skill_workshop', {action}, {...reviewOf('cos-agent-a'), sessionKey}).blockReason, /tracking is unavailable/);
+  // A normal turn is proved as before, and the skill gate still holds in it.
+  const turn = {agentId: 'cos-agent-a', sessionKey: SESSION, runId: RUN, toolCallId: 'c1'};
+  assert.match(call('skill_workshop', {action: 'draft'}, turn).blockReason, /tracking is unavailable/);
+  hooks.model_call_started[0]({callId: 'm1'}, turn);
+  assert.equal(call('skill_workshop', {action: 'draft'}, turn), undefined);
+  assert.equal(call('skill_workshop', {action: 'create'}, turn).block, true);
+  for (const ended of hooks.agent_end) await ended({success: true, messages: []}, reviewOf('cos-agent-a'));
+  assert.deepEqual(globalThis.fetch.calls.filter(c => !c.url.endsWith('/instance')), []);             // a review reports nothing, so it proves nothing
 });
 
 test('hooks that read conversation content are registered only where the host grants that access', () => {

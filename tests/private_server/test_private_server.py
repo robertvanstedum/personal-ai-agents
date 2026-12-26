@@ -725,7 +725,7 @@ def test_a_change_to_the_private_server_deploys_nothing():
            'services/private_server/record.py', 'processes/code-comments/SKILL.md',
            'processes/development-method/SKILL.md', 'processes/document-header/SKILL.md',
            'scripts/private_server/attach_local.sh', 'tests/private_server/run_stand_in.py',
-           'tests/private_server/test_private_server.py']
+           'tests/private_server/test_attach_local.py', 'tests/private_server/test_private_server.py']
     assert classify(own) == ('documents', ())
     # A folder with a similar name does not inherit the rule, and the rule does not hide a real service change.
     for near in ('services/private_server_extra/start.py', 'processes_extra/x/SKILL.md',

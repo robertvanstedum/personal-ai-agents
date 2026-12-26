@@ -284,7 +284,8 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return _answer("refused", "tool_unavailable", "The Vault is not connected here, so nothing was searched.")
         if name == "cos_shared_lookup":
             from core.shared_files.host_inject import enabled as planning_enabled
-            if not planning_enabled():
+            from core.shared_files.host_working import enabled as working_enabled
+            if not planning_enabled() and not working_enabled():
                 return _answer("refused", "tool_unavailable", "Planning lookup is not connected here, so nothing was read.")
         ids = sealed()
         try:
@@ -321,29 +322,55 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
         if name == "cos_shared_lookup":
             from core.shared_files.host_inject import adapter as planning_adapter, journal as planning_journal, kwargs as planning_kwargs
             from core.shared_files.host_lookup import cos_lookup
+            from core.shared_files.host_working import enabled as working_enabled, working as working_files
+            from core.shared_files.working_view import NotCurrent, Unavailable
+            # Issue 977: "find" and "open" read the owner's working files; "planning" + "view" stay the sealed lookup.
+            from core.shared_files.host_working import shape as lookup_shape
             try:
+                wants_working = lookup_shape(args) == "working"
+            except ValueError:
+                return _answer("refused", "arguments_invalid",
+                               "Give find, or open (with offset), or a planning id and view, so nothing was read.")
+            if not (working_enabled() if wants_working else planning_enabled()):
+                return _answer("refused", "tool_unavailable",
+                               "Working files are not connected here, so nothing was read." if wants_working
+                               else "The sealed Planning lookup is not connected here, so nothing was read.")
+            try:
+                sealed_on = not wants_working
                 hits = cos_lookup(
-                    planning_adapter(binding.principal),
+                    planning_adapter(binding.principal) if sealed_on else None,
                     bindings,
                     dict(run_id=ids["run_id"], tool_call_id=ids["tool_call_id"],
                          instance_id=ids["instance_id"], agent_id=ids["agent_id"], session_user=user),
                     lambda b: getattr(b, "origin", None) == "owner" and getattr(b, "scope", None) == "owner",
                     LIMITS[name],
-                    {key: args[key] for key in ("planning", "view") if key in args},
+                    {key: args[key] for key in ("planning", "view", "find", "open", "offset") if key in args},
                     calls=planning_journal(),
                     deliver=lambda _binding, result: result,
-                    **planning_kwargs(),
+                    working=working_files() if wants_working else None,
+                    **(planning_kwargs() if sealed_on else {}),
                 )
             except PermissionError:
-                return _answer("refused", "lookup_denied", "Planning lookup was refused, so nothing was read.")
+                return _answer("refused", "lookup_denied", "The lookup was refused, so nothing was read.")
+            except NotCurrent:
+                return _answer("refused", "not_a_current_file",
+                               "That is not a current working file in the copy I checked. Find it again; "
+                               "it may have changed or may not be a readable format.")
+            except Unavailable:
+                return _answer("refused", "lookup_unavailable",
+                               "I could not check the working files: no verified copy is available here. "
+                               "This does not mean the file does not exist.")
             except LookupError:
                 return _answer("refused", "lookup_unavailable", "That Planning view is not available.")
             except ValueError:
-                return _answer("refused", "arguments_invalid", "Name the planning id and view, so nothing was read.")
+                return _answer("refused", "arguments_invalid",
+                               "Give find, or open (with offset), or a planning id and view, so nothing was read.")
             except Exception:
                 _log.exception("cos tool cos_shared_lookup: outcome unconfirmed")
                 return _answer("unknown", "tool_outcome_unconfirmed",
                                "CoS could not confirm the Planning lookup. Do not repeat it; tell Robert.")
+            if wants_working:
+                return _answer("done", "ok", "Working files lookup complete.", hits)
             rows = [{"source": hit.source, "version": hit.version, "revision": hit.revision,
                      "checked": hit.checked, "topic": hit.topic}
                     for hit in hits]

@@ -33,7 +33,8 @@
       "xai",
       "openai",
       "minimoi-tools",
-      "mc-bounded-search"
+      "mc-bounded-search",
+      "skill-workshop"
     ],
     "entries": {
       "memory-core": {
@@ -108,6 +109,8 @@
             "minimoi_revoke_preference",
             "minimoi_withdraw_gap",
             "minimoi_working_write",
+            "minimoi_actions_read",
+            "minimoi_actions_write",
             "minimoi_task_list",
             "minimoi_task_delegate",
             "minimoi_task_submit",
@@ -148,6 +151,15 @@
       },
       "mc-bounded-search": {
         "enabled": true
+      },
+      "skill-workshop": {
+        "enabled": true,
+        "config": {
+          "autonomous": {
+            "mode": "propose",
+            "channelNotices": false
+          }
+        }
       }
     },
     "load": {
@@ -169,6 +181,10 @@
       "enabled": false
     },
     "toolSearch": false,
+    "codeMode": {
+      "enabled": "auto",
+      "executor": "quickjs"
+    },
     "links": {
       "enabled": false
     },
@@ -265,7 +281,8 @@
             "sessions_send",
             "subagents",
             "agents_list",
-            "web_fetch"
+            "web_fetch",
+            "skill_library"
           ],
           "elevated": {
             "enabled": false
@@ -306,6 +323,7 @@
             "web_search",
             "view_image",
             "session_status",
+            "skill_workshop",
             "minimoi_agent_ask",
             "minimoi_thread_ask",
             "minimoi_escalate",
@@ -361,6 +379,8 @@
             "minimoi_revoke_preference",
             "minimoi_withdraw_gap",
             "minimoi_working_write",
+            "minimoi_actions_read",
+            "minimoi_actions_write",
             "minimoi_task_list",
             "minimoi_task_delegate",
             "minimoi_task_submit",
@@ -392,7 +412,8 @@
             "sessions_send",
             "subagents",
             "agents_list",
-            "web_fetch"
+            "web_fetch",
+            "skill_library"
           ],
           "elevated": {
             "enabled": false

@@ -162,6 +162,44 @@ class DropboxLive:
             parent = rev
         return list(reversed(out))
 
+    def pages(self, folder, cursor):
+        """Current state of one enrolled folder, a page at a time: (entries, cursor, has_more).
+
+        Guarantees every entry is the provider's own metadata object, untouched, and that each page names the
+        cursor that follows it. Refuses (Gap) a page without a cursor. Unlike list_folder above it keeps the path,
+        size, hash and times, and it keeps deletions, which carry no id. Read only.
+        """
+        if cursor:
+            data = self._rpc("files/list_folder/continue", {"cursor": cursor})
+        else:
+            data = self._rpc("files/list_folder", {
+                "path": api_path(folder), "recursive": True, "include_deleted": True,
+                "include_mounted_folders": False, "limit": 2000,
+            })
+        while True:
+            entries, nxt = data.get("entries"), data.get("cursor")
+            if not isinstance(entries, list) or not isinstance(nxt, str) or not nxt:
+                raise Gap
+            more = data.get("has_more") is True
+            yield tuple(e for e in entries if isinstance(e, dict)), nxt, more
+            if not more:
+                return
+            data = self._rpc("files/list_folder/continue", {"cursor": nxt})
+
+    def fetch(self, rev):
+        """Bytes of one exact revision, with the provider's metadata for it. Read only."""
+        if not isinstance(rev, str) or not rev or any(c.isspace() for c in rev):
+            raise Gap
+        body, hdr = self._post(CONTENT + "files/download", self._token, None, content=True,
+                               arg={"path": "rev:" + rev})
+        try:
+            meta = json.loads(hdr)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise Gap from exc
+        if not isinstance(meta, dict) or not isinstance(body, bytes):
+            raise Gap
+        return meta, body
+
     def download(self, folder, file_id, rev):
         body, hdr = self._post(CONTENT + "files/download", self._token, None, content=True,
                                arg={"path": "rev:" + rev})

@@ -562,6 +562,14 @@ class ConferTurnService:
                 "establish delivery for this turn. Use cos_send_to_mc for the current request when "
                 "permitted. Respect Stop, privacy and any uncertain prior delivery. Do not retry or "
                 "choose another route. Leave unrelated work out of the reply.")
+        if (self._mc_send is not None and origin == "owner" and scope is None and not handoff
+                and not (request.binding or {}).get("read_only") and not (request.binding or {}).get("draft")):
+            from domains.cos.mc_send import speaks_to_mc
+            if speaks_to_mc(request.text):
+                # Without it she took these words as addressed to nobody and asked him again (issue 991).
+                context["system_prompt"] += (
+                    "\nIn this message Robert speaks to Master Craftsman by name. That is his instruction to send it: call "
+                    "cos_send_to_mc now, without asking him first, and report what its receipt says.")
         context["binding"] = dict(request.binding) if isinstance(request.binding, dict) else None
         context.pop("output_receipts", None)
         context["allow_output"] = request.channel in ("html_text", "html_voice") and not handoff

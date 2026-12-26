@@ -154,3 +154,55 @@ def test_the_wait_covers_the_first_health_check(monkeypatch):
     ok, waited = _waits(monkeypatch, {"Interval": 180 * second, "StartPeriod": 30 * second}, 10_000)
     assert not ok and 270 <= waited <= 280
     assert _waits(monkeypatch, {}, 10_000)[1] == 162                    # never shorter than before
+
+
+def test_a_read_only_mount_can_be_added_and_nothing_wider():
+    from scripts.staging.clone_container import Refused, read_only_mounts
+    import pytest
+    portal = _portal()
+    extra = read_only_mounts(["/host/copy:/app/runtime/working-files"], portal, exists=lambda p: True)
+    assert extra == ["-v", "/host/copy:/app/runtime/working-files:ro"]
+    cmd, _ = run_command("minimoi-portal", portal, "sha256:new", "/tmp/e.env", None, extra)
+    assert "/host/copy:/app/runtime/working-files:ro" in cmd
+    taken = (portal.get("Mounts") or [{"Destination": "/x"}])[0]["Destination"]
+    portal.setdefault("Mounts", []).append({"Destination": "/x", "Type": "bind", "Source": "/s"})
+    for bad in ("/host/copy:" + taken, "relative:/a", "/a:relative", "/a:/b:rw", "/a/../b:/c", "/a"):
+        with pytest.raises(Refused):
+            read_only_mounts([bad], portal, exists=lambda p: True)
+    with pytest.raises(Refused):
+        read_only_mounts(["/missing:/a"], portal, exists=lambda p: False)
+
+
+def test_a_folder_of_its_own_can_be_added_only_when_no_other_container_reaches_it():
+    """specs/action-log.md: the Action Log's folder is the task service's alone."""
+    import os
+    import stat
+    from scripts.staging.clone_container import Refused, own_mounts
+    folder = lambda p: os.stat_result((stat.S_IFDIR | 0o700, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+    tasks = {"Name": "/tasks", "Mounts": [{"Type": "bind", "Source": "/opt/st/data", "Destination": "/data"}]}
+    other = lambda src: {"Name": "/portal", "Mounts": [{"Type": "bind", "Source": src, "Destination": "/y"}]}
+    prev = {"Name": "/tasks-prev", "Mounts": [{"Type": "bind", "Source": "/opt/st/log", "Destination": "/action-log"}]}
+    ok = own_mounts(["/opt/st/log:/action-log"], "tasks", tasks, [tasks, prev, other("/opt/st/data"), other("/opt/st/logs")], stat=folder)
+    assert ok == ["-v", "/opt/st/log:/action-log:rw"]
+    for reach in ("/opt/st/log", "/opt/st", "/opt", "/opt/st/log/actions"):                # the same, above, inside
+        with pytest.raises(Refused, match="reachable from portal"):
+            own_mounts(["/opt/st/log:/action-log"], "tasks", tasks, [other(reach)], stat=folder)
+    for bad in ("/opt/st/log:/data", "rel:/a", "/opt/st/log:rel", "/opt/st/../log:/a", "/log:/a", "/opt/st/log/:/a"):
+        with pytest.raises(Refused):
+            own_mounts([bad], "tasks", tasks, [], stat=folder)
+    for mode, uid in ((stat.S_IFDIR | 0o750, 0), (stat.S_IFDIR | 0o700, 1000), (stat.S_IFLNK | 0o700, 0), (stat.S_IFREG | 0o600, 0)):
+        with pytest.raises(Refused, match="owned by root"):
+            own_mounts(["/opt/st/log:/a"], "tasks", tasks, [], stat=lambda p: os.stat_result((mode, 0, 0, 1, uid, 0, 0, 0, 0, 0)))
+
+    def missing(p):
+        raise FileNotFoundError(p)
+    with pytest.raises(Refused, match="does not exist"):
+        own_mounts(["/opt/st/log:/a"], "tasks", tasks, [], stat=missing)
+
+
+def test_main_passes_a_folder_of_its_own_on(monkeypatch):
+    got = []
+    monkeypatch.setattr(cc, "clone", lambda *a: got.append(a))
+    assert cc.main(["n", "i", "healthcheck", "--mount-own", "/opt/st/log:/action-log", "--set", "A=1"]) == 0
+    assert got == [("n", "i", "healthcheck", {"A": "1"}, {}, [], ["/opt/st/log:/action-log"])]
+

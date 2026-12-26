@@ -1,6 +1,7 @@
 #!/bin/bash
 # Curator AI Observations cron job for EC2.
-# Runs after the daily briefing is present and skips once today's output exists.
+# Runs after that day's briefing is present and skips once today's output exists. The briefing is weekly, on
+# Sundays (#600), so this is too; its cron line in setup_ec2_cron.sh is Sunday-only to match.
 # Sunday runs also generate the weekly synthesis inside curator_intelligence.py.
 
 set -u

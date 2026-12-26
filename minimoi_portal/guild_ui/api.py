@@ -1183,7 +1183,8 @@ def _delivery_requested(note):
     from . import feature_environ, mc_deliveries
     if has_app_context() and g.get("mc_held_lines"):
         return False        # joined conversation lines: their sort is final, the joined words are not read again
-    return feature_environ().get(mc_deliveries.FLAG) == "1" and mc_deliveries.requested(note.get("text"))
+    from .cos_delivery import instruction
+    return feature_environ().get(mc_deliveries.FLAG) == "1" and mc_deliveries.requested(instruction(note.get("request_id"), note.get("text")))
 
 
 def _command_alone(found, turn, result):
@@ -3143,7 +3144,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
     if files is not None and files.report and not getattr(services.mc, "accepts_files", True):
         return {"error": "files_unsupported", "message": f"The {getattr(services.mc, 'display_name', 'assistant')} does not read "
                 "attached documents. Your note is kept; nothing was sent."}, 422
-    route, route_refusal = _route_snapshot(services, conv, _owner_words(note["text"]),  # before attachment/context augmentation
+    from .cos_delivery import instruction           # "ask MC to think hard about ...": the depth words open what he says to MC
+    route, route_refusal = _route_snapshot(services, conv, instruction(note_id, _owner_words(note["text"])),  # before attachment/context augmentation
                                            attached=_turn_attached(files, note.get("context")), principal=principal)
     if route_refusal is None:
         carried, route_refusal = _carried_history(services, conv, principal, route, note)
@@ -4036,6 +4038,10 @@ RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view
 # the signed-in owner over its exact bytes (connection design v0.2 §2).
 from .tasks_owner_api import RULES as _TASK_OWNER_RULES
 RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _TASK_OWNER_RULES)
+
+# specs/action-log.md: the owner's Actions page. Owner-only; each call is signed for the signed-in owner.
+from .action_log_page import RULES as _ACTION_LOG_RULES
+RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _ACTION_LOG_RULES)
 
 from .task_view import RULES as _TASK_VIEW_RULES
 RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _TASK_VIEW_RULES)

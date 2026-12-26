@@ -21,7 +21,8 @@ def test_cos_meeting_has_only_bound_tools_and_bounded_search():
                                              "gateway"} <= set(tools["deny"])
     assert tools["fs"] == {"workspaceOnly": True} and tools["elevated"] == {"enabled": False}
     assert meeting()["workspace"] != CONFIG["agents"]["entries"]["cos-agent-a"]["workspace"]
-    assert meeting()["skills"] == [] and meeting()["heartbeat"] == {"every": "0m"}
+    assert meeting()["skills"] == [] and "heartbeat" not in meeting()
+    assert {"skill_workshop", "skill_library"} <= set(tools["deny"])          # a meeting only talks: no review, no draft
 
 
 def test_owner_entry_keeps_native_tools_per_robert_q1():

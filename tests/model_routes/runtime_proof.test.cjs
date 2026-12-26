@@ -145,6 +145,82 @@ async function retryScenarios() {
     assert.equal(t.beforeTool({}, {...c, toolCallId: 'y'}).block, true);
   }
 
+  { // a Skill Workshop review may list, view and save a draft, and nothing else; it leaves no row and no receipt
+    const {t, timers, receipts, states} = harness();
+    const run = 'skill-workshop-review:55555555-3333-4333-8333-333333333333';
+    // The digest is written out (sha256 of the run's name, first 16 digits), so the test does not repeat the module's own sum.
+    const review = {agentId: 'mc-chat', runId: run, sessionKey: 'agent:mc-chat:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c'};
+    const call = (toolName, params, c = review) => t.beforeTool({toolName, params}, {...c, toolCallId: 'r1'});
+    t.modelStarted({callId: 'r'}, review);
+    for (const action of ['list', 'view', 'draft']) assert.equal(call('skill_workshop', {action, name: 'x'}), undefined);
+    for (const params of [...['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard'].map(action => ({action})), {action: 'Draft'}, {}, undefined])
+      assert.match(call('skill_workshop', params).blockReason, /action=draft/);
+    for (const tool of ['exec', 'wait', 'write', 'skill_library', 'minimoi_working_write', undefined])
+      for (const action of ['list', 'view', 'draft']) assert.equal(call(tool, {action}).block, true);
+    for (const wrong of [
+      {agentId: 'mc-agent'}, {agentId: undefined}, {sessionKey: undefined}, {sessionKey: 'agent:mc-chat:main'}, {sessionKey: ctx.sessionKey},
+      {sessionKey: review.sessionKey.slice(0, -1) + 'x'}, {sessionKey: review.sessionKey.replace('effects:', 'effects:incognito-')},
+      {runId: run.replace('55555555', '66666666')}, {runId: run + '0'}, {runId: 'x' + run}, {runId: 'skill-workshop-review:broken'}, {runId: undefined},
+    ]) for (const action of ['list', 'view', 'draft'])
+      assert.match(call('skill_workshop', {action}, {...review, ...wrong}).blockReason, /tracking is unavailable/, JSON.stringify(wrong));
+    assert.match(t.beforeTool({toolName: 'skill_workshop', params: {action: 'draft'}, runId: 'other'}, review).blockReason, /conflicts/);
+    await t.ended({success: true}, review); await t.ended({success: false}, review);
+    assert.deepEqual([receipts.length, states.size, timers.pending.size], [0, 0, 0]);
+  }
+
+  { // on the isolated engine a review may run a code-mode program; what the program calls keeps the review's rule
+    const run = 'skill-workshop-review:55555555-3333-4333-8333-333333333333';
+    const review = {agentId: 'mc-chat', runId: run, toolCallId: 'r1', sessionKey: 'agent:mc-chat:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c'};
+    const program = {toolName: 'exec', toolKind: 'code_mode_exec', params: {code: 'x', command: 'x'}}, wait = {toolName: 'wait', params: {runId: 'cm_1'}};
+    const make = isolated => { const states = new Map(), asked = [];
+      return {states, asked, t: tracker({instance, states, publish: async () => assert.fail('no receipt'), ...(isolated && {isolated: agent => { asked.push(agent); return isolated(agent); }})})}; };
+    const open = make(() => true);
+    for (const event of [program, wait]) assert.equal(open.t.beforeTool(event, review), undefined);
+    assert.deepEqual(open.asked, ['mc-chat', 'mc-chat']);
+    for (const action of ['list', 'view', 'draft']) assert.equal(open.t.beforeTool({toolName: 'skill_workshop', params: {action}}, review), undefined);
+    for (const event of [
+      {toolName: 'exec', params: {command: 'x'}}, {toolName: 'exec', toolKind: 'other', params: {command: 'x'}},                // the shell, also from inside a program
+      {toolName: 'exec', params: {command: 'x', toolKind: 'code_mode_exec'}},                                                    // the model can write arguments, not the mark
+      {toolName: 'write', toolKind: 'code_mode_exec', params: {}}, {toolName: 'process', params: {}}, {toolName: 'apply_patch', params: {}},
+      {toolName: 'skills_read', params: {}}, {toolName: 'skill_library', params: {action: 'list'}}, {toolName: 'skill_workshop', params: {action: 'create'}},
+      {toolName: 'skill_workshop', toolKind: 'code_mode_exec', params: {action: 'create'}},
+    ]) assert.match(open.t.beforeTool(event, review).blockReason, /action=draft/, JSON.stringify(event));
+    for (const wrong of [{sessionKey: 'agent:mc-chat:main'}, {agentId: 'mc-agent'}, {runId: run + '0'}])                           // no review: tracked like any run
+      for (const event of [program, wait]) assert.match(open.t.beforeTool(event, {...review, ...wrong}).blockReason, /tracking is unavailable/);
+    assert.equal(open.states.size, 0);
+    for (const shut of [undefined, () => false, () => undefined, () => 'quickjs', () => { throw Error('no config'); }])
+      for (const event of [program, wait]) assert.match(make(shut).t.beforeTool(event, review).blockReason, /action=draft/);
+  }
+
+  { // which engine a config names for an agent: its own setting first, and nothing set is not the isolated one
+    const {isolatedEngine} = require('../../core/model_routes/runtime_proof.cjs');
+    const config = (general, own) => ({tools: {codeMode: general}, agents: {entries: {a: {tools: {codeMode: own}}}}});
+    const quick = {enabled: 'auto', executor: 'quickjs'}, node = {executor: 'node'};
+    for (const [general, own, want] of [[quick, undefined, true], [quick, true, true], [quick, {enabled: false}, true], [node, quick, true], [undefined, quick, true],
+      [quick, node, false], [node, undefined, false], [undefined, undefined, false], [true, undefined, false], ['auto', undefined, false], [{enabled: true}, undefined, false]])
+      assert.equal(isolatedEngine(config(general, own), 'a'), want, JSON.stringify([general, own]));
+    assert.equal(isolatedEngine(config(quick, node), 'b'), true);
+    for (const none of [undefined, null, {}]) assert.equal(isolatedEngine(none, 'a'), false);
+  }
+
+  { // every refusal is reported once, with its rule; an allowed call is not reported, and a failing report changes nothing
+    const said = [], c = id('abababab'), late = id('cdcdcdcd'), timers = fakeTimers();
+    const t = tracker({instance, states: new Map(), timers, publish: async () => {}, onRefuse: (rule, event, x) => said.push([rule, event.toolName, x.runId])});
+    const review = {agentId: 'mc-chat', runId: 'skill-workshop-review:55555555-3333-4333-8333-333333333333', toolCallId: 'r',
+      sessionKey: 'agent:mc-chat:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c'};
+    t.beforeTool({toolName: 'a', runId: 'other'}, c);
+    t.beforeTool({toolName: 'b', params: {}}, review);
+    t.beforeTool({toolName: 'skill_workshop', params: {action: 'list'}}, review);
+    t.beforeTool({toolName: 'c'}, c);
+    t.modelStarted({callId: '1'}, c); t.beforeTool({toolName: 'fine'}, {...c, toolCallId: 'x'});
+    await t.ended({success: false}, c); t.beforeTool({toolName: 'd'}, c);
+    t.modelStarted({callId: '1'}, late); await t.ended({success: true}, late); t.beforeTool({toolName: 'e'}, late);
+    assert.deepEqual(said, [['proof_identity_conflict', 'a', c.runId], ['proof_review', 'b', review.runId], ['proof_untracked', 'c', c.runId],
+      ['proof_between_attempts', 'd', c.runId], ['proof_finished', 'e', late.runId]]);
+    const broken = tracker({instance, states: new Map(), publish: async () => {}, onRefuse: () => { throw Error('log is gone'); }});
+    assert.equal(broken.beforeTool({toolName: 'x'}, c).block, true);
+  }
+
   { // native CLI runs are unchanged: no tracking, no timers, no receipts, their own tool policy
     const {t, timers, receipts} = harness(), n = {...ctx, runId: '44444444-3333-4333-8333-333333333333'};
     t.modelStarted({callId: 'n1'}, n);

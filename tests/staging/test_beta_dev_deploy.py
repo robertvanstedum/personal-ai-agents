@@ -498,6 +498,16 @@ def test_cos_agent_gets_its_config_plugin_and_handbook_plus_the_source_its_build
     assert cos["docker/cos-agent-a/AGENTS.md"] == op.COS_DIR + "AGENTS.md"
 
 
+def test_both_partners_get_the_depth_proof_rules_where_their_image_loads_them():
+    """Left out until 25 December: an update then ran a new plugin beside old rules, and those refused every skill draft
+    (specs/mm13-path2.md section 21)."""
+    path = "core/model_routes/runtime_proof.cjs"
+    for key, dockerfile in (("cos-agent-a", "docker/Dockerfile.cos-agent-a"), ("mc-agent", "docker/mc-agent-container/Dockerfile")):
+        dest = op.files_for(op.TARGETS[key], [path])[path]
+        text = (ROOT / dockerfile).read_text()
+        assert f"COPY --chown=root:root {path} {dest}\n" in text and f"ENV MINIMOI_RUNTIME_PROOF_MODULE={dest}\n" in text
+
+
 def test_an_image_with_nothing_changed_is_skipped():
     for key in ("records", "cos-board", "supervisor"):
         assert where(key) == {}, key
