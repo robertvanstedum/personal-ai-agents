@@ -151,3 +151,41 @@ def test_a_whole_message_and_its_exchange_are_kept_as_separate_notes(door):
     assert [k["author_kind"] for k in kept[:2]] == ["platform"] * 2 and kept[0]["id"] < kept[1]["id"] < note["id"]
     assert "Is the reader ready?" in kept[0]["text"] and "CoS's reply" in kept[1]["text"]
     assert whole in json.loads(json.dumps(str(runtime.sent[0]))) and "Do not ask which agent" in str(runtime.sent[0])
+
+
+def test_a_second_hand_over_during_the_first_turn_is_refused_at_the_door_and_goes_when_mc_is_free(door):
+    """Issue 991: this ledger admits both, as the real one may for two chats. The second was accepted and then ended not_sent, busy."""
+    from minimoi_portal.guild_ui import api
+    client, runtime, ledger, replies, services, principal = door
+    services.principal_for_test = principal
+    answer, during = runtime.answer, []
+
+    def while_answering(body, headers):
+        if not during:
+            during.append(None)
+            during[0] = _post(client, words="ask Codex: the second one", did="6" * 40, source="2" * 40)
+        return answer(body, headers)
+    runtime.answer = while_answering
+    first = _post(client, words="ask Codex: the first one", did="5" * 40, source="1" * 40)
+    assert first.status_code == 202 and during[0].status_code == 409
+    assert during[0].get_json()["state"] == "refused" and during[0].get_json()["code"] == "busy"
+    assert len(runtime.sent) == 1 and [state for state, _ in ledger.finished] == ["answered"]
+    assert not api._MC_INFLIGHT
+    again = _post(client, words="ask Codex: the second one", did="6" * 40, source="2" * 40)       # the same delivery, now that he is free
+    assert again.status_code == 202 and again.get_json()["replayed"] is False
+    assert len(runtime.sent) == 2 and [r["delivery_id"][0] for r in replies] == ["5", "6"]
+    assert [state for state, _ in ledger.finished] == ["answered", "answered"]
+    _post(client, words="ask Codex: the second one", did="6" * 40, source="2" * 40)
+    assert len(runtime.sent) == 2                                                                    # and never a second time
+
+
+def test_a_hand_over_while_he_is_in_mcs_own_chat_is_refused_too(door):
+    from minimoi_portal.guild_ui import api
+    client, runtime, ledger, replies, services, principal = door
+    slot = (principal, "c-other", 7, 1)                       # his streamed turn in another chat
+    assert api._mc_acquire(slot)
+    try:
+        assert _post(client).get_json()["code"] == "busy" and not runtime.sent and not ledger.finished
+        assert api._MC_INFLIGHT == {slot}
+    finally:
+        api._mc_release(slot)

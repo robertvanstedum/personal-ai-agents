@@ -75,6 +75,18 @@ def rows(owner):
     return _sql("SELECT id, state FROM guild.mc_turn_ledger WHERE principal = %s ORDER BY id", (owner,))
 
 
+def test_a_note_can_be_looked_up_without_claiming_anything(owner):
+    led = ledger()
+    assert led.recorded(owner, "note-none") is None and rows(owner) == []
+    got = admit(led, owner, note="note-" + owner)
+    seen = led.recorded(owner, "note-" + owner)
+    assert (seen["id"], seen["state"], seen["conversation_id"]) == (got.entry["id"], "claimed", "c-1")
+    assert led.recorded("test-ledger-other", "note-" + owner) is None
+    led.finish(got.claim, "not_sent", {})
+    assert led.recorded(owner, "note-" + owner)["state"] == "not_sent"
+
+
+
 # ── one running turn per owner, across conversations and workers ──────────────
 
 def test_first_turn_is_recorded_and_claimed_before_dispatch(owner):

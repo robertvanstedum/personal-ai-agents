@@ -297,6 +297,13 @@ def gate(services, environ, *, principal, conversation_id, note_request_id, requ
                   ledger_id=entry.get("id"), state=entry.get("state"), outcome=entry.get("outcome") or {})
 
 
+def recorded(services, environ, *, principal, note_request_id):
+    """This note's ledger entry, or None (none, or the ledger is off). LedgerUnavailable or Refusal when it cannot be read:
+    the caller must not take that for "none"."""
+    ledger = _ledger(services, environ)
+    return None if ledger is None else ledger.recorded(principal, note_request_id)
+
+
 # ── the queue (issue #346 P2) ────────────────────────────────────────────────
 def enqueue(services, environ, *, principal, conversation_id, note_request_id, request_id,
             attachment_ids=None, topic_refs=None, send_now=False, first=False) -> dict:

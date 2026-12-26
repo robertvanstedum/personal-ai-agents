@@ -6,9 +6,10 @@
 Spec: specs/cos-to-mc.md. It becomes an ordinary on-record turn in Robert's MC history, in a separate "Through CoS" conversation per
 source chat: his note, labelled as his words through CoS, whose text is exactly his whole message. MC's owner-intent guard reads the
 part of it that he says to MC (``instruction``) and nothing else. Earlier messages he leaned on are separate platform notes beside it,
-each quoted, with its true author. The claim comes from the normal turn ledger before
-anything is kept, so a busy or paused MC refuses honestly, nothing queues, and the deploy guard sees the turn in flight. The
-ledger's ids come from the CoS turn, so a replay never dispatches twice. MC's answer goes back on the signed reply path.
+each quoted, with its true author. MC's attention is claimed before
+anything is kept and before "accepted" is said: the normal turn ledger, and the owner's one in-flight slot. So a busy or paused MC
+refuses honestly, "accepted" means the turn has MC to itself, nothing queues, and the deploy guard sees the turn in flight. The
+ledger's ids come from the CoS turn, so a replay never dispatches twice; a refusal records nothing, so the same delivery may come again. MC's answer goes back on the signed reply path.
 """
 from __future__ import annotations
 
@@ -220,6 +221,7 @@ class Receiver:
         self.gate = gate or ledger_gate.gate
         self.spawn = spawn or (lambda fn: threading.Thread(target=fn, name="mc-through-cos", daemon=True).start())
         self.post, self.sleep = post or requests.post, sleep
+        self._claiming = threading.Lock()
 
     def _verified(self, raw) -> bool:
         key = PA.load_key(os.environ.get("PORTAL_COS_OWNER_KEY_FILE"))
@@ -253,38 +255,76 @@ class Receiver:
             return _refused("delivery_invalid", "That delivery could not be read, so nothing was sent to MC.", 422)
         return self._accept(body)
 
-    def _accept(self, body):
+    def _claim(self, body, note_id, request_id):
+        """(refusal or replay to answer with, None) or (None, (turn, conversations, conversation)).
+
+        MC's attention is claimed here, before "accepted" is said, and it takes both claims a turn needs. The ledger alone is
+        not enough: it may admit two turns of the owner in two chats, while a turn on this path runs only when no other one
+        does (api._mc_acquire), so a second hand-over was accepted and then found MC busy (issue 991). A refusal gives back
+        what it took and records nothing, so the same delivery may come again."""
+        from . import api
         from .conversations import conversations_of
-        from .floor_state import mc_view
+        from .mc import ledger_gate
         from .mc.ledger_gate import Refusal
+        services, principal = self.services, self.principal
+        attached = len(_items(body))
+        held = turn = None
+
+        def replayed(cid, entry_id, state):
+            if state == "not_sent":                      # recorded, and proven to have ended before MC read it
+                return _refused("not_delivered", "An earlier attempt at this message ended before MC read it. Nothing was sent again.")
+            return jsonify(state="accepted", replayed=True, conversation_id=cid, note_request_id=note_id, attached=attached,
+                           ledger_id=entry_id), 200
+        # One delivery at a time through these lines, so the same one arriving twice at once is told apart from a busy MC.
+        with self._claiming:
+            try:
+                held = api._mc_acquire(principal)
+                if not held:
+                    try:
+                        same = ledger_gate.recorded(services, self.environ, principal=principal, note_request_id=note_id)
+                    except Exception:                    # it may be this very delivery that is running: neither yes nor no
+                        _log.exception("through cos: busy, and the record could not be read")
+                        return (jsonify(state="unknown"), 503), None
+                    if same:
+                        return replayed(same["conversation_id"], same["id"], same["state"]), None
+                    return _refused("busy", ledger_gate.BUSY_WORDS), None
+                conversations = conversations_of(services)
+                # Old deliveries retain their replay key. New signed sources never use the shared floor.
+                key = KEY + "-" + body["source"] if body.get("source") else KEY
+                conv, repeated = conversations.create(principal, key=key)
+                if not repeated:
+                    conv = conversations.rename(conv["id"], principal, TITLE)
+                if conv.get("archived"):
+                    conv = conversations.set_archived(conv["id"], principal, False)
+                turn = self.gate(services, self.environ, principal=principal, conversation_id=conv["id"], note_request_id=note_id,
+                                 request_id=request_id, kind="typed")
+                if turn is None:                         # the ledger is off: a turn nobody can see in flight is never started
+                    return _refused("ledger_off", "MC's turn ledger is off here.", 503), None
+                return None, (turn, conversations, conv)
+            except Refusal as refused:
+                if refused.body.get("error") in ("already_done", "already_dispatched"):
+                    return replayed(conv["id"], refused.body.get("ledger_id"), refused.body.get("state")), None
+                return _refused(str(refused.body.get("error") or "refused"), str(refused.body.get("message") or "MC could not take it.")), None
+            except Exception:
+                _log.exception("through cos: nothing claimed")
+                return _refused("mc_unavailable", "MC's records could not be reached.", 503), None
+            finally:
+                if held and turn is None:
+                    api._mc_release(principal)
+
+    def _accept(self, body):
+        from . import api
+        from .floor_state import mc_view
         from .payment_scrub import scrub
         from .stores import Author, GUILD_PLATFORM
         services, principal, did = self.services, self.principal, body["delivery_id"]
         note_id, request_id = NOTE_PREFIX + did, "cosreq-" + did
         if not services.mc_turns or not mc_view(services, notes_ok=True)["turns"]:
             return _refused("mc_unavailable", "MC is not available right now.", 503)
-        turn = None
-        try:
-            conversations = conversations_of(services)
-            # Old deliveries retain their replay key. New signed sources never use the shared floor.
-            key = KEY + "-" + body["source"] if body.get("source") else KEY
-            conv, repeated = conversations.create(principal, key=key)
-            if not repeated:
-                conv = conversations.rename(conv["id"], principal, TITLE)
-            if conv.get("archived"):
-                conv = conversations.set_archived(conv["id"], principal, False)
-            turn = self.gate(services, self.environ, principal=principal, conversation_id=conv["id"], note_request_id=note_id,
-                             request_id=request_id, kind="typed")
-        except Refusal as refused:
-            if refused.body.get("error") in ("already_done", "already_dispatched"):
-                return jsonify(state="accepted", replayed=True, conversation_id=conv["id"], note_request_id=note_id,
-                               attached=len(_items(body)), ledger_id=refused.body.get("ledger_id")), 200
-            return _refused(str(refused.body.get("error") or "refused"), str(refused.body.get("message") or "MC could not take it."))
-        except Exception:
-            _log.exception("through cos: nothing claimed")
-            return _refused("mc_unavailable", "MC's records could not be reached.", 503)
-        if turn is None:                                 # the ledger is off: a turn nobody can see in flight is never started
-            return _refused("ledger_off", "MC's turn ledger is off here.", 503)
+        answer, claimed = self._claim(body, note_id, request_id)
+        if claimed is None:
+            return answer
+        turn, conversations, conv = claimed
         try:
             floor = services.floor.for_floor(conv["notes_floor"])
             from core import owner_referent as R
@@ -307,12 +347,21 @@ class Receiver:
         except Exception:
             _log.exception("through cos: the note could not be confirmed")
             turn.finish_not_sent({"error": "unavailable"})
+            api._mc_release(principal)
             return _refused("notes_unavailable", "MC's notes could not be saved.", 503)
-        self.spawn(lambda: self._run(turn, conversations, conv, floor, kept.value, note_id, request_id, block, did))
-        return jsonify(state="accepted", replayed=False, conversation_id=conv["id"], note_request_id=note_id, attached=len(items),
-                       ledger_id=turn.entry.get("id")), 202
+        accepted = jsonify(state="accepted", replayed=False, conversation_id=conv["id"], note_request_id=note_id, attached=len(items),
+                           ledger_id=turn.entry.get("id")), 202
+        try:
+            self.spawn(lambda: self._run(turn, conversations, conv, floor, kept.value, note_id, request_id, block, did))
+        except RuntimeError:                             # no worker could be started, so no turn holds the claims
+            _log.exception("through cos: no worker")
+            turn.finish_not_sent({"error": "unavailable"})
+            api._mc_release(principal)
+            return _refused("mc_unavailable", "MC could not start on it.", 503)
+        return accepted
 
     def _run(self, turn, conversations, conv, floor, note, note_id, request_id, block, did):
+        """The accepted turn, in its worker. It owns both claims from here and gives them back before the answer goes to CoS."""
         from . import _worker_config, api
         answer = None
         try:
@@ -321,13 +370,15 @@ class Receiver:
                     answer, status = api.run_mc_turn(self.services, conversations=conversations, floor=floor, conv=conv,
                                                      principal=self.principal, note=note, note_id=note_id,
                                                      request_id=request_id, attachment_ids=[], ledger_turn=turn,
-                                                     delivered_data=block)
+                                                     delivered_data=block, slot_held=True)
                     turn.finish_model(answer, status)
                 except BaseException:
                     api._ledger_abort(turn, "model")
                     raise
         except Exception:
             _log.exception("through cos %s: the turn ended without an answer", did[:8])
+        finally:
+            api._mc_release(self.principal)
         self._reply(did, answer)
 
     def _reply(self, did, answer):

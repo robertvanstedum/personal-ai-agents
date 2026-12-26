@@ -591,6 +591,20 @@ class BindingStore:
                              (delivery_id, turn_id, conversation_id, _iso(self._clock())))
             return cur.rowcount == 1
 
+    def last_delivery(self, conversation_id: str) -> dict | None:
+        """The newest delivery of this CoS conversation, or None."""
+        row = self._db().execute("SELECT delivery_id FROM mc_deliveries WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1",
+                                 (conversation_id,)).fetchone()
+        return self.delivery(row["delivery_id"]) if row else None
+
+    def reopen_delivery(self, delivery_id: str, receipt: dict) -> bool:
+        """Before a refused delivery is posted once more. True for one caller only, and only while the record still holds this
+        refusal: a delivery that is on its way, sent or unknown is never reopened."""
+        with self._tx() as db:
+            cur = db.execute("UPDATE mc_deliveries SET state='sending', receipt=NULL WHERE delivery_id=? AND state='refused' "
+                             "AND receipt=?", (delivery_id, json.dumps(receipt, sort_keys=True)))
+            return cur.rowcount == 1
+
     def finish_delivery(self, delivery_id: str, state: str, receipt: dict) -> None:
         if state not in ("sent", "refused", "unknown"):
             raise ValueError("unknown delivery state")
