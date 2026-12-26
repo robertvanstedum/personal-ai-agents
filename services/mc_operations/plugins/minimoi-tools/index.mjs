@@ -730,12 +730,14 @@ export default {id: 'minimoi-tools', name: 'MiniMoi tools', register(api) {
   const state = process.env.OPENCLAW_STATE_DIR;
   const seal = sealHook({sealer, tools, agents, mark: state ? toolStartMarker(`${state}/mc-tool-starts`) : undefined});
   if (process.env.MINIMOI_DEPTH_PROOF === '1') {
-    const {tracker} = createRequire(import.meta.url)(process.env.MINIMOI_RUNTIME_PROOF_MODULE || '../../../../core/model_routes/runtime_proof.cjs');
+    const {tracker, isolatedEngine} = createRequire(import.meta.url)(process.env.MINIMOI_RUNTIME_PROOF_MODULE || '../../../../core/model_routes/runtime_proof.cjs');
     if (!state) throw Error('Depth proof requires private runtime state');
     const dir = `${state}/mc-depth-proof`;
     mkdirSync(dir, {recursive: true});
     writeFileSync(`${dir}/instance`, INSTANCE);
-    const proof = tracker({instance: INSTANCE, onRefuse: refused, publish: async evidence => {
+    // The config as it is at the call, not at the start. The start already refused any other engine; this is the second lock.
+    const isolated = agent => isolatedEngine(api.runtime?.config?.current?.() ?? api.config, agent);
+    const proof = tracker({instance: INSTANCE, onRefuse: refused, isolated, publish: async evidence => {
       const temp = `${dir}/${evidence.run}.tmp`;
       writeFileSync(temp, JSON.stringify(evidence), {mode: 0o644});
       renameSync(temp, `${dir}/${evidence.run}.json`);
