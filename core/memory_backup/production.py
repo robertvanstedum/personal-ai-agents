@@ -71,8 +71,8 @@ RUNBOOK (exact commands; nothing below has been run against real S3 or EC2).
     Mac: inside the 00:00-06:00 Chicago window after capture (00:15) and index (02:30) and alongside the 04:30 backup, e.g. 05:00 Chicago, via a launchd
       calendar job running ``runtime_install.py``-style ``run-job`` under the shared vault-batch lock (that runner holds the lock, so the job passes
       ``--no-batch-lock``) with MOI_BATCH_DEADLINE_EPOCH set to 06:00.
-    EC2: shortly after, 06:15 America/Chicago, in root's crontab the same way scripts/setup_ec2_cron.sh installs entries (install_if_missing on a unique
-      match string). The host clock is UTC, so the entry uses CRON_TZ (cronie) to stay on Chicago time; appended at the END of the crontab it applies
+    EC2: shortly after, 06:15 America/Chicago, in root's crontab the same way scripts/setup_ec2_cron.sh installs entries (one line per job, other lines
+      kept, nothing written when the table cannot be read). The host clock is UTC, so the entry uses CRON_TZ (cronie) to stay on Chicago time; appended at the END of the crontab it applies
       only to the lines after it, so existing entries keep their timing:
         CRON_TZ=America/Chicago
         15 6 * * * AWS_DEFAULT_REGION=us-east-1 /usr/bin/python3 -I -B /opt/minimoi/vault-tools/current/scripts/vault/production_refresh.py refresh --execute >> /opt/minimoi/logs/vault_refresh.log 2>&1
