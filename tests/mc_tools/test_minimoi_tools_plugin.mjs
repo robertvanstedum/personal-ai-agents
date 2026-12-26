@@ -463,7 +463,7 @@ test('a refusal is one line with names only: tool, skill action, rule, review; n
   assert.doesNotThrow(() => refusalLog('p', () => { throw Error('log is gone'); })('r', {}, ctx));
 });
 
-test('with depth proof on, a review may list, view and draft, and every other call is refused with one line', t => {
+test('with depth proof on, a review may list, view and draft, from a program on the isolated engine too, and every other call is refused with one line', t => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mc-tools-'))), file = join(dir, 'token');
   writeFileSync(file, 'q'.repeat(40) + '\n'); chmodSync(file, 0o600);
   const names = ['MINIMOI_DEPTH_PROOF', 'MINIMOI_RUNTIME_PROOF_MODULE', 'OPENCLAW_STATE_DIR'], saved = names.map(n => process.env[n]), realFetch = globalThis.fetch;
@@ -476,12 +476,14 @@ test('with depth proof on, a review may list, view and draft, and every other ca
   delete process.env.MINIMOI_RUNTIME_PROOF_MODULE;                   // the repository's file, the one his Dockerfile copies
   globalThis.fetch = async () => json(200, {status: 'recorded'});
   const hooks = {};
+  let current;                                                       // the gateway's config at the moment of the call
   plugin.register({pluginConfig: {enabled: true, endpoint: 'http://127.0.0.1:5011/internal/mc/v1/tools', tokenFile: file, tools: ['minimoi_guest_requests']},
+                   config: {tools: {codeMode: {executor: 'quickjs'}}}, runtime: {config: {current: () => current}},
                    on: (name, handler) => { (hooks[name] ??= []).push(handler); }, registerTool: () => {}});
   assert.equal(hooks.before_tool_call.length, 1);
-  const refusal = (toolName, params, ctx) => {
+  const refusal = (toolName, params, ctx, toolKind) => {
     let out;
-    const lines = warned(() => { out = hooks.before_tool_call[0]({toolName, params}, ctx); });
+    const lines = warned(() => { out = hooks.before_tool_call[0]({toolName, params, ...(toolKind && {toolKind})}, ctx); });
     if (out === undefined) { assert.deepEqual(lines, []); return undefined; }
     assert.equal(out.block, true);
     assert.equal(lines.length, 1, lines.join('\n'));
@@ -494,8 +496,16 @@ test('with depth proof on, a review may list, view and draft, and every other ca
     for (const action of ['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard'])
       assert.deepEqual(refusal('skill_workshop', {action, name: PRIVATE}, review), {tool: 'skill_workshop', action, rule: 'proof_review', review: true});
     assert.deepEqual(refusal('skill_library', {action: 'list'}, review), {tool: 'skill_library', action: 'list', rule: 'proof_review', review: true});
-    for (const tool of ['exec', 'wait', 'read', 'write', 'minimoi_guest_requests'])
+    for (const tool of ['exec', 'read', 'write', 'minimoi_guest_requests'])
       assert.deepEqual(refusal(tool, {action: 'draft', command: PRIVATE}, review), {tool, rule: 'proof_review', review: true});
+    // Code mode's exec and wait: only while the config names the isolated engine for this agent, asked at each call.
+    const program = () => refusal('exec', {code: PRIVATE, command: PRIVATE}, review, 'code_mode_exec'), wait = () => refusal('wait', {runId: PRIVATE}, review);
+    for (current of [{tools: {codeMode: {executor: 'quickjs'}}}, undefined]) assert.deepEqual([program(), wait()], [undefined, undefined]);
+    for (current of [{}, {tools: {codeMode: {executor: 'node'}}}, {tools: {codeMode: {executor: 'quickjs'}}, agents: {entries: {[agentId]: {tools: {codeMode: {executor: 'node'}}}}}}]) {
+      assert.deepEqual(program(), {tool: 'exec', code_mode: true, rule: 'proof_review', review: true});
+      assert.deepEqual(wait(), {tool: 'wait', rule: 'proof_review', review: true});
+    }
+    current = undefined;
   }
   for (const action of ['list', 'view', 'draft']) {                  // a normal session, or another agent's review session, is no review's
     for (const wrong of [{sessionKey: SESSION}, {sessionKey: reviewOf('mc-agent').sessionKey}, {agentId: 'mc-agent'}])
