@@ -18,6 +18,7 @@ Output is counts only: no file name is printed or logged. Standard library only,
 """
 from __future__ import annotations
 
+import errno
 import argparse
 import fnmatch
 import hashlib
@@ -181,7 +182,9 @@ def main(argv=None) -> int:
     except Refused as exc:
         record = {"ok": False, "reason": str(exc)}
     except OSError as exc:
-        record = {"ok": False, "reason": "copy failed: " + type(exc).__name__}
+        # The error's name and code only: a path could carry a private file name into a status file or a log.
+        code = errno.errorcode.get(exc.errno, str(exc.errno)) if exc.errno else "no code"
+        record = {"ok": False, "reason": "copy failed: %s (%s)" % (type(exc).__name__, code)}
     record.update(job="working-files-publish", started=started, finished=time.time())
     if not args.dry_run:
         try:
