@@ -228,21 +228,3 @@ source no longer has; write the new marker beside the old one; replace the marke
 "copy failed at step '<step>': <error name> (<code>)". Still no path. A successful run also counts
 `store_copies_unreadable`: store copies it had to compare by content and could not read.
 Tests: a refused operation is named by its step and never by a path; unreadable store copies are counted.
-
-## 16. Upload route for the publisher (built and tested against a fake store; not switched on)
-
-The scheduled job cannot change files in the store's desktop folder on the owner's workstation (section 15's log
-line; step checks under the job's identity: it cannot list, read, replace or remove existing files there, with all
-files downloaded too; the cause is not confirmed by a log). One answer is a macOS permission the owner would grant
-to the system Python, which covers every script that Python runs. The other is this route: the manifest names
-`upload` in place of `destination`, and the publisher lists the store and sends changed files over the store's API.
-
-Same guarantees as section 13: complete scan or nothing; changes by content (the store's content hash, computed
-locally, against the store's listing); removal only with prune and only after both sides are fully seen; marker
-last; counts and fixed step names only, no path. New needs: a consent that may write, on the workstation only, in
-its own 0600 file, and the app key in a 0600 file. The host's consent stays read-only. The store's app is limited
-to its app folder.
-
-Tests: `tests/test_working_files_publish_upload.py` (8), with a fake store and the network call replaced so a test
-cannot reach out. Not done: a run against the real store, which waits for the owner's choice and the new consent;
-Codex's review of this section.
