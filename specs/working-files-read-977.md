@@ -217,3 +217,14 @@ Test: `tests/mc_tools/test_planning_read_points_to_working_files.py`.
 
 Not checked: that call ran inside the partner's code mode, which finds tools by searching a catalogue; whether that
 search shows the lookup's description as written here is not verified. Not on staging yet.
+
+## 15. The publisher names the refused step (Codex's release review)
+
+Codex's review of the release candidate found the scheduled job's log said only "copy failed: PermissionError
+(EPERM)", not which operation was refused. The publisher now records the step under way, one of a fixed set of
+phrases (scan the source; list the store folder; compare with the store copy; make a folder in the store; write a new
+copy beside the store copy; read the new copy back; replace the store copy with the new copy; remove a store file the
+source no longer has; write the new marker beside the old one; replace the marker), and the failure reads
+"copy failed at step '<step>': <error name> (<code>)". Still no path. A successful run also counts
+`store_copies_unreadable`: store copies it had to compare by content and could not read.
+Tests: a refused operation is named by its step and never by a path; unreadable store copies are counted.

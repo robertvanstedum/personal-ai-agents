@@ -139,6 +139,42 @@ def test_a_refused_replace_leaves_no_half_made_copy(desk, monkeypatch):
     assert not list(manifest["destination"].rglob("*.publishing"))
 
 
+def test_a_refused_operation_is_named_by_its_step_and_never_by_a_path(desk, monkeypatch, capsys):
+    """Codex's release review: the log said EPERM and not which operation was refused."""
+    path = desk["write"]()
+
+    real = os.replace
+
+    def refuse(a, b):
+        if desk["dst"] not in Path(b).parents:
+            return real(a, b)                  # the status file, outside the store, is still written
+        raise PermissionError(1, "refused", str(desk["dst"] / "PRIVATE-NAME.md"))
+    monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(PermissionError) as caught:
+        wfp.publish(wfp.load_manifest(path))
+    assert caught.value.step == "replace the store copy with the new copy"
+    wfp.main(["--manifest", str(path)])
+    said = capsys.readouterr()
+    said = said.out + said.err + (wfp.HOME / "status.json").read_text()
+    assert "copy failed at step 'replace the store copy with the new copy': PermissionError (EPERM)" in said
+    assert "PRIVATE-NAME" not in said and str(desk["dst"]) not in said
+
+
+def test_store_copies_that_cannot_be_read_are_counted(desk, monkeypatch):
+    manifest = wfp.load_manifest(desk["write"]())
+    wfp.publish(manifest)
+    (wfp.HOME / wfp.LEDGER).unlink()
+    real = wfp.content_id
+
+    def refuse(path):
+        if desk["dst"] in Path(path).parents and not Path(path).name.endswith(".publishing"):
+            raise PermissionError(1, "refused")
+        return real(path)
+    monkeypatch.setattr(wfp, "content_id", refuse)
+    out = wfp.publish(manifest)
+    assert out["store_copies_unreadable"] == out["copied"] == out["files"] > 0
+
+
 def _marker(desk):
     return (desk["dst"] / wfp.MARKER).read_text()
 
