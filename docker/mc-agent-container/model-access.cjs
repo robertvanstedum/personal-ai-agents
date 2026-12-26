@@ -3,6 +3,7 @@
 //   virtual key is not a provider credential). overlay() builds that policy and validate() refuses any config outside it.
 // - which plugins may load: pluginLists() merges the allow and deny lists, and validate() refuses a config in which the
 //   Skill Workshop could change skills on its own.
+// - which engine runs the programs of code mode: codeEngine(), asked by validate(), accepts the isolated one only.
 // - the start-up helper retireSettings(), the only code here that writes his live config: it takes out settings his OpenClaw
 //   no longer accepts, and changes nothing else in the file (specs/mm13-path2.md section 20).
 const fs = require('node:fs');
@@ -196,6 +197,22 @@ function workshopState(config) {
   if (denied(config.plugins)) return 'denied on this host (plugins.deny); no drafts';
   return config.plugins.entries[WORKSHOP].enabled === false ? 'disabled; no drafts' : 'mode ' + WORKSHOP_MODE;
 }
+// Code mode: on some models OpenClaw lets the model write a small program that calls the tools (specs/mm13-path2.md section 20).
+// CODE_ENGINE is the only engine such a program may run on here: OpenClaw's isolated one. Its default, `node`, is by its own
+// documentation not a security boundary. If the engine cannot load, OpenClaw fails the run and never falls back to the other
+// (src/agents/code-mode-executor.ts, v2026.12.16), so the setting is all there is to check. MC and CoS have the same words here.
+const CODE_ENGINE = 'quickjs';
+/** The engine's name, for the log. Throws, with the names of the settings and never a value, if any agent's code mode could run on
+ *  another engine: nothing set counts as another, and an agent's own setting beats the general one. It does not ask whether code mode is on. */
+function codeEngine(config) {
+  const own = Object.entries(config.agents?.entries || {}).filter(([, agent]) => {
+    const setting = agent?.tools?.codeMode;
+    return setting && typeof setting === 'object' && Object.hasOwn(setting, 'executor') && setting.executor !== CODE_ENGINE;
+  }).map(([id]) => `agents.entries.${id}.tools.codeMode.executor`);
+  const wrong = [...(config.tools?.codeMode?.executor === CODE_ENGINE ? [] : ['tools.codeMode.executor']), ...own];
+  if (wrong.length) throw Error('Code mode could run on an engine that is not isolated: must be ' + CODE_ENGINE + ': ' + wrong.join(', '));
+  return CODE_ENGINE;
+}
 // The two plugin lists of the merged config, from the image's policy and the live config. Both are unions, so what a sign-in
 // allowed and what someone denied by hand stay: a host's deny beats the image's allow. What the image denies is taken out of
 // allow. It does not check that list; start.sh does. No deny anywhere: no deny key, so an unchanged config stays unchanged.
@@ -204,13 +221,14 @@ function pluginLists(image, live) {
   const imageDenies = image.plugins?.deny || [], deny = union('deny');
   return {allow: union('allow').filter(p => !imageDenies.includes(p)), ...(deny.length ? {deny} : {})};
 }
-// Throws, with names and never values, on a config outside MC's policy. The two checks on skills come first because they
-// hold in every mode, the legacy plan included, where the model checks return early.
+// Throws, with names and never values, on a config outside MC's policy. The checks on skills and on code mode's engine come first
+// because they hold in every mode, the legacy plan included, where the model checks return early.
 function validate(config, env) {
   if (!workshopApproved(config)) throw Error('Skill Workshop could change skills on its own: plugins.entries.skill-workshop.config.autonomous.mode must be '
     + WORKSHOP_MODE + ', or plugins.deny must name skill-workshop');
   const openings = libraryOpenings(config);
   if (openings.length) throw Error('An agent could publish skills with skill_library: every agent must deny it and no list may allow it; see ' + openings.join(', '));
+  codeEngine(config);
   if (mode(env) === 'plan') {
     if (!env.MC_PLAN_MODEL) return; // preserve legacy plan behavior until explicitly selected
     const wanted = overlay(env);
@@ -350,7 +368,7 @@ function retireSettings(file) {
   }
   return removed;
 }
-module.exports = {WORKSHOP_MODE, firstConfig, refuseUnrecordedWorkshop, workshopState, pluginLists, RETIRED_SETTINGS, removeRetired, retireSettings, mode, overlay, validate, planRoutes, meteredRoutes, primaryRef, failoverRoutes, retire, claudeSettings, ROUTE};
+module.exports = {WORKSHOP_MODE, CODE_ENGINE, codeEngine, firstConfig, refuseUnrecordedWorkshop, workshopState, pluginLists, RETIRED_SETTINGS, removeRetired, retireSettings, mode, overlay, validate, planRoutes, meteredRoutes, primaryRef, failoverRoutes, retire, claudeSettings, ROUTE};
 if (require.main === module) {
   try { mode(process.env); } catch (e) { console.error(e.message); process.exit(78); }
 }

@@ -619,3 +619,78 @@ def test_an_agent_without_its_own_list_of_skills_is_refused_by_name(agent):
     assert state(good) == "mode propose\n"
     del good["agents"]["entries"][agent]["skills"]
     assert state(good).startswith(f"refused: agents.entries.{agent}.skills is not a list")
+
+
+# ── Code mode runs on the isolated engine only (section 20) ──
+
+ENGINE = {"enabled": "auto", "executor": "quickjs"}
+
+
+def test_the_image_names_the_isolated_engine_and_leaves_code_mode_to_the_model():
+    """An object without `enabled` would switch code mode off (docs/tools/code-mode/configuration.md, v2026.12.16)."""
+    assert SEED["tools"]["codeMode"] == ENGINE
+    assert not any("codeMode" in a["tools"] for a in SEED["agents"]["entries"].values())
+    r = subprocess.run(["node", "-p", "require(process.argv[1]).CODE_ENGINE", str(ACCESS)], capture_output=True, text=True, check=True, timeout=20)
+    assert r.stdout == "quickjs\n"
+
+
+@pytest.mark.parametrize("setting", [None, "auto", False, {"enabled": "auto"}, {"enabled": "auto", "executor": "node", "timeoutMs": 5000}],
+                         ids=["absent", "word", "off", "no-engine", "other-engine"])
+def test_a_live_config_from_before_gets_the_engine_at_its_next_start(start, setting):
+    c = production_shape()
+    del c["tools"]["codeMode"]
+    if setting is not None:
+        c["tools"]["codeMode"] = setting
+    write(start.live, c)
+    r, calls = start()
+    assert r.returncode == 0 and calls == ["patch", "validate"], r.stderr
+    assert "Skill Workshop: mode propose; code mode engine quickjs\n" in r.stderr
+    extra = {"timeoutMs": 5000} if isinstance(setting, dict) and "timeoutMs" in setting else {}
+    assert json.loads(start.live.read_text())["tools"]["codeMode"] == {**extra, **ENGINE}
+    r, calls = start()
+    assert r.returncode == 0 and calls == ["validate"], r.stderr
+
+
+def test_an_engine_set_by_hand_for_one_agent_refuses_the_start(start):
+    """The image sets the general setting only, and an agent's own beats it, so the merge cannot put this right."""
+    c = production_shape()
+    agent_tools(c, "mc-chat")["codeMode"] = {"executor": "node"}
+    before = write(start.live, c).read_bytes()
+    r, calls = start()
+    assert r.returncode == 78 and calls == [] and start.live.read_bytes() == before
+    assert "must be quickjs: agents.entries.mc-chat.tools.codeMode.executor\n" in r.stderr
+
+
+def test_a_patch_that_did_not_bring_the_engine_refuses_the_start(start, tmp_path):
+    c = production_shape()
+    del c["tools"]["codeMode"]
+    write(start.live, c)
+    (tmp_path / "openclaw.cjs").write_text(OPENCLAW.replace("const n=m(c,p);", "delete p.tools.codeMode;const n=m(c,p);"))
+    r, calls = start()
+    assert r.returncode == 78 and calls == ["patch"]
+    assert "tools.codeMode.executor" in r.stderr and "REFUSED: installed model access policy refused" in r.stderr
+
+
+@pytest.mark.parametrize("change, places", [
+    (lambda c: c.pop("tools"), "tools.codeMode.executor"),
+    (lambda c: c["tools"].pop("codeMode"), "tools.codeMode.executor"),
+    (lambda c: c["tools"].update(codeMode=True), "tools.codeMode.executor"),
+    (lambda c: c["tools"].update(codeMode=False), "tools.codeMode.executor"),
+    (lambda c: c["tools"].update(codeMode="auto"), "tools.codeMode.executor"),
+    (lambda c: c["tools"].update(codeMode={"enabled": "auto"}), "tools.codeMode.executor"),
+    (lambda c: c["tools"].update(codeMode={"executor": "other-value"}), "tools.codeMode.executor"),
+    (lambda c: c["tools"].update(codeMode={"executor": "QuickJS"}), "tools.codeMode.executor"),
+    (lambda c: agent_tools(c, "mc-agent").update(codeMode={"executor": None}), "agents.entries.mc-agent.tools.codeMode.executor"),
+    (lambda c: (c["tools"].pop("codeMode"), agent_tools(c, "mc-agent").update(codeMode={"executor": "other-value"})),
+     "tools.codeMode.executor, agents.entries.mc-agent.tools.codeMode.executor"),
+], ids=["no-tools", "absent", "on", "off", "auto", "no-engine", "other", "misspelt", "agent-null", "both"])
+@pytest.mark.parametrize("env", [{}, {"MC_PLAN_MODEL": "openai/gpt-6-sol", "MC_PLAN_AUTH_PROFILE": "openai:owner"}], ids=["legacy-plan", "plan"])
+def test_code_mode_on_another_engine_is_refused_by_name_only(change, places, env):
+    r = validate(with_tools(change), env)
+    assert r.returncode == 1
+    assert r.stderr == f"Code mode could run on an engine that is not isolated: must be quickjs: {places}\n"
+
+
+@pytest.mark.parametrize("own", [True, "auto", {"enabled": False}, {"executor": "quickjs"}])
+def test_an_agent_s_own_setting_that_keeps_the_engine_is_accepted(own):
+    assert validate(with_tools(lambda c: agent_tools(c, "mc-chat").update(codeMode=own)), {}).returncode == 0

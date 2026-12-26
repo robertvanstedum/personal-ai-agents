@@ -179,6 +179,10 @@
       "enabled": false
     },
     "toolSearch": false,
+    "codeMode": {
+      "enabled": "auto",
+      "executor": "quickjs"
+    },
     "links": {
       "enabled": false
     },
