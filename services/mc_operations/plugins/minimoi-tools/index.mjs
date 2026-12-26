@@ -9,7 +9,9 @@ import {openSync, closeSync, fstatSync, readSync, lstatSync, readFileSync, statf
 import {createRequire} from 'node:module';
 import {execFile} from 'node:child_process';
 import {createHmac, createHash, randomBytes, timingSafeEqual} from 'node:crypto';
-import {totalmem, freemem} from 'node:os';
+import {totalmem, freemem, homedir} from 'node:os';
+import {posix} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 const MAX_BYTES = 65536;
 const MAX_ARGUMENT_BYTES = 128 * 1024;
@@ -103,6 +105,62 @@ const BACKEND_CALL_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 /** The id the backend records: the host's own when it fits, else its digest. Same id, same value, so retries still match. */
 export function backendCallId(toolCallId) {
   return BACKEND_CALL_ID.test(toolCallId) ? toolCallId : 'sha256:' + createHash('sha256').update(toolCallId).digest('hex');
+}
+
+// Every action of OpenClaw 2026.12.16's two skill tools. The action comes from the model, so only a word on this list is logged.
+const SKILL_ACTIONS = new Set(['list', 'view', 'create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'draft', 'discard',
+  'read', 'update', 'share', 'unshare', 'transfer', 'activate', 'remove', 'rollback']);
+/** One log line for each tool call a before_tool_call rule refuses: the tool, the action if it is a skill tool, the rule, and
+ *  whether the run is named as a Skill Workshop review (specs/mm13-path2.md section 20). Names only: never an argument, a text, an
+ *  id or a session key; a word that is no known action is logged as "other". code_mode tells the exec that runs the model's
+ *  own code, inside which the other tools are called, from the shell. Never throws. */
+export function refusalLog(plugin, write = line => console.warn(line)) {
+  return (rule, event, ctx) => {
+    try {
+      const tool = event?.toolName, run = ctx?.runId ?? event?.runId;
+      const line = {tool: typeof tool === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(tool) ? tool : 'unnamed'};
+      if (tool === 'skill_workshop' || tool === 'skill_library') {
+        const action = event.params?.action;
+        line.action = action === undefined ? 'none' : SKILL_ACTIONS.has(action) ? action : 'other';
+      }
+      if (event?.toolKind === 'code_mode_exec') line.code_mode = true;
+      write(`${plugin}: tool call refused ${JSON.stringify({...line, rule, review: typeof run === 'string' && run.startsWith('skill-workshop-review:')})}`);
+    } catch { /* a report never changes the refusal */ }
+  };
+}
+const refused = refusalLog('minimoi-tools');
+
+// Skill folders (specs/mm13-path2.md section 20). The names OpenClaw 2026.12.16 loads skills from, wherever its loader puts them:
+// a workspace's skills and .agents/skills, the state folder's skills and plugin-skills, an agent's workshop-skills, and the
+// program's own skills and custodian-skills. Only below these homes, so that a code checkout elsewhere may have a folder called
+// skills. /proc is one because it reaches every other folder under a second name.
+const SKILL_FOLDERS = new Set(['skills', 'workshop-skills', 'plugin-skills', 'custodian-skills']);
+const SKILL_HOMES = [process.env.OPENCLAW_STATE_DIR, `${homedir()}/.openclaw`, `${homedir()}/.agents`, '/home/node', '/app', '/proc']
+  .filter(p => typeof p === 'string' && p.startsWith('/')).map(p => posix.join(p, '/')).filter(p => p !== '/');
+const PATCH_TARGET = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.*)$/s;           // s: a line may hold other line-break characters
+// Reads a path the way OpenClaw's file tools do (@ prefix, file:// address, ~, then a normalization without looking at the disk).
+// The hook is not told the working folder, so a relative path counts as inside a home.
+const inSkillFolder = raw => {
+  let p = raw.startsWith('@') ? raw.slice(1) : raw;
+  if (/^file:\/\//i.test(p)) try { p = fileURLToPath(p); } catch { /* no valid address: OpenClaw takes it as a relative path */ }
+  if (p === '~' || p.startsWith('~/')) p = homedir() + p.slice(1);
+  p = posix.normalize(p);
+  return p.split('/').some(part => SKILL_FOLDERS.has(part.toLowerCase())) && (!p.startsWith('/') || SKILL_HOMES.some(home => p.startsWith(home)));
+};
+/** True if this call is write, edit or apply_patch and one of its targets is a skills folder or lies in one. Every target of a
+ *  patch counts: added, changed, deleted, moved to. When in doubt it says true. It does not see a shell's writes, and it does not
+ *  follow symbolic links: neither file tool can make one, and who has a shell needs none. Never throws. */
+export function writesSkillFolder(event) {
+  const tool = typeof event?.toolName === 'string' ? event.toolName.trim().toLowerCase().replaceAll('-', '_') : '';
+  const params = event?.params ?? {};
+  const targets = [];
+  if (tool === 'write' || tool === 'edit') targets.push(params.path, params.file_path, params.filePath);
+  else if (tool === 'apply_patch') {
+    // OpenClaw trims a header line before it reads it, so an indented one counts here too.
+    for (const line of (typeof params.input === 'string' ? params.input : '').split(/\r?\n/)) targets.push(line.trim().match(PATCH_TARGET)?.[1]);
+    if (Array.isArray(event.derivedPaths)) targets.push(...event.derivedPaths);   // OpenClaw's own reading, with the working folder
+  }
+  return targets.some(target => typeof target === 'string' && inSkillFolder(target));
 }
 
 export function runSealer(key = randomBytes(32)) {
@@ -647,7 +705,7 @@ const PROCESS_SEALER = runBoundSealer({key: globalThis[PROCESS_STATE].sealKey, e
 
 export default {id: 'minimoi-tools', name: 'MiniMoi tools', register(api) {
   const config = api.pluginConfig || {};
-  if (config.enabled !== true) return;
+  if (config.enabled !== true) { api.on?.('before_tool_call', workshopGate); return; }   // about OpenClaw's tools, not ours
   // A missing or unsafe credential, or bad configuration, must never take the gateway down with it (Robert's
   // Telegram and WhatsApp run there): log one line without details and register nothing (review P2-5).
   let factory, tools, agents, announce;
@@ -666,6 +724,7 @@ export default {id: 'minimoi-tools', name: 'MiniMoi tools', register(api) {
     announce = announcer({url: endpointUrl(config.endpoint), token});
   } catch {
     (api.logger?.warn ?? console.warn).call(api.logger ?? console, 'minimoi-tools: not registered (credential or configuration unavailable)');
+    api.on?.('before_tool_call', workshopGate);    // holds without the credential too: it is about OpenClaw's tool, not ours
     return;
   }
   const state = process.env.OPENCLAW_STATE_DIR;
@@ -676,7 +735,7 @@ export default {id: 'minimoi-tools', name: 'MiniMoi tools', register(api) {
     const dir = `${state}/mc-depth-proof`;
     mkdirSync(dir, {recursive: true});
     writeFileSync(`${dir}/instance`, INSTANCE);
-    const proof = tracker({instance: INSTANCE, publish: async evidence => {
+    const proof = tracker({instance: INSTANCE, onRefuse: refused, publish: async evidence => {
       const temp = `${dir}/${evidence.run}.tmp`;
       writeFileSync(temp, JSON.stringify(evidence), {mode: 0o644});
       renameSync(temp, `${dir}/${evidence.run}.json`);
@@ -712,6 +771,24 @@ export function toolStartMarker(dir, {now = Date.now} = {}) {
   };
 }
 
+/** MC proposes skills, the owner decides (25 December; specs/mm13-path2.md section 20). OpenClaw's "propose" mode binds only its
+ *  background reviews: in a conversation its skill_workshop tool can still publish, change, archive or restore a skill at once,
+ *  and discard a draft nobody has read. So these are the only actions any agent here gets; an action not named is refused. Its
+ *  sister tool skill_library only publishes, so it is refused whole. A file written into a skills folder is a skill without a
+ *  draft, so that is refused as well (writesSkillFolder says what it can't see). The Workshop saves its drafts itself, without a
+ *  tool call, so they never come by here. Reading is always let through. */
+const WORKSHOP_ACTIONS = new Set(['list', 'view', 'draft']);
+export function workshopGate(event, ctx) {
+  const name = event?.toolName;
+  if (writesSkillFolder(event)) {
+    refused('skill_folder_write', event, ctx);
+    return {block: true, blockReason: 'Skills are proposed here, never written into a skills folder: use skill_workshop with action=draft. The owner decides which drafts become skills.'};
+  }
+  if (name !== 'skill_library' && (name !== 'skill_workshop' || WORKSHOP_ACTIONS.has(event.params?.action))) return undefined;
+  refused('skill_gate', event, ctx);
+  return {block: true, blockReason: 'Skills are proposed here, never changed directly: use skill_workshop with action=draft. The owner decides which drafts become skills.'};
+}
+
 /** The before_tool_call hook: seal the host's run and call ids into one of our tools' params, or block the call
  *  when the host gave no complete identity. Other tools and agents pass untouched, marked first (any tool may act). */
 export function sealHook({sealer, tools, agents, mark = () => {}}) {
@@ -719,12 +796,18 @@ export function sealHook({sealer, tools, agents, mark = () => {}}) {
   return (event, ctx) => {
     mark(ctx?.runId ?? event?.runId);
     const name = event?.toolName;
-    if (!ours.has(name)) return;
+    if (!ours.has(name)) return workshopGate(event, ctx);
     const agentId = ctx?.agentId;
-    if (!allowed.has(agentId)) return {block: true, blockReason: 'MiniMoi tools are not available to this agent'};
+    if (!allowed.has(agentId)) {
+      refused('agent_not_allowed', event, ctx);
+      return {block: true, blockReason: 'MiniMoi tools are not available to this agent'};
+    }
     const params = sealer.seal(event.params, {runId: ctx?.runId ?? event?.runId, toolCallId: ctx?.toolCallId ?? event?.toolCallId,
                                               agentId, sessionKey: ctx?.sessionKey, toolName: name});
-    if (!params) return {block: true, blockReason: 'MiniMoi could not confirm which turn this call belongs to'};
+    if (!params) {
+      refused('turn_not_confirmed', event, ctx);         // the sealer's own line, "seal refused", says which check failed
+      return {block: true, blockReason: 'MiniMoi could not confirm which turn this call belongs to'};
+    }
     return {params};
   };
 }

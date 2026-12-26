@@ -1,4 +1,11 @@
-// Explicit dev-only gateway mode. A virtual key is not a provider credential.
+// Master Craftsman's model access and start-up config, used by start.sh before the gateway runs:
+// - which models he may reach: the plan routes, the optional metered and failover tiers, and the dev-only gateway mode (a
+//   virtual key is not a provider credential). overlay() builds that policy and validate() refuses any config outside it.
+// - which plugins may load: pluginLists() merges the allow and deny lists, and validate() refuses a config in which the
+//   Skill Workshop could change skills on its own.
+// - the start-up helper retireSettings(), the only code here that writes his live config: it takes out settings his OpenClaw
+//   no longer accepts, and changes nothing else in the file (specs/mm13-path2.md section 20).
+const fs = require('node:fs');
 const {isDeepStrictEqual} = require('node:util');
 const ROUTE = 'minimoi-gateway-mc/minimoi-mc-agent';
 // Pay-per-use Grok tiers a host may let an owner choose per conversation (MC_METERED_ROUTES). Off unless named. They are
@@ -123,7 +130,87 @@ function overlay(env) {
     agents: {defaults: {model, modelPolicy: policy, utilityModel: '', decisionModel: ''}, entries: Object.fromEntries(['mc-agent','mc-chat'].map(id => [id, {model, modelPolicy: policy, utilityModel: '', decisionModel: ''}]))}
   };
 }
+// The Skill Workshop is OpenClaw's bundled plugin that learns skills in the background after a turn. Its default, "auto", writes
+// and archives them by itself. The owner's decision of 25 December: MC proposes, the owner decides. "propose" only saves
+// drafts. WORKSHOP_MODE is the one mode MC may start in; openclaw.json sets the same word (a test holds the two together).
+// Changing it is an owner's decision. "auto" also needs the gate in the minimoi-tools plugin lifted (WORKSHOP_ACTIONS there).
+const WORKSHOP = 'skill-workshop';
+const WORKSHOP_MODE = 'propose';
+const denied = plugins => Array.isArray(plugins?.deny) && plugins.deny.includes(WORKSHOP);
+function workshopApproved(config) {
+  const entry = config.plugins?.entries?.[WORKSHOP];
+  return denied(config.plugins) || entry?.enabled === false || entry?.config?.autonomous?.mode === WORKSHOP_MODE;
+}
+// OpenClaw 2026.12.16 obeys plugins.deny and plugins.entries for this plugin only when the file also carries its own marker,
+// meta.migrations.skillWorkshopPlugin. Without it, it ignores both, deletes them when the gateway starts, and learns in "auto"
+// (src/config/skill-workshop-plugin-migration.ts at v2026.12.16). It writes the marker itself on any `openclaw config` write,
+// but only if the file held neither before that write, and it refuses to have the marker set by hand. So on a file without
+// the marker the policy must arrive through `config patch`, never be there already. The three functions below hold that.
+const workshopRecorded = config => config.meta?.migrations?.skillWorkshopPlugin === true;
+// skill_library, the tool that publishes a skill at once, is a second thing OpenClaw does by itself: a file without its marker
+// meta.migrations.skillLibraryToolSplit gets the tool added beside skill_workshop in every tool list that a write leaves as it
+// was, or at the gateway's start (src/config/skill-library-tool-split-migration.ts, same tag). A list that same write changes
+// is left alone. So skill_workshop, too, must arrive through the first patch. Both agents also deny the tool: a deny beats any
+// allow. Staging showed it on a new volume on 25 December.
+const LIBRARY_TOOL = 'skill_library';
+const isLibraryTool = name => typeof name === 'string' && name.trim().toLowerCase() === LIBRARY_TOOL;
+// The dotted places where the config lets some agent have skill_library, by name or by not denying it. Empty: nobody can.
+function libraryOpenings(config) {
+  const found = [], entries = config.agents?.entries || {};
+  for (const id of new Set(['mc-agent', 'mc-chat', ...Object.keys(entries)])) {
+    const deny = entries[id]?.tools?.deny;
+    if (!Array.isArray(deny) || !deny.some(isLibraryTool)) found.push(`agents.entries.${id}.tools.deny (missing there)`);
+  }
+  const walk = (node, trail) => {
+    if (!node || typeof node !== 'object') return;
+    for (const [key, value] of Object.entries(node)) {
+      if (['allow', 'alsoAllow', 'toolsAllow'].includes(key) && Array.isArray(value) && value.some(isLibraryTool)) found.push([...trail, key].join('.'));
+      walk(value, [...trail, key]);
+    }
+  };
+  for (const root of ['tools', 'agents', 'channels', 'gateway']) walk(config[root], [root]);
+  return found;
+}
+// The config a new volume starts from: the image's, without the Skill Workshop's entry and without its tool in any agent's
+// list. The first patch then adds both.
+function firstConfig(image) {
+  const {[WORKSHOP]: _patched, ...entries} = image.plugins.entries;
+  const agents = Object.fromEntries(Object.entries(image.agents.entries).map(([id, agent]) => [id, agent.tools?.alsoAllow
+    ? {...agent, tools: {...agent.tools, alsoAllow: agent.tools.alsoAllow.filter(t => t !== 'skill_workshop')}} : agent]));
+  return {...image, agents: {...image.agents, entries: agents}, plugins: {...image.plugins, entries}};
+}
+// Before the merge: a file whose Skill Workshop policy OpenClaw would throw away. `config patch` refuses it as well.
+function refuseUnrecordedWorkshop(live) {
+  if (!workshopRecorded(live) && (denied(live.plugins) || live.plugins?.entries?.[WORKSHOP]))
+    throw Error('OpenClaw would ignore the Skill Workshop policy in this file, because meta.migrations.skillWorkshopPlugin is not there: '
+      + 'with the gateway stopped, take skill-workshop out of plugins.deny and plugins.entries; the start puts the policy in itself');
+}
+// After the patch, on the installed file: what the Skill Workshop will do, for the log. Throws if OpenClaw would not obey it.
+function workshopState(config) {
+  if (!workshopRecorded(config)) throw Error('Skill Workshop policy is not recorded by OpenClaw: meta.migrations.skillWorkshopPlugin is missing, so it would learn on its own');
+  if (config.meta.migrations.skillLibraryToolSplit !== true) throw Error('meta.migrations.skillLibraryToolSplit is missing, so OpenClaw would add skill_library to the tool lists itself');
+  if (!workshopApproved(config)) throw Error('Skill Workshop is not in its approved mode');
+  // The second barrier behind the plugin's gate: without a list of its own, an agent loads every skill it finds, also one nobody shipped.
+  for (const [id, agent] of Object.entries(config.agents?.entries || {}))
+    if (!Array.isArray(agent?.skills)) throw Error(`agents.entries.${id}.skills is not a list, so this agent would load every skill it finds`);
+  if (denied(config.plugins)) return 'denied on this host (plugins.deny); no drafts';
+  return config.plugins.entries[WORKSHOP].enabled === false ? 'disabled; no drafts' : 'mode ' + WORKSHOP_MODE;
+}
+// The two plugin lists of the merged config, from the image's policy and the live config. Both are unions, so what a sign-in
+// allowed and what someone denied by hand stay: a host's deny beats the image's allow. What the image denies is taken out of
+// allow. It does not check that list; start.sh does. No deny anywhere: no deny key, so an unchanged config stays unchanged.
+function pluginLists(image, live) {
+  const union = key => [...new Set([...(image.plugins?.[key] || []), ...(live.plugins?.[key] || [])])];
+  const imageDenies = image.plugins?.deny || [], deny = union('deny');
+  return {allow: union('allow').filter(p => !imageDenies.includes(p)), ...(deny.length ? {deny} : {})};
+}
+// Throws, with names and never values, on a config outside MC's policy. The two checks on skills come first because they
+// hold in every mode, the legacy plan included, where the model checks return early.
 function validate(config, env) {
+  if (!workshopApproved(config)) throw Error('Skill Workshop could change skills on its own: plugins.entries.skill-workshop.config.autonomous.mode must be '
+    + WORKSHOP_MODE + ', or plugins.deny must name skill-workshop');
+  const openings = libraryOpenings(config);
+  if (openings.length) throw Error('An agent could publish skills with skill_library: every agent must deny it and no list may allow it; see ' + openings.join(', '));
   if (mode(env) === 'plan') {
     if (!env.MC_PLAN_MODEL) return; // preserve legacy plan behavior until explicitly selected
     const wanted = overlay(env);
@@ -173,7 +260,97 @@ function retire(live, env) {
   for (const [name, a] of Object.entries(live.agents?.entries || {})) stale(a, (patch.agents.entries[name] = {models: {}}).models);
   return patch;
 }
-module.exports = {mode, overlay, validate, planRoutes, meteredRoutes, primaryRef, failoverRoutes, retire, claudeSettings, ROUTE};
+// Settings an earlier image put in the live config and this image's OpenClaw (the Dockerfile's pin) rejects as unrecognized
+// (specs/mm13-path2.md section 20). One of them is enough for `openclaw config patch`, `config unset` and `config validate`
+// to refuse the whole file, so MC cannot start. '*' stands for every key at that level. Add a path here in the same change
+// that drops it from openclaw.json; a path the image still sets must never be listed. If OpenClaw moved the setting, put its
+// meaning in the new place in that same change: skills.workshop is now the plugin policy above. The list lives in this
+// file, not a module of its own, because every way MC's files reach a host already carries this one.
+const RETIRED_SETTINGS = [
+  ['agents', 'defaults', 'compaction', 'mode'],
+  ['agents', 'entries', '*', 'heartbeat'],
+  ['skills', 'workshop']
+];
+// Takes the listed settings out of `config` in place and returns their dotted names, never their values. Everything else
+// stays, the emptied parent included. Nothing listed is there: an empty list.
+function removeRetired(config, paths = RETIRED_SETTINGS) {
+  const removed = [];
+  const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+  const walk = (node, [key, ...rest], trail) => {
+    if (!isObj(node)) return;
+    for (const k of key === '*' ? Object.keys(node) : [key]) {
+      if (!Object.hasOwn(node, k)) continue;
+      if (rest.length) walk(node[k], rest, [...trail, k]);
+      else { delete node[k]; removed.push([...trail, k].join('.')); }
+    }
+  };
+  for (const path of paths) walk(config, path, []);
+  return removed;
+}
+// The JSON `text` without the listed settings: their members are cut out, every other character stays as it was written.
+// Not JSON.stringify of the parsed config, which rewrites what it cannot hold: 9007199254740993 comes back as ...992, 1e400
+// as null, -0 as 0, and of a repeated key only the last is left. `text` must already have passed JSON.parse; this checks nothing.
+function cutRetired(text, paths = RETIRED_SETTINGS) {
+  let at = 0;
+  const take = re => { re.lastIndex = at; const [found] = re.exec(text); at = re.lastIndex; return found; };
+  const value = wanted => {
+    if (text[at] === '"') return take(/"[^"\\]*(?:\\.[^"\\]*)*"/y);
+    if (text[at] !== '{' && text[at] !== '[') return take(/[^\s,\]}]+/y);
+    const isObject = text[at] === '{';
+    let out = text[at++] + take(/\s*/y), gap = '', kept = 0;
+    while (text[at] !== '}' && text[at] !== ']') {
+      const from = at;
+      let rest = [];
+      if (isObject) {
+        const key = JSON.parse(value([]));       // decoded: a key may be written with escapes
+        rest = wanted.filter(p => p[0] === '*' || p[0] === key).map(p => p.slice(1));
+        take(/\s*:\s*/y);
+      }
+      const member = text.slice(from, at) + value(rest);
+      if (!rest.some(p => !p.length)) out += (kept++ ? gap : '') + member;
+      gap = take(/\s*,?\s*/y);                  // the comma before the next member, or the space before the closing bracket
+    }
+    return out + gap + text[at++];
+  };
+  return take(/\s*/y) + value(paths) + text.slice(at);
+}
+// The same on the live file. Only for a stopped gateway: a running one takes an outside write for an accident and puts its
+// own copy back. The file is replaced whole (temporary file beside it, then rename), with its owner and mode kept, and is
+// not written at all when nothing is there to remove, whatever else it holds. Throws, with the file as it was, if it is not a
+// JSON object, would have to be rewritten but is not valid UTF-8 (decoding replaces the bad bytes, so they would be lost),
+// or cannot be replaced. The parser's own message is withheld: it quotes the file, which may hold credentials.
+function retireSettings(file) {
+  let bytes, text, config;
+  try { bytes = fs.readFileSync(file); text = bytes.toString('utf8'); config = JSON.parse(text); } catch (e) {
+    throw Error(e instanceof SyntaxError ? 'the live config is not valid JSON' : 'the live config cannot be read (' + e.code + ')');
+  }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('the live config is not a JSON object');
+  const removed = removeRetired(config);
+  if (!removed.length) return removed;
+  if (!Buffer.from(text, 'utf8').equals(bytes)) throw Error('the live config is not valid UTF-8, so it cannot be rewritten without loss');
+  const rewritten = cutRetired(text);
+  let same = false;                              // two independent removals must agree before anything is written
+  try { same = isDeepStrictEqual(JSON.parse(rewritten), config); } catch { /* refused below, without the parser's message */ }
+  if (!same) throw Error('the retired settings could not be cut out of the live config cleanly');
+  const {uid, gid, mode: bits} = fs.statSync(file);
+  const tmp = `${file}.retire.${process.pid}`;
+  fs.rmSync(tmp, {force: true});                 // a start killed here leaves one, and a container's process ids repeat
+  try {
+    const fd = fs.openSync(tmp, 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, rewritten);
+      fs.fchownSync(fd, uid, gid);
+      fs.fchmodSync(fd, bits & 0o7777);
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, {force: true});
+    throw Error('the live config cannot be replaced (' + e.code + ')');
+  }
+  return removed;
+}
+module.exports = {WORKSHOP_MODE, firstConfig, refuseUnrecordedWorkshop, workshopState, pluginLists, RETIRED_SETTINGS, removeRetired, retireSettings, mode, overlay, validate, planRoutes, meteredRoutes, primaryRef, failoverRoutes, retire, claudeSettings, ROUTE};
 if (require.main === module) {
   try { mode(process.env); } catch (e) { console.error(e.message); process.exit(78); }
 }
