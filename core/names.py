@@ -275,9 +275,10 @@ def _kind_key(name: str) -> str:
     return name[:-1] if name.endswith("-") else name
 
 
-def _const_strings(node: ast.AST) -> list[str] | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return [node.value]
+def _const_collection(node: ast.AST) -> list[str] | None:
+    """A tuple, list, set or dict of strings. A lone string is a setting, not a name list."""
+    if isinstance(node, ast.Constant):
+        return None
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
         values: list[str] = []
         for elt in node.elts:
@@ -296,7 +297,7 @@ def _const_strings(node: ast.AST) -> list[str] | None:
         return values
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"frozenset", "set"}:
         if node.args:
-            return _const_strings(node.args[0])
+            return _const_collection(node.args[0])
     return None
 
 
@@ -356,28 +357,28 @@ def _py_declarations(tree: ast.AST) -> list[tuple[str, str, list[str]]]:
 
     for node in tree.body if isinstance(tree, ast.Module) else []:
         if isinstance(node, ast.Assign):
-            values = _const_strings(node.value)
+            values = _const_collection(node.value)
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     add(target.id, values)
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
-            add(node.target.id, _const_strings(node.value))
+            add(node.target.id, _const_collection(node.value))
 
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef):
             args = node.args
             for arg, default in zip(args.args[-len(args.defaults):], args.defaults):
-                add(arg.arg, _const_strings(default))
+                add(arg.arg, _const_collection(default))
             for arg, default in zip(args.kwonlyargs, args.kw_defaults):
                 if default is not None:
-                    add(arg.arg, _const_strings(default))
+                    add(arg.arg, _const_collection(default))
         elif isinstance(node, ast.Compare):
             if _environment_left_name(node.left) != "environment":
                 continue
             if not any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
                 continue
             for comparator in node.comparators:
-                add("environment", _const_strings(comparator), "environments")
+                add("environment", _const_collection(comparator), "environments")
     uniq: dict[tuple, tuple[str, str, list[str]]] = {}
     for name, kind, values in found:
         uniq.setdefault((name, kind, tuple(sorted(values))), (name, kind, values))
@@ -433,7 +434,7 @@ def _extract_file(path: Path) -> list[tuple[str, str, list[str]]] | str:
     """Return declarations or a problem code: unreadable, unscanned. One file only."""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return "unreadable"
     if path.suffix == ".py":
         try:

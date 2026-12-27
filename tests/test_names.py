@@ -223,6 +223,52 @@ def test_difference_report_get_form_out_of_list_and_malformed_sibling(tmp_path):
     assert "unreadable: could not read a declaration" in text
 
 
+def test_difference_report_omits_scalar_settings_and_keeps_new_keys(tmp_path):
+    tools = tmp_path / "core/mc_tools"
+    tools.mkdir(parents=True)
+    (tools / "proposals.py").write_text(
+        'AGENT_LOGIN_SETTING = "unrelated-config-value"\n'
+        "def connect(*, login='also-unrelated'):\n"
+        "    return login\n"
+        'AGENT_NAMES = {"claude-code": "Claude Code", "future-seat": "Future"}\n',
+        encoding="utf-8",
+    )
+    rows = names.differences(root=tmp_path)
+    text = names.format_differences(rows)
+    extra = next(
+        r for r in rows
+        if r["path"] == "core/mc_tools/proposals.py" and r.get("declaration") == "AGENT_NAMES"
+    )
+    assert "future-seat" in extra["extra"]
+    assert extra.get("declaration") != "AGENT_LOGIN_SETTING"
+    assert not any(r.get("declaration") == "AGENT_LOGIN_SETTING" for r in rows)
+    assert not any(r.get("declaration") == "login" for r in rows)
+    assert "unrelated-config-value" not in extra["extra"]
+    assert "unrelated-config-value" not in text
+    assert "also-unrelated" not in text
+
+
+def test_difference_report_invalid_utf8_is_unreadable_and_sibling_continues(tmp_path):
+    contracts = tmp_path / "contracts/partnership/v1"
+    contracts.mkdir(parents=True)
+    (contracts / "ok.json").write_text(
+        '{"environment": {"enum": ["dev", "prod"]}}\n',
+        encoding="utf-8",
+    )
+    (contracts / "bad.json").write_bytes(b"\xff")
+    rows = names.differences(root=tmp_path)
+    text = names.format_differences(rows)
+    ok = next(
+        r for r in rows
+        if r["path"] == "contracts/partnership/v1/ok.json" and r["category"] == "environments"
+    )
+    assert "staging" in ok["missing"]
+    bad = next(r for r in rows if r["path"] == "contracts/partnership/v1/bad.json")
+    assert bad["kind"] == "unreadable"
+    assert "unreadable: could not read a declaration" in text
+    assert "\xff" not in text
+
+
 def test_difference_module_entry_point_runs():
     result = subprocess.run(
         [sys.executable, "-m", "core.names", "differences"],
