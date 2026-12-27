@@ -37,8 +37,12 @@ class _OnceHistory(_Once):
 
 @dataclass(frozen=True)
 class CosTurns:
-    """Read owner and reply separately from one host history. Exclude private and non-web sources."""
+    """Read owner and reply separately from one host history.
+
+    Only what was typed or spoken on MiniMoi's own page is read. Private and other sources are excluded.
+    """
     history: object
+    channels = ("web", "voice")
 
     def once(self):
         """The same rules over rows read once, for a question about many exchanges."""
@@ -56,7 +60,8 @@ class CosTurns:
         tid = local.removeprefix("reply/")
         boundary = self.history.turn(conversation, asking)
         row = self.history.turn(conversation, tid)
-        if (not boundary or not row or boundary.get("channel") != "web" or row.get("channel") != "web"
+        if (not boundary or not row or boundary.get("channel") not in self.channels
+                or row.get("channel") not in self.channels
                 or row.get("conversation_id") != conversation or row.get("turn_id") != tid
                 or row["seq"] > boundary["seq"]
                 or row.get("status") not in ("pending", "answered", "recovered", "failed")):

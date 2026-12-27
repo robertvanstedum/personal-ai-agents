@@ -106,22 +106,24 @@ class World:
             worker.join()
             http.server_close()
 
-    def say(self, seat, text, reply=None):
+    def say(self, seat, text, reply=None, channel='web'):
         key = 't-' + uuid4().hex if seat == 'cos' else uuid4().hex
         if seat == 'cos':
             self.cos.begin(dict(schema='minimoi.cos.send/1', conversation_id=self.ids[seat], turn_id=key, text=text,
-                                channel='web'))
+                                channel=channel))
             if reply:
                 self.cos.answer(self.ids[seat], key, reply)
         else:
-            assert self.notes.add_note(key, text, Author(OWNER, 'owner', 'Owner')).outcome == 'kept'
+            # A spoken note is his own note on record, marked as coming from the voice page.
+            page = 'voice' if channel == 'voice' else None
+            assert self.notes.add_note(key, text, Author(OWNER, 'owner', 'Owner'), page=page).outcome == 'kept'
             if reply:
                 assert self.notes.add_note('reply/' + key, reply, MASTER_CRAFTSMAN).outcome == 'kept'
         return key
 
-    def turn(self, seat, text):
+    def turn(self, seat, text, channel='web'):
         """One owner message with its live binding. The result calls the partner's tool through its listener."""
-        note = self.say(seat, text)
+        note = self.say(seat, text, channel=channel)
         request = str(uuid4()) if seat == 'cos' else note
         folder = self.root / ('runtime-' + uuid4().hex)
         folder.mkdir()
@@ -509,6 +511,22 @@ def test_case_16_after_a_restart_an_unconfirmed_save_stays_unknown(world, seat):
     assert said['status'] == 'done', said
     assert len(world.saved()) == 1 and WHY not in world.kept(seat)
     world.provider.assert_called_once()
+
+
+@both
+def test_spoken_turns_are_saved_and_found_like_typed_ones(world, seat):
+    world.say(seat, world.sentence, 'Nice.', channel='voice')
+    said = world.turn(seat, ASK, 'voice')('save', turn_quotes=[world.sentence, 'Nice.'], reason_quote=WHY)
+    assert said['status'] == 'done', said
+    found = world.turn(seat, 'What did I save about the supplier draft?', 'voice')('find', query_quote='supplier draft')
+    assert [m['reference'] for m in found['data']['matches']] == [said['data']['reference']]
+
+
+def test_a_telegram_turn_is_neither_a_request_nor_a_source(world):
+    world.say('cos', world.sentence, 'Nice.', channel='telegram')
+    assert world.turn('cos', ASK, 'telegram')('save', turn_quotes=['supplier'])['code'] == 'request_missing'
+    assert world.turn('cos', 'Save that one.')('save', turn_quotes=[world.sentence])['code'] == 'turn_not_found'
+    assert not world.saved()
 
 
 @pytest.mark.parametrize('ending', ['stopped', 'failed'])
