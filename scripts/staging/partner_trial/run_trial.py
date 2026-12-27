@@ -110,7 +110,10 @@ class Host:
 
 
 def switched_off(tag):
-    """Each image's own start command, with no new setting. This is what a release with the parts off starts."""
+    """Each image's own start command, with no new setting. This is what a release with the parts off starts.
+
+    The portal says 405 for any unknown address it is sent data at. A route that exists refuses an unsigned call otherwise.
+    """
     plain = dict(german=8767, portuguese=8770, cos=8769, mc=5001)
     fine = True
     for name, port in plain.items():
@@ -118,7 +121,8 @@ def switched_off(tag):
         language = 'german' if name in ('cos', 'mc') else name
         box = PREFIX + "off"
         docker("run", "-d", "--name", box, "--network", "none", *LIMITS, "-e", "FLASK_SECRET=synthetic",
-               "-e", "MINIMOI_ROLE=standby", "-e", "PORTAL_SECRET_KEY=" + "made-up-" * 8, f"minimoi-trial/{IMAGES[name]}:{tag}")
+               "-e", "MINIMOI_ROLE=standby", "-e", "PORTAL_SECRET_KEY=" + "made-up-" * 8,
+               "-e", "DATABASE_URL=postgresql://nobody@127.0.0.1:1/none", f"minimoi-trial/{IMAGES[name]}:{tag}")
         try:
             probe = ("import urllib.request as u,urllib.error as e\n"
                      f"print(u.urlopen('http://127.0.0.1:{port}/health',timeout=5).status)\n"
@@ -129,7 +133,7 @@ def switched_off(tag):
                 said = docker("exec", box, "python", "-c", probe, check=False)
                 if said.returncode == 0:
                     break
-            good = said.returncode == 0 and said.stdout.split() == ["200", "404"]
+            good = said.returncode == 0 and said.stdout.split() in (["200", "404"], ["200", "405"])
             print(f"switched off, {name}: {'healthy, no tutor route' if good else 'FAILED ' + said.stdout[-400:] + docker('logs', '--tail', '15', box, check=False).stdout}")
             fine &= good
         finally:
