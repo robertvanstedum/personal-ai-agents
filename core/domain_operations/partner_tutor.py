@@ -210,7 +210,7 @@ class PartnerTutor:
 
     def _out(self, binding, client, conversation_id, requesting_turn):
         """Held around the turn's last check and the call, so a Stop between the two still sends its note."""
-        if self.stops is None:
+        if self.stops is None or binding is None:
             return nullcontext(SimpleNamespace(keep=False))
         return self.stops.out(binding.turn_id, client, conversation_id, requesting_turn)
 
@@ -224,7 +224,7 @@ class PartnerTutor:
         except (ValueError, OSError):
             return True
 
-    def _save(self, source, item, client, dispatch, binding):
+    def _save(self, source, item, client, dispatch, binding=None):
         # A new run, claim generation or lost local file must not mint a second save.
         key = _key(item.origin.installation, source)
         item = replace(item, operation_id=str(uuid5(_NAMESPACE, key)))
