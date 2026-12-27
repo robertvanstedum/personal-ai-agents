@@ -68,7 +68,8 @@ chown root:root "$AL"; chmod 700 "$AL"
 
 echo "==== 2. the service, then its worker ===="
 SET=(--set PARTNERSHIP_ACTION_LOG_ROOT=/action-log --set "PARTNERSHIP_INSTALLATION=$INSTALLATION" --set "PARTNERSHIP_ACTION_LOG_TIMEZONE=$ZONE" --set "MINIMOI_BUILD_COMMIT=$AL_COMMIT")
-if docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' $T | grep -qx /action-log; then OWN=(); else OWN=(--mount-own "$AL:/action-log"); fi
+MOUNTS=$(docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' $T)   # captured first: a pipe into grep -q can fail under pipefail
+if grep -qx /action-log <<< "$MOUNTS"; then OWN=(); else OWN=(--mount-own "$AL:/action-log"); fi
 "${CLONE[@]}" $T "$IMAGE" healthcheck "${SET[@]}" ${OWN[@]+"${OWN[@]}"}
 "${CLONE[@]}" $W "$IMAGE" running --set "MINIMOI_BUILD_COMMIT=$AL_COMMIT"
 
