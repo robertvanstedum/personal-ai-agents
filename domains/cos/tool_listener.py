@@ -320,6 +320,9 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                                             instance_id=ids["instance_id"], session_user=user, limit=LIMITS[name])
         except NotBound as exc:
             _log.info("cos tool %s refused: %s", name, exc.code)
+            if name == "cos_tutor" and exc.code != "quota_exceeded":
+                from core.domain_operations.partner_tutor import TURN_ENDED
+                return _answer("refused", exc.code, TURN_ENDED)
             return _answer("refused", exc.code, "This call does not belong to a live CoS turn, so nothing was done.")
         if name == "cos_shared_lookup":
             from core.shared_files.host_inject import adapter as planning_adapter, journal as planning_journal, kwargs as planning_kwargs
@@ -393,7 +396,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return _answer("done", "output_staged", "File staged. Delivery is pending.")
         # INIT-2026-0036 Language. Never hold the binding database across a tutor call.
         if name == "cos_tutor":
-            from core.domain_operations.partner_tutor import after_turn
+            from core.domain_operations.partner_tutor import TURN_ENDED, after_turn
             out = None
             try:
                 def live():
@@ -415,7 +418,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                     return _answer(**out)
             except NotBound as exc:
                 ended = out and after_turn(op, out)
-                return _answer(**ended) if ended else _answer("refused", exc.code, "This turn is no longer live.")
+                return _answer(**ended) if ended else _answer("refused", exc.code, TURN_ENDED)
         if name == "cos_tasks":
             try:
                 if op in ("repository_save", "work_save", "planning_create", "planning_update"):

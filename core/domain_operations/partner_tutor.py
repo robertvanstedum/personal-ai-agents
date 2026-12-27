@@ -44,6 +44,11 @@ def _refuse(code):
     return dict(status="refused", code=code, message="This tutor request is unavailable.")
 
 
+# For a refusal after the turn ended. The refused call may follow a save that was made, so it never says "nothing was done".
+TURN_ENDED = ("This turn has ended, so nothing more is sent to the tutor for it. A save already made in it stands. "
+              "A save whose answer did not arrive may have been made.")
+
+
 def after_turn(operation, answer):
     """What may still be said of a save whose turn ended while it was out, or None for the ordinary refusal.
 

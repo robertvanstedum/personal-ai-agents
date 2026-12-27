@@ -330,6 +330,9 @@ def result(status, code, message, data=None) -> dict:
     return {"status": status, "code": code, "message": message, "data": data or {}}
 
 
+# Why a turn can no longer act. A tutor call refused for one of these may follow a save that was made.
+ENDED_TURN = frozenset({"tool_turn_not_live", "tool_turn_stopped", "tool_turn_changed", "tool_runtime_replaced",
+                        "tool_portal_restarted", "tool_policy_changed", "tool_run_not_bound"})
 CARD_MAX = 4000                   # guild.floor_messages keeps no longer platform note
 # The card's words for a kind that only a yes naming its code approves (proposals.NAMED_ONLY_KINDS): what that yes
 # does, and why a plain yes is not offered.
@@ -585,6 +588,8 @@ class ToolService:
             self._record_outcome(answer)
             return answer
         except NotBound as exc:
+            if name in ("minimoi_tutor_save", "minimoi_tutor_read") and str(exc) in ENDED_TURN:
+                return self._tutor_turn_ended(str(exc))
             return refused(str(exc))
         except ActionContractError as exc:
             code = str(exc)
@@ -641,7 +646,7 @@ class ToolService:
         compiled, _, refusal = self._admitting_policy(caller.tool)
         if refusal is not None or compiled.version != caller.policy_version:
             if ended is None:
-                return refused("tool_policy_changed")
+                return self._tutor_turn_ended("tool_policy_changed")
         else:
             try:
                 with self._tx() as conn:
@@ -653,6 +658,11 @@ class ToolService:
         if ended["status"] == "done":
             self._show_ended_save(bound, answer["data"])
         return ended
+
+    @staticmethod
+    def _tutor_turn_ended(code):
+        from core.domain_operations.partner_tutor import TURN_ENDED
+        return result("refused", code, TURN_ENDED)
 
     def _show_ended_save(self, bound, saved):
         """The host's own note to the owner about a save that stands. No words and no correction in it."""

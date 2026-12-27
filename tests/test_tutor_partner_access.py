@@ -334,6 +334,18 @@ def test_case_2_a_stop_just_after_the_save_reports_it_as_made(world, seat):
 
 
 @both
+@pytest.mark.parametrize('operation', ['save', 'find'])
+def test_a_call_after_a_stop_never_denies_the_save_made_before_it(world, seat, operation):
+    world.say(seat, world.sentence, 'Nice.')
+    use, fields = world.turn(seat, ASK), dict(SAVE, turn_quotes=[world.sentence])
+    assert use('save', **fields)['status'] == 'done' and use.stop()
+    said = use(operation, **(fields if operation == 'save' else dict(query_quote=WHY)))
+    assert said['status'] == 'refused' and 'reference' not in said['data'], said
+    assert 'A save already made in it stands.' in said['message'] and 'othing was done' not in json.dumps(said)
+    assert len(world.saved()) == 1
+
+
+@both
 def test_an_answer_lost_after_a_stop_stays_unknown(world, seat):
     world.say(seat, world.sentence, 'Nice.')
     use, client = world.turn(seat, ASK), world.access[seat].partner.clients[world.language].client
