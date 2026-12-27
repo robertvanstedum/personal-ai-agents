@@ -137,6 +137,18 @@ class _TurnBinding:
         return self._revoke()
 
 
+_TUTOR_STOPS = []     # the StopSender of this process, or empty while tutor access is off
+
+
+def _stop_tutors(ledger_id, generation):
+    """Pass the owner's Stop to tutors still working for this turn. Never waits and never fails the Stop."""
+    for sender in _TUTOR_STOPS:
+        try:
+            sender.stop(f"ledger:{ledger_id}:{generation}")      # TurnBinding.turn_id
+        except Exception:
+            _log.exception("mc tools: Stop for ledger %s not passed on to the tutors", ledger_id)
+
+
 def binder(services, ledger_turn, *, environ, principal, conversation_id, note_id, session_conversation_id,
            outside_words=None):
     """This turn's binding (``_TurnBinding``); a no-op when tools are off, the ledger is off or the backend is
@@ -221,6 +233,8 @@ def binder(services, ledger_turn, *, environ, principal, conversation_id, note_i
         from core.mc_tools.binding import revoke as revoke_turn
         from core.mc_tools.fence import fence
         fence(claim.ledger_id, claim.generation)
+        # Every tool call checks the fence, so nothing new starts. Tell the tutors before the slower record.
+        _stop_tutors(claim.ledger_id, claim.generation)
         try:
             conn = connect()
             try:

@@ -119,7 +119,7 @@ class TutorSource:
         if isinstance(self.reader, CosTurns) and self.reader.history.environment != self.environment:
             raise ValueError("wrong conversation environment")
 
-    def bind(self, profiles, ports, owner_id, lookup, *, staging_network=False):
+    def bind(self, profiles, ports, owner_id, lookup, *, staging_network=False, stops=None):
         """Bind loopback by default. Only staging hosts can opt into fixed private tutor services.
 
         No tool argument can select a credential, native source, approval or destination.
@@ -161,7 +161,7 @@ class TutorSource:
             return None
 
         return PartnerTutor(self.folder, clients, approved, read_turn=self.read,
-                            authorize_save=self._current)
+                            authorize_save=self._current, stops=stops)
 
     def read(self, seat, environment, owner, conversation, asking, local):
         """Read only a permitted owner conversation. The host supplies CoS's native asking turn."""

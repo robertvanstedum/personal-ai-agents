@@ -14,6 +14,7 @@ import socket
 import ssl
 import threading
 import time
+from uuid import uuid4
 
 from .contract import DOMAINS, MAX_REQUEST, MAX_RESPONSE, DomainError, TransportUnknown, decode, packed, require
 from . import protocol
@@ -295,6 +296,19 @@ class DomainClient:
         require(capability in self.profile.capabilities, 'scope_denied', 403)
         raw = packed(value)
         headers = self._prepare('POST', route, raw, '', origin=origin, kind='question')
+        return self._send('POST', route, raw, headers)
+
+    def tell(self, route, value, *, origin, capability):
+        """POST a change that may be sent twice with the same result and that has no receipt.
+
+        For a stop note. It takes its own operation id, because nobody reads one
+        back. No reply is unknown, like every other call.
+        """
+        require(self.version == protocol.VERSION_2, 'request_kind_invalid')
+        require(type(value) is dict, 'json_object_required')
+        require(capability in self.profile.capabilities, 'scope_denied', 403)
+        raw = packed(value)
+        headers = self._prepare('POST', route, raw, str(uuid4()), origin=origin, kind='change')
         return self._send('POST', route, raw, headers)
 
     def read(self, route, *, origin=None):

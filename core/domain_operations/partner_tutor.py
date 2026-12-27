@@ -1,8 +1,10 @@
 """INIT-2026-0036 Language. Bind signed tutor calls to retained private owner requests."""
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid5
 
 from core.partner_identities import IdentityUnavailable, by_conversation
@@ -45,12 +47,13 @@ def _refuse(code):
 class PartnerTutor:
     """Use a private partner journal and a host lookup keyed by the bound source."""
 
-    def __init__(self, folder, clients, lookup, *, read_turn=None, authorize_save=None):
+    def __init__(self, folder, clients, lookup, *, read_turn=None, authorize_save=None, stops=None):
         self.folder = Path(folder)
         self.clients = clients
         self.lookup = lookup
         self.read_turn = read_turn
         self.authorize_save = authorize_save
+        self.stops = stops      # StopSender, or None: a Stop is then not passed on to the tutors
 
     def serve(self, seat, binding, operation, args, *, dispatch=None):
         """Retry the same save only. Never infer success from a prior local receipt."""
@@ -145,7 +148,7 @@ class PartnerTutor:
                 # A recovered journal cannot overrule a withdrawn grant or a changed native turn.
                 if self.authorize_save is not None and self.authorize_save(profile, item) is not True:
                     return _refuse("source_unavailable")
-                return self._save(operation_source, item, client, dispatch)
+                return self._save(operation_source, item, client, dispatch, binding)
             # The requesting turn belongs to the reader, independently of the saved exchange.
             source_origin = RequestOrigin(origin.installation, origin.conversation_id, requesting_turn,
                                           work_thread_id=item.work_id)
@@ -160,7 +163,8 @@ class PartnerTutor:
 
             if operation == "word" and selected.word_id is None:
                 return _refuse("arguments_invalid")
-            reply = dispatch(None, read) if dispatch else read(False)
+            with self._out(binding, client, origin.conversation_id, requesting_turn):
+                reply = dispatch(None, read) if dispatch else read(False)
             if reply.status != 200:
                 return _refuse("read_denied")
             return dict(status="done", code="ok", message=reply.body.get("message", "Tutor lookup complete."), data=reply.body)
@@ -169,7 +173,23 @@ class PartnerTutor:
             return dict(status="unknown", code="tutor_unconfirmed",
                         message="Unconfirmed. Recover using the same owner request.")
 
-    def _save(self, source, item, client, dispatch):
+    def _out(self, binding, client, conversation_id, requesting_turn):
+        """Held around the turn's last check and the call, so a Stop between the two still sends its note."""
+        if self.stops is None:
+            return nullcontext(SimpleNamespace(keep=False))
+        return self.stops.out(binding.turn_id, client, conversation_id, requesting_turn)
+
+    def unconfirmed(self, installation, source, slot=0):
+        """True while a sent save has no confirmed or refused result, or when that cannot be read."""
+        key = _key(installation, (*source, slot) if slot else source)
+        try:
+            return "selection" in read_document(self.folder / (key + ".json"))
+        except FileNotFoundError:
+            return False
+        except (ValueError, OSError):
+            return True
+
+    def _save(self, source, item, client, dispatch, binding):
         # A new run, claim generation or lost local file must not mint a second save.
         key = _key(item.origin.installation, source)
         item = replace(item, operation_id=str(uuid5(_NAMESPACE, key)))
@@ -196,14 +216,22 @@ class PartnerTutor:
 
         initial = False
 
-        def send(reconcile):
-            nonlocal initial
-            initial = not reconcile and previous is None
-            return client.submit(item, recover_only=not initial)
+        with self._out(binding, client, item.origin.conversation_id, item.requesting_turn) as call:
+            def send(reconcile):
+                nonlocal initial
+                initial = not reconcile and previous is None
+                # The tutor may still be correcting after this call has ended without a final answer.
+                call.keep = item.review_requested
+                return client.submit(item, recover_only=not initial)
 
-        result = dispatch(identity, send) if dispatch else send(False)
+            result = dispatch(identity, send) if dispatch else send(False)
+            if (initial and isinstance(result, NotApplied)) or (
+                    isinstance(result, Verified) and result.body.get("review") != "review pending"):
+                call.keep = False
         if isinstance(result, NotApplied):
             # A denied read-back says nothing about whether an earlier attempt was saved.
+            if previous is not None and "selection" in previous:
+                raise ValueError("unconfirmed")
             if initial:
                 with session_lock(self.folder, key):
                     if read_document(path) == pending:

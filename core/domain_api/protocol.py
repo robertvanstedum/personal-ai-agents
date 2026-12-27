@@ -191,8 +191,9 @@ def verify_response(profile, *, nonce, status, raw, signature, version=VERSION):
 
 
 def tutor_signed_routes(domain):
-    """Version-2 tutor routes. Save and recover are POST changes; Find and Open share
-    the POST question; practice and word lookup are GET questions.
+    """Version-2 tutor routes. Save, recover and stop are POST changes; Find and Open share
+    the POST question; practice and word lookup are GET questions. A stop names the
+    turn it ends and no messages.
 
     The receiver names each one. The list of names grants none. Version 1 is not on this table.
     """
@@ -208,6 +209,7 @@ def tutor_signed_routes(domain):
         base + '/exchanges/query': find_open,
         base + '/exchanges': change,
         base + '/exchanges/recover': change,
+        base + '/stops': RouteRule('change', only_v2, post, conversation=True),
     }, (
         (re.compile(re.escape(base) + r'/practice/[A-Za-z0-9_-]{1,80}/[A-Za-z0-9_-]{1,80}'), lookup),
         (re.compile(re.escape(base) + r'/words/[A-Za-z0-9_-]{1,80}'), lookup),

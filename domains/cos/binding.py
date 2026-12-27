@@ -22,6 +22,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -128,6 +129,8 @@ class BindingStore:
         self.path = Path(path)
         self.environment = environment
         self._clock = clock
+        # on_stop(turn_id): hears of each recorded Stop, after it is recorded. It must return at once.
+        self.on_stop = None
         self._local = threading.local()
         # Only a folder made here is tightened. On production this file sits in the CoS store, whose mode the deploy sets
         # (cos_prod.sh prepare): the file itself stays 0600 either way.
@@ -419,7 +422,12 @@ class BindingStore:
                 db.execute("INSERT OR IGNORE INTO stops VALUES(?,?,?)", (turn_id, now, reason))
             cur = db.execute("UPDATE bindings SET revoked=coalesce(revoked,?), "
                              "revoked_reason=coalesce(revoked_reason,?) WHERE turn_id=?", (now, reason, turn_id))
-            return cur.rowcount == 1
+        if self.on_stop is not None and reason in ("owner_stop", "meeting_stop"):
+            try:
+                self.on_stop(turn_id)
+            except Exception:      # the Stop stands whatever happens to the note about it
+                logging.getLogger("cos_tools").exception("cos stop: not passed on")
+        return cur.rowcount == 1
 
     def end(self, turn_id: str) -> None:
         """The turn's ``finally``: the binding is dead from now on."""
