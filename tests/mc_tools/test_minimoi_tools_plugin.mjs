@@ -2,10 +2,10 @@
 // Run: node --test tests/mc_tools/test_minimoi_tools_plugin.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, writeFileSync, chmodSync, realpathSync, symlinkSync} from 'node:fs';
+import {mkdtempSync, writeFileSync, chmodSync, readdirSync, realpathSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import plugin, {toolFactory, checkArguments, checkBoardValue, endpointUrl, tokenFromFile, observeHost, runSealer, sealHook, workshopGate, writesSkillFolder, refusalLog, SEAL, announcer} from '../../services/mc_operations/plugins/minimoi-tools/index.mjs';
+import plugin, {toolFactory, checkArguments, checkBoardValue, endpointUrl, tokenFromFile, observeHost, runSealer, sealHook, workshopGate, reviewFirst, writesSkillFolder, refusalLog, SEAL, announcer} from '../../services/mc_operations/plugins/minimoi-tools/index.mjs';
 
 const TOKEN = 'k'.repeat(40);
 const SESSION = 'agent:mc-chat:openai-user:guild-mc:' + 'a'.repeat(32);
@@ -412,11 +412,22 @@ test('the refusal of a skill file names the draft, for both agents and for a cal
   }
 });
 
+/** One hook, with the skill gate and the rule for reviews in it, and nothing else refused. */
+function gateHolds(hooks) {
+  assert.deepEqual(hooks.map(([name]) => name), ['before_tool_call']);
+  const gate = (toolName, params, ctx = {agentId: 'mc-chat', sessionKey: SESSION, runId: RUN}) => hooks[0][1]({toolName, params}, ctx);
+  assert.equal(gate('skill_workshop', {action: 'create'}).block, true);
+  assert.equal(gate('write', {path: 'skills/x/SKILL.md'}).block, true);
+  for (const [name, params] of [['skill_workshop', {action: 'draft'}], ['exec', {command: 'ls'}]]) assert.equal(gate(name, params), undefined);
+  for (const name of ['exec', 'wait', 'read']) assert.match(gate(name, {}, reviewOf('mc-chat')).blockReason, /background review/);
+  assert.equal(gate('skill_workshop', {action: 'draft'}, reviewOf('mc-chat')), undefined);
+}
+
 test('the skill gate is there even when the MiniMoi tools are switched off', () => {
   for (const pluginConfig of [undefined, {}, {enabled: false}]) {
     const hooks = [];
     plugin.register({pluginConfig, on: (name, handler) => hooks.push([name, handler]), registerTool: () => assert.fail('registered')});
-    assert.deepEqual(hooks, [['before_tool_call', workshopGate]]);
+    gateHolds(hooks);
   }
 });
 
@@ -424,7 +435,7 @@ test('the skill gate is there even when the MiniMoi credential is missing', () =
   const hooks = [];
   plugin.register({pluginConfig: {enabled: true, endpoint: 'http://127.0.0.1:5011/internal/mc/v1/tools', tokenFile: '/nonexistent/token'},
                    on: (name, handler) => hooks.push([name, handler]), registerTool: () => assert.fail('registered'), logger: {warn: () => {}}});
-  assert.deepEqual(hooks, [['before_tool_call', workshopGate]]);
+  gateHolds(hooks);
 });
 
 /** Runs fn and gives back what it wrote with console.warn. */
@@ -508,6 +519,64 @@ test('with depth proof on, a review may list, view and draft, and every other ca
     for (const wrong of [{sessionKey: SESSION}, {sessionKey: reviewOf('mc-agent').sessionKey}, {agentId: 'mc-agent'}])
       assert.deepEqual(refusal('skill_workshop', {action}, {...reviewOf('mc-chat'), ...wrong}), {tool: 'skill_workshop', action, rule: 'proof_untracked', review: true});
   }
+});
+
+/** The plugin as it registers itself, with these two settings; undefined means the setting is not there. */
+function registered(t, {proof, module}) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mc-tools-'))), file = join(dir, 'token'), names = ['MINIMOI_DEPTH_PROOF', 'MINIMOI_RUNTIME_PROOF_MODULE', 'OPENCLAW_STATE_DIR'];
+  writeFileSync(file, 'q'.repeat(40) + '\n'); chmodSync(file, 0o600);
+  const saved = names.map(n => process.env[n]), realFetch = globalThis.fetch, hooks = {}, tools = [], said = [];
+  const set = values => names.forEach((n, i) => { if (values[i] === undefined) delete process.env[n]; else process.env[n] = values[i]; });
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async () => json(200, {status: 'recorded'});
+  set([proof, module, dir]);
+  try {
+    plugin.register({pluginConfig: {enabled: true, endpoint: 'http://127.0.0.1:5011/internal/mc/v1/tools', tokenFile: file, tools: ['minimoi_guest_requests']},
+                     on: (name, handler) => { (hooks[name] ??= []).push(handler); }, registerTool: (...a) => tools.push(a), logger: {warn: m => said.push(m)}});
+  } finally { set(saved); }
+  return {hooks, tools, said, marks: () => readdirSync(join(dir, 'mc-tool-starts')).filter(n => n !== '.ready'),
+          ask: (event, ctx) => { assert.equal(hooks.before_tool_call.length, 1); return hooks.before_tool_call[0](event, ctx); }};
+}
+const PROGRAM = {toolName: 'exec', toolKind: 'code_mode_exec', params: {code: PRIVATE, command: PRIVATE}};
+
+test('with depth proof off, a review is refused its program and every other tool, may list, view and draft, and an ordinary turn is untouched', t => {
+  for (const proof of [undefined, '0', '']) for (const agentId of ['mc-chat', 'mc-agent']) {            // not set is the case of production
+    const {hooks, tools, marks, ask} = registered(t, {proof}), review = reviewOf(agentId);
+    const turn = {agentId, runId: RUN, sessionKey: `agent:${agentId}:main`, toolCallId: 'n1' + proof};
+    assert.deepEqual([Object.keys(hooks), tools.length], [['before_tool_call'], 1]);
+    for (const action of ['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard', undefined])
+      assert.match(ask({toolName: 'skill_workshop', params: {action}}, review).blockReason, /action=draft/);
+    for (const toolName of ['exec', 'wait', 'read', 'write', 'edit', 'apply_patch', 'process', 'skill_library', 'minimoi_guest_requests', 'anything_new'])
+      assert.match(ask({toolName, params: {action: 'draft'}}, review).blockReason, /background review/);
+    assert.deepEqual(warned(() => ask(PROGRAM, review)), ['minimoi-tools: tool call refused {"tool":"exec","code_mode":true,"rule":"proof_review","review":true}']);
+    // A run that only looks like a review is refused whole, also what a review may do.
+    for (const wrong of [{sessionKey: SESSION}, {sessionKey: undefined}, {agentId: undefined}, {runId: RUN}, {runId: undefined}, {runId: 'skill-workshop-review:x'}])
+      for (const event of [PROGRAM, {toolName: 'skill_workshop', params: {action: 'draft'}}]) assert.equal(ask(event, {...review, ...wrong}).block, true, JSON.stringify(wrong));
+    assert.match(ask({...PROGRAM, runId: RUN}, review).blockReason, /conflicts/);
+    assert.deepEqual(marks(), []);                                         // a refused call is no tool that began
+    for (const action of ['list', 'view', 'draft']) assert.equal(ask({toolName: 'skill_workshop', params: {action, name: 'x'}}, review), undefined);
+    // His ordinary turn needs no proof here, and runs what it ran before.
+    for (const event of [PROGRAM, {toolName: 'wait', params: {runId: 'cm_1'}}, {toolName: 'read', params: {}}, {toolName: 'skill_workshop', params: {action: 'draft'}}])
+      assert.equal(ask(event, turn), undefined);
+    if (agentId === 'mc-chat') assert.ok(ask({toolName: 'minimoi_guest_requests', params: {}}, turn).params);
+    assert.match(ask({toolName: 'skill_workshop', params: {action: 'create'}}, turn).blockReason, /never changed directly/);
+    assert.ok(marks().includes(RUN));
+  }
+});
+
+test('if the rule for reviews is not there, a review may call nothing, and an ordinary turn is untouched', t => {
+  const {ask, tools} = registered(t, {module: '/nonexistent/runtime-proof.cjs'}), turn = {agentId: 'mc-chat', runId: RUN, sessionKey: SESSION, toolCallId: 'n1'};
+  assert.equal(tools.length, 1);
+  for (const event of [PROGRAM, {toolName: 'skill_workshop', params: {action: 'draft'}}]) assert.match(ask(event, reviewOf('mc-chat')).blockReason, /could not be loaded/);
+  assert.equal(ask(PROGRAM, turn), undefined);
+  const older = reviewFirst(() => undefined, () => {}, () => ({tracker: () => {}}));                  // a file from before the rule was shared
+  assert.equal(older(PROGRAM, reviewOf('mc-chat')).block, true);
+  assert.equal(older(PROGRAM, turn), undefined);
+  // With depth proof on and its rules gone, his tools are not offered, as before, but the gate is there.
+  const gone = registered(t, {proof: '1', module: '/nonexistent/runtime-proof.cjs'});
+  assert.deepEqual([gone.tools.length, gone.said.length], [0, 1]);
+  assert.equal(gone.ask(PROGRAM, reviewOf('mc-chat')).block, true);
+  assert.equal(gone.ask({toolName: 'skill_workshop', params: {action: 'create'}}, turn).block, true);
 });
 
 test('registering wires the sealing hook together with the tools', () => {

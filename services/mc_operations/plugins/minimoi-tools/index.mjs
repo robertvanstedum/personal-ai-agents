@@ -130,6 +130,26 @@ export function refusalLog(plugin, write = line => console.warn(line)) {
 }
 const refused = refusalLog('minimoi-tools');
 
+// The rules that hold with depth proof off too come from the file that has the depth-proof rules (each Dockerfile names it).
+const PROOF_RULES = '../../../../core/model_routes/runtime_proof.cjs';
+export const proofRules = () => createRequire(import.meta.url)(process.env.MINIMOI_RUNTIME_PROOF_MODULE || PROOF_RULES);
+/** A before_tool_call handler that asks the rule for background reviews first, then `rest`. For hosts without depth proof, where
+ *  nothing else stops an unwatched review from running a program (specs/mm13-path2.md section 23). No setting turns it off. If the
+ *  rule cannot be loaded, every call of a review is refused; other calls are not touched. */
+export function reviewFirst(rest, report, load = proofRules) {
+  let rule;
+  try { rule = load().reviewCall; } catch { /* refused below */ }
+  if (typeof rule !== 'function') rule = (event, ctx) =>
+    [ctx?.runId, event?.runId, ctx?.sessionKey, event?.sessionKey].some(id => typeof id === 'string' && id.includes('skill-workshop-review'))
+      ? {rule: 'review_rule_missing', blockReason: 'The rule for background reviews could not be loaded, so this review may call nothing'} : undefined;
+  return (event, ctx) => {
+    const refusal = rule(event, ctx);
+    if (!refusal) return rest(event, ctx);
+    report(refusal.rule, event, ctx);
+    return {block: true, blockReason: refusal.blockReason};
+  };
+}
+
 // Skill folders (specs/mm13-path2.md section 20). The names OpenClaw 2026.12.16 loads skills from, wherever its loader puts them:
 // a workspace's skills and .agents/skills, the state folder's skills and plugin-skills, an agent's workshop-skills, and the
 // program's own skills and custodian-skills. Only below these homes, so that a code checkout elsewhere may have a folder called
@@ -494,7 +514,7 @@ const ANNOUNCERS = new Map();                      // one state/loop per endpoin
 
 export function announcer({url, token, instance = INSTANCE, fetchImpl = fetch, schedule = setTimeout}) {
   const publicKey = process.env.MINIMOI_DEPTH_PROOF === '1'
-    ? createRequire(import.meta.url)(process.env.MINIMOI_RUNTIME_PROOF_MODULE || '../../../../core/model_routes/runtime_proof.cjs').identity(instance).publicKey : null;
+    ? proofRules().identity(instance).publicKey : null;
   const target = new URL('/internal/mc/v1/instance', url);
   const key = `${target.href}\0${createHmac('sha256', token).update(instance).digest('hex')}`;
   if (ANNOUNCERS.has(key)) return ANNOUNCERS.get(key);
@@ -705,10 +725,13 @@ const PROCESS_SEALER = runBoundSealer({key: globalThis[PROCESS_STATE].sealKey, e
 
 export default {id: 'minimoi-tools', name: 'MiniMoi tools', register(api) {
   const config = api.pluginConfig || {};
-  if (config.enabled !== true) { api.on?.('before_tool_call', workshopGate); return; }   // about OpenClaw's tools, not ours
+  // The skill gate and the rule for reviews hold without this plugin's own tools and credential too: they are about OpenClaw's tools, not ours.
+  const gateOnly = () => api.on?.('before_tool_call', reviewFirst(workshopGate, refused));
+  if (config.enabled !== true) { gateOnly(); return; }
   // A missing or unsafe credential, or bad configuration, must never take the gateway down with it (Robert's
   // Telegram and WhatsApp run there): log one line without details and register nothing (review P2-5).
-  let factory, tools, agents, announce;
+  let factory, tools, agents, announce, tracker;
+  const state = process.env.OPENCLAW_STATE_DIR;
   const sealer = PROCESS_SEALER;                   // shared by every registration; its key never leaves this process
   try {
     tools = config.tools || []; // descriptive additions never expand an operator allowlist
@@ -722,16 +745,16 @@ export default {id: 'minimoi-tools', name: 'MiniMoi tools', register(api) {
                            allowTokenReadableByAgent: config.allowTokenReadableByAgent === true,
                            configuredWorkspaceOnly: agents.filter(a => api.config?.agents?.entries?.[a]?.tools?.fs?.workspaceOnly === true)});
     announce = announcer({url: endpointUrl(config.endpoint), token});
+    // Here, not below: if depth proof is on and its rules or its folder are not there, the gate must still be registered.
+    tracker = process.env.MINIMOI_DEPTH_PROOF === '1' ? proofRules().tracker : undefined;
+    if (tracker && !state) throw Error('Depth proof requires private runtime state');
   } catch {
     (api.logger?.warn ?? console.warn).call(api.logger ?? console, 'minimoi-tools: not registered (credential or configuration unavailable)');
-    api.on?.('before_tool_call', workshopGate);    // holds without the credential too: it is about OpenClaw's tool, not ours
+    gateOnly();
     return;
   }
-  const state = process.env.OPENCLAW_STATE_DIR;
   const seal = sealHook({sealer, tools, agents, mark: state ? toolStartMarker(`${state}/mc-tool-starts`) : undefined});
   if (process.env.MINIMOI_DEPTH_PROOF === '1') {
-    const {tracker} = createRequire(import.meta.url)(process.env.MINIMOI_RUNTIME_PROOF_MODULE || '../../../../core/model_routes/runtime_proof.cjs');
-    if (!state) throw Error('Depth proof requires private runtime state');
     const dir = `${state}/mc-depth-proof`;
     mkdirSync(dir, {recursive: true});
     writeFileSync(`${dir}/instance`, INSTANCE);
@@ -743,7 +766,7 @@ export default {id: 'minimoi-tools', name: 'MiniMoi tools', register(api) {
     api.on('model_call_started', proof.modelStarted);
     api.on('agent_end', proof.ended);
     api.on('before_tool_call', (event, ctx) => proof.beforeTool(event, ctx) || seal(event, ctx));
-  } else api.on('before_tool_call', seal);
+  } else api.on('before_tool_call', reviewFirst(seal, refused));
   announce.start();                                // recover a failed startup announcement without sacrificing a user turn
   api.registerTool(factory, {names: tools});
 }};

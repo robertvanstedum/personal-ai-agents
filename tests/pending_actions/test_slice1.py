@@ -663,7 +663,7 @@ def test_cos_draft_flag_is_on_the_binding_inside_her_turn_thread():
 
 def test_native_write_and_exec_are_not_stopped_by_the_draft_guard():
     plugin = (ROOT / "docker/cos-agent-a/plugins/cos-bound/index.mjs").read_text()
-    assert "never blocks a native call" in plugin
+    assert "a native call runs, reported or not (Q1)" in plugin       # but for a skills folder and a background review
     native = plugin.split("if (NATIVE.has(name)", 1)[1].split("return undefined;", 1)[0]
     assert "await " not in native
     listener = (ROOT / "domains/cos/tool_listener.py").read_text()
