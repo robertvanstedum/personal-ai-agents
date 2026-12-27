@@ -28,15 +28,22 @@ def isolated_state_dir(tmp_path, monkeypatch):
     state_dir = tmp_path / "external-state"
     state_dir.mkdir()
     monkeypatch.setenv("GERMAN_STATE_DIR", str(state_dir))
+    # The modules dropped here are put back afterwards. Left reloaded, a later test's page module keeps the old
+    # german_domain while its fixture redirects the new one, and the page then saves into the checkout's own data folder.
+    dropped = {}
     for name in list(sys.modules):
         if name == "german_domain" or name.split(".")[-1] in {
             "status", "reviewer", "parse_transcript", "get_german_session",
             "import_cards", "watch_transcripts",
         } or name == "core.telegram.telegram_bot":
-            del sys.modules[name]
+            dropped[name] = sys.modules.pop(name)
     import german_domain
     importlib.reload(german_domain)
-    return state_dir
+    yield state_dir
+    for name in list(sys.modules):
+        if name in dropped or name == "german_domain":
+            del sys.modules[name]
+    sys.modules.update(dropped)
 
 
 def test_german_domain_state_dir_follows_env_var(isolated_state_dir):
