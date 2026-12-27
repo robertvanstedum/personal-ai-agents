@@ -1272,19 +1272,24 @@ def _start_background_copies():
 
 def _tutor_tool():
     """The tutors, for the tool listener. None, and nothing changes, unless both private folders are named."""
-    from core.domain_operations.partner_startup import KEYS, STATE, start_partner
-    if not os.environ.get(KEYS) and not os.environ.get(STATE):
+    # The names of partner_startup.KEYS and STATE, written out so that nothing of the tutors is loaded while they are off.
+    if not os.environ.get("MINIMOI_PARTNER_TUTOR_DIR") and not os.environ.get("MINIMOI_PARTNER_TUTOR_STATE_DIR"):
         return None
     if _history is None:
         log.warning("tutor access for cos stays off: COS_CONVERSATIONS_DIR is missing or wrong")
         return None
-    from domains.cos.history import backend_session
-    from core.domain_operations.owner_choice import cos_recent
-    from core.domain_operations.partner_access import cos_turn
-    from core.domain_operations.tutor_sources import CosTurns
-    connected = start_partner("cos", app, os.environ, environment=os.environ.get("COS_STORE_ENVIRONMENT", "dev"),
-                              reader=CosTurns(_history), recent=cos_recent(_history),
-                              turn=lambda owners: cos_turn(owners, backend_session))
+    try:
+        from domains.cos.history import backend_session
+        from core.domain_operations.owner_choice import cos_recent
+        from core.domain_operations.partner_access import cos_turn
+        from core.domain_operations.partner_startup import start_partner
+        from core.domain_operations.tutor_sources import CosTurns
+        connected = start_partner("cos", app, os.environ, environment=os.environ.get("COS_STORE_ENVIRONMENT", "dev"),
+                                  reader=CosTurns(_history), recent=cos_recent(_history),
+                                  turn=lambda owners: cos_turn(owners, backend_session))
+    except Exception as exc:                # the listener and its other tools never depend on the tutors
+        log.warning("tutor access for cos stays off (%s)", type(exc).__name__)
+        return None
     if connected is None:
         return None
     _bindings.on_stop = connected.stops.stop
