@@ -6,9 +6,7 @@ import time
 from flask import Flask
 import pytest
 
-from core.domain_api import protocol
 from core.domain_api.client import DomainClient, Endpoint, Verified
-from core.domain_api.contract import RouteRule
 from core.domain_api.provision import (provision_tutor_keys, provision_tutor_rights,
                                        load_caller_profile, write_private)
 from core.domain_operations.tutor_api import TutorClient
@@ -40,14 +38,6 @@ def test_private_start(tutor, monkeypatch, request):
     for make in (provision_tutor_keys, provision_source_keys):
         make(folder, **scope, principal=store.principal, numeric_user_id=71)
     provision_tutor_rights(folder, **scope, expires_at=time.time() + 180)
-    original = protocol.tutor_signed_routes
-    def routes(domain):
-        table = original(domain)
-        for suffix in ("stops", "words/by-text/query"):
-            table.exact.setdefault(f"/internal/domain-api/v1/{domain}/tutor/{suffix}",
-                                   RouteRule("question", frozenset({"2"}), frozenset({"POST"}), conversation=True))
-        return table
-    monkeypatch.setattr(protocol, "tutor_signed_routes", routes)
     assert not server.install_partner_tutor()
     for invalid in (dict(environment="prod"), dict(owner_id=72), dict(language="other"),
                     dict(hosts={"cos": ["example.test", 80]}), dict(confirmed_restart=True)):
@@ -74,5 +64,6 @@ def test_private_start(tutor, monkeypatch, request):
         result = client.submit(replace(selection, operation_id=str(uuid4())))
         assert isinstance(result, Verified)
         provider.assert_called_once()
+        assert provider.call_args.kwargs == {"timeout": 60.0, "max_retries": 0}
     finally:
         rx.close()

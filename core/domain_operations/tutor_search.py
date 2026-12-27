@@ -53,6 +53,21 @@ def _opening(record):
                 turns=turns, review=state, feedback=safe_feedback)
 
 
+def candidates(records, body):
+    """Narrow the source check to possible matches. Ordering and disclosure still require access."""
+    if set(body) == {"conversation_id", "reference"}:
+        ref = Reference(**body["reference"])
+        platform_ids.parse(ref.platform_id, "exc")
+        return [r for r in records if r.reference == ref]
+    if (set(body) != {"conversation_id", "query", "which"} or not isinstance(body["query"], str)
+            or len(body["query"]) > 300 or body["which"] not in ("all", "first", "latest")):
+        raise ValueError("invalid search")
+    needle = _normalized(body["query"])
+    if not needle and body["which"] == "all":
+        return []
+    return [r for r in records if _matches(r, needle)]
+
+
 def search(store, caller, body):
     """Return permitted matches and records for final revalidation. Never select among ambiguous hits."""
     if set(body) == {"conversation_id", "reference"}:

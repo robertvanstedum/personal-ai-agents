@@ -89,7 +89,7 @@ def load_trial(language, folder):
             from domains.german.providers.review_router import run_review
         else:
             from domains.portuguese.review_router import run_review
-        return run_review(*args, **kwargs)
+        return run_review(*args, partner_review=True, **kwargs)
 
     return dict(enabled=True, environment=env, installation=installation, owner_id=owner,
                 key_root=root, model=cfg["model"], router=review, ask_sources=sources,

@@ -699,3 +699,50 @@ def test_restart_does_not_need_a_new_turn_or_create_an_exchange(signed, tutor, s
     absent = partner.submit(missing, recover_only=True)
     assert isinstance(absent, NotApplied) and absent.code == "not_saved"
     tutor[2].assert_called_once()
+
+
+def test_full_worker_pool_keeps_save_without_a_pending_review(tutor, request, monkeypatch):
+    import core.domain_operations.tutor_api as api
+    class Busy:
+        def acquire(self, blocking):
+            assert blocking is False
+            return False
+    from types import SimpleNamespace
+    with monkeypatch.context() as m:
+        m.setattr(api, "threading", SimpleNamespace(BoundedSemaphore=lambda size: Busy()))
+        client, select, *_ = request.getfixturevalue("signed")
+    partner = client("cos")
+    req = select("cos")
+    saved = partner.submit(req)
+    assert saved.body["review"] == "review unavailable"
+    replay = partner.submit(req, recover_only=True)
+    assert replay.body["review"] == "review unavailable" and replay.body["feedback"] is None
+    assert saved.body["reference"] == replay.body["reference"]
+    tutor[2].assert_not_called()
+
+
+def test_concurrent_outage_probe_and_freshness(tutor):
+    from core.domain_operations.tutor_permissions import SourceAnswers
+    from core.domain_operations.tutor_search import candidates
+    store, req, *_ = tutor
+    result = store.submit(req.origin, req)
+    records = store.source_candidates()
+    assert not candidates(records, dict(conversation_id="unused", query="absent phrase", which="all"))
+    barrier = threading.Barrier(2, timeout=3)
+    clock = [10]
+    def host(reader, queries):
+        barrier.wait()
+        clock[0] = 12
+        assert reader == "mc" and len(queries) == 1
+        if queries[0]["conversation_id"] == req.origin.conversation_id:
+            return [True]
+        return None
+    answers = SourceAnswers(dict(cos=host, mc=host), "mc", lambda: clock[0])
+    answers.refresh(records)
+    clock[0] = 16.9
+    assert result.reference == records[0].reference and answers.permits(records[0])
+    assert answers.down == {"mc"}
+    clock[0] = 17
+    assert not answers.permits(records[0])
+    answers.refresh([])
+    assert answers.down == {"cos", "mc"}

@@ -410,7 +410,7 @@ def test_stop_during_a_correction(running, seat, language):
     finally:
         hold.unlink()
         work.join(15)
-    assert answer[0]['status'] == 'unknown' and not answer[0]['data'] and better not in json.dumps(answer), answer
+    assert answer[0]['status'] == 'done' and answer[0]['code'] == 'saved_turn_ended' and not answer[0]['data'] and better not in json.dumps(answer), answer
     assert use('find', query_quote=subject)['status'] == 'refused'
     # The save stands. Its correction was never attached.
     ask = Talk(running, seat, language).ask(f'What did I save for {subject}?')

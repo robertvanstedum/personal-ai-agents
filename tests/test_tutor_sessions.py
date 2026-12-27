@@ -379,3 +379,16 @@ def test_interrupted_map_publication_and_missing_pair(tmp_path, monkeypatch):
     anchor.rename(tmp_path / "lost-recovery")
     with pytest.raises(mapping.IdentityUnavailable):
         mapping.bind_messages(tmp_path, scope, messages)
+
+
+def test_interrupted_review_closed_once_at_receiver_start(tutor):
+    store, req, provider, _, _ = tutor
+    interrupted = replace(store, wait_review=lambda record, run: "review pending")
+    saved = interrupted.submit(req.origin, req)
+    assert saved.review == "review pending"
+    assert store.close_interrupted_reviews() == 1
+    assert store.close_interrupted_reviews() == 0
+    replay = store.submit(req.origin, req, recover_only=True)
+    assert replay.reference == saved.reference and replay.review.status == "review unavailable"
+    assert store.lookup(req.origin, saved.reference).review_finished
+    provider.assert_not_called()

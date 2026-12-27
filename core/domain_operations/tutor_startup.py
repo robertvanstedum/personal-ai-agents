@@ -7,6 +7,7 @@ from core.domain_api.contract import require
 from core.domain_api.provision import load_receiver_profiles, require_key_root, rights_path
 from core.domain_api.receiver import SignedReceiver
 from .tutor_api import tutor_blueprint
+from .tutor_sessions import TutorSessions
 
 
 def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=None):
@@ -54,6 +55,9 @@ def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=N
                                  installation=installation, environment=env, model=settings["model"],
                                  ask_sources=dict(sources), same_live_turn=settings.get("same_live_turn"),
                                  confirmed_restart=settings.get("confirmed_restart"), **callbacks)
+        # No other worker can be active under this receiver lock.
+        TutorSessions(root, language, owner, installation, env, names.principal(),
+                      lambda *_: False, None, settings["model"], registry.admission).close_interrupted_reviews()
         app.register_blueprint(routes)
         app.extensions["partner_tutor"] = receiver
         return True
