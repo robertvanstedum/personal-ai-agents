@@ -17,7 +17,7 @@ The owner: "We want one set of plumbing." 1.5's tutor work has no safe way in ye
 
 **Goal.** A tutor accepts a request only from a proven caller, for the right installation and environment, with a current right, from exactly one running copy.
 
-**It worked when** the tests named in the brief pass with made-up data, the Board works as it does today, and 1.5 can move onto this without its own workarounds. This commit is part G only: a `dev` key is refused on staging, and the reverse.
+**It worked when** the tests named in the brief pass with made-up data, the Board works as it does today, and 1.5 can move onto this without its own workarounds. G: a `dev` key is refused on staging, and the reverse. H: a private question can be posted, and an unsigned answer is unknown.
 
 ## Part G · names in the signed request
 
@@ -63,7 +63,22 @@ Listed by name. Not changed in G, except the receivers in the table above.
 
 ## Part H · where a request came from
 
-Built in the next commit on this branch.
+Version 2 of the signed request. Version 1 is unchanged and is what the Board still uses.
+
+The signed envelope carries the installation, a conversation and turn on a partner's request (questions as well as saves), the selected message ids on a save, and a work thread when there is one. The same fields in the body must match; if they disagree the request is refused. An origin grants nothing.
+
+The receiver names each route as a question or a change (`RouteTable`). A caller's `X-MiniMoi-Request-Kind` that says otherwise is refused. A question may be a `POST` with no operation id, so private words stay out of the address and nothing is changed. `DomainClient.ask` is that call.
+
+Tutors accept version 2 only (`tutor_signed_routes`). Version 1 on a tutor is refused. Version 2 on the Board's present receiver is refused.
+
+The answer is signed with the same version. An unsigned or wrongly signed answer is unknown. No reply on a save is unknown, not failed. A retry is signed again and keeps its operation id.
+
+| Header / field | Version 2 |
+|---|---|
+| `X-MiniMoi-Domain-Version` | `2` |
+| `X-MiniMoi-Installation` | listed installation word; must match the key and the receiver |
+| `X-MiniMoi-Request-Kind` | `question` or `change`; must match the route |
+| `X-MiniMoi-Origin` | canonical JSON of the origin; inside the HMAC |
 
 ## What this does not do
 

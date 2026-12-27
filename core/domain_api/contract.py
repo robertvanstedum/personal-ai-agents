@@ -107,6 +107,7 @@ class KeyProfile:
     enabled: bool = True
     requests_per_minute: int = 60
     numeric_user_id: int | None = None
+    installation: str | None = None
 
     def __post_init__(self):
         require(all(isinstance(v, str) and IDENTIFIER.fullmatch(v) for v in (self.key_id, self.principal, self.actor)),
@@ -118,10 +119,67 @@ class KeyProfile:
                 and 1 <= self.requests_per_minute <= 600, 'key_profile_invalid')
         require(self.numeric_user_id is None or type(self.numeric_user_id) is int and self.numeric_user_id > 0,
                 'key_profile_invalid')
+        if self.installation is not None:
+            try:
+                names.require_installation(self.installation)
+            except names.UnknownName:
+                raise DomainError('key_profile_invalid') from None
         require(isinstance(self.capabilities, (set, frozenset)) and 0 < len(self.capabilities) <= 32
                 and all(isinstance(c, str) and c.startswith(self.domain + '.') and IDENTIFIER.fullmatch(c)
                         for c in self.capabilities), 'key_profile_invalid')
         object.__setattr__(self, 'capabilities', frozenset(self.capabilities))
+
+
+@dataclass(frozen=True)
+class RequestOrigin:
+    """Where a version-2 request came from. Information only: it grants nothing."""
+
+    installation: str
+    conversation_id: str | None = None
+    turn_id: str | None = None
+    selected_message_ids: tuple[str, ...] = ()
+    work_thread_id: str | None = None
+
+    def wire(self):
+        return {
+            'installation': self.installation,
+            'conversation_id': self.conversation_id,
+            'turn_id': self.turn_id,
+            'selected_message_ids': list(self.selected_message_ids),
+            'work_thread_id': self.work_thread_id,
+        }
+
+
+@dataclass(frozen=True)
+class RouteRule:
+    """What this receiver says a route is. A caller's label that disagrees is refused."""
+
+    kind: str
+    versions: frozenset[str]
+    conversation: bool = False
+    selected_messages: bool = False
+
+    def __post_init__(self):
+        require(self.kind in {'question', 'change'}, 'route_invalid')
+        require(self.versions <= {'1', '2'} and self.versions, 'route_invalid')
+        object.__setattr__(self, 'versions', frozenset(self.versions))
+
+
+class RouteTable:
+    """Exact paths first, then full-match patterns. An unknown path is not a question."""
+
+    def __init__(self, exact, patterns=()):
+        require(isinstance(exact, dict) and all(isinstance(k, str) and isinstance(v, RouteRule)
+                                                for k, v in exact.items()), 'route_invalid')
+        self.exact, self.patterns = exact, tuple(patterns)
+
+    def rule(self, route):
+        if route in self.exact:
+            return self.exact[route]
+        for pattern, rule in self.patterns:
+            if pattern.fullmatch(route):
+                return rule
+        raise DomainError('route_invalid')
 
 
 @dataclass(frozen=True)
@@ -134,3 +192,6 @@ class VerifiedRequest:
     request_digest: str
     capability: str
     expires_at: float
+    version: str = '1'
+    kind: str = 'change'
+    origin: RequestOrigin | None = None

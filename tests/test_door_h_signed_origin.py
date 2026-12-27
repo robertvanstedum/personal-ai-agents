@@ -1,0 +1,185 @@
+"""Part H of the door: version 2 signs the origin. The receiver names question vs change."""
+from uuid import uuid4
+
+import hashlib
+import pytest
+
+from core.domain_api.auth import Authenticator
+from core.domain_api.client import DomainClient, Endpoint, Unknown
+from core.domain_api.contract import (
+    DomainError, KeyProfile, RequestOrigin, RouteRule, RouteTable, TransportUnknown, packed,
+)
+from core.domain_api.protocol import (
+    VERSION_2, request_headers, response_signature, tutor_signed_routes,
+)
+
+CAP = 'german.tutor.save'
+READ = 'german.tutor.read'
+NOW = 1800000000
+QUERY = '/internal/domain-api/v1/german/tutor/exchanges/query'
+SAVE = '/internal/domain-api/v1/german/tutor/exchanges'
+OP = '12345678-1234-4234-8234-123456789abc'
+CNV = 'cnv-' + 'a' * 32
+TRN = 'trn-' + 'b' * 32
+TRN2 = 'trn-' + 'c' * 32
+THR = 'thr-' + 'd' * 32
+
+
+def origin(**kwargs):
+    params = dict(installation='production', conversation_id=CNV, turn_id=TRN)
+    params.update(kwargs)
+    return RequestOrigin(**params)
+
+
+def profile(**kwargs):
+    params = dict(key_id='cos-german-staging', principal='robert', actor='cos', environment='staging',
+                  domain='german', capabilities=frozenset({CAP, READ}), secret=b'k' * 32,
+                  numeric_user_id=7, installation='production')
+    params.update(kwargs)
+    return KeyProfile(**params)
+
+
+def auth_for(key, routes=None):
+    table = routes or tutor_signed_routes('german')
+    return Authenticator(lambda _: key, domain='german', environment='staging', clock=lambda: NOW,
+                         versions=frozenset({VERSION_2}), installation='production', routes=table)
+
+
+def signed(key, *, route, raw, operation, kind, origin, method='POST'):
+    return request_headers(key, method=method, route=route, raw=raw, operation=operation, now=NOW,
+                           version=VERSION_2, origin=origin, kind=kind)
+
+
+def test_private_question_posts_without_an_operation_id():
+    key = profile()
+    raw = packed({'conversation_id': CNV, 'query': 'Hallo', 'which': 'all'})
+    headers = signed(key, route=QUERY, raw=raw, operation='', kind='question', origin=origin())
+    context = auth_for(key).verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
+    assert context.kind == 'question' and context.operation_id == '' and context.origin.turn_id == TRN
+    assert context.profile.principal == 'robert'
+
+
+def test_question_with_an_operation_id_is_refused():
+    key = profile()
+    raw = packed({'conversation_id': CNV, 'query': 'Hallo', 'which': 'all'})
+    with pytest.raises(DomainError, match='query_operation_refused'):
+        signed(key, route=QUERY, raw=raw, operation=OP, kind='question', origin=origin())
+
+
+def test_caller_label_that_disagrees_with_the_receiver_is_refused():
+    key = profile()
+    raw = packed({'conversation_id': CNV, 'query': 'Hallo', 'which': 'all'})
+    headers = signed(key, route=QUERY, raw=raw, operation=OP, kind='change', origin=origin())
+    with pytest.raises(DomainError, match='request_kind_invalid'):
+        auth_for(key).verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
+
+
+def test_signed_origin_disagreeing_with_the_body_is_refused():
+    key = profile()
+    raw = packed({'conversation_id': 'cnv-' + 'e' * 32, 'query': 'Hallo', 'which': 'all'})
+    headers = signed(key, route=QUERY, raw=raw, operation='', kind='question', origin=origin())
+    with pytest.raises(DomainError, match='origin_mismatch'):
+        auth_for(key).verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
+
+
+def test_origin_does_not_grant_a_missing_capability():
+    key = profile(capabilities=frozenset({READ}))
+    raw = packed({'conversation_id': CNV, 'requesting_turn': TRN, 'turns': [{'turn_id': TRN2}],
+                  'review_requested': False})
+    selected = origin(selected_message_ids=(TRN2,))
+    headers = signed(key, route=SAVE, raw=raw, operation=OP, kind='change', origin=selected)
+    with pytest.raises(DomainError, match='scope_denied'):
+        auth_for(key).verify(method='POST', route=SAVE, raw=raw, headers=headers, capability=CAP)
+
+
+def test_save_requires_selected_message_ids_and_keeps_a_work_thread():
+    key = profile()
+    selected = origin(selected_message_ids=(TRN2,), work_thread_id=THR)
+    raw = packed({'conversation_id': CNV, 'requesting_turn': TRN, 'work_id': THR,
+                  'turns': [{'speaker': 'owner', 'text': 'Hallo', 'turn_id': TRN2}],
+                  'review_requested': False})
+    headers = signed(key, route=SAVE, raw=raw, operation=OP, kind='change', origin=selected)
+    context = auth_for(key).verify(method='POST', route=SAVE, raw=raw, headers=headers, capability=CAP)
+    assert context.kind == 'change' and context.origin.work_thread_id == THR
+    assert context.origin.selected_message_ids == (TRN2,)
+    empty = origin()
+    raw_empty = packed({'conversation_id': CNV, 'requesting_turn': TRN, 'turns': [],
+                        'review_requested': False})
+    headers_empty = signed(key, route=SAVE, raw=raw_empty, operation=OP, kind='change', origin=empty)
+    with pytest.raises(DomainError, match='origin_invalid'):
+        auth_for(key).verify(method='POST', route=SAVE, raw=raw_empty, headers=headers_empty, capability=CAP)
+
+
+def test_version_1_is_refused_on_a_tutor_receiver():
+    key = profile()
+    raw = packed({'conversation_id': CNV, 'query': 'Hallo', 'which': 'all'})
+    headers = request_headers(key, method='POST', route=QUERY, raw=raw, operation=str(uuid4()), now=NOW)
+    with pytest.raises(DomainError, match='authentication_required'):
+        auth_for(key).verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
+
+
+def test_version_2_is_refused_on_a_version_1_receiver():
+    key = profile(installation=None)
+    v1 = Authenticator(lambda _: key, domain='german', environment='staging', clock=lambda: NOW)
+    raw = packed({'german': 'Hallo'})
+    headers = signed(key, route=QUERY, raw=raw, operation='', kind='question', origin=origin())
+    with pytest.raises(DomainError, match='authentication_required'):
+        v1.verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
+
+
+def test_unsigned_and_wrongly_signed_answers_are_unknown():
+    key = profile()
+    body = packed({'ok': True})
+    nonce = 'a' * 32
+
+    def unsigned(endpoint, method, route, raw, headers):
+        return 200, body, ''
+
+    def wrong(endpoint, method, route, raw, headers):
+        return 200, body, 'b' * 64
+
+    def signed_ok(endpoint, method, route, raw, headers):
+        signature = response_signature(key, nonce=headers['X-MiniMoi-Nonce'], status=200, raw=body,
+                                       version=VERSION_2)
+        return 200, body, signature
+
+    endpoint = Endpoint('german', '127.0.0.1', 8767)
+    raw_query = {'conversation_id': CNV, 'query': 'Hallo', 'which': 'all'}
+    for exchange in (unsigned, wrong):
+        client = DomainClient(key, endpoint, clock=lambda: NOW, exchange=exchange, version=VERSION_2)
+        with pytest.raises(TransportUnknown):
+            client.ask(QUERY, raw_query, origin=origin(), capability=READ)
+    client = DomainClient(key, endpoint, clock=lambda: NOW, exchange=signed_ok, version=VERSION_2)
+    reply = client.ask(QUERY, raw_query, origin=origin(), capability=READ)
+    assert reply.status == 200 and reply.body == {'ok': True}
+
+
+def test_lost_reply_on_a_save_is_unknown_not_failed():
+    key = profile()
+    selected = origin(selected_message_ids=(TRN2,))
+    body = {'conversation_id': CNV, 'requesting_turn': TRN,
+            'turns': [{'speaker': 'owner', 'text': 'Hallo', 'turn_id': TRN2}],
+            'review_requested': False}
+    digest = hashlib.sha256(packed(body)).hexdigest()
+
+    def timeout(endpoint, method, route, raw, headers):
+        raise TimeoutError('private')
+
+    client = DomainClient(key, Endpoint('german', '127.0.0.1', 8767), clock=lambda: NOW,
+                          exchange=timeout, version=VERSION_2)
+    result = client.submit(SAVE, body, operation_id=OP, capability=CAP,
+                           expected_request_digest=digest, origin=selected)
+    assert result == Unknown(OP) and 'private' not in repr(result)
+
+
+def test_generic_question_route_needs_no_conversation():
+    key = profile()
+    rule = RouteRule('question', frozenset({VERSION_2}))
+    table = RouteTable({'/internal/domain-api/v1/german/lookup': rule})
+    blank = RequestOrigin(installation='production')
+    raw = packed({'word': 'Tisch'})
+    headers = signed(key, route='/internal/domain-api/v1/german/lookup', raw=raw, operation='',
+                     kind='question', origin=blank)
+    context = auth_for(key, table).verify(method='POST', route='/internal/domain-api/v1/german/lookup',
+                                          raw=raw, headers=headers, capability=READ)
+    assert context.kind == 'question' and context.origin.conversation_id is None

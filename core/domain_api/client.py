@@ -202,11 +202,15 @@ def _exchange(endpoint, method, route, raw, headers):
 
 
 class DomainClient:
-    def __init__(self, profile, endpoint, *, clock=time.time, exchange=_exchange):
+    def __init__(self, profile, endpoint, *, clock=time.time, exchange=_exchange, version=protocol.VERSION):
         require(profile.domain == endpoint.domain and profile.enabled, 'client_scope_invalid')
+        require(version in {protocol.VERSION, protocol.VERSION_2}, 'client_scope_invalid')
+        if version == protocol.VERSION_2:
+            require(profile.installation is not None, 'client_scope_invalid')
         self.profile, self.endpoint, self.clock, self.exchange = profile, endpoint, clock, exchange
+        self.version = version
 
-    def submit(self, route, value, *, operation_id, capability, expected_request_digest):
+    def submit(self, route, value, *, operation_id, capability, expected_request_digest, origin=None):
         """Return exactly Verified, NotApplied or Unknown after transport.
 
         The trusted domain adapter supplies the digest of canonical *validated*
@@ -214,13 +218,16 @@ class DomainClient:
         wire-body hash. Never take this expectation from a returned receipt or
         from the model. Local validation failures still raise DomainError before
         any send; a timeout never causes a retry or a new operation UUID.
+        Version 2 carries origin; origin grants nothing.
         """
         require(type(value) is dict, 'json_object_required')
         require(capability in self.profile.capabilities, 'scope_denied', 403)
         require(isinstance(expected_request_digest, str)
                 and re.fullmatch(r'[a-f0-9]{64}', expected_request_digest), 'expected_digest_invalid')
+        if self.version == protocol.VERSION_2:
+            require(origin is not None, 'origin_invalid')
         raw = packed(value)
-        headers = self._prepare('POST', route, raw, operation_id)
+        headers = self._prepare('POST', route, raw, operation_id, origin=origin, kind='change')
         try:
             reply = self._send('POST', route, raw, headers)
             if reply.status >= 400:
@@ -233,22 +240,40 @@ class DomainClient:
         except Exception:
             return Unknown(operation_id)
 
-    def read(self, route):
-        return self._send('GET', route, b'', self._prepare('GET', route, b'', ''))
+    def ask(self, route, value, *, origin, capability):
+        """POST a private question that changes nothing. No operation id.
 
-    def _prepare(self, method, route, raw, operation):
+        Private words stay out of the address. No reply, and an unsigned or
+        wrongly signed answer, are unknown. Origin grants nothing.
+        """
+        require(self.version == protocol.VERSION_2, 'request_kind_invalid')
+        require(type(value) is dict, 'json_object_required')
+        require(capability in self.profile.capabilities, 'scope_denied', 403)
+        raw = packed(value)
+        headers = self._prepare('POST', route, raw, '', origin=origin, kind='question')
+        return self._send('POST', route, raw, headers)
+
+    def read(self, route, *, origin=None):
+        kind = 'question' if self.version == protocol.VERSION_2 else None
+        return self._send('GET', route, b'', self._prepare('GET', route, b'', '', origin=origin, kind=kind))
+
+    def _prepare(self, method, route, raw, operation, *, origin=None, kind=None):
         # Validation errors are local no-effect refusals. Once transport starts,
         # even an unsigned 4xx/5xx cannot establish whether a write happened.
         require(len(raw) <= MAX_REQUEST, 'body_bound', 413)
+        if self.version == protocol.VERSION:
+            return protocol.request_headers(self.profile, method=method, route=route, raw=raw,
+                                            operation=operation, now=self.clock())
         return protocol.request_headers(self.profile, method=method, route=route, raw=raw,
-                                        operation=operation, now=self.clock())
+                                        operation=operation, now=self.clock(), version=self.version,
+                                        origin=origin, kind=kind)
 
     def _send(self, method, route, raw, headers):
         try:
             status, body, signature = self.exchange(self.endpoint, method, route, raw, headers)
             require(type(status) is int and not 300 <= status < 400, 'redirect_refused')
             protocol.verify_response(self.profile, nonce=headers['X-MiniMoi-Nonce'], status=status,
-                                     raw=body, signature=signature)
+                                     raw=body, signature=signature, version=self.version)
             value = decode(body, maximum=MAX_RESPONSE)
             if status >= 400:
                 require(set(value) == {'error', 'state'} and isinstance(value['error'], str)
