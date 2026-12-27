@@ -167,7 +167,7 @@ What it needs, each the owner's step. Pause the scheduled job first
 (`bash scripts/operations/working_files_publish_install.sh remove`) and keep it paused until step 5 has passed, so
 the first write cannot come before the dry run.
 1. Confirm in the store's app console that the app named in `core/shared_files/register.py` (`ALLOWED_APP`) has
-   access type "App folder", and that the store path in step 3 is the staging destination. The app-folder limit
+   access type "App folder", and that the store path in step 4 is the staging destination. The app-folder limit
    comes from that setting and from nothing in this code.
 2. A consent on the workstation for the publisher alone, in its own file, separate from the host's read-only one:
    ```
@@ -183,13 +183,24 @@ the first write cannot come before the dry run.
 4. In `~/minimoi-runtime/working-files/manifest.json`, replace `destination` with
    `"upload": {"consent": "<file from 2>", "app_key_file": "<file from 3>", "path": "/MiniMoi/planning-studio"}`.
    A manifest with both is refused.
-5. Dry run from a terminal: `/usr/bin/python3 ~/minimoi-runtime/working-files/working_files_publish.py --dry-run`.
+5. Dry run from a terminal, with the script from the reviewed checkout and the job still unloaded:
+   ```
+   /usr/bin/python3 <reviewed checkout>/scripts/operations/working_files_publish.py --manifest ~/minimoi-runtime/working-files/manifest.json --dry-run
+   ```
+   Do not use the copy under `~/minimoi-runtime/working-files/` for this: the installer refreshes that copy only
+   when it starts the job, so it may be an older script without this route or its corrections.
    A dry run uploads and removes nothing, but it does renew the consent file on the workstation when the consent
-   is due. Then one real run from the terminal, then install the job again.
+   is due. Then one real run the same way, then install the job again from the reviewed checkout
+   (`bash scripts/operations/working_files_publish_install.sh install`), which copies the script and starts it.
 
 How it decides: the whole source is scanned and every file's content identified first, both private files are
-checked, then the store is listed; if any of that fails, nothing is changed. A listing page that is not in the
-expected shape stops the run. A file is uploaded only when the store's own content hash differs from the source's,
+checked, then the store is listed; if any of that fails, nothing is changed. A listing page or file entry that is
+not in the expected shape stops the run, a content hash that is not 64 hex digits included. The store counts as
+empty only when it answers that the store path itself does not exist, in its structured error and exactly so; any
+other refusal of the listing stops the run. A consent renewal whose answer lacks a text token or a lifetime of at
+least a minute leaves the consent file untouched and nothing is asked of the store. Every upload, the marker
+included, counts only when the store answers with the hash of the bytes sent, so a run reports success only with
+the new marker confirmed. A file is uploaded only when the store's own content hash differs from the source's,
 so quick same-size edits are seen and no record on the workstation is needed. The marker is uploaded last and
 signals a complete run; files uploaded before a later failure stay in the store and the next run carries on.
 

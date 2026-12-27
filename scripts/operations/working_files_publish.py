@@ -29,6 +29,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -372,6 +373,17 @@ STORE_REASONS = ("not_found", "conflict", "insufficient_space", "no_write_permis
                  "invalid_access_token", "missing_scope", "payload_too_large", "restricted_content")
 
 
+CONTENT_HASH = re.compile(r"[0-9a-f]{64}")
+
+
+def store_hash(data: bytes) -> str:
+    """The store's content hash of these bytes (see both_ids)."""
+    blocks = hashlib.sha256()
+    for start in range(0, len(data), BLOCK):
+        blocks.update(hashlib.sha256(data[start:start + BLOCK]).digest())
+    return blocks.hexdigest()
+
+
 class StoreError(OSError):
     """A refused or failed call to the store. Carries a fixed step name and a fixed reason, never a path."""
 
@@ -479,12 +491,18 @@ class Store:
                                                    "client_id": key}).encode())
             if status != 200:
                 raise StoreError("renew the consent", "HTTP %d" % status)
+            # Checked in full before the consent file is touched: a text token and a lifetime worth using. An
+            # answer that fails this leaves the file's bytes as they were and no request is made to the store.
             try:
                 fresh = json.loads(body)
-                record = dict(record, access_token=str(fresh["access_token"]),
-                              expires_at=int(self.clock()) + int(fresh.get("expires_in") or 0))
-            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                token, lifetime = fresh["access_token"], fresh["expires_in"]
+                usable = (isinstance(token, str) and token.strip() == token and token != ""
+                          and type(lifetime) is int and lifetime >= 60)
+            except (ValueError, KeyError, TypeError, UnicodeError) as exc:
                 raise StoreError("renew the consent", "malformed answer") from exc
+            if not usable:
+                raise StoreError("renew the consent", "malformed answer")
+            record = dict(record, access_token=token, expires_at=int(self.clock()) + lifetime)
             _write_private(self.settings["consent"], json.dumps(record))
         if not isinstance(record.get("access_token"), str) or not record["access_token"]:
             raise Refused("the consent file is not usable")
@@ -512,20 +530,27 @@ class Store:
             if not isinstance(data, dict):
                 raise StoreError(step, "malformed answer")
             return data
-        reason = "other"
+        reason, problem = "other", None
         try:
-            parts = str(json.loads(answer).get("error_summary", "")).split("/")
+            problem = json.loads(answer)
+            parts = str(problem.get("error_summary", "")).split("/")
             reason = next((known for known in STORE_REASONS if known in parts), "other")
         except (ValueError, UnicodeError, AttributeError):
-            pass
-        if missing_ok and status == 409 and reason == "not_found":
+            problem = None
+        # The decision "the store path does not exist yet" is taken from the store's structured error and from
+        # nothing else, and only when it says exactly that. `reason` above is a label for the log: it is never
+        # used to decide anything, because a summary can hold several words.
+        if (missing_ok and status == 409 and isinstance(problem, dict)
+                and problem.get("error") == {".tag": "path", "path": {".tag": "not_found"}}):
             return None
         raise StoreError(step, "HTTP %d %s" % (status, reason))
 
     def listing(self) -> dict:
         """{relative path, lower case: (relative path as stored, store content hash)} for every file there.
 
-        Complete or it raises: a page that is not in the expected shape stops the run before anything is written.
+        Complete or it raises: every page is read and checked here, before the caller changes anything, and a page
+        or a file entry that is not in the expected shape (a content hash that is not 64 hex digits included)
+        stops the run.
         """
         found, step, json_head = {}, "list the store", {"Content-Type": "application/json"}
         page = self._call(step, STORE_API + "files/list_folder", json_head, json.dumps(
@@ -541,6 +566,7 @@ class Store:
                     continue
                 shown, content = entry.get("path_display"), entry.get("content_hash")
                 if (not isinstance(shown, str) or not isinstance(content, str)
+                        or not CONTENT_HASH.fullmatch(content)
                         or not shown.lower().startswith(self.base.lower() + "/")):
                     raise StoreError(step, "incomplete listing")
                 rel = shown[len(self.base) + 1:]
@@ -557,9 +583,13 @@ class Store:
     def put(self, rel: str, data: bytes, modified: float, step="upload a file"):
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(modified))
         arg = {"path": self.base + "/" + rel, "mode": "overwrite", "mute": True, "client_modified": stamp}
-        return self._call(step, STORE_CONTENT + "files/upload",
-                          {"Content-Type": "application/octet-stream",
-                           "Dropbox-API-Arg": json.dumps(arg, ensure_ascii=True)}, data)
+        answer = self._call(step, STORE_CONTENT + "files/upload",
+                            {"Content-Type": "application/octet-stream",
+                             "Dropbox-API-Arg": json.dumps(arg, ensure_ascii=True)}, data)
+        # Every upload, the marker included, counts only when the store answers with the hash of these bytes.
+        if answer.get("content_hash") != store_hash(data):
+            raise StoreError(step, "the store did not confirm the content")
+        return answer
 
     def remove(self, rel: str):
         self._call("remove a store file the source no longer has", STORE_API + "files/delete_v2",
@@ -578,7 +608,8 @@ def publish_upload(manifest, *, prune=False, dry_run=False, clock=time.time, sto
     the store is listed; if any of that fails nothing is changed. A file is uploaded only when the store's content
     hash differs from the source's, so no record on the workstation is needed. Removal only with prune, and only
     of files inside an approved folder: what the store holds elsewhere under the same path is never compared and
-    never removed. The marker goes last and signals a complete run; files uploaded before a later failure stay.
+    never removed. The marker goes last and signals a complete run, and the run reports success only when the
+    store has confirmed the marker's content; files uploaded before a later failure stay.
     """
     files, left_out = walk(manifest)
     plan = {}
@@ -611,9 +642,7 @@ def publish_upload(manifest, *, prune=False, dry_run=False, clock=time.time, sto
             raise Refused("a file could not be read while publishing; the next run takes it") from exc
         if hashlib.sha256(data).hexdigest() != sha:                 # the owner saved again in between
             raise Refused("a file changed while it was being published; the next run takes it")
-        answer = store.put(rel, data, mtime)
-        if answer.get("content_hash") != block_hash:
-            raise StoreError("upload a file", "the store holds different content than was sent")
+        store.put(rel, data, mtime)
     removed = 0
     if prune and not dry_run:
         for rel in extra:

@@ -25,6 +25,9 @@ def store_hash(data: bytes) -> str:
     return hashlib.sha256(blocks).hexdigest()
 
 
+NOT_FOUND = {"error_summary": "path/not_found/..", "error": {".tag": "path", "path": {".tag": "not_found"}}}
+
+
 class FakeStore:
     def __init__(self):
         self.files, self.calls, self.fail, self.renewed, self.script = {}, [], {}, 0, {}
@@ -44,7 +47,7 @@ class FakeStore:
         if name == "files/list_folder":
             assert json.loads(body)["path"] == BASE and json.loads(body)["recursive"] is True
             if not self.files:
-                return 409, b'{"error_summary": "path/not_found/.."}', None
+                return 409, json.dumps(NOT_FOUND).encode(), None
             entries = [{".tag": "file", "path_display": p, "content_hash": store_hash(d)} for p, d in self.files.items()]
             entries.append({".tag": "folder", "path_display": BASE + "/initiatives"})
             return 200, json.dumps({"entries": entries, "has_more": False}).encode(), None
@@ -392,3 +395,107 @@ def test_the_publishers_consent_asks_only_for_listing_and_writing():
     from core.shared_files import dropbox_oauth
     assert dropbox_oauth.PUBLISH_SCOPES.split() == ["files.metadata.read", "files.content.write"]
     assert '"--publish"' in (ROOT / "scripts/dropbox_oauth_authorize.py").read_text()
+
+
+# ---- Codex's additional checks at 311b78882: four cases where a malformed answer did not stop the run ----
+
+def _writes(fake):
+    return [c for c in fake.calls if c in ("files/upload", "files/delete_v2")]
+
+
+@pytest.mark.parametrize("answer", [
+    {"error_summary": "path/conflict/not_found/...", "error": {".tag": "path", "path": {".tag": "conflict"}}},
+    {"error_summary": "path/not_found/.."},                                              # no structured error
+    {"error_summary": "path/not_found/..", "error": {".tag": "path", "path": {".tag": "not_found", "x": 1}}},
+    {"error_summary": "path/not_found/..", "error": {".tag": "other"}},
+    {"error_summary": "not_found", "error": "path/not_found"},
+])
+@pytest.mark.parametrize("prune", [False, True])
+def test_only_an_unambiguous_missing_store_path_counts_as_an_empty_store(desk, answer, prune):
+    """Check 1: a 409 whose summary merely contained "not_found" was taken for an empty store and uploads ran."""
+    desk["fake"].script["files/list_folder"] = [(409, json.dumps(answer).encode(), None)]
+    with pytest.raises(wfp.StoreError) as caught:
+        desk["run"](prune=prune)
+    assert caught.value.step == "list the store" and _writes(desk["fake"]) == [] and desk["fake"].files == {}
+
+
+def test_the_plain_missing_store_path_still_means_a_first_publish(desk):
+    desk["fake"].script["files/list_folder"] = [(409, json.dumps(NOT_FOUND).encode(), None)]
+    assert desk["run"]()["copied"] == 2
+
+
+@pytest.mark.parametrize("bad", ["", "abc", "G" * 64, "A" * 64, "a" * 63, "a" * 65, None, 5])
+@pytest.mark.parametrize("page", [1, 2])
+def test_a_file_entry_without_a_proper_content_hash_stops_the_run_before_any_change(desk, bad, page):
+    """Check 2: an entry with an empty content hash let prune delete a file and the marker go out."""
+    desk["run"]()
+    fake = desk["fake"]
+    old = BASE + "/" + HARBOR + "/old.md"
+    fake.files[old] = b"in the store only\n"
+    kept = dict(fake.files)
+    good = [{".tag": "file", "path_display": p, "content_hash": store_hash(d)} for p, d in kept.items() if p != old]
+    broken = {".tag": "file", "path_display": old, "content_hash": bad}
+    if page == 1:
+        fake.script["files/list_folder"] = [(200, json.dumps({"entries": good + [broken], "has_more": False}).encode(), None)]
+    else:
+        fake.script["files/list_folder"] = [(200, json.dumps({"entries": good, "has_more": True, "cursor": "c"}).encode(), None)]
+        fake.script["files/list_folder/continue"] = [(200, json.dumps({"entries": [broken], "has_more": False}).encode(), None)]
+    (desk["approved"] / "notes.md").write_text("changed\n")
+    fake.calls.clear()
+    with pytest.raises(wfp.StoreError) as caught:
+        desk["run"](prune=True)
+    assert (caught.value.step, caught.value.why) == ("list the store", "incomplete listing")
+    assert _writes(fake) == [] and fake.files == kept
+
+
+@pytest.mark.parametrize("answer", [
+    {"access_token": "", "expires_in": 3600}, {"access_token": None, "expires_in": 3600},
+    {"access_token": 7, "expires_in": 3600}, {"access_token": " padded ", "expires_in": 3600},
+    {"access_token": "fresh"}, {"access_token": "fresh", "expires_in": 0}, {"access_token": "fresh", "expires_in": 59},
+    {"access_token": "fresh", "expires_in": "3600"}, {"access_token": "fresh", "expires_in": True},
+    {"access_token": "fresh", "expires_in": None}, ["fresh"], "fresh",
+])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_renewal_answer_that_is_not_whole_leaves_the_consent_as_it_was_and_asks_the_store_nothing(desk, answer, dry_run):
+    """Check 3: an empty or null token replaced the consent file, and "None" was sent as a token."""
+    desk["consent"].write_text(json.dumps({"refresh_token": "r", "access_token": "old", "expires_at": 1}))
+    os.chmod(desk["consent"], 0o600)
+    before = desk["consent"].read_bytes()
+    desk["fake"].script["token"] = [(200, json.dumps(answer).encode(), None)]
+    with pytest.raises(wfp.StoreError) as caught:
+        desk["run"](dry_run=dry_run)
+    assert (caught.value.step, caught.value.why) == ("renew the consent", "malformed answer")
+    assert desk["consent"].read_bytes() == before and desk["fake"].calls == ["token"]
+    assert sorted(p.name for p in desk["consent"].parent.iterdir()) == sorted([desk["consent"].name, desk["key"].name])
+
+
+@pytest.mark.parametrize("answer", [{}, {"content_hash": "0" * 64}, {"content_hash": ""}, {"content_hash": None}])
+def test_success_is_reported_only_when_the_store_confirms_the_markers_content(desk, capsys, monkeypatch, answer):
+    """Check 4: an unchanged run whose marker upload answered {} reported success with the old marker in place."""
+    desk["run"]()
+    fake = desk["fake"]
+    old_marker = fake.files[BASE + "/" + wfp.MARKER]
+    fake.script["files/upload"] = [(200, json.dumps(answer).encode(), None)]
+    with pytest.raises(wfp.StoreError) as caught:
+        desk["run"]()
+    assert (caught.value.step, caught.value.why) == ("upload the marker", "the store did not confirm the content")
+    assert fake.files[BASE + "/" + wfp.MARKER] == old_marker
+    fake.script["files/upload"] = [(200, json.dumps(answer).encode(), None)]
+    monkeypatch.setattr(wfp, "_send", fake.send)
+    assert wfp.main(["--manifest", str(desk["write"]())]) != 0
+    said = _said(capsys)
+    assert "ok=False" in said and "upload failed at step 'upload the marker': the store did not confirm the content" in said
+
+
+def test_a_file_upload_the_store_does_not_confirm_stops_the_run_before_the_marker(desk):
+    desk["fake"].script["files/upload"] = [(200, b"{}", None)]
+    with pytest.raises(wfp.StoreError) as caught:
+        desk["run"]()
+    assert caught.value.step == "upload a file" and BASE + "/" + wfp.MARKER not in desk["fake"].files
+
+
+def test_the_publishers_own_hash_of_bytes_agrees_with_its_hash_of_files(tmp_path):
+    for size in (0, 1, wfp.BLOCK, wfp.BLOCK + 1):
+        path = tmp_path / ("b%d" % size)
+        path.write_bytes(b"z" * size)
+        assert wfp.store_hash(b"z" * size) == wfp.both_ids(path)[1] == store_hash(b"z" * size)

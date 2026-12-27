@@ -265,3 +265,19 @@ two-page listing; the content hash of empty and block-boundary files; an edit be
 Known and unchanged: the marker signals a complete run; files uploaded before a later failure are not rolled back.
 The app-folder limit depends on the store's app setting and cannot be shown with a fake store; the runbook has the
 owner confirm it before the first write. A dry run may renew the consent file on the workstation.
+
+## 18. Second round of corrections to the upload route (Codex's additional checks at 311b78882)
+
+The section 17 corrections were confirmed. Four further cases, all simulated with the fake store, showed the promise
+"a malformed answer stops the run" was not kept:
+
+| Case | Correction | Tests in `tests/test_working_files_publish_upload.py` |
+|---|---|---|
+| 1. A 409 on the listing whose summary contained "not_found" among other words was read as an empty store, and uploads ran | "Empty" is decided only from the store's structured error, exactly `path` / `not_found`; the log label is no longer used for any decision | five ambiguous or unstructured answers, with and without prune: no write; the plain case still publishes |
+| 2. A file entry with an empty content hash let prune delete and the marker go out | Every entry's content hash must be 64 lower-case hex digits; all pages are checked before anything changes | eight bad values on the first and on a later page, with prune: no write |
+| 3. A renewal answering 200 with an empty or null token replaced the consent file | Token (text, not empty) and lifetime (whole number, at least 60 seconds) are checked before the file is touched | twelve answers, real and dry run: file bytes unchanged, fixed failure, no request to the store, no temporary file left |
+| 4. An unchanged run whose marker upload answered `{}` reported success | Every upload, marker included, is checked against the store's hash of the bytes sent | missing, empty, null and wrong hash on the marker (status and console); a file upload not confirmed stops before the marker |
+
+Limits, unchanged: all of this is against simulated answers, not observed store behaviour; files uploaded before a
+later failure are not rolled back; the app-folder limit rests on the store's app setting; no run against the real
+store has been made.
