@@ -1,36 +1,54 @@
 -- MiniMoi 1.4 door 3b. Additive; after 001–024. Names staging on the tutor-path
--- tables only. Historical migrations stay intact. Safe to run twice. Changes no row.
--- Serves TECHNICAL_PLAN_1_4_DOOR_v0.3 step 3b. Does not widen Board, handoffs,
--- proposals or taint.
+-- tables only. Replaces known environment membership CHECKs after verifying
+-- their definitions. Other CHECKs stay. Historical migrations stay intact.
+-- Safe to run twice. Changes no row.
+-- Serves TECHNICAL_PLAN_1_4_DOOR_v0.3 step 3b. Does not widen Board,
+-- delegation, installation, standing or guest.
 BEGIN;
 
 DO $$
 DECLARE
-    r record;
-    item text;
-    tables text[] := ARRAY[
-        'guild.mc_tool_runtime',
-        'guild.mc_tool_runtime_history',
-        'guild.mc_tool_policy',
-        'guild.mc_tool_portal_epoch',
-        'guild.mc_tool_evidence',
-        'guild.mc_tool_refusals'
-    ];
+    item record;
+    def text;
+    keys int[];
+    env_att int;
+    tbl regclass;
 BEGIN
-    FOREACH item IN ARRAY tables LOOP
-        IF to_regclass(item) IS NULL THEN
+    FOR item IN SELECT * FROM (VALUES
+        ('guild.mc_tool_runtime', 'mc_tool_runtime_environment_check'),
+        ('guild.mc_tool_runtime_history', 'mc_tool_runtime_history_environment_check'),
+        ('guild.mc_tool_policy', 'mc_tool_policy_environment_check'),
+        ('guild.mc_tool_portal_epoch', 'mc_tool_portal_epoch_environment_check'),
+        ('guild.mc_tool_evidence', 'mc_tool_evidence_environment_check'),
+        ('guild.mc_tool_refusals', 'mc_tool_refusals_environment_check'),
+        ('guild.mc_tool_proposals', 'mc_tool_proposals_environment_check'),
+        ('guild.mc_tool_conversation_taint', 'mc_tool_conversation_taint_environment_check'),
+        ('guild.mc_handoffs', 'mc_handoffs_environment_check')
+    ) AS t(rel, conname)
+    LOOP
+        IF to_regclass(item.rel) IS NULL THEN
             CONTINUE;
         END IF;
-        FOR r IN
-            SELECT c.conname, c.conrelid::regclass AS tbl
-            FROM pg_constraint c
-            JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
-            WHERE c.conrelid = item::regclass
-              AND c.contype = 'c'
-              AND a.attname = 'environment'
-        LOOP
-            EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.tbl, r.conname);
-        END LOOP;
+        tbl := item.rel::regclass;
+        SELECT a.attnum INTO env_att
+        FROM pg_attribute a
+        WHERE a.attrelid = tbl AND a.attname = 'environment' AND NOT a.attisdropped;
+        IF env_att IS NULL THEN
+            RAISE EXCEPTION 'unexpected target definition: % has no environment column', item.rel;
+        END IF;
+        SELECT pg_get_constraintdef(c.oid), c.conkey INTO def, keys
+        FROM pg_constraint c
+        WHERE c.conrelid = tbl AND c.conname = item.conname AND c.contype = 'c';
+        IF def IS NULL THEN
+            CONTINUE;
+        END IF;
+        IF keys IS DISTINCT FROM ARRAY[env_att]::int[]
+           OR def ~* '\mand\m'
+           OR def !~* 'dev'
+           OR def !~* 'prod' THEN
+            RAISE EXCEPTION 'unexpected target definition for %.%: %', item.rel, item.conname, def;
+        END IF;
+        EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', tbl, item.conname);
     END LOOP;
 END $$;
 
@@ -48,6 +66,15 @@ ALTER TABLE guild.mc_tool_portal_epoch
     CHECK (environment IN ('dev', 'staging', 'prod'));
 ALTER TABLE guild.mc_tool_evidence
     ADD CONSTRAINT mc_tool_evidence_environment_check
+    CHECK (environment IN ('dev', 'staging', 'prod'));
+ALTER TABLE guild.mc_tool_proposals
+    ADD CONSTRAINT mc_tool_proposals_environment_check
+    CHECK (environment IN ('dev', 'staging', 'prod'));
+ALTER TABLE guild.mc_tool_conversation_taint
+    ADD CONSTRAINT mc_tool_conversation_taint_environment_check
+    CHECK (environment IN ('dev', 'staging', 'prod'));
+ALTER TABLE guild.mc_handoffs
+    ADD CONSTRAINT mc_handoffs_environment_check
     CHECK (environment IN ('dev', 'staging', 'prod'));
 
 DO $$

@@ -52,6 +52,7 @@ MIGRATIONS = (
     'core/mc_tools/sql/005_tool_runtime_instance.sql',
     'core/mc_tools/sql/006_tool_policy.sql',
     'core/mc_tools/sql/007_admission_outcome.sql',
+    'core/mc_tools/sql/008_handoffs.sql',
     'core/mc_tools/sql/009_turn_revocations.sql',
     'core/mc_tools/sql/010_runtime_instance_history.sql',
     'core/mc_tools/sql/011_portal_epoch.sql',
@@ -293,4 +294,134 @@ def test_disposable_postgres_runtime_binding_grant_receipt_and_evidence(pg):
         )
     conn.commit()
     conn.close()
+
+
+def test_extra_environment_checks_survive_two_runs_and_unexpected_definitions_stop(pg):
+    import psycopg2
+    from psycopg2 import errors
+
+    conn = psycopg2.connect(pg, connect_timeout=3)
+    conn.autocommit = True
+    sql_025 = (REPO / 'core/mc_tools/sql/025_staging_environment.sql').read_text()
+    sql_013 = (REPO / 'core/minimoi_actions/sql/013_staging_environment.sql').read_text()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """ALTER TABLE guild.mc_tool_runtime
+                     ADD CONSTRAINT mc_tool_runtime_env_instance_pair
+                     CHECK (char_length(environment) > 0 AND instance_id IS NOT NULL)"""
+            )
+            cur.execute(
+                """ALTER TABLE guild.mc_action_grants
+                     ADD CONSTRAINT mc_action_grants_env_principal_pair
+                     CHECK (char_length(environment) > 0 AND char_length(principal_id) > 0)"""
+            )
+            cur.execute(sql_025)
+            cur.execute(sql_025)
+            cur.execute(sql_013)
+            cur.execute(sql_013)
+            cur.execute(
+                """SELECT conname FROM pg_constraint
+                   WHERE conrelid = 'guild.mc_tool_runtime'::regclass
+                     AND conname = 'mc_tool_runtime_env_instance_pair'"""
+            )
+            assert cur.fetchone() is not None
+            cur.execute(
+                """SELECT conname FROM pg_constraint
+                   WHERE conrelid = 'guild.mc_action_grants'::regclass
+                     AND conname = 'mc_action_grants_env_principal_pair'"""
+            )
+            assert cur.fetchone() is not None
+            cur.execute(
+                """SELECT environment FROM guild.mc_tool_runtime WHERE environment='staging'"""
+            )
+            assert cur.fetchone()[0] == 'staging'
+            cur.execute(
+                """INSERT INTO guild.mc_tool_conversation_taint
+                     (principal_id, environment, conversation_id)
+                   VALUES (%s, 'staging', %s)""",
+                (OWNER, CONV),
+            )
+            cur.execute(
+                """INSERT INTO guild.mc_handoffs
+                     (transfer_id, digest, principal_id, environment, source, approval)
+                   VALUES (%s, %s, %s, 'staging', '{}'::jsonb, '{}'::jsonb)""",
+                (str(uuid.uuid4()), 'a' * 64, OWNER),
+            )
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """INSERT INTO guild.mc_tool_conversation_taint
+                         (principal_id, environment, conversation_id)
+                       VALUES (%s, 'lab', %s)""",
+                    (OWNER, CONV + '-lab'),
+                )
+            pytest.fail('lab must be refused on taint')
+        except errors.CheckViolation:
+            pass
+        with conn.cursor() as cur:
+            cur.execute(
+                """ALTER TABLE guild.mc_tool_runtime
+                     DROP CONSTRAINT mc_tool_runtime_environment_check"""
+            )
+            cur.execute(
+                """ALTER TABLE guild.mc_tool_runtime
+                     ADD CONSTRAINT mc_tool_runtime_environment_check
+                     CHECK (environment IN ('dev', 'staging', 'prod') AND instance_id IS NOT NULL)"""
+            )
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql_025)
+            pytest.fail('an unexpected membership definition must stop the migration')
+        except Exception as error:
+            assert 'unexpected target definition' in str(error)
+    finally:
+        conn.close()
+
+
+def test_handoff_python_serves_staging_and_refuses_lab():
+    from core.mc_tools.handoffs import HandoffRefused, canonical
+
+    text = 'please look at the German save'
+    body = {
+        'transfer_id': str(uuid.uuid4()),
+        'principal': OWNER,
+        'environment': 'staging',
+        'source': {
+            'agent': 'cos',
+            'conversation_id': CONV,
+            'request_note_id': NOTE,
+            'request_text': text,
+            'request_text_sha256': hashlib.sha256(text.encode('utf-8')).hexdigest(),
+        },
+        'approval': {
+            'note_id': 'ok-1',
+            'text': 'yes',
+            'at': NOW.isoformat(),
+        },
+        'summary': 'German save',
+    }
+    canonical(body)
+    body['environment'] = 'lab'
+    with pytest.raises(HandoffRefused):
+        canonical(body)
+
+
+def test_board_installation_standing_and_guest_stay_off_staging():
+    off = (
+        REPO / 'minimoi_portal/guild_ui/sql/008_board_operations.sql',
+        REPO / 'core/minimoi_actions/sql/007_installation_authority.sql',
+        REPO / 'core/minimoi_actions/sql/002_standing_ingress.sql',
+        REPO / 'core/minimoi_actions/sql/003_standing_control.sql',
+        REPO / 'core/mc_delegation_dispatcher/sql/001_delegations.sql',
+        REPO / 'core/mc_domain_actions/sql/001_guest_action_evidence.sql',
+        REPO / 'core/mc_domain_actions/sql/002_guest_proposals.sql',
+    )
+    for path in off:
+        text = path.read_text()
+        assert 'staging' not in text
+        assert "IN ('dev', 'prod')" in text or "IN ('dev','prod')" in text
+    migrate = (REPO / 'scripts/operations/mc_prod_db_migrate.sh').read_text()
+    assert 'core/mc_tools/sql/025_staging_environment.sql' in migrate
+    assert 'core/minimoi_actions/sql/013_staging_environment.sql' in migrate
 

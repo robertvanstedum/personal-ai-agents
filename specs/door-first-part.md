@@ -134,9 +134,9 @@ Staging is a served environment on the traced save path for both partners. Being
 | CoS tutor binding | `dev`, `staging`, `prod` | `COS_BINDING_ENVIRONMENTS` in `domains/cos/binding.py` |
 | MC portal tools entry | the tools' served set | `minimoi_portal/guild_ui/mc_tools_wiring.py` using `served_environment` |
 
-New additive migrations `core/mc_tools/sql/025_staging_environment.sql` and `core/minimoi_actions/sql/013_staging_environment.sql` name staging on runtime, runtime history, policy, portal epoch, standing-save evidence, pre-admission refusals, action grants and action receipts. Historical files still say `dev` and `prod` only. No row is rewritten. Dev, staging and prod grants stay separate rows.
+New additive migrations `core/mc_tools/sql/025_staging_environment.sql` and `core/minimoi_actions/sql/013_staging_environment.sql` name staging on runtime, runtime history, policy, portal epoch, standing-save evidence, pre-admission refusals, proposals, taint, handoffs, action grants and action receipts. They replace only the known environment membership CHECKs, after verifying those definitions, and leave other CHECKs intact. An unexpected target definition stops the run. Historical files still say `dev` and `prod` only. No row is rewritten. Dev, staging and prod grants stay separate rows. Both files are listed in `scripts/operations/mc_prod_db_migrate.sh`.
 
-The host value of `MINIMOI_MC_TOOLS_ENV` and `COS_STORE_ENVIRONMENT` is unchanged here. Claude Code owns staging host configuration. Board operations, handoffs, proposals, taint, installation and standing stay as they were. 1.5's `tool_listener.py` `dev` gate stays with 1.5.
+The host value of `MINIMOI_MC_TOOLS_ENV` and `COS_STORE_ENVIRONMENT` is unchanged here. Claude Code owns staging host configuration. Board operations, delegation, installation, standing and guest tables stay off staging. 1.5's `tool_listener.py` `dev` gate stays with 1.5.
 
 ## Part J · one copy, four keys
 
