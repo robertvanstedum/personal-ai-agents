@@ -229,6 +229,21 @@ def test_a_folder_that_may_not_be_entered_is_refused_on_an_older_python(desk, mo
     assert published(desk) == before and _marker(desk) == marker
 
 
+def test_a_folder_left_out_by_name_is_not_looked_into(desk, monkeypatch):
+    manifest = wfp.load_manifest(desk["manifest"])
+    shut = desk["approved"] / sorted(wfp.NEVER_DIRS)[0]
+    shut.mkdir()
+    real = wfp.Path.exists
+
+    def exists(self, *args, **kwargs):
+        if self.parent == shut:
+            raise PermissionError(13, "Permission denied")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(wfp.Path, "exists", exists)
+    assert wfp.publish(manifest)["left_out"] >= 1        # refused before this fix was ordered so
+
+
 def test_prune_still_removes_a_file_the_owner_really_removed(desk):
     manifest = wfp.load_manifest(desk["manifest"])
     wfp.publish(manifest)
