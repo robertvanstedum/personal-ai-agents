@@ -297,3 +297,19 @@ images. Changed before merging, with no change to behaviour:
   them, and no Python file outside tests imports them.
 
 The pull request as a whole now classifies as documents: a merge restarts nothing.
+
+## 20. A folder that may not be entered is refused on every Python
+
+The pull request's test check failed on `test_an_unreadable_nested_folder_changes_nothing[False]`: the folder walk
+asked whether a folder holds a `.git` entry, and before Python 3.12 that question raises `PermissionError` for a
+folder that may not be entered, in place of answering no. CI runs Python 3.11 and the workstation's job 3.9. The run
+still stopped before any change, but with a raw error and not the publisher's refusal. Why the same test passed in
+earlier CI runs is not explained.
+
+- `walk` catches the error at that question and raises `Refused("a folder could not be read; nothing was changed")`.
+  On Python 3.12 and later nothing changes: the question answers no and `os.walk` refuses the folder as before.
+- `tests/test_working_files_publish.py` adds a case that forces the older behaviour on any Python.
+- The pull request also carries the one-line correction to `tests/pending_actions/test_slice1.py` from pull request
+  1007 (a test on main that expected outdated comment text), so its checks can pass.
+
+Checked on the workstation's Python 3.9 with a real folder of mode 0: refused with the sentence above.

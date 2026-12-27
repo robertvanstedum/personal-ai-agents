@@ -211,6 +211,24 @@ def test_an_unreadable_nested_folder_changes_nothing(desk, prune):
     assert (desk["dst"] / "initiatives/INIT-2026-0099-harbor/notes.txt").read_text() == "notes\n"
 
 
+def test_a_folder_that_may_not_be_entered_is_refused_on_an_older_python(desk, monkeypatch):
+    """Before Python 3.12 a look inside a folder that may not be entered raises; CI and the workstation run older."""
+    manifest = wfp.load_manifest(desk["manifest"])
+    wfp.publish(manifest)
+    before, marker = published(desk), _marker(desk)
+    real = wfp.Path.exists
+
+    def exists(self, *args, **kwargs):
+        if self.name == ".git" and self.parent.name == "docs":
+            raise PermissionError(13, "Permission denied")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(wfp.Path, "exists", exists)
+    with pytest.raises(wfp.Refused, match="a folder could not be read"):
+        wfp.publish(manifest)
+    assert published(desk) == before and _marker(desk) == marker
+
+
 def test_prune_still_removes_a_file_the_owner_really_removed(desk):
     manifest = wfp.load_manifest(desk["manifest"])
     wfp.publish(manifest)

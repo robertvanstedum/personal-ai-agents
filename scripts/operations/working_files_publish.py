@@ -137,7 +137,11 @@ def walk(manifest):
             keep = []
             for d in sorted(dirs):
                 full = Path(here) / d
-                if d in NEVER_DIRS or skipped(d, manifest["exclude"]) or full.is_symlink() or (full / ".git").exists():
+                try:
+                    apart = full.is_symlink() or (full / ".git").exists()
+                except OSError as exc:      # before Python 3.12 a folder that may not be entered raises here
+                    raise Refused("a folder could not be read; nothing was changed") from exc
+                if d in NEVER_DIRS or skipped(d, manifest["exclude"]) or apart:
                     left_out += 1
                 else:
                     keep.append(d)
