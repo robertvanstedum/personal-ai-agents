@@ -12,10 +12,12 @@ import json
 import os
 import secrets
 import stat
+import time
+from dataclasses import replace
 from pathlib import Path
 
 from core import names
-from core.domain_api.admission import TUTOR_VERBS, tutor_right
+from core.domain_api.admission import Caller, RightsStore, TUTOR_VERBS, _lock_for, tutor_right
 from core.domain_api.auth import KeyRegistry
 from core.domain_api.contract import DomainError, KeyProfile, require, require_signed_environment
 from core.domain_api.receiver import PARTNER_ACTORS, TUTOR_DOMAINS
@@ -234,3 +236,73 @@ def load_caller_profile(root, *, actor, domain, environment):
     require(profile.actor == actor and profile.domain == domain
             and profile.environment == environment, 'key_profile_invalid')
     return profile
+
+
+def rights_path(root, *, domain, installation, environment):
+    """The one tutor's rights folder. Only that tutor mounts it, and it must be able to write its lock there."""
+    return Path(root) / 'rights' / domain / installation / environment
+
+
+def provision_tutor_rights(root, *, environment, installation, expires_at,
+                           actors=PARTNER_ACTORS, domains=TUTOR_DOMAINS, clock=time.time):
+    """Give each receiver key its current rights, until ``expires_at``. A key alone allows nothing.
+
+    Every key is read before anything is written. An existing rights file is
+    left alone and reported, so running this again never renews a right that
+    has expired or brings back one that was withdrawn.
+    """
+    require_signed_environment(environment)
+    root = require_key_root(root)
+    require(type(expires_at) in {int, float} and clock() < expires_at < float('inf'), 'rights_expiry_invalid')
+    planned = []
+    for domain in sorted(domains):
+        profiles = load_receiver_profiles(root, domain=domain, installation=installation,
+                                          environment=environment, allowed_actors=frozenset(actors))
+        folder = rights_path(root, domain=domain, installation=installation, environment=environment)
+        for actor in sorted(actors):
+            profile = profiles.lookup(actor + '-' + domain + '-' + environment)
+            require(profile is not None, 'key_unavailable')
+            planned.append((folder, Caller(
+                'agent', profile.actor, profile.principal, installation, environment, domain,
+                'signed_request', profile.key_id, profile.capabilities, expires_at, False,
+                profile.numeric_user_id)))
+    rows = []
+    for folder, caller in planned:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        store = RightsStore(folder)
+        with _lock_for(folder):
+            path = store.path_for(caller.credential_id)
+            written = not path.exists()
+            if written:
+                store.write(caller)
+        rows.append({'key_id': caller.credential_id, 'path': str(path), 'written': written})
+    return rows
+
+
+def withdraw_tutor_rights(root, *, environment, installation, actors=PARTNER_ACTORS, domains=TUTOR_DOMAINS):
+    """Withdraw rights now. A running tutor refuses from its next check, without a restart.
+
+    Each file is handled on its own. One that is missing or unreadable already
+    means no, so it is reported and never stops the others.
+    """
+    require_signed_environment(environment)
+    root = require_key_root(root)
+    rows = []
+    for domain in sorted(domains):
+        folder = rights_path(root, domain=domain, installation=installation, environment=environment)
+        store = RightsStore(folder)
+        for actor in sorted(actors):
+            key_id = actor + '-' + domain + '-' + environment
+            if not folder.is_dir():
+                rows.append({'key_id': key_id, 'state': 'missing'})
+                continue
+            with _lock_for(folder):
+                try:
+                    current = store.load(key_id)
+                except DomainError:
+                    state = 'unreadable' if store.path_for(key_id).exists() else 'missing'
+                else:
+                    store.write(replace(current, withdrawn=True))
+                    state = 'withdrawn'
+            rows.append({'key_id': key_id, 'state': state})
+    return rows
