@@ -152,6 +152,34 @@ function showSaveToast() {
   }, 1500);
 }
 
+const WRITE_SAVE_FAILED = 'Der Text wurde nicht gespeichert.';
+const WRITE_SAVE_UNCERTAIN = 'Der Text wurde nicht gespeichert. Prüfe die Liste, bevor du es erneut versuchst.';
+
+async function confirmWriteSave(res) {
+  // Fetch resolves on HTTP 500. Success is HTTP 2xx and an explicit ok:true
+  // body (specs/keep-all-tutor-sessions.md). Anything else must not toast,
+  // clear the draft or reload.
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (res.ok && data && data.ok === true) {
+    return { saved: true, known: true };
+  }
+  if (!res.ok || (data && data.ok === false)) {
+    return { saved: false, known: true };
+  }
+  return { saved: false, known: false };
+}
+
+function showWriteSaveFailure(statusEl, known) {
+  if (statusEl) {
+    statusEl.textContent = known ? WRITE_SAVE_FAILED : WRITE_SAVE_UNCERTAIN;
+  }
+}
+
 (function () {
   'use strict';
 
@@ -239,6 +267,7 @@ function showSaveToast() {
   // ── Im Kontext — step 2: Speichern ──────────────────────────────────────────
   document.getElementById('kontext-save').addEventListener('click', async () => {
     const btn = document.getElementById('kontext-save');
+    const status = document.getElementById('kontext-status');
     const correctedEl = document.getElementById('kontext-corrected');
     const contextTitle = document.getElementById('kontext-title').textContent;
     try {
@@ -253,10 +282,19 @@ function showSaveToast() {
           context_title: contextTitle,
         }),
       });
+      const result = await confirmWriteSave(res);
+      if (!result.saved) {
+        showWriteSaveFailure(status, result.known);
+        btn.disabled = false;
+        return;
+      }
       showSaveToast();
       btn.disabled = true;
       setTimeout(() => { window.location.reload(); }, 1500);
-    } catch (e) {}
+    } catch (e) {
+      showWriteSaveFailure(status, false);
+      btn.disabled = false;
+    }
   });
 
   // ── Im Kontext — accept correction into textarea ─────────────────────────────
@@ -346,6 +384,7 @@ function showSaveToast() {
 
   async function saveTagebuchEntry(text, corrected, notes) {
     const status = document.getElementById('tagebuch-status');
+    const submitBtn = document.getElementById('tagebuch-submit');
     try {
       const res = await fetch('/api/write-save', {
         method: 'POST',
@@ -358,11 +397,19 @@ function showSaveToast() {
           context_title: prompts[promptIdx] || '',
         }),
       });
+      const result = await confirmWriteSave(res);
+      if (!result.saved) {
+        showWriteSaveFailure(status, result.known);
+        if (submitBtn) submitBtn.disabled = false;
+        return;
+      }
       showSaveToast();
       document.getElementById('tagebuch-input').value = '';
+      if (submitBtn) submitBtn.disabled = true;
       setTimeout(() => { window.location.reload(); }, 1500);
     } catch (e) {
-      status.textContent = 'Fehler beim Speichern.';
+      showWriteSaveFailure(status, false);
+      if (submitBtn) submitBtn.disabled = false;
     }
   }
 

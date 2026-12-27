@@ -5,8 +5,12 @@ Synthetic files under tmp_path only. No host, live database, or real session.
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -131,6 +135,34 @@ def test_german_damaged_writing_file_is_left_and_page_says_not_saved(de):
     assert path.read_bytes() == before
 
 
+def test_german_writing_handlers_require_ok_before_saved():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    root = Path(__file__).resolve().parents[1]
+    done = subprocess.run(
+        [node, str(root / "tests" / "test_german_schreiben_save.mjs")],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "10 german writing save handler cases passed" in done.stdout
+
+
+def _process_save_conversas(payload):
+    data_dir, label = payload
+    os.environ["PORTUGUESE_DATA_DIR"] = data_dir
+    from domains.portuguese import html_server
+
+    html_server._publish_activity = lambda: None
+    html_server._pt_save_conversas_session(
+        7,
+        {"id": label, "scenario": label, "created_at": "2026-01-01T00:00:00"},
+    )
+
+
 def test_portuguese_concurrent_writing_saves_are_both_kept(pt):
     barrier = threading.Barrier(8)
     errors = []
@@ -149,6 +181,41 @@ def test_portuguese_concurrent_writing_saves_are_both_kept(pt):
     texts = [e["text_original"] for e in entries]
     assert len(entries) == 8
     assert set(texts) == {f"concurrent-pt-{i}" for i in range(8)}
+
+
+def test_portuguese_concurrent_conversation_saves_are_both_kept(pt):
+    barrier = threading.Barrier(8)
+    errors = []
+
+    def save(label):
+        try:
+            barrier.wait(timeout=5)
+            pt._pt_save_conversas_session(
+                7,
+                {"id": label, "scenario": label, "created_at": f"2026-01-01T00:00:{label[-1]}"},
+            )
+        except Exception as exc:
+            errors.append(exc)
+
+    labels = [f"concurrent-cs-{i}" for i in range(8)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(save, labels))
+    assert errors == []
+    sessions = json.loads(pt._conversas_sessions_path(7).read_text(encoding="utf-8"))["sessions"]
+    assert len(sessions) == 8
+    assert {s["scenario"] for s in sessions} == set(labels)
+
+
+def test_portuguese_concurrent_conversations_from_two_processes(tmp_path):
+    data_dir = str(tmp_path)
+    labels = ["process-cs-a", "process-cs-b"]
+    with ProcessPoolExecutor(max_workers=2) as pool:
+        list(pool.map(_process_save_conversas, [(data_dir, label) for label in labels]))
+    saved = json.loads(
+        (tmp_path / "conversas_sessions" / "user_7.json").read_text(encoding="utf-8")
+    )["sessions"]
+    assert {s["scenario"] for s in saved} == set(labels)
+    assert len(saved) == 2
 
 
 def test_german_concurrent_writing_saves_are_both_kept(de):
