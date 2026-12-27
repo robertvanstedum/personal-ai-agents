@@ -17,6 +17,7 @@ from typing import Callable, Mapping
 
 from flask import Blueprint, Flask, jsonify, request
 
+from core.action_log_flag import action_log_on
 from domains.cos.store.writer import MAX_COMMAND_BYTES, StoreRefused, StoreWriter
 
 from domains.cos.store.protocol import PREFIX  # noqa: E402,F401  (re-exported for callers)
@@ -141,7 +142,8 @@ def install(app: Flask, *, environ: Mapping[str, str],
     configured = any(_token(str(Path(token_dir) / name)) for name in _SERVICE_ACTORS) if token_dir else bool(token_file and _token(token_file))
     if not root or environment not in ("dev", "staging", "prod") or not (configured or legacy_actions or bound):
         return None
-    writer = StoreWriter(root, environment, verify_robert_source=verify_robert_source)
+    writer = StoreWriter(root, environment, verify_robert_source=verify_robert_source,
+                         action_log_on=action_log_on(environ))
     if configured:
         app.register_blueprint(create_blueprint(writer, token_file, token_dir=token_dir))
     if legacy_actions:

@@ -153,7 +153,17 @@
 
       <section id="tab-rooms" class="tab-panel"><h1>Guildhall</h1><p>Meet with your Guild.</p><a id="existing-rooms" href="#">Join a meeting ↗</a></section>
       <section id="tab-records" class="tab-panel"><iframe id="cos-board" title="CoS Board" data-board-src="/guild-next/cos-board"></iframe></section>
-      {# In flight (Review 06): CoS's working table, from the CoS store (cos-in-flight.js). Rows are drawn only from what the
+      {% if action_log %}{# The Action Log is on (specs/action-log.md): the owner's list, from the portal, opening on his
+         actions with CoS (cos-action-log.js). The older table below is not on the page. #}
+      <section id="tab-flight" class="tab-panel" aria-label="Actions">
+        <section class="wc fl-main" data-wc aria-label="Work cards waiting for you">
+          <h2>Work cards waiting for you <button type="button" class="fl-btn" data-wc-refresh>Refresh</button></h2>
+          <p class="fl-say" data-wc-say role="status" hidden></p>
+          <div data-wc-list><p>Loading work cards…</p></div>
+        </section>
+        <iframe id="cos-actions" title="Actions" data-actions-src="/guild-next/cos-actions"></iframe>
+      </section>
+      {% else %}{# In flight (Review 06): CoS's working table, from the CoS store (cos-in-flight.js). Rows are drawn only from what the
          store gives; without the store the page says so. A row opens on the right (full screen on a phone). #}
       <section id="tab-flight" class="tab-panel" aria-label="Actions" data-fl-mode="loading">
         <div class="fl-main">
@@ -191,6 +201,7 @@
         </div>
         <aside class="fl-panel" data-fl-panel aria-label="An Actions item" hidden></aside>
       </section>
+      {%- endif %}
       <!-- Record -->
       <div id="tab-record" class="tab-panel">
         <div class="tab-split-header">
@@ -1499,7 +1510,7 @@ if (document.querySelector('meta[name="minimoi-push"]')) {
 }
 </script>
 <script src="/static/calm-confer.js?v={{ founders_ui_version }}"></script>
-<script type="module" src="/static/cos-in-flight.js?v={{ founders_ui_version }}"></script>
+<script type="module" src="/static/{{ 'cos-action-log.js' if action_log else 'cos-in-flight.js' }}?v={{ founders_ui_version }}"></script>
 <script type="module" src="/static/cos-work-cards.js?v={{ founders_ui_version }}"></script>
 <script type="module" src="/static/cos-task-proposals.js?v={{ founders_ui_version }}"></script>
 </body>

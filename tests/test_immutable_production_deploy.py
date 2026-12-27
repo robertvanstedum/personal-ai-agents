@@ -65,6 +65,16 @@ def test_activated_repository_writer_survives_future_compose_releases():
         assert script.index(inclusion) < script.index('"${COMPOSE[@]}" pull'), path
 
 
+def test_a_switched_on_action_log_survives_future_releases():
+    for path in ('scripts/operations/deploy_scoped_release.sh', 'scripts/deploy.sh'):
+        script = (ROOT / path).read_text()
+        inclusion = 'if [[ -f "$ACTION_LOG_LAYER" ]]; then\n  COMPOSE+=(-f "$ACTION_LOG_LAYER")\nfi'
+        assert 'ACTION_LOG_LAYER=/opt/minimoi/docker-compose.action-log.yml' in script and inclusion in script, path
+        assert script.index('COMPOSE+=(-f "$MINIMOI_1_2_LAYER")') < script.index(inclusion), path   # it changes that layer
+        assert script.index(inclusion) < script.index('"${COMPOSE[@]}" config -q'), path
+        assert script.index(inclusion) < script.index('"${COMPOSE[@]}" pull'), path
+
+
 def test_remote_deploy_stops_on_failure_and_manages_unused_images():
     workflow = (ROOT / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
     deploy_step = workflow[workflow.index("- name: Deploy on EC2") :]

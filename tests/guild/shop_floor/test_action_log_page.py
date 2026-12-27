@@ -140,3 +140,50 @@ def test_a_guest_never_reaches_the_page_or_the_routes(on):
     assert guest.get(PAGE).status_code in (302, 403, 404)
     assert guest.get(API).status_code in (401, 403, 404)
     assert on.client().get(API).status_code in (401, 403, 404)
+
+
+# ── the same page in Chief of Staff's Actions tab (cos_actions.py) ──
+
+COS = "/guild-next/cos-actions"
+
+
+def test_coss_tab_opens_on_her_actions_and_uses_the_guilds_own_parts(on):
+    r = on.owner().get(COS)
+    page = r.get_data(as_text=True)
+    assert r.status_code == 200 and "frame-ancestors 'self'" in r.headers["Content-Security-Policy"]
+    assert '<option value="cos" selected>CoS</option>' in page and 'name="party"' in page and 'value="cos"' in page
+    assert f'"api": "{COS}/api/v1"' in page and "js/cos_actions.js" in page and "css/action_log.css" in page
+    guild = on.owner().get(PAGE)
+    assert "frame-ancestors 'none'" in guild.headers["Content-Security-Policy"]          # only her tab may be framed
+    body = lambda text: re.sub(r"\s+", " ", text[text.index('<div class="al-tool">'):text.index("</section>", text.index("data-al-detail"))])
+    plain = body(page).replace('<option value="cos" selected>CoS</option>', "").replace('value="cos" aria-label', 'value="mc" aria-label')
+    assert plain == body(guild.get_data(as_text=True))                                    # one markup, two openings
+    assert on.owner().get(COS + "/assets/js/cos_actions.js").status_code == 200
+
+
+def test_from_coss_tab_the_owner_lists_adds_and_closes_what_she_saved(on):
+    saved = on.log.write("cos", "open", {"title": "From CoS"}, "cos-open-001")["action"]
+    on.log.write("mc", "open", {"title": "From MC"}, "mc-open-0001")
+    c = on.owner()
+    token = on.csrf(c)
+    assert [i["title"] for i in c.get(COS + "/api/v1/action-log?agent=cos").get_json()["items"]] == ["From CoS"]
+    assert c.get(COS + "/api/v1/action-log").get_json()["total"] == 2                     # he sees everything on either page
+
+    def post(operation, arguments, key, headers=None):
+        return c.post(COS + "/api/v1/action-log", json={"operation": operation, "arguments": arguments, "idempotency_key": key},
+                      headers=write_headers(token) if headers is None else headers)
+    assert post("open", {"title": "Without the token", "party": "cos"}, "form-0101", headers={}).status_code == 403
+    assert post("open", {"title": "Mine", "party": "cos"}, "form-0102").get_json()["action"]["made_by"] == "owner"
+    assert post("close", {"id": saved["id"], "revision": 1, "outcome": "done"}, "form-0103").status_code == 200
+    assert on.log.read("cos", "get", {"id": saved["id"]})["action"]["status"] == "done"
+    assert [i["title"] for i in on.log.read("cos", "list", {})["items"]] == ["Mine"]      # she sees his, and not MC's
+
+
+def test_coss_tab_is_the_owners_and_off_with_the_action_log(on, monkeypatch):
+    for client in (on.guest(), on.client()):
+        assert client.get(COS).status_code in (302, 401, 403)
+        assert client.get(COS + "/api/v1/action-log").status_code in (302, 401, 403)
+    monkeypatch.delenv("MINIMOI_ACTION_LOG")
+    r = on.owner().get(COS)
+    assert r.status_code == 404 and "not switched on" in r.get_data(as_text=True)
+    assert on.owner().get(COS + "/api/v1/action-log").status_code == 404
