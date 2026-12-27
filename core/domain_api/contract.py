@@ -152,17 +152,25 @@ class RequestOrigin:
 
 @dataclass(frozen=True)
 class RouteRule:
-    """What this receiver says a route is. A caller's label that disagrees is refused."""
+    """What this receiver says a route is. Method and kind are decided together.
+
+    A caller's label that disagrees is refused. A change cannot be a GET.
+    """
 
     kind: str
     versions: frozenset[str]
+    methods: frozenset[str]
     conversation: bool = False
     selected_messages: bool = False
 
     def __post_init__(self):
         require(self.kind in {'question', 'change'}, 'route_invalid')
         require(self.versions <= {'1', '2'} and self.versions, 'route_invalid')
+        require(self.methods <= {'GET', 'POST', 'PATCH'} and self.methods, 'route_invalid')
+        if self.kind == 'change':
+            require(self.methods <= {'POST', 'PATCH'}, 'route_invalid')
         object.__setattr__(self, 'versions', frozenset(self.versions))
+        object.__setattr__(self, 'methods', frozenset(self.methods))
 
 
 class RouteTable:
@@ -180,6 +188,10 @@ class RouteTable:
             if pattern.fullmatch(route):
                 return rule
         raise DomainError('route_invalid')
+
+    def rules(self):
+        """Every named rule. Used so a version-2 receiver cannot carry a version-1 route."""
+        return tuple(self.exact.values()) + tuple(rule for _, rule in self.patterns)
 
 
 @dataclass(frozen=True)

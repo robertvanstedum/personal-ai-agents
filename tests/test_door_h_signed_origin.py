@@ -4,7 +4,7 @@ from uuid import uuid4
 import hashlib
 import pytest
 
-from core.domain_api.auth import Authenticator
+from core.domain_api.auth import Authenticator, tutor_authenticator
 from core.domain_api.client import DomainClient, Endpoint, Unknown
 from core.domain_api.contract import (
     DomainError, KeyProfile, RequestOrigin, RouteRule, RouteTable, TransportUnknown, packed,
@@ -18,11 +18,14 @@ READ = 'german.tutor.read'
 NOW = 1800000000
 QUERY = '/internal/domain-api/v1/german/tutor/exchanges/query'
 SAVE = '/internal/domain-api/v1/german/tutor/exchanges'
+RECOVER = '/internal/domain-api/v1/german/tutor/exchanges/recover'
 OP = '12345678-1234-4234-8234-123456789abc'
 CNV = 'cnv-' + 'a' * 32
 TRN = 'trn-' + 'b' * 32
 TRN2 = 'trn-' + 'c' * 32
 THR = 'thr-' + 'd' * 32
+PRACTICE = '/internal/domain-api/v1/german/tutor/practice/' + CNV + '/invite'
+WORDS = '/internal/domain-api/v1/german/tutor/words/haus'
 
 
 def origin(**kwargs):
@@ -40,14 +43,24 @@ def profile(**kwargs):
 
 
 def auth_for(key, routes=None):
-    table = routes or tutor_signed_routes('german')
+    if routes is None:
+        return tutor_authenticator(lambda _: key, domain='german', environment='staging',
+                                   clock=lambda: NOW, installation='production')
     return Authenticator(lambda _: key, domain='german', environment='staging', clock=lambda: NOW,
-                         versions=frozenset({VERSION_2}), installation='production', routes=table)
+                         versions=frozenset({VERSION_2}), installation='production', routes=routes)
 
 
 def signed(key, *, route, raw, operation, kind, origin, method='POST'):
     return request_headers(key, method=method, route=route, raw=raw, operation=operation, now=NOW,
                            version=VERSION_2, origin=origin, kind=kind)
+
+
+def save_body(**kwargs):
+    body = dict(conversation_id=CNV, requesting_turn=TRN,
+                turns=[{'speaker': 'owner', 'text': 'Hallo', 'turn_id': TRN2}],
+                review_requested=False)
+    body.update(kwargs)
+    return packed(body)
 
 
 def test_private_question_posts_without_an_operation_id():
@@ -57,6 +70,14 @@ def test_private_question_posts_without_an_operation_id():
     context = auth_for(key).verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
     assert context.kind == 'question' and context.operation_id == '' and context.origin.turn_id == TRN
     assert context.profile.principal == 'robert'
+
+
+def test_open_shares_the_find_post_question_route():
+    key = profile()
+    raw = packed({'conversation_id': CNV, 'which': 'open', 'turn_id': TRN})
+    headers = signed(key, route=QUERY, raw=raw, operation='', kind='question', origin=origin())
+    context = auth_for(key).verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
+    assert context.kind == 'question' and context.method == 'POST' and context.operation_id == ''
 
 
 def test_question_with_an_operation_id_is_refused():
@@ -108,6 +129,81 @@ def test_save_requires_selected_message_ids_and_keeps_a_work_thread():
     headers_empty = signed(key, route=SAVE, raw=raw_empty, operation=OP, kind='change', origin=empty)
     with pytest.raises(DomainError, match='origin_invalid'):
         auth_for(key).verify(method='POST', route=SAVE, raw=raw_empty, headers=headers_empty, capability=CAP)
+
+
+def test_recover_is_a_post_change_with_an_operation_id():
+    key = profile()
+    selected = origin(selected_message_ids=(TRN2,))
+    raw = save_body()
+    headers = signed(key, route=RECOVER, raw=raw, operation=OP, kind='change', origin=selected)
+    context = auth_for(key).verify(method='POST', route=RECOVER, raw=raw, headers=headers, capability=CAP)
+    assert context.kind == 'change' and context.operation_id == OP
+
+
+def test_practice_and_word_lookup_are_get_questions():
+    key = profile()
+    blank = origin()
+    for route in (PRACTICE, WORDS):
+        headers = signed(key, route=route, raw=b'', operation='', kind='question', origin=blank,
+                         method='GET')
+        context = auth_for(key).verify(method='GET', route=route, raw=b'', headers=headers, capability=READ)
+        assert context.kind == 'question' and context.method == 'GET' and context.operation_id == ''
+
+
+def test_wrong_method_on_a_tutor_route_is_refused():
+    key = profile()
+    query = packed({'conversation_id': CNV, 'query': 'Hallo', 'which': 'all'})
+    get_find = signed(key, route=QUERY, raw=b'', operation='', kind='question', origin=origin(),
+                      method='GET')
+    with pytest.raises(DomainError, match='method_invalid'):
+        auth_for(key).verify(method='GET', route=QUERY, raw=b'', headers=get_find, capability=READ)
+    post_practice = signed(key, route=PRACTICE, raw=query, operation='', kind='question', origin=origin())
+    with pytest.raises(DomainError, match='method_invalid'):
+        auth_for(key).verify(method='POST', route=PRACTICE, raw=query, headers=post_practice,
+                             capability=READ)
+    selected = origin(selected_message_ids=(TRN2,))
+    with pytest.raises(DomainError, match='method_invalid'):
+        signed(key, route=SAVE, raw=save_body(), operation=OP, kind='change', origin=selected,
+               method='GET')
+
+
+def test_a_change_without_an_operation_id_is_refused():
+    key = profile()
+    selected = origin(selected_message_ids=(TRN2,))
+    with pytest.raises(DomainError, match='operation_id_invalid'):
+        signed(key, route=SAVE, raw=save_body(), operation='', kind='change', origin=selected)
+    with pytest.raises(DomainError, match='operation_id_invalid'):
+        signed(key, route=RECOVER, raw=save_body(), operation='not-a-uuid', kind='change',
+               origin=selected)
+
+
+def test_a_change_cannot_be_named_as_a_get():
+    with pytest.raises(DomainError, match='route_invalid'):
+        RouteRule('change', frozenset({VERSION_2}), frozenset({'GET'}))
+
+
+def test_mixed_versions_cannot_be_constructed():
+    key = profile()
+    table = tutor_signed_routes('german')
+    with pytest.raises(DomainError, match='installation_scope_invalid'):
+        Authenticator(lambda _: key, domain='german', environment='staging', clock=lambda: NOW,
+                      versions=frozenset({'1', '2'}), installation='production', routes=table)
+    v1_rule = RouteRule('question', frozenset({'1'}), frozenset({'POST'}))
+    mixed_table = RouteTable({'/internal/domain-api/v1/german/lookup': v1_rule})
+    with pytest.raises(DomainError, match='installation_scope_invalid'):
+        Authenticator(lambda _: key, domain='german', environment='staging', clock=lambda: NOW,
+                      versions=frozenset({VERSION_2}), installation='production', routes=mixed_table)
+
+
+def test_tutor_authenticator_is_version_2_only():
+    key = profile()
+    auth = tutor_authenticator(lambda _: key, domain='german', environment='staging',
+                               installation='production', clock=lambda: NOW)
+    assert auth.versions == frozenset({VERSION_2})
+    raw = packed({'conversation_id': CNV, 'query': 'Hallo', 'which': 'all'})
+    headers = request_headers(key, method='POST', route=QUERY, raw=raw, operation=str(uuid4()), now=NOW)
+    with pytest.raises(DomainError, match='authentication_required'):
+        auth.verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
 
 
 def test_version_1_is_refused_on_a_tutor_receiver():
@@ -174,7 +270,7 @@ def test_lost_reply_on_a_save_is_unknown_not_failed():
 
 def test_generic_question_route_needs_no_conversation():
     key = profile()
-    rule = RouteRule('question', frozenset({VERSION_2}))
+    rule = RouteRule('question', frozenset({VERSION_2}), frozenset({'POST'}))
     table = RouteTable({'/internal/domain-api/v1/german/lookup': rule})
     blank = RequestOrigin(installation='production')
     raw = packed({'word': 'Tisch'})

@@ -55,14 +55,16 @@ def checked_body(method, route, raw, profile, operation, *, version=VERSION, kin
             require(bool(raw), 'json_required')
         return
     require(version == VERSION_2 and kind in {'question', 'change'}, 'request_kind_invalid')
-    if method == 'GET':
-        require(raw == b'' and operation == '', 'get_body_or_operation')
-        return
-    require(bool(raw), 'json_required')
-    if kind == 'question':
-        require(operation == '', 'query_operation_refused')
-    else:
+    if kind == 'change':
+        require(method in {'POST', 'PATCH'}, 'method_invalid')
         operation_id(operation)
+        require(bool(raw), 'json_required')
+        return
+    require(operation == '', 'query_operation_refused')
+    if method == 'GET':
+        require(raw == b'', 'get_body_or_operation')
+        return
+    require(method == 'POST' and bool(raw), 'json_required')
 
 
 def checked_origin(origin, *, rule, profile, installation):
@@ -189,17 +191,24 @@ def verify_response(profile, *, nonce, status, raw, signature, version=VERSION):
 
 
 def tutor_signed_routes(domain):
-    """Version-2 tutor routes. The receiver names each one; the list of names grants none."""
+    """Version-2 tutor routes. Save and recover are POST changes; Find and Open share
+    the POST question; practice and word lookup are GET questions.
+
+    The receiver names each one. The list of names grants none. Version 1 is not on this table.
+    """
     require(domain in {'german', 'portuguese'}, 'route_invalid')
     base = '/internal/domain-api/v1/' + domain + '/tutor'
     only_v2 = frozenset({VERSION_2})
-    question = RouteRule('question', only_v2, conversation=True)
-    change = RouteRule('change', only_v2, conversation=True, selected_messages=True)
+    post = frozenset({'POST'})
+    get = frozenset({'GET'})
+    find_open = RouteRule('question', only_v2, post, conversation=True)
+    change = RouteRule('change', only_v2, post, conversation=True, selected_messages=True)
+    lookup = RouteRule('question', only_v2, get, conversation=True)
     return RouteTable({
-        base + '/exchanges/query': question,
+        base + '/exchanges/query': find_open,
         base + '/exchanges': change,
         base + '/exchanges/recover': change,
     }, (
-        (re.compile(re.escape(base) + r'/practice/[A-Za-z0-9_-]{1,80}/[A-Za-z0-9_-]{1,80}'), question),
-        (re.compile(re.escape(base) + r'/words/[A-Za-z0-9_-]{1,80}'), question),
+        (re.compile(re.escape(base) + r'/practice/[A-Za-z0-9_-]{1,80}/[A-Za-z0-9_-]{1,80}'), lookup),
+        (re.compile(re.escape(base) + r'/words/[A-Za-z0-9_-]{1,80}'), lookup),
     ))

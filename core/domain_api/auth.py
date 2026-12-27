@@ -1,9 +1,11 @@
 """Live key-scope checks and bounded replay/quota admission.
 
-lookup must read the installed current profile, not a startup snapshot. Call
-revalidate immediately before committing a mutation. Nonces are process-local
-transport replay defense; domain operation receipts must provide durable effect
-deduplication across processes and restarts.
+Serves specs/door-first-part.md parts G and H. lookup must read the installed
+current profile, not a startup snapshot. Call revalidate immediately before
+committing a mutation. Nonces are process-local transport replay defense;
+domain operation receipts must provide durable effect deduplication across
+processes and restarts. A tutor receiver is version 2 only; mixed versions
+cannot be constructed.
 """
 from __future__ import annotations
 
@@ -98,7 +100,9 @@ class Authenticator:
         require_signed_environment(environment, 'installation_scope_invalid')
         self.lookup, self.domain, self.environment = lookup, domain, environment
         self.versions = frozenset({'1'} if versions is None else versions)
-        require(self.versions <= {'1', '2'} and self.versions, 'installation_scope_invalid')
+        # One version per receiver. A tutor table is version 2 only; mixed mode would
+        # admit a version-1 request on a version-2 route with no origin.
+        require(self.versions in (frozenset({'1'}), frozenset({'2'})), 'installation_scope_invalid')
         if self.versions == frozenset({'1'}):
             require(installation is None and routes is None, 'installation_scope_invalid')
             self.installation, self.routes = None, None
@@ -108,6 +112,8 @@ class Authenticator:
             except (names.UnknownName, TypeError):
                 raise DomainError('installation_scope_invalid') from None
             require(routes is not None, 'installation_scope_invalid')
+            require(all(rule.versions == frozenset({'2'}) for rule in routes.rules()),
+                    'installation_scope_invalid')
             self.installation, self.routes = installation, routes
         monotonic = time.monotonic if monotonic is None else monotonic
         self.clock, self.monotonic = clock, monotonic
@@ -168,6 +174,7 @@ class Authenticator:
                 'scope_denied', 403)
         if version == protocol.VERSION_2:
             rule = self.routes.rule(route)
+            require(method in rule.methods, 'method_invalid')
             require(version in rule.versions and kind == rule.kind, 'request_kind_invalid')
             protocol.checked_origin(origin, rule=rule, profile=profile, installation=self.installation)
             protocol.checked_body(method, route, raw, profile, operation, version=version, kind=kind)
@@ -201,3 +208,14 @@ class Authenticator:
                 and hmac.compare_digest(current.secret, old.secret)
                 and capability in current.capabilities, 'scope_denied', 403)
         return current
+
+
+def tutor_authenticator(lookup, *, domain, environment, installation, **kwargs):
+    """A tutor receiver is version 2 only. Mixed versions cannot be constructed.
+
+    The Board stays on Authenticator without routes (version 1). Callers must not
+    assume a tutor admits a version-1 request.
+    """
+    return Authenticator(lookup, domain=domain, environment=environment, installation=installation,
+                         versions=frozenset({protocol.VERSION_2}),
+                         routes=protocol.tutor_signed_routes(domain), **kwargs)

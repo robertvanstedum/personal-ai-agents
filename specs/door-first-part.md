@@ -67,11 +67,19 @@ Version 2 of the signed request. Version 1 is unchanged and is what the Board st
 
 The signed envelope carries the installation, a conversation and turn on a partner's request (questions as well as saves), the selected message ids on a save, and a work thread when there is one. The same fields in the body must match; if they disagree the request is refused. An origin grants nothing.
 
-The receiver names each route as a question or a change (`RouteTable`). A caller's `X-MiniMoi-Request-Kind` that says otherwise is refused. A question may be a `POST` with no operation id, so private words stay out of the address and nothing is changed. `DomainClient.ask` is that call.
+The receiver names each route as a question or a change, and names the HTTP methods it will take (`RouteRule`). A caller's `X-MiniMoi-Request-Kind` that says otherwise is refused. A method the rule does not name is refused. A change cannot be a `GET`, and every change needs a valid operation id. Find and Open share the `POST` question route with no operation id, so private words stay out of the address and nothing is changed. `DomainClient.ask` is that call. Practice and word lookup are `GET` questions.
 
-Tutors accept version 2 only (`tutor_signed_routes`). Version 1 on a tutor is refused. Version 2 on the Board's present receiver is refused.
+A tutor receiver is version 2 only by construction (`tutor_authenticator`). Mixed `{1, 2}` is refused at construction, and a version-2 receiver cannot carry a version-1 route. Version 1 on a tutor is refused. Version 2 on the Board's present receiver is refused.
 
 The answer is signed with the same version. An unsigned or wrongly signed answer is unknown. No reply on a save is unknown, not failed. A retry is signed again and keeps its operation id.
+
+| Tutor route | Kind | Methods | Operation id |
+|---|---|---|---|
+| `/tutor/exchanges/query` (Find, Open) | question | `POST` | none |
+| `/tutor/exchanges` (save) | change | `POST` | required |
+| `/tutor/exchanges/recover` | change | `POST` | required |
+| `/tutor/practice/…/…` | question | `GET` | none |
+| `/tutor/words/…` | question | `GET` | none |
 
 | Header / field | Version 2 |
 |---|---|
