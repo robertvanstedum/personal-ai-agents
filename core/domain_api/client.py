@@ -29,8 +29,7 @@ class Endpoint:
     def __post_init__(self):
         require(self.domain in DOMAINS and type(self.port) is int and 1 <= self.port <= 65535
                 and type(self.tls) is bool, 'endpoint_invalid')
-        names = {self.domain, self.domain + '-dev', 'minimoi-' + self.domain,
-                 'localhost', 'host.docker.internal'}
+        names = self._names()
         internal = self.host in names if isinstance(self.host, str) else False
         if not internal:
             try:
@@ -44,6 +43,22 @@ class Endpoint:
             except ValueError:
                 internal = False
         require(internal, 'endpoint_not_internal')
+
+    def _names(self):
+        return {self.domain, self.domain + '-dev', 'minimoi-' + self.domain,
+                'localhost', 'host.docker.internal'}
+
+
+@dataclass(frozen=True)
+class HostEndpoint(Endpoint):
+    """Where a tutor reaches one partner's host. ``domain`` stays the tutor's own: it is the key's."""
+    seat: str = ''
+
+    def _names(self):
+        services = {'cos': 'cos-scheduler', 'mc': 'portal'}
+        require(self.seat in services, 'endpoint_invalid')
+        name = services[self.seat]
+        return {name, 'minimoi-' + name, 'localhost', 'host.docker.internal'}
 
 
 @dataclass(frozen=True)
@@ -149,6 +164,9 @@ CONNECT_S = 2
 ANSWER_S = 5
 # A tutor answers a save with a correction within 20 seconds. The rest is for the network.
 CORRECTION_S = 25
+# A tutor may ask both hosts inside a call that has 5 seconds itself. A silent host must leave time to say so.
+SOURCE_S = 2
+_SOURCE = re.compile(r'/internal/domain-api/v1/(?:german|portuguese)/sources')
 _TUTOR_SAVE = re.compile(r'/internal/domain-api/v1/(?:german|portuguese)/tutor/exchanges')
 
 
@@ -158,6 +176,8 @@ def _time_limit(method, route, raw):
     Only a tutor save that asks for a correction gets longer. Reading a save
     back runs no correction, so it keeps the ordinary limit.
     """
+    if _SOURCE.fullmatch(route):
+        return SOURCE_S
     if method == 'POST' and _TUTOR_SAVE.fullmatch(route) and decode(raw).get('review_requested') is True:
         return CORRECTION_S
     return ANSWER_S
@@ -167,7 +187,7 @@ def _exchange(endpoint, method, route, raw, headers):
     """2-second total DNS/connect/TLS, then a total deadline for the whole answer.
 
     The deadline is 5 seconds after connecting. A tutor save with a correction
-    has 25 seconds in all, connecting included.
+    has 25 seconds in all and a source question 2, connecting included.
 
     The watchdog shuts down the connected socket, including while HTTP headers
     are trickling in. A per-read inactivity timeout alone is not a total bound.
@@ -181,8 +201,9 @@ def _exchange(endpoint, method, route, raw, headers):
         # only serializes HTTP on the supplied socket and preserves Host.
         conn.sock = _connect(endpoint, started + CONNECT_S)
         sock = conn.sock
-        deadline = started + limit if limit > ANSWER_S else time.monotonic() + limit
+        deadline = time.monotonic() + limit if limit == ANSWER_S else started + limit
         remaining = deadline - time.monotonic()
+        require(remaining > 0, 'connection_deadline')
         sock.settimeout(remaining)
         def abort():
             try:

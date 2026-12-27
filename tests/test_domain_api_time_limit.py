@@ -27,6 +27,7 @@ def test_only_a_save_with_a_correction_gets_longer():
                                ('POST', '/internal/domain-api/v1/guild/board/notes', asks),
                                ('POST', '/internal/domain-api/v1/curator/tutor/exchanges', asks)):
         assert wire._time_limit(method, route, raw) == 5
+    assert wire._time_limit('POST', '/internal/domain-api/v1/german/sources', asks) == 2
 
 
 def test_no_caller_can_name_a_limit():

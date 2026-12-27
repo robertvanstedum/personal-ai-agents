@@ -212,3 +212,10 @@ def tutor_signed_routes(domain):
         (re.compile(re.escape(base) + r'/practice/[A-Za-z0-9_-]{1,80}/[A-Za-z0-9_-]{1,80}'), lookup),
         (re.compile(re.escape(base) + r'/words/[A-Za-z0-9_-]{1,80}'), lookup),
     ))
+
+
+def source_signed_routes(domain):
+    """The one route a partner's host serves a tutor. It names no conversation: the ids are in the body."""
+    require(domain in {'german', 'portuguese'}, 'route_invalid')
+    return RouteTable({'/internal/domain-api/v1/' + domain + '/sources':
+                       RouteRule('question', frozenset({VERSION_2}), frozenset({'POST'}))})

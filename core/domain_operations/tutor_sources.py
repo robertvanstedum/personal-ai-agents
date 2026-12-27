@@ -4,14 +4,45 @@ from pathlib import Path
 
 from core import names
 from .partner_selection import ExchangeRead, NativeSelection, clean
-from core.partner_identities import by_conversation, message_digest
+from core.partner_identities import by_conversation, message_digest, read_conversation
 from .tutor_returns import Turn
+
+
+class _Once:
+    """Read each stored row at most once. Use it for one question only: it never sees a later change."""
+
+    def __init__(self, target):
+        self._target, self._kept = target, {}
+
+    def __getattr__(self, name):
+        value = getattr(self._target, name)
+        if not callable(value):
+            return value
+
+        def read(*args, **options):
+            key = (name, args, tuple(sorted(options.items())))
+            if key not in self._kept:
+                found = value(*args, **options)
+                self._kept[key] = _Once(found) if name == "for_floor" else found
+            return self._kept[key]
+        return read
+
+
+class _OnceHistory(_Once):
+    """Chief of Staff keeps a conversation in one file, so its turns are taken from one read."""
+
+    def turn(self, conversation, turn_id):
+        return self.all_turns(conversation).get(turn_id)
 
 
 @dataclass(frozen=True)
 class CosTurns:
     """Read owner and reply separately from one host history. Exclude private and non-web sources."""
     history: object
+
+    def once(self):
+        """The same rules over rows read once, for a question about many exchanges."""
+        return CosTurns(_OnceHistory(self.history))
 
     def __call__(self, conversation, asking, local):
         meta = self.history.conversation(conversation)
@@ -43,6 +74,10 @@ class McTurns:
     conversations: object
     floor: object
     owner: str
+
+    def once(self):
+        """The same rules over rows read once, for a question about many exchanges."""
+        return McTurns(_Once(self.conversations), _Once(self.floor), self.owner)
 
     def __call__(self, conversation, asking, local):
         from minimoi_portal.guild_ui.conversations import MEETING_TITLE
@@ -149,30 +184,41 @@ class TutorSource:
         try:
             # The host keeps native keys private. The domain gets only a yes/no decision.
             doc = by_conversation(self.folder, origin.conversation_id)
-            install, env, principal, seat, conv = doc["scope"]
-            if ([install, env, principal, seat] != [self.installation, self.environment, origin.principal, self.seat]
-                    or self.allowed(profile.actor, conv) is not True):
-                return False
-            keys = {row["id"]: key for key, row in doc["turns"].items()}
-            if len(keys) != len(doc["turns"]):
-                return False
-            asking = keys[req.requesting_turn]
-            for tid in (req.requesting_turn, *(turn.turn_id for turn in req.turns)):
-                local = keys[tid]
-                current = self.reader(conv, asking, local)
-                if not current:
-                    return False
-                if message_digest(doc["salt"], current.speaker, current.text) != doc["turns"][local]["fingerprint"]:
-                    return False
-                if tid == req.requesting_turn and current.speaker != "owner":
-                    return False
-                if any((t.speaker, clean(t.text)) != (current.speaker, clean(current.text))
-                       for t in req.turns if t.turn_id == tid):
-                    return False
-            return self.allowed(profile.actor, conv) is True
+            rows = self._rows(doc, profile.actor, req.requesting_turn, [turn.turn_id for turn in req.turns])
+            return rows is not None and all(
+                (t.speaker, clean(t.text)) == (rows[t.turn_id].speaker, clean(rows[t.turn_id].text)) for t in req.turns)
         except Exception:
             # A missing conversation, unreadable map or unavailable native store is never permission.
             return False
+
+    def may_read(self, reader, conversation_id, requesting_turn, turns, *, find=read_conversation):
+        """The same decision from ids alone. Changed words show as a stored fingerprint that no longer fits.
+
+        Takes no turn lock and writes nothing. Anything unknown, foreign or unreadable is False.
+        """
+        try:
+            return self._rows(find(self.folder, conversation_id), reader, requesting_turn, turns) is not None
+        except Exception:
+            return False
+
+    def _rows(self, doc, reader, requesting_turn, turns):
+        """Each named turn as it stands now, or None when ``reader`` may not read one or its words have changed."""
+        install, env, principal, seat, conv = doc["scope"]
+        if ([install, env, principal, seat] != [self.installation, self.environment, names.principal(), self.seat]
+                or self.allowed(reader, conv) is not True):
+            return None
+        keys = {row["id"]: key for key, row in doc["turns"].items()}
+        if len(keys) != len(doc["turns"]):
+            return None
+        rows, asking = {}, keys[requesting_turn]
+        for tid in dict.fromkeys((requesting_turn, *turns)):
+            local = keys[tid]
+            current = self.reader(conv, asking, local)
+            if (not current or (tid == requesting_turn and current.speaker != "owner")
+                    or message_digest(doc["salt"], current.speaker, current.text) != doc["turns"][local]["fingerprint"]):
+                return None
+            rows[tid] = current
+        return rows if self.allowed(reader, conv) is True else None
 
 
 @dataclass(frozen=True)

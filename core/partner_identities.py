@@ -4,8 +4,10 @@ One native key identifies one message from one speaker. The forward record and
 reverse locator live outside the map directory so its loss cannot silently rekey
 a conversation. No domain, permission or transcript is stored here.
 """
+import fcntl
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import secrets
 
@@ -113,6 +115,31 @@ def by_conversation(root, cid):
         if data["conversation"] != cid:
             raise IdentityUnavailable("invalid locator")
         return data
+
+
+def read_conversation(root, cid):
+    """The same record as ``by_conversation`` for a caller that must not write.
+
+    It creates and repairs nothing. A record that needs repair is refused here
+    until the host next uses that conversation itself.
+    """
+    root = Path(root)
+    platform_ids.parse(cid, "cnv")
+    # The writers' lock file, opened for reading. Without it no record was ever made here.
+    fd = os.open(root / ".identity.lock", os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        key = read_document(root / "identity-links" / (cid + ".json"))["key"]
+        if not isinstance(key, str) or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+            raise IdentityUnavailable("invalid locator")
+        data = read_document(root / "identities" / (key + ".json"))
+        _check(data, key)
+        if (data["conversation"] != cid or read_document(root / "identity-records" / (key + ".json"))
+                != {"conversation": cid, "digest": _digest(data), "data": data}):
+            raise IdentityUnavailable("identity record mismatch")
+        return data
+    finally:
+        os.close(fd)
 
 
 def bind_messages(root, scope, messages):

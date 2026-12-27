@@ -223,3 +223,15 @@ def tutor_authenticator(lookup, *, domain, environment, installation, **kwargs):
     return Authenticator(lookup, domain=domain, environment=environment, installation=installation,
                          versions=frozenset({protocol.VERSION_2}),
                          routes=protocol.tutor_signed_routes(domain), **kwargs)
+
+
+def source_authenticator(lookup, *, domain, environment, installation, **kwargs):
+    """For a partner's host answering one tutor. It serves the source question and no other route.
+
+    There is no quiet period after a restart. A request sent again changes
+    nothing and gets only the current answer, so waiting would only make the
+    tutor report that this host cannot be reached.
+    """
+    return Authenticator(lookup, domain=domain, environment=environment, installation=installation,
+                         versions=frozenset({protocol.VERSION_2}),
+                         routes=protocol.source_signed_routes(domain), **kwargs)
