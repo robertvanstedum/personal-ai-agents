@@ -37,23 +37,23 @@ The Board's present routes still work with `dev` and `prod`. Staging is now a na
 
 Listed by name. Not changed in G, except the receivers in the table above. Historical SQL files are not edited. Step 3b is a later numbered migration; this inventory does not perform it. Nothing recorded under `dev` counts as `staging`.
 
-**Settings (by name only):** `MINIMOI_BOARD_ENV`, `MINIMOI_MC_TOOLS_ENV`, `MINIMOI_MC_LESSONS_ENV`, `MINIMOI_MC_GUEST_ACTIONS_ENV`. The staging host still calls itself `dev` in some of these; G does not translate that. Changing the host setting is not part of G.
+**Settings (by name only):** `MINIMOI_BOARD_ENV`, `MINIMOI_MC_TOOLS_ENV`, `MINIMOI_MC_LESSONS_ENV`, `MINIMOI_MC_GUEST_ACTIONS_ENV`, `COS_STORE_ENVIRONMENT`. The staging host still calls itself `dev` in some of these; G does not translate that. Changing a host value is not part of G or 3b.
 
-**The tutor path, traced.** A partner's turn that leads to Master Craftsman's tutor save goes through the portal tool entry, the action context, grants, receipts, and the runtime announcement. Python on the signed request and `ToolService` already names `staging`. The database and the remaining Python still refuse it. Codex reproduced the three PostgreSQL refusals on disposable Postgres: `mc_tool_runtime`, `mc_tool_runtime_history`, and `guild.board_operations`. No later migration drops those checks.
+**The tutor path, traced.** Both partners reach a tutor. Master Craftsman's save goes through the portal tool entry, the action context, grants, receipts, runtime announcement, and a direct evidence write on a standing save. Chief of Staff's save goes through `BindingStore` (`domains/cos/binding.py`), which 1.5's `cos_tutor` uses to resolve the turn, keep it live and record the receipt. Python on the signed request and `ToolService` already names `staging`. The remaining Python and the database still refuse it. Codex reproduced PostgreSQL refusals on disposable Postgres for `mc_tool_runtime` and `mc_tool_runtime_history`, and a SQLite refusal for CoS `BindingStore` on `staging`. No later migration drops those checks. `guild.board_operations` stays off this path.
 
 | Constraint | Where | On the tutor save path | Who owns the change |
 |---|---|---|---|
-| `MINIMOI_MC_TOOLS_ENV` must be `dev` or `prod` or tools stay off | `minimoi_portal/guild_ui/mc_tools_wiring.py:31` | Yes: portal entry | Host setting (technical lead); 3b does not change the host |
+| Python allowlist: `MINIMOI_MC_TOOLS_ENV` must be `dev` or `prod` or tools stay off | `minimoi_portal/guild_ui/mc_tools_wiring.py:31` | Yes: portal entry | 3b widens the Python set. The host value is the technical lead's |
 | `ActionContext.environment` | `core/minimoi_actions/context.py` | Yes | 3b |
 | Grant definition and lookup | `core/minimoi_actions/grants.py` | Yes | 3b |
 | Receipt scope | `core/minimoi_actions/receipts.py` `_scope` | Yes | 3b |
-| Runtime session and binding | `core/minimoi_actions/bindings.py`; SQL `001_runtime_bindings.sql` | Yes: bind the tool call | 3b |
+| Runtime session and binding | `core/minimoi_actions/bindings.py`; SQL `001_runtime_bindings.sql` | Adjacent harness; widen only if a traced save writes them | 3b if demonstrated |
 | Runtime announcement | `core/mc_tools/sql/005_tool_runtime_instance.sql` `mc_tool_runtime_environment_check`; `binding.py` insert | Yes | 3b |
 | Runtime history | `core/mc_tools/sql/010_runtime_instance_history.sql` `mc_tool_runtime_history_environment_check`; `binding.py` insert | Yes | 3b |
 | Policy in force | `core/mc_tools/sql/006_tool_policy.sql`; `activate_policy` | Yes: listener start | 3b |
 | Portal epoch | `core/mc_tools/sql/011_portal_epoch.sql` | Yes: listener start | 3b |
-| Proposals, taint, evidence | `core/mc_tools/sql/001_tool_turns.sql` | Yes when the save is an offered tool effect | 3b |
-| Handoff record | `core/mc_tools/sql/008_handoffs.sql`; `core/mc_tools/handoffs.py` | Yes when CoS hands a turn to MC | 3b |
+| Standing-save evidence | `core/mc_tools/sql/001_tool_turns.sql` `mc_tool_evidence`; `effects.py` `finish` | Yes: a normal standing save writes this directly, without a proposal | 3b; include in the proof |
+| Proposals and taint | `core/mc_tools/sql/001_tool_turns.sql` `mc_tool_proposals`, `mc_tool_conversation_taint` | Offered effects only; demonstrate before widening | 3b if demonstrated |
 | Pre-admission refusals | `core/mc_tools/sql/022_pre_admission_refusals.sql` | Yes when a call is refused | 3b |
 | Action receipts and grants | `core/minimoi_actions/sql/004_action_receipts.sql`, `005_action_grants.sql` | Yes: one full save receipt | 3b |
 | Installation authority | `core/minimoi_actions/installation.py`; SQL `007_installation_authority.sql` | Yes if the save names an installation grant | 3b |
@@ -61,7 +61,7 @@ Listed by name. Not changed in G, except the receivers in the table above. Histo
 | Environment column, no `CHECK` | `core/mc_tools/sql/012_board_conversation.sql`, `014_host_artifacts.sql`, `015_agent_contact.sql`, `016_task_watch.sql` | SQL would accept `staging`; Python still refuses earlier | 3b Python; no SQL change unless a check is added later |
 | Board operations receipt | `minimoi_portal/guild_ui/sql/008_board_operations.sql` `board_operations_environment_check`; `board_actions.py` | No demonstrated tutor-save dependency | Leave; do not widen without a new trace |
 | CoS Board profile | `domains/cos/board_tool.py:107` | Board path only | Leave |
-| CoS scheduler store | `domains/cos/binding.py:119` | Board/scheduler path only | Leave |
+| CoS tutor binding | `domains/cos/binding.py:119`; setting `COS_STORE_ENVIRONMENT` | Yes: CoS `cos_tutor` resolve, live hold and receipt | 3b (local SQLite; no SQL migration). 1.5's `tool_listener.py` `dev` gate stays with 1.5 |
 | Guest proposals and evidence | `core/mc_domain_actions/sql/001`, `002` | Guest path | Leave |
 | Delegation dispatcher | `core/mc_delegation_dispatcher/sql/001`, `002` | Delegation path | Leave |
 
