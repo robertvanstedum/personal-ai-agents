@@ -134,7 +134,18 @@ def test_difference_report_reads_real_declarations():
     assert auth_env and "staging" in auth_env[0]["missing"]
     envelope_env = [r for r in rows if r["path"] == "core/mc_delegation_runner/envelope.py" and r["category"] == "environments"]
     assert envelope_env and "staging" in envelope_env[0]["missing"]
+    store_env = [r for r in rows if r["path"] == "core/mc_delegation_dispatcher/store.py" and r["category"] == "environments"]
+    assert store_env and "staging" in store_env[0]["missing"]
+    proposals = [r for r in rows if r["path"] == "core/mc_tools/proposals.py" and r.get("declaration") == "AGENT_NAMES"]
+    assert proposals and "mc-chat" in proposals[0]["extra"] and "cos-agent-a" in proposals[0]["extra"]
+    host_env = [r for r in rows if r["path"] == "core/mc_delegation_runner/host.py" and r["category"] == "environments"]
+    assert host_env and "staging" in host_env[0]["missing"]
+    binding_env = [r for r in rows if r["path"] == "core/mc_tools/binding.py" and r["category"] == "environments"]
+    assert binding_env and "staging" in binding_env[0]["missing"]
+    publisher_env = [r for r in rows if r["path"] == "core/agent_publisher/contracts.py" and r["category"] == "environments"]
+    assert publisher_env and "staging" in publisher_env[0]["missing"]
     assert "core/agent_requests/connection.py" in text
+    assert any(r.get("kind") == "summary" and "skipped" in (r.get("note") or "") for r in rows)
 
 
 def test_difference_report_fixture_finds_unfamiliar_seat_and_missing_environment(tmp_path):
@@ -167,6 +178,49 @@ def test_difference_report_fixture_finds_unfamiliar_seat_and_missing_environment
     missing = [r for r in rows if r["kind"] == "missing_path"]
     assert missing
     assert "missing: path not in this tree" in text
+
+
+def test_difference_report_get_form_out_of_list_and_malformed_sibling(tmp_path):
+    store = tmp_path / "core/mc_delegation_dispatcher"
+    store.mkdir(parents=True)
+    (store / "store.py").write_text(
+        "def parse(doc):\n"
+        "    _need(doc.get('environment') in ('dev', 'prod'), 'authority_environment_invalid')\n",
+        encoding="utf-8",
+    )
+    tools = tmp_path / "core/mc_tools"
+    tools.mkdir(parents=True)
+    (tools / "proposals.py").write_text(
+        'AGENT_NAMES = {"mc-chat": "Master Craftsman", "cos-agent-a": "Chief of Staff"}\n',
+        encoding="utf-8",
+    )
+    contracts = tmp_path / "contracts/partnership/v1"
+    contracts.mkdir(parents=True)
+    (contracts / "ok.json").write_text(
+        '{"environment": {"enum": ["dev", "prod"]}}\n',
+        encoding="utf-8",
+    )
+    (contracts / "bad.json").write_text("{", encoding="utf-8")
+    rows = names.differences(root=tmp_path)
+    text = names.format_differences(rows)
+    store_env = next(
+        r for r in rows
+        if r["path"] == "core/mc_delegation_dispatcher/store.py" and r["category"] == "environments"
+    )
+    assert "staging" in store_env["missing"]
+    extra = next(
+        r for r in rows
+        if r["path"] == "core/mc_tools/proposals.py" and r.get("declaration") == "AGENT_NAMES"
+    )
+    assert "mc-chat" in extra["extra"] and "cos-agent-a" in extra["extra"]
+    ok = next(
+        r for r in rows
+        if r["path"] == "contracts/partnership/v1/ok.json" and r["category"] == "environments"
+    )
+    assert "staging" in ok["missing"]
+    bad = next(r for r in rows if r["path"] == "contracts/partnership/v1/bad.json")
+    assert bad["kind"] == "unreadable"
+    assert "unreadable: could not read a declaration" in text
 
 
 def test_difference_module_entry_point_runs():

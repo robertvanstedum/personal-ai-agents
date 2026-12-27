@@ -13,7 +13,8 @@ from pathlib import Path
 LIST_PATH = Path(__file__).with_name("names.json")
 REPO = Path(__file__).resolve().parents[1]
 
-# Places the build brief named as a start, plus the environment list Codex found outside them.
+# Places the build brief named as a start. The report then discovers further
+# declarations under DISCOVER_ROOTS. The list itself is not compared to itself.
 DIFFERENCE_START = (
     "core/agent_requests/connection.py",
     "core/mc_delegation_dispatcher/relay.py",
@@ -28,6 +29,8 @@ DIFFERENCE_START = (
     "contracts/cos/v1",
     "scripts/operations/mm13_production/seats.production.json",
 )
+DISCOVER_ROOTS = ("core", "contracts", "scripts/operations")
+_SKIP_DISCOVER = frozenset({"core/names.py", "core/names.json"})
 
 # Short lists that exist on purpose (who a connection, envelope or notes file admits).
 PURPOSEFUL_SHORT = frozenset({
@@ -323,6 +326,23 @@ def _classify_declaration(name: str) -> str | None:
     return None
 
 
+def _environment_left_name(left: ast.AST) -> str | None:
+    """Name of an environment comparison, including ``doc.get("environment")``."""
+    if isinstance(left, ast.Name) and left.id == "environment":
+        return "environment"
+    if isinstance(left, ast.Attribute) and left.attr == "environment":
+        return "environment"
+    if isinstance(left, ast.Subscript):
+        sl = left.slice
+        if isinstance(sl, ast.Constant) and sl.value == "environment":
+            return "environment"
+    if isinstance(left, ast.Call) and isinstance(left.func, ast.Attribute) and left.func.attr == "get" and left.args:
+        arg0 = left.args[0]
+        if isinstance(arg0, ast.Constant) and arg0.value == "environment":
+            return "environment"
+    return None
+
+
 def _py_declarations(tree: ast.AST) -> list[tuple[str, str, list[str]]]:
     found: list[tuple[str, str, list[str]]] = []
 
@@ -352,23 +372,16 @@ def _py_declarations(tree: ast.AST) -> list[tuple[str, str, list[str]]]:
                 if default is not None:
                     add(arg.arg, _const_strings(default))
         elif isinstance(node, ast.Compare):
-            left = node.left
-            left_name = None
-            if isinstance(left, ast.Name):
-                left_name = left.id
-            elif isinstance(left, ast.Attribute):
-                left_name = left.attr
-            elif isinstance(left, ast.Subscript):
-                sl = left.slice
-                if isinstance(sl, ast.Constant) and sl.value == "environment":
-                    left_name = "environment"
-            if left_name != "environment":
+            if _environment_left_name(node.left) != "environment":
                 continue
             if not any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
                 continue
             for comparator in node.comparators:
                 add("environment", _const_strings(comparator), "environments")
-    return found
+    uniq: dict[tuple, tuple[str, str, list[str]]] = {}
+    for name, kind, values in found:
+        uniq.setdefault((name, kind, tuple(sorted(values))), (name, kind, values))
+    return list(uniq.values())
 
 
 def _json_enum_declarations(value, key: str = "") -> list[tuple[str, str, list[str]]]:
@@ -384,7 +397,10 @@ def _json_enum_declarations(value, key: str = "") -> list[tuple[str, str, list[s
     elif isinstance(value, list):
         for item in value:
             found.extend(_json_enum_declarations(item, key))
-    return found
+    uniq: dict[tuple, tuple[str, str, list[str]]] = {}
+    for name, kind, values in found:
+        uniq.setdefault((name, kind, tuple(sorted(values))), (name, kind, values))
+    return list(uniq.values())
 
 
 def _seats_file_declarations(data: dict) -> list[tuple[str, str, list[str]]]:
@@ -398,18 +414,23 @@ def _seats_file_declarations(data: dict) -> list[tuple[str, str, list[str]]]:
     return found
 
 
-def _extract_declarations(path: Path) -> list[tuple[str, str, list[str]]] | str:
-    """Return declarations or a problem code: unreadable, unscanned."""
-    if path.is_dir():
-        found: list[tuple[str, str, list[str]]] = []
-        readable = False
-        for child in sorted(path.rglob("*")):
-            if child.is_file() and child.suffix in {".py", ".json"}:
-                readable = True
-                part = _extract_declarations(child)
-                if isinstance(part, list):
-                    found.extend((f"{child.name}:{name}", kind, values) for name, kind, values in part)
-        return found if found else ("unscanned" if readable else "unreadable")
+def _code_files(path: Path) -> list[Path]:
+    if path.is_file():
+        return [path] if path.suffix in {".py", ".json"} else []
+    if not path.is_dir():
+        return []
+    found: list[Path] = []
+    for child in sorted(path.rglob("*")):
+        if not child.is_file() or child.suffix not in {".py", ".json"}:
+            continue
+        if "__pycache__" in child.parts:
+            continue
+        found.append(child)
+    return found
+
+
+def _extract_file(path: Path) -> list[tuple[str, str, list[str]]] | str:
+    """Return declarations or a problem code: unreadable, unscanned. One file only."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
@@ -426,7 +447,7 @@ def _extract_declarations(path: Path) -> list[tuple[str, str, list[str]]] | str:
             data = json.loads(text)
         except json.JSONDecodeError:
             return "unreadable"
-        if path.name.endswith("seats.production.json") or "participants" in data:
+        if path.name.endswith("seats.production.json") or (isinstance(data, dict) and "participants" in data):
             decls = _seats_file_declarations(data)
         else:
             decls = _json_enum_declarations(data)
@@ -444,54 +465,119 @@ def _listed_for(category: str) -> set[str]:
     return seats() | caller_kinds() | environments() | installations() | domains() | {principal()}
 
 
-def differences(root: Path | None = None) -> list[dict]:
-    """Read named lists in the start paths and report each difference. Never fails the build.
+def _seed_note(rel: str) -> str:
+    for short in PURPOSEFUL_SHORT:
+        if rel == short or rel.startswith(short.rstrip("/") + "/"):
+            return "short on purpose"
+    return ""
 
-    Compares declaration keys and allowed values by category. Unfamiliar names in a
-    declaration are extras. Unrelated literals in the same file are ignored. Paths
-    with no extractable list, and paths that cannot be read, are named as such.
+
+def _append_file_rows(rows: list[dict], rel: str, path: Path, *, seed: bool) -> str:
+    """Add rows for one file. Returns scanned, unreadable, or skipped."""
+    extracted = _extract_file(path)
+    if extracted == "unreadable":
+        rows.append({"path": rel, "kind": "unreadable", "declaration": "", "category": "",
+                     "extra": [], "missing": [], "note": "could not read a declaration"})
+        return "unreadable"
+    if extracted == "unscanned":
+        if seed:
+            rows.append({"path": rel, "kind": "unscanned", "declaration": "", "category": "",
+                         "extra": [], "missing": [], "note": "no named seat, environment or domain list extracted"})
+        return "skipped"
+    note = _seed_note(rel)
+    for declaration, category, values in extracted:
+        present = set(values)
+        listed = _listed_for(category)
+        extra = sorted(present - listed)
+        missing = sorted(listed - present) if category in {"seats", "environments", "domains"} else []
+        if extra or missing or note:
+            rows.append({
+                "path": rel,
+                "kind": "difference",
+                "declaration": declaration,
+                "category": category,
+                "extra": extra,
+                "missing": missing,
+                "note": note,
+            })
+    return "scanned"
+
+
+def differences(root: Path | None = None) -> list[dict]:
+    """Read named lists and report each difference. Never fails the build.
+
+    Seed paths from the brief are always visited. Further declarations under
+    core/, contracts/ and scripts/operations/ are discovered. Unfamiliar names
+    in a declaration are extras. Unrelated literals in the same file are ignored.
+    Unreadable files, including a malformed sibling beside a valid one, are named.
+    Files with no extractable list are counted as skipped, not printed. Never
+    prints setting values.
     """
     base = Path(root) if root is not None else REPO
     rows: list[dict] = []
+    seen: set[str] = set()
+    scanned = 0
+    unreadable = 0
+    skipped = 0
+
+    def visit(rel: str, path: Path, seed: bool) -> None:
+        nonlocal scanned, unreadable, skipped
+        if rel in seen or rel in _SKIP_DISCOVER:
+            return
+        seen.add(rel)
+        scanned += 1
+        status = _append_file_rows(rows, rel, path, seed=seed)
+        if status == "unreadable":
+            unreadable += 1
+        elif status == "skipped":
+            skipped += 1
+
     for rel in DIFFERENCE_START:
         path = base / rel
         if not path.exists():
             rows.append({"path": rel, "kind": "missing_path", "declaration": "", "category": "",
                          "extra": [], "missing": [], "note": "path not in this tree"})
             continue
-        extracted = _extract_declarations(path)
-        if extracted == "unreadable":
-            rows.append({"path": rel, "kind": "unreadable", "declaration": "", "category": "",
-                         "extra": [], "missing": [], "note": "could not read a declaration"})
+        if path.is_dir():
+            children = _code_files(path)
+            if not children:
+                rows.append({"path": rel, "kind": "unscanned", "declaration": "", "category": "",
+                             "extra": [], "missing": [], "note": "no named seat, environment or domain list extracted"})
+                continue
+            for child in children:
+                visit(child.relative_to(base).as_posix(), child, True)
+        else:
+            visit(rel, path, True)
+
+    for root_rel in DISCOVER_ROOTS:
+        root_path = base / root_rel
+        if not root_path.exists():
             continue
-        if extracted == "unscanned":
-            rows.append({"path": rel, "kind": "unscanned", "declaration": "", "category": "",
-                         "extra": [], "missing": [], "note": "no named seat, environment or domain list extracted"})
-            continue
-        note = "short on purpose" if rel in PURPOSEFUL_SHORT else ""
-        for declaration, category, values in extracted:
-            present = set(values)
-            listed = _listed_for(category)
-            extra = sorted(present - listed)
-            missing = sorted(listed - present) if category in {"seats", "environments", "domains"} else []
-            if extra or missing or note:
-                rows.append({
-                    "path": rel,
-                    "kind": "difference",
-                    "declaration": declaration,
-                    "category": category,
-                    "extra": extra,
-                    "missing": missing,
-                    "note": note,
-                })
+        for child in _code_files(root_path):
+            visit(child.relative_to(base).as_posix(), child, False)
+
+    rows.insert(0, {
+        "path": "",
+        "kind": "summary",
+        "declaration": "",
+        "category": "",
+        "extra": [],
+        "missing": [],
+        "note": f"scanned {scanned} files; {unreadable} unreadable; {skipped} skipped with no named list",
+    })
     return rows
 
 
 def format_differences(rows: list[dict]) -> str:
-    if not rows:
+    body = [r for r in rows if r.get("kind") != "summary"]
+    summary = next((r for r in rows if r.get("kind") == "summary"), None)
+    if not body and summary is None:
         return "no differences from the start paths\n"
-    lines = ["name differences (read only; not faults when the list is short on purpose)", ""]
-    for row in rows:
+    lines = ["name differences (read only; not faults when the list is short on purpose)"]
+    if summary and summary.get("note"):
+        lines.append(summary["note"])
+    lines.append("")
+    for row in body:
         kind = row.get("kind")
         decl = row.get("declaration") or ""
         category = row.get("category") or ""
