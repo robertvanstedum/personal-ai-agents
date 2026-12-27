@@ -30,12 +30,13 @@ from core.domain_operations.stop_sender import StopSender
 from core.domain_operations.tutor_sources import CosTurns, McTurns, TutorSource
 from core.mc_tools import binding as mc_binding
 from domains.cos import history
-from domains.cos.binding import BindingStore
+from domains.cos.binding import Binding, BindingStore
 from minimoi_portal.guild_ui.conversations import ConversationStore
 from minimoi_portal.guild_ui.stores import Author, FloorStores, MASTER_CRAFTSMAN
 from test_tutor_api import postgres, signed
 from test_tutor_runtime import TEST_ENV, _runtime, ledger
 from test_tutor_sessions import tutor
+from test_word_text import _seed as seed_words
 
 OWNER = '71'        # the portal's id for the owner, not the installation's name for him
 ASK = 'Save my sentence for the supplier draft, and have the tutor correct it.'
@@ -142,6 +143,17 @@ class World:
         use.stop, use.bound = stop, bound
         return use
 
+    def call(self, seat, text, operation, **fields):
+        """A new owner message, straight to the partner's access. Used for what the tool lists do not carry yet."""
+        note = self.say(seat, text)
+        if seat == 'cos':
+            session = history.backend_session(self.ids[seat])
+            bound = Binding('turn-' + note, TEST_ENV, OWNER, 'owner', 'owner', session, str(uuid4()), 'run',
+                            'cos-agent-a', source_ref=dict(conversation_id=self.ids[seat], turn_id=note))
+        else:
+            bound = mc_binding.TurnBinding(OWNER, TEST_ENV, self.ids[seat], note, 1, 1, None)
+        return self.access[seat].serve(seat, bound, operation, dict(language=self.language, **fields))
+
     def saved(self):
         """The partner's saved exchanges, from the tutor's own files."""
         folder = 'sessions' if self.language == 'german' else 'conversas_sessions'
@@ -216,13 +228,38 @@ def test_case_14_invented_words_send_nothing(world, seat):
 
 
 @both
-def test_a_word_is_not_available_yet(world, seat):
-    sent = []
-    for client in world.access[seat].partner.clients.values():
-        client.client.exchange = lambda *args: sent.append(args)
-    said = world.access[seat].serve(seat, None, 'word', {'language': world.language, 'word_quote': 'x'})
-    assert said == dict(status='refused', code='tool_unavailable', message='Word lookup is not available yet.')
-    assert not sent
+def test_a_word_is_answered_from_his_list(world, seat, tutor, monkeypatch, request):
+    """One entry, several, none, no right and an unreadable list. Only the words he wrote are ever sent."""
+    lang, term, rows, insert, snapshot = seed_words(tutor, monkeypatch, request)
+    world.app.config['word_rows'] = lambda owner: rows() if owner == 71 else []
+    store = world.app.extensions['admission'].store
+    before, sent = snapshot(), []
+    client = world.access[seat].partner.clients[lang].client
+    exchange = client.exchange
+    client.exchange = lambda *args: sent.append(args) or exchange(*args)
+    ask = lambda word, text=None: world.call(seat, text or f"Is '{word}' in my list?", 'word', word_quote=word)
+    one = ask(term)
+    assert one['status'] == 'done' and one['data']['more'] is False, one
+    assert [(row[lang], row['english']) for row in one['data']['matches']] == [(term, 'first')]
+    assert term not in sent[0][2] and snapshot() == before
+    none = ask('gibtesnicht')
+    assert (none['status'], none['message'], none['data']['matches']) == (
+        'done', 'Not found, or not available to you.', [])
+    calls = len(sent)
+    assert ask('Rechnung', 'Is it in my list?')['code'] == 'not_his_words' and len(sent) == calls
+    insert(71, term.upper(), 'second')
+    several = ask(term)
+    assert several['message'] == 'Several entries fit. Ask the owner which one he means.'
+    assert [row['english'] for row in several['data']['matches']] == ['first', 'second']
+    key = f'{seat}-{lang}-{TEST_ENV}'
+    held = store.load(key)
+    store.write(replace(held, rights=held.rights - {lang + '.tutor.word'}))
+    assert ask(term) == none
+    store.write(held)
+    world.app.config['word_rows'] = lambda owner: 1 / 0
+    broken = ask(term)
+    assert (broken['status'], broken['code']) == ('refused', 'word_list_unavailable')
+    assert 'does not mean the word is missing' in broken['message']
 
 
 @both
@@ -334,7 +371,6 @@ def test_case_16_after_a_restart_an_unconfirmed_save_stays_unknown(world, seat):
 
 def test_only_the_owners_own_turns_reach_a_tutor(signed):
     ref = dict(conversation_id='cosc-1', turn_id='t-1')
-    from domains.cos.binding import Binding
     good = Binding('turn', 'dev', OWNER, 'owner', 'owner', 'cosc-1', 'req', 'run', 'cos-agent-a', source_ref=ref)
     turn = cos_turn({OWNER}, history.backend_session)
     bound, source, asking = turn(good)

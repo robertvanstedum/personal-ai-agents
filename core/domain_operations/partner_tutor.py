@@ -152,6 +152,8 @@ class PartnerTutor:
             # The requesting turn belongs to the reader, independently of the saved exchange.
             source_origin = RequestOrigin(origin.installation, origin.conversation_id, requesting_turn,
                                           work_thread_id=item.work_id)
+            by_text = operation == "word" and isinstance(selected, ExchangeRead) and bool(selected.query)
+
             def read(_reconcile):
                 if operation == "find":
                     return client.find(source_origin, clean(item.query), item.which)
@@ -159,12 +161,16 @@ class PartnerTutor:
                     return client.open_exchange(source_origin, item.reference)
                 if operation == "practice":
                     return client.invite(source_origin, item.topic)
+                if by_text:
+                    return self._word(client, source_origin, clean(item.query))
                 return client.word(source_origin, selected.word_id)
 
-            if operation == "word" and selected.word_id is None:
+            if operation == "word" and selected.word_id is None and not by_text:
                 return _refuse("arguments_invalid")
             with self._out(binding, client, origin.conversation_id, requesting_turn):
                 reply = dispatch(None, read) if dispatch else read(False)
+            if by_text:
+                return reply
             if reply.status != 200:
                 return _refuse("read_denied")
             return dict(status="done", code="ok", message=reply.body.get("message", "Tutor lookup complete."), data=reply.body)
@@ -172,6 +178,35 @@ class PartnerTutor:
             # A transport or local disk failure may follow a successful remote commit.
             return dict(status="unknown", code="tutor_unconfirmed",
                         message="Unconfirmed. Recover using the same owner request.")
+
+    @staticmethod
+    def _word(client, origin, text):
+        """The answer about one entry of the owner's word list.
+
+        Not in the list and no right to look read the same. A list that could
+        not be read is said to be that, because "not found" would be untrue.
+        """
+        body = {"matches": [], "more": False}
+        if client.language + ".tutor.word" in client.client.profile.capabilities:
+            try:
+                reply = client.word_by_text(origin, text)
+                body = reply.body
+                fields = {client.language, "english", "status"}
+                rows = body["matches"]
+                if (reply.status != 200 or set(body) != {"matches", "more"} or type(body["more"]) is not bool
+                        or type(rows) is not list or len(rows) > 5
+                        or any(type(row) is not dict or not row or not set(row) <= fields for row in rows)):
+                    raise ValueError("invalid word answer")
+            except Exception:
+                return dict(status="refused", code="word_list_unavailable",
+                            message="The word list could not be read. This does not mean the word is missing.")
+        if not body["matches"]:
+            message = "Not found, or not available to you."
+        elif len(body["matches"]) == 1:
+            message = "Tutor lookup complete."
+        else:
+            message = "Several entries fit. Ask the owner which one he means."
+        return dict(status="done", code="ok", message=message, data=body)
 
     def _out(self, binding, client, conversation_id, requesting_turn):
         """Held around the turn's last check and the call, so a Stop between the two still sends its note."""

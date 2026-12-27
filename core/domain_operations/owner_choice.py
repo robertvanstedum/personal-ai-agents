@@ -26,6 +26,7 @@ _FIELDS = {
     "find": ({"language", "query_quote"}, {"which"}),
     "open": ({"language", "reference"}, set()),
     "practice": ({"language", "topic"}, set()),
+    "word": ({"language", "word_quote"}, set()),
 }
 _REFERENCE = {"installation", "environment", "domain", "kind", "platform_id"}
 
@@ -64,7 +65,7 @@ class OwnerChoices:
 
     def choose(self, source, asking, operation, pointers):
         """Turn the partner's pointers into a choice. A save is written down before anything is sent."""
-        _need(operation in _FIELDS, "operation_unknown", "Tutor access offers save, find, open and practice.")
+        _need(operation in _FIELDS, "operation_unknown", "Tutor access offers save, find, open, practice and word.")
         required, optional = _FIELDS[operation]
         _need(type(pointers) is dict and required <= pointers.keys() <= required | optional,
               "pointers_invalid", "Send only the fields this operation takes.")
@@ -81,6 +82,11 @@ class OwnerChoices:
             query = self._quote(request, pointers["query_quote"])
             _need(len(query) <= 300, "quote_too_long", "Quote a shorter part of the question.")
             return ExchangeRead(self.installation, language, "find", query=query, which=which)
+        if operation == "word":
+            # One entry of his list, copied from his own message. The tutor compares it whole.
+            word = self._quote(request, pointers["word_quote"])
+            _need(len(word) <= 300 and word.isprintable(), "word_invalid", "Quote one word or phrase, on one line.")
+            return ExchangeRead(self.installation, language, "word", query=word)
         if operation == "open":
             ref = pointers["reference"]
             _need(type(ref) is dict and set(ref) == _REFERENCE

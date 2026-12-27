@@ -136,8 +136,22 @@ def test_reads_keep_nothing(host):
     refused("reference_invalid", ask, "open", reference=dict(ref, domain="portuguese"))
     refused("topic_unknown", ask, "practice", topic="anything")
     refused("topic_unknown", ask, "practice", topic=["delivery"])
-    refused("operation_unknown", ask, "word")
+    refused("operation_unknown", ask, "delete")
     refused("language_unknown", host().choose, SOURCE, "ask", "practice", dict(language="french", topic="delivery"))
+    assert not host.folder.exists()
+
+
+def test_a_word_is_copied_from_his_own_message(host):
+    host.rows["ask"] = Turn("ask", "owner", "Is 'Rechnung' in my German list?\nOr Kosten? " + "x" * 301)
+    ask = lambda quote, **p: host().choose(SOURCE, "ask", "word", dict(language="german", word_quote=quote, **p))
+    found = ask(" Rechnung ")
+    assert (found.operation, found.query, found.word_id) == ("word", "Rechnung", None)
+    refused("not_his_words", ask, "Quittung")
+    refused("not_his_words", ask, "")
+    refused("not_his_words", ask, ["Rechnung"])
+    refused("word_invalid", ask, "list?\nOr")
+    refused("word_invalid", ask, "x" * 301)
+    refused("pointers_invalid", ask, "Rechnung", word_id="7")
     assert not host.folder.exists()
 
 

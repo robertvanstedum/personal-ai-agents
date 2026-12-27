@@ -66,8 +66,6 @@ class PartnerAccess:
         only after a save is confirmed or definitely refused, so an unconfirmed
         save can still be read back.
         """
-        if operation == "word":
-            return dict(status="refused", code="tool_unavailable", message="Word lookup is not available yet.")
         try:
             if seat != self.seat:
                 raise NotOwnersTurn()
