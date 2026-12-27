@@ -1,6 +1,6 @@
 ```
 Initiative:   INIT-2026-0037 MiniMoi 1.4
-Serves:       TECHNICAL_PLAN_1_4_DOOR_v0.3_2026-12-27.md, parts G, H, I-1 and 3b; DESIGN_WORKING_NOTES_1_4_CHASSIS_v0.7_2026-12-26.md sections 3b and 4a; HANDOFF_CLAUDE_CODE_1_4_BUILD_DOOR_G_TO_J_2026-12-27.md
+Serves:       TECHNICAL_PLAN_1_4_DOOR_v0.3_2026-12-27.md, parts G, H, I-1, 3b and J; DESIGN_WORKING_NOTES_1_4_CHASSIS_v0.7_2026-12-26.md sections 3b and 4a; HANDOFF_CLAUDE_CODE_1_4_BUILD_DOOR_G_TO_J_2026-12-27.md
 Purpose:      Record what was built for the first part of the door, and the choices the builder made
 Departs:      Nothing
 Supersedes:   None
@@ -138,6 +138,14 @@ New additive migrations `core/mc_tools/sql/025_staging_environment.sql` and `cor
 
 The host value of `MINIMOI_MC_TOOLS_ENV` and `COS_STORE_ENVIRONMENT` is unchanged here. Claude Code owns staging host configuration. Board operations, handoffs, proposals, taint, installation and standing stay as they were. 1.5's `tool_listener.py` `dev` gate stays with 1.5.
 
+## Part J · one copy, four keys
+
+A tutor takes an exclusive lock on a file in its own data folder, named for that tutor, installation and environment (`ReceiverLock`). The lock is taken first; signed calls then wait `RECEIVER_WAIT_S` (33 seconds, the freshness window). Without the lock, or during the wait, signed calls are refused. The tutor's own pages stay available. The lock is checked again before a change and before private words are returned. If the file is replaced, signed calls stop.
+
+`scripts/domain_api/provision_tutor_keys.py` writes four staging keys (CoS and MC × German and Portuguese). Each secret is stored in the caller's folder and in that one receiver's folder, mode 0600. A copied key would still verify: the folders and the host's `allowed_actors` are part of the proof. The script prints key ids and paths, never secrets, and refuses production.
+
+`SignedReceiver` loads only the named actors for that host. Master Craftsman's key is refused on a Chief of Staff receiver, and the reverse. Reading, saving and review stay three rights. A stopped turn starts no new save; a save already made is reported only if the caller still has the right.
+
 ## What this does not do
 
-J (keys and the exclusive receiver lock) waits. Historical migrations stay intact. 1.5's files are not edited. No secret, key or private text is in a log, an error, an address or a test. Host configuration is not applied.
+Historical migrations stay intact. 1.5's files are not edited. No secret, key or private text is in a log, an error, an address or a test. Host configuration, live keys and the private-network check are not applied. A file lock is not claimed to hold on a second host or on storage that does not keep `flock` (part O). The I-1 review's three tightening points (bind the live caller, evaluate turn/record inside the lock, share the rights-file lock across handles) are not closed in this commit.
