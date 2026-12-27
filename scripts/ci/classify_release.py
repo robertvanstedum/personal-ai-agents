@@ -117,6 +117,8 @@ PRIVATE_SERVER_PREFIXES = ("services/private_server/", "processes/", "scripts/pr
 OPS_ONLY_PREFIXES = ("scripts/credentials/", "scripts/operations/mm13_production/")
 OPS_ONLY_FILES = frozenset({"scripts/operations/deploy_mc_container_ec2.sh",
                             "scripts/operations/mc_prod_db_migrate.sh",
+                            # Moves tasks to another route in a host's own catalogue; an operator brings it and runs it.
+                            "scripts/operations/route_default.py",
                             # Host runtime P1-a's production Compose layer: no workflow ships it; an operator copies the
                             # reviewed file to the host at switch-on, on Robert's word, and the deploy scripts layer it
                             # only when it is there (tests/test_p1a_compose.py guards both).

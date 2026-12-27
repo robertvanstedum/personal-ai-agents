@@ -1,7 +1,8 @@
 # OPTIONAL explicit opt-in: MiniMoi 1.2's production settings for MC's plan, its capped API failover, and Grok as a
 # pay-per-use API choice. Layered after docker-compose.mc.prod.yml. Absent, that file is unchanged. Nothing here is
 # copied from Dev, and nothing is created (no host-path creation). Images are immutable digests. The plan sign-in and
-# the capped key stay on the host. Grok is the default route (the catalogue's roles, #466); no plan route fails over onto it.
+# the capped key stay on the host. Grok is the shipped default route (the catalogue's roles, #466), and a
+# host may choose another (specs/mm13-path2.md section 22); no plan route fails over onto it.
 services:
   mc-agent:
     image: ${MINIMOI_MC_IMAGE:?immutable reviewed MC image digest required}
@@ -17,8 +18,10 @@ services:
       # The deep alias is MC's thinks-harder route (#586), the light alias its short-turn route (#593); both reached only
       # through mc-conversation's depth_routes.
       MC_METERED_ROUTES: minimoi-gateway/minimoi-xai-strong,minimoi-gateway/minimoi-xai-mid,minimoi-gateway/minimoi-xai-low,minimoi-gateway/minimoi-xai-strong-deep,minimoi-gateway/minimoi-xai-strong-light
-      # The runtime's default where a turn names no route (the job agent): Grok, not the plan.
-      MC_PRIMARY_ROUTE: minimoi-gateway/minimoi-xai-strong
+      # The runtime's default where a turn names no route (the job agent). Unset on the host: Grok. Set to nothing
+      # (MINIMOI_MC_PRIMARY_ROUTE= in mc.env): the plan model above. Set to a tier of MC_METERED_ROUTES: that tier.
+      # `-` and not `:-` on purpose: with `:-` an empty setting would quietly mean Grok again.
+      MC_PRIMARY_ROUTE: ${MINIMOI_MC_PRIMARY_ROUTE-minimoi-gateway/minimoi-xai-strong}
       MC_MODEL_GATEWAY_KEY: ${MINIMOI_MC_MODEL_GATEWAY_KEY:?capped MC gateway key required}
     volumes:
       # Lane G (#681 D): files shared in an owner-private meeting, copied by the portal (MINIMOI_MC_AGENT_FILES_* in

@@ -2317,3 +2317,91 @@ depth proof on, that a review's `list`, `view` and `draft` pass for her conversa
 `test_cos_skill_workshop.py` also holds the engine of code mode, and that both partners check it in the same words.
 `tests/cos/test_cos_access_mounts.py`: the start log's line for each source of her gateway key. `tests/staging/test_beta_dev_deploy.py`: the quick update carries the depth-proof file.
 `tests/cos/test_cos_agent_a_runtime_config.py`: the rule "no model turn unasked" now allows this one kind, and names what stays forbidden.
+
+## 22. A host chooses the partners' default model
+
+26 December 2026. Author: Claude Code builder. Tracking: issue 1000. Built and tested here, not deployed.
+
+**Why.** The owner decided that both partners leave Grok for now and run on GPT-6 Sol on the OpenAI plan. The first change on production was a
+hand edit of one file, and part of the choice was fixed in committed files. A host must be able to make this choice, and take it back, with
+settings and a script. We know it worked when both partners answer on Sol in a chat, in a Telegram turn and in a job, with no hand edit.
+
+**What does not change.** The shipped defaults stay as they were. No code names a model for this. Grok stays offered.
+
+### 22.1 What decides the model of a turn
+
+| Turn | What it reads |
+|---|---|
+| The owner's chat with a partner, typed or spoken. Also a message that Chief of Staff hands to Master Craftsman | The route catalogue: the model of the owner's Voice (`voice_routes`, or the built-in pair) |
+| Private and Rooms turns of Master Craftsman | The route catalogue: the role's `route` |
+| Master Craftsman's job agent and his Board check in the morning. Chief of Staff's Telegram turns, meetings, and questions from Master Craftsman | No route: the runtime's default |
+
+- **The catalogue** is a file on the host. It is read on each turn, so a change needs no restart.
+- **The runtime's default** is set when the partner's container starts. A change needs a restart of that container.
+- **The Voice comes before the role.** Where the catalogue offers the model of a Voice, the `route` of `mc-conversation` and `cos-conversation`
+  is not used for the owner's chats. The built-in pair is OpenAI on GPT-6 Astra and Grok on Grok 4.7. So a catalogue that moves only the roles
+  leaves the chats where they were. The mapping has to move too.
+- **The owner's saved Voice counts.** If he chose the Grok Voice, his chats stay on Grok until he chooses OpenAI in the partner's menu. An
+  owner who never chose gets OpenAI.
+
+### 22.2 The settings
+
+| Setting on the host | File | Not set | Set to nothing |
+|---|---|---|---|
+| `MINIMOI_MC_PRIMARY_ROUTE` | `/opt/minimoi/mc/mc.env` | Grok 4.7 | The plan model |
+| `MINIMOI_COS_PRIMARY_ROUTE` | `/opt/minimoi/.env` | Grok 4.7 | The plan model |
+| `MINIMOI_COS_PLAN_MODEL` | `/opt/minimoi/.env` | GPT-6 Astra | GPT-6 Astra |
+| `MINIMOI_COS_PLAN_ROUTES` | `/opt/minimoi/.env` | GPT-6 Sol and Luna | GPT-6 Sol and Luna |
+
+- Another value for a primary route must be one of the Grok tiers the file offers. Anything else refuses the start.
+- "Set to nothing" means the line is there and ends with the equals sign. A missing line means Grok.
+- Master Craftsman's plan settings, `MINIMOI_MC_PLAN_MODEL` and `MINIMOI_MC_PLAN_ROUTES`, were on the host already.
+- Whoever changes a plan model also changes its plan routes. Otherwise the earlier default can no longer be asked for.
+
+### 22.3 The script
+
+`scripts/operations/route_default.py` works on the host's catalogue. It needs only Python.
+
+- `show` prints the route of each role and the model of each Voice.
+- `set` moves the roles to one route. It refuses a route that is not offered to that partner. With `--voice openai` it also makes the route the
+  model of that Voice. Without it, it says that the chats do not follow.
+- `set` removes a role's `depth_routes` when the new route is not one of that pair. Then "think hard" and the short turns have no model of their own.
+- `restore` puts a backup back, byte for byte.
+- Each write is checked first with the checks the services use, then backed up beside the file, then put in place in one step. A refusal writes nothing.
+
+### 22.4 Moving both partners to GPT-6 Sol on the plan
+
+The release with this section must be on the host first. An older compose file ignores the new settings.
+
+1. Catalogue: `route_default.py set <catalogue> --route plan-openai-mid --voice openai`. It works from the next turn.
+2. In `mc.env`: `MINIMOI_MC_PLAN_MODEL=openai/gpt-6-sol`, `MINIMOI_MC_PLAN_ROUTES=openai/gpt-6-astra,openai/gpt-6-luna` and
+   `MINIMOI_MC_PRIMARY_ROUTE=`. If the routes on the host name other models too, keep those. Then recreate `minimoi-mc-agent`: run
+   `deploy_mc_container_ec2.sh deploy` with the tag that runs now. Allow ten minutes.
+3. In `.env`: `MINIMOI_COS_PLAN_MODEL=openai/gpt-6-sol`, `MINIMOI_COS_PLAN_ROUTES=openai/gpt-6-astra,openai/gpt-6-luna` and
+   `MINIMOI_COS_PRIMARY_ROUTE=`. Then recreate `minimoi-cos-agent-a`: run `deploy_scoped_release.sh` with the tag that runs now and `cos-agent-a`.
+4. The owner looks at the Voice in each partner's menu. It must say OpenAI.
+
+**Going back.** `route_default.py restore <catalogue> <backup>`. Take the two primary route lines out, put the plan settings back as they were, and
+recreate the same two containers.
+
+### 22.5 The limit
+
+A turn without a route has no automatic switch to a paid route. This was so on Grok too. The switch is read from the turn's own route, and
+the runtime is given no fallback. So if the plan can't serve, because its limit is reached or its sign-in has expired:
+
+- **These fail** until the plan is back or the host sets a Grok tier again: Master Craftsman's jobs and his Board check in the morning, and
+  Chief of Staff's Telegram turns, meetings and questions from Master Craftsman.
+- **These move once to the paid API route,** and say so: the owner's chats, Private and Rooms turns, and what Chief of Staff hands to Master
+  Craftsman. They have a route, and the plan route names its paid one. It needs the partner's capped key, and no tool may have begun.
+
+Both partners now draw on the same plan. One limit can stop both.
+
+### 22.6 Open
+
+- Not run on a host. A real limit of the plan has not been met in a test.
+- The script does not read or change the owner's saved Voice.
+- Reviews that propose skills give no draft on GPT-6 while depth proof is on (section 21).
+
+**Tests.** `tests/operations/test_route_default.py`: the script against a copy of the production template, with the repository's check and with its
+own, and that both checks agree. `tests/test_minimoi_1_2_release_scripts.py`: Compose renders each setting unset, empty and with a value, and the
+partner's own start policy then names the default. `tests/model_routes/test_xai_default.py`: Sol as the default with Grok still offered.
