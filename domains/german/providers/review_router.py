@@ -32,20 +32,23 @@ def _provider_key(env_name: str, service: str) -> str:
 
 def run_review(
     transcript: str, persona: str, scene: str, model: str,
-    learner_name: str = "Learner",
+    learner_name: str = "Learner", *, partner_review: bool = False,
 ) -> dict:
     """
     Routes transcript review to the correct provider.
     Raises ProviderError on failure — no silent fallback.
     """
+    # INIT-2026-0036: a trial correction must free its slot after a provider
+    # timeout. Leave page review and chat client defaults unchanged.
+    options = {"timeout": 60.0, "max_retries": 0} if partner_review else {}
     if model == "grok":
-        return _review_grok(transcript, persona, scene, learner_name)
+        return _review_grok(transcript, persona, scene, learner_name, **options)
     elif model == "openai":
-        return _review_openai(transcript, persona, scene, learner_name)
+        return _review_openai(transcript, persona, scene, learner_name, **options)
     elif model == "gemini":
         return _review_gemini(transcript, persona, scene, learner_name)
     elif model == "claude":
-        return _review_claude(transcript, persona, scene, learner_name)
+        return _review_claude(transcript, persona, scene, learner_name, **options)
     else:
         raise ProviderError(f"Unknown model: {model}")
 
@@ -81,12 +84,12 @@ def _parse_feedback(raw: str) -> dict:
     }
 
 
-def _review_grok(transcript: str, persona: str, scene: str, learner_name: str) -> dict:
+def _review_grok(transcript: str, persona: str, scene: str, learner_name: str, **options) -> dict:
     from openai import OpenAI
     api_key = _provider_key("XAI_API_KEY", "xai")
     if not api_key:
         raise ProviderError("xAI API key not found in keyring")
-    client = OpenAI(api_key=api_key, base_url="https://api.x.ai/v1")
+    client = OpenAI(api_key=api_key, base_url="https://api.x.ai/v1", **options)
     resp = client.chat.completions.create(
         model="grok-4.6",
         max_tokens=2000,
@@ -103,12 +106,12 @@ def _review_grok(transcript: str, persona: str, scene: str, learner_name: str) -
         raise ProviderError(f"Grok response parse error: {e}\nRaw: {raw[:200]}")
 
 
-def _review_openai(transcript: str, persona: str, scene: str, learner_name: str) -> dict:
+def _review_openai(transcript: str, persona: str, scene: str, learner_name: str, **options) -> dict:
     from openai import OpenAI
     api_key = _provider_key("OPENAI_API_KEY", "openai")
     if not api_key:
         raise ProviderError("OpenAI API key not found in keyring")
-    client = OpenAI(api_key=api_key)
+    client = OpenAI(api_key=api_key, **options)
     resp = client.chat.completions.create(
         model="gpt-4o",
         max_tokens=2000,
@@ -129,12 +132,12 @@ def _review_gemini(transcript: str, persona: str, scene: str, learner_name: str)
     raise ProviderError("Gemini not configured — add gemini API key to keyring first")
 
 
-def _review_claude(transcript: str, persona: str, scene: str, learner_name: str) -> dict:
+def _review_claude(transcript: str, persona: str, scene: str, learner_name: str, **options) -> dict:
     import anthropic
     api_key = _provider_key("ANTHROPIC_API_KEY", "anthropic")
     if not api_key:
         raise ProviderError("Anthropic API key not found in keyring")
-    client = anthropic.Anthropic(api_key=api_key)
+    client = anthropic.Anthropic(api_key=api_key, **options)
     resp = client.messages.create(
         model="claude-sonnet-4-6",
         max_tokens=2000,

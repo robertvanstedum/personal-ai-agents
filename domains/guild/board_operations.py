@@ -1,7 +1,28 @@
-"""Board v1 canonical descriptions. Registry facts do not grant admission."""
+"""Board v1 canonical descriptions. Registry facts do not grant admission.
+
+Serves specs/door-first-part.md part G. A name on the installation list grants
+no Board route.
+"""
 from copy import deepcopy
 
+from core import names
 from core.domain_operations.definitions import Operation, checked
+
+# What this receiver serves. Membership of names.environments() is not enough.
+BOARD_ENVIRONMENT_NAMES = ("dev", "staging", "prod")
+BOARD_ENVIRONMENTS = frozenset(BOARD_ENVIRONMENT_NAMES)
+
+
+def board_environment(name):
+    """True when ``name`` is on the names list and the Board serves it.
+
+    Refuses an unlisted name and any silent stand-in. List membership grants no route.
+    """
+    try:
+        names.require_environment(name)
+    except names.UnknownName:
+        return False
+    return name in BOARD_ENVIRONMENTS
 
 BASE = "/internal/domain-api/v1/guild/board"
 from domains.guild.board_contract import LABELS
@@ -26,7 +47,7 @@ NOTE = obj({"id": REF, "text": {"type": "string"}, "label": LABEL, "item_ref": I
             "state": {"enum": ["active", "done", "binned", "unavailable", "purged"]},
             "semantic_revision": REV}, ("id", "state"))
 RECEIPT = obj({"operation_id": UUID, "capability": {"type": "string"}, "version": {"const": 1},
-               "principal": REF, "executor": REF, "environment": {"enum": ["dev", "prod"]},
+               "principal": REF, "executor": REF, "environment": {"enum": list(BOARD_ENVIRONMENT_NAMES)},
                "board": REF, "payload_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
                "target_ref": {"type": ["string", "null"]}, "outcome": {"type": "string"},
                "committed_at": {"type": "string"}, "before_revision": {"type": ["integer", "null"]},

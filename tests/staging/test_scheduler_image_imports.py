@@ -14,8 +14,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/staging"))
 import beta_dev_deploy as op  # noqa: E402
 
-# Never run from this image: the Mac's relay and runner, the portal's handlers, the Telegram bot, the Guild migrations.
+# Never run from this image: the Mac's relay and runner, the portal's handlers, the Telegram bot, the Guild migrations,
+# and what the two tutors load from their own images (the partners use only tutor_sessions' request type).
 ELSEWHERE = {
+    "core/domain_operations/tutor_sessions.py", "core/domain_operations/tutor_settings.py",
     "core/mc_delegation_dispatcher/relay.py", "core/mc_delegation_runner/runner.py", "core/mc_domain_actions/guest.py",
     "core/mc_tools/board_adapter.py", "core/mc_tools/job_starts.py", "core/minimoi_actions/standing_store.py",
     "core/telegram/telegram_bot.py", "domains/guild/db/migrate.py", "domains/guild/db/reconcile.py"}

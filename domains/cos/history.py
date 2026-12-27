@@ -468,6 +468,12 @@ class History:
             return None
         return _fold(fsio.read_stream(self._turns_path(conversation_id))).get(turn_id)
 
+    def all_turns(self, conversation_id: str) -> dict[str, dict]:
+        """turn_id -> turn for one conversation, from one read of its file. Many ``turn`` calls would read it each time."""
+        if not _CONVERSATION_ID.match(conversation_id or ""):
+            return {}
+        return _fold(fsio.read_stream(self._turns_path(conversation_id)))
+
     def turns(self, conversation_id: str, *, before_seq: int | None = None, limit: int = 50) -> dict:
         """One page of a conversation, oldest first; ``next_before_seq`` fetches the page before it."""
         if self.conversation(conversation_id) is None:

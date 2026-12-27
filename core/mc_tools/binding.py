@@ -16,7 +16,23 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 
+from core import names
 from core.minimoi_actions.context import ActionContext, ActionContractError
+
+# What this receiver serves. Membership of names.environments() is not enough.
+MC_TOOLS_ENVIRONMENTS = frozenset({"dev", "staging", "prod"})
+
+
+def served_environment(name: str) -> bool:
+    """True when ``name`` is on the names list and Master Craftsman's tools serve it.
+
+    Refuses an unlisted name and any silent stand-in. List membership grants no route.
+    """
+    try:
+        names.require_environment(name)
+    except names.UnknownName:
+        return False
+    return name in MC_TOOLS_ENVIRONMENTS
 
 POLICY = "mc-tools-v1"
 SESSION_USER = re.compile(r"guild-mc:[0-9a-f]{32}")
@@ -77,7 +93,7 @@ def record(conn, *, ledger_id: int, claim_generation: int, principal: str, conve
     sends it to and the runtime instance current at this dispatch (never the one current when a delayed first call
     arrives; none announced yet: none bound, and every call is refused). True when the row matches a live claim
     (written now or already there); False when the claim is not live, so tools stay refused."""
-    if environment not in ("dev", "prod"):
+    if not served_environment(environment):
         raise ActionContractError("tool_turn_invalid")
     if (type(ledger_id) is not int or type(claim_generation) is not int or claim_generation < 1
             or not isinstance(session_user, str) or not SESSION_USER.fullmatch(session_user)
@@ -126,7 +142,7 @@ def attach_run(conn, *, ledger_id: int, claim_generation: int, run_id: str, envi
     elsewhere, the claim no longer live, or no runtime instance has announced itself). A stopped turn still gets its
     run attached: that admits nothing (resolve refuses it as stopped) and lets a late call be told so at once."""
     if type(ledger_id) is not int or type(claim_generation) is not int or not isinstance(run_id, str) \
-            or not RUN_ID.fullmatch(run_id) or environment not in ("dev", "prod"):
+            or not RUN_ID.fullmatch(run_id) or not served_environment(environment):
         raise ActionContractError("tool_run_invalid")
     with conn.cursor() as cur:
         _lock_current(cur, environment, "SHARE")
@@ -152,7 +168,7 @@ def move_run(conn, *, ledger_id: int, claim_generation: int, old_run: str, new_r
     finds no binding. False leaves the binding as it was, and the new run's tools are refused."""
     if type(ledger_id) is not int or type(claim_generation) is not int or not isinstance(new_run, str) \
             or not RUN_ID.fullmatch(new_run) or not isinstance(old_run, str) or not RUN_ID.fullmatch(old_run) \
-            or environment not in ("dev", "prod"):
+            or not served_environment(environment):
         raise ActionContractError("tool_run_invalid")
     with conn.cursor() as cur:
         _lock_current(cur, environment, "SHARE")
@@ -220,7 +236,7 @@ def register_instance(conn, *, environment: str, instance_id: str, public_key=No
     current and the previous one is retired for good; a replacement revokes every turn bound to an earlier instance,
     or to none, at once (spec §7.4). A retired instance (a late or replayed announcement from a replaced process) is
     refused and changes nothing: no last-arrival-wins. True when it became current now, False when it already was."""
-    if environment not in ("dev", "prod") or not isinstance(instance_id, str) or not INSTANCE_ID.fullmatch(instance_id):
+    if not served_environment(environment) or not isinstance(instance_id, str) or not INSTANCE_ID.fullmatch(instance_id):
         raise ActionContractError("tool_instance_invalid")
     from core.model_routes.runtime_proof import valid_public_key
     if public_key is not None and not valid_public_key(public_key):
@@ -261,7 +277,7 @@ def activate_policy(conn, *, environment: str, policy_version: str) -> bool:
     """Make ``policy_version`` the one in force here (spec §7.4). When it differs from the version in force, every live
     turn's admission is revoked (reason 'policy_changed') and every pending offer made under another version is closed:
     nothing admitted or offered under the old policy can go on. True when it changed now, False when already active."""
-    if environment not in ("dev", "prod") or not isinstance(policy_version, str) or len(policy_version) > 256:
+    if not served_environment(environment) or not isinstance(policy_version, str) or len(policy_version) > 256:
         raise ActionContractError("tool_policy_invalid")
     with conn.cursor() as cur:
         cur.execute("SELECT policy_version FROM guild.mc_tool_policy WHERE environment=%s FOR UPDATE", (environment,))
@@ -303,7 +319,7 @@ def start_portal_epoch(conn, *, environment: str, epoch: str) -> None:
     """A portal process starting its tool listener: its epoch becomes current, and every tool turn recorded under any
     earlier epoch is revoked (reason 'portal_restarted'), so a Stop whose durable record failed in the previous
     process cannot be forgotten (Codex R2). Raises on failure: the caller then does not start the listener."""
-    if environment not in ("dev", "prod"):
+    if not served_environment(environment):
         raise ActionContractError("tool_epoch_invalid")
     with conn.cursor() as cur:
         cur.execute("SELECT instance_id FROM guild.mc_tool_runtime WHERE environment=%s FOR SHARE", (environment,))

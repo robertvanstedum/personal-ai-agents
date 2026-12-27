@@ -1,0 +1,10 @@
+# The trial's own test runner. It is the portal image plus a throwaway database and the test tool. Never deployed.
+ARG PORTAL
+FROM ${PORTAL}
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql && rm -rf /var/lib/apt/lists/* \
+ && pip install --no-cache-dir pytest
+# PostgreSQL refuses to run as root, and the services run as root in their images. These hand it its own user.
+RUN mkdir /pg && for tool in initdb pg_ctl; do \
+      printf '#!/bin/sh\n# $2 is <folder>/data, as tests/test_tutor_api.py calls it.\nchown postgres "$(dirname "$2")"\nexec setpriv --reuid=postgres --regid=postgres --init-groups %s "$@"\n' \
+        "$(ls -d /usr/lib/postgresql/*/bin)/$tool" > /pg/$tool; chmod 755 /pg/$tool; done
+ENV PATH=/pg:$PATH

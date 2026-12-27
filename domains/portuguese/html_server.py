@@ -1,20 +1,19 @@
 """
-html_server.py — Portuguese language domain.
+html_server.py — Portuguese language domain. Conversas shares the INIT-2026-0036 Language writer.
 
 Spec 2: shell + pages.
 Spec 3: Conversas — voice sessions, port of Mein Deutsch Gespräche.
-Keep-all practice files: specs/keep-all-tutor-sessions.md (INIT-2026-0037).
 Run: PORT=8770 venv/bin/python3 html_server.py
 """
 
 SESSIONS_PER_ROUND = 5
 
-import fcntl
 import json
+import fcntl
+import threading
 import os
 import secrets
 import sys
-import threading
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
@@ -28,6 +27,7 @@ REPO_ROOT = BASE_DIR.parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from core.durable_files import write_bytes
 from core.get_secret import get_secret
+from domains.portuguese.session_files import append_session, history_path
 from utils.article_selection import apply_source_cap as _apply_source_cap
 from core.identity import resolve_user_display_name, resolve_user_id
 from core.photo_store import install_photo_route
@@ -252,8 +252,7 @@ def _writing_sessions_path(user_id) -> Path:
 
 
 def _conversas_sessions_path(user_id) -> Path:
-    key = str(user_id) if user_id is not None else "anonymous"
-    return _PT_DATA_DIR / "conversas_sessions" / f"user_{key}.json"
+    return history_path(_PT_DATA_DIR, user_id)
 
 
 _JSON_APPEND_LOCK = threading.Lock()
@@ -327,8 +326,11 @@ def _pt_get_writing_sessions(user_id, limit: int = 10) -> list:
 
 
 def _pt_save_conversas_session(user_id, session_data: dict) -> None:
-    """Keep every conversation session. Refuses to replace an unreadable file."""
-    _append_json_list(_conversas_sessions_path(user_id), "sessions", session_data)
+    """Keep every session. Report damaged history to the page without replacing it."""
+    try:
+        append_session(_conversas_sessions_path(user_id), session_data)
+    except ValueError as exc:
+        raise OSError("Conversation history is unreadable") from exc
     _publish_activity()
 
 
@@ -340,6 +342,9 @@ def _publish_activity() -> None:
 
 
 def _pt_get_conversas_sessions(user_id, limit: int = 10) -> list:
+    """Limit the view only. A negative slice must not expose the whole archive."""
+    if type(limit) is not int or limit <= 0:
+        return []
     sessions = []
     # Per-user JSON file (current)
     path = _conversas_sessions_path(user_id)
@@ -348,12 +353,20 @@ def _pt_get_conversas_sessions(user_id, limit: int = 10) -> list:
             sessions = json.loads(path.read_text()).get("sessions", [])
         except Exception:
             pass
+    # Partner operation IDs and origin references are private to the tutor.
+    for row in sessions:
+        if isinstance(row, dict):
+            row.pop("partner_record", None)
+            row.pop("partner_order", None)
+            row.pop("partner_credential", None)
+            row.pop("partner_version", None)
     # Fail closed: no resolved user_id means no proven identity, so skip
     # the Postgres legacy-session merge entirely rather than surface the
     # ownerless (user_id IS NULL) bucket to an unauthenticated request.
-    # The file is no longer cut to 100; apply limit here too, newest first.
     if user_id is None:
-        sessions.sort(key=lambda s: s.get("created_at") or s.get("date") or "", reverse=True)
+        # Equal timestamps occur during practice. The newest append comes first.
+        sessions.reverse()
+        sessions.sort(key=lambda row: row.get("created_at") or row.get("date") or "", reverse=True)
         return sessions[:limit]
     # Postgres historical sessions (pre-JSON migration — merge to avoid data loss)
     try:
@@ -672,7 +685,7 @@ class VocabularyUnavailable(RuntimeError):
     visible error."""
 
 
-def _get_vocabulary(user_id, source=None, status=None, limit=100) -> list:
+def _get_vocabulary(user_id, source=None, status=None, limit=100, *, word_id=None) -> list:
     # Fail closed: no resolved user_id means no proven identity, so no
     # vocabulary is returned — never fall back to an unfiltered query.
     if user_id is None:
@@ -682,6 +695,9 @@ def _get_vocabulary(user_id, source=None, status=None, limit=100) -> list:
         with conn, conn.cursor() as cur:
             clauses = ["user_id = %s", "(status IS NULL OR status <> 'oculto')"]
             params: list = [user_id]
+            if word_id is not None:
+                clauses.append("id = %s")
+                params.append(word_id)
             if source:
                 clauses.append("source = %s")
                 params.append(source)
@@ -710,6 +726,16 @@ def _get_vocabulary(user_id, source=None, status=None, limit=100) -> list:
         print(f"[portuguese] vocabulary fetch error: {type(e).__name__}", flush=True)
         raise VocabularyUnavailable(str(type(e).__name__)) from e
 
+
+
+def visible_word(user_id, local_id):
+    """INIT-2026-0036. Return one owned, visible vocabulary row. Never fall back to a text match."""
+    if type(user_id) is not int or user_id <= 0 or not isinstance(local_id, str):
+        return None
+    if not local_id.isascii() or not local_id.isdigit() or not 0 < len(local_id) <= 10:
+        return None
+    rows = _get_vocabulary(user_id, limit=1, word_id=int(local_id))
+    return rows[0] if rows else None
 
 
 def _get_leitura_notes(user_id, limit=20) -> list:
@@ -1102,12 +1128,15 @@ def api_pt_translate():
 
 @app.route("/api/pt/save-phrase", methods=["POST"])
 def api_pt_save_phrase():
+    """Save for a numeric owner only. Refuse anonymous writes before translation or SQL."""
     body = request.get_json(force=True)
     pt   = (body.get("portuguese") or "").strip()
     en   = (body.get("english") or body.get("translation") or "").strip()
     ctx  = (body.get("context_sentence") or "").strip()
     src  = (body.get("source") or "leitura").strip()
     user_id = _request_user_id()
+    if type(user_id) is not int or user_id <= 0:
+        return jsonify({"ok": False, "error": "identity required"}), 401
     if not pt:
         return jsonify({"ok": False, "error": "portuguese required"}), 400
     if not en:
@@ -1556,7 +1585,7 @@ def api_pt_admin_article():
 
 @app.route("/api/pt/sessions")
 def api_pt_sessions():
-    limit = min(int(request.args.get("limit", 5)), 20)
+    limit = min(request.args.get("limit", 5, type=int), 20)
     sessions = _pt_get_conversas_sessions(_request_user_id(), limit=limit)
     return jsonify(sessions)
 
@@ -1789,7 +1818,30 @@ def api_pt_persona_advance():
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
+def install_partner_tutor(settings=None):
+    """INIT-2026-0036. Use injected or private trial settings. A missing or invalid setup leaves pages alone."""
+    try:
+        if settings is None:
+            folder = os.environ.get("MINIMOI_TUTOR_DIR")
+            if not folder:
+                return False
+            from core.domain_operations.tutor_settings import load_trial
+            settings = load_trial("portuguese", folder)
+        from core.domain_operations.tutor_startup import install_tutor
+        from core.domain_operations.tutor_words import portuguese_rows
+        installed = install_tutor(app, language="portuguese", root=_PT_DATA_DIR,
+                                  vocabulary_rows=lambda owner: portuguese_rows(_db_conn, owner),
+                                  read_word=visible_word, settings=settings)
+        if installed:
+            app.config["PARTNER_TUTOR"] = settings
+        return installed
+    except Exception:
+        app.logger.warning("Partner tutor unavailable. Specialist pages remain available.")
+        return False
+
+
 def main():
+    install_partner_tutor(app.config.get("PARTNER_TUTOR"))
     port = int(os.environ.get("PORT", 8770))
     app.run(host="0.0.0.0", port=port, debug=False)
 

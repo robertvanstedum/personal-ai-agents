@@ -21,10 +21,10 @@ function fakeFetch(answer = {status: 'done', code: 'ok', message: 'Done.', data:
   return f;
 }
 
-function rig({outputEnabled = false, agent = 'cos-agent-a', accept = ['cos-agent-a'], ctx = {}} = {}) {
+function rig({tutorEnabled = false, outputEnabled = false, agent = 'cos-agent-a', accept = ['cos-agent-a'], ctx = {}} = {}) {
   const sealer = runSealer(Buffer.alloc(32, 7));
   const fetchImpl = fakeFetch();
-  const create = toolFactory({outputEnabled, endpoint: ENDPOINT, token: TOKEN, tokenFile: '/run/secrets/cos-bound/token',
+  const create = toolFactory({tutorEnabled, outputEnabled, endpoint: ENDPOINT, token: TOKEN, tokenFile: '/run/secrets/cos-bound/token',
     agents: ['cos-agent-a', 'cos-meeting'], acceptCredentialReadableBy: accept, sealer, instance: 'a'.repeat(32), fetchImpl});
   const h = hook({sealer, agents: ['cos-agent-a', 'cos-meeting'], url: endpointUrl(ENDPOINT), token: TOKEN,
                   instance: 'a'.repeat(32), fetchImpl});
@@ -525,4 +525,21 @@ test('planning lookup is offered on owner agent and sealed', async () => {
   assert.ok(fetchImpl.calls.some(c => c.url.endsWith('/tools/cos_shared_lookup')));
   const meeting = rig({agent: 'cos-meeting', accept: [], ctx: {fsPolicy: {workspaceOnly: true}, workspaceDir: '/home/node/cos-meeting'}});
   assert.equal(meeting.tools.some(t => t.name === 'cos_shared_lookup'), false);
+});
+
+test('INIT-0036 tutor calls need the owner seat, explicit enablement and exact quotes', async () => {
+  const tutor = rig => rig.tools.find(t => t.name === 'cos_tutor');
+  for (const tutorEnabled of [false,'true',1]) assert.equal(tutor(rig({tutorEnabled})), undefined);
+  assert.equal(tutor(rig({tutorEnabled:true,agent:'cos-meeting',accept:['cos-meeting']})), undefined);
+  const trial = rig({tutorEnabled:true});
+  const word = {operation:'word',language:'portuguese',word_quote:'ação'};
+  const save = {operation:'save',language:'german',turn_quotes:['Guten Tag'],reason_quote:'greeting'};
+  for (const [i, params] of [{operation:'save',text:'extra'}, {operation:'delete'}, {operation:'open',language:'german',reference:{installation:'test',environment:'dev',domain:'german',kind:'exc',platform_id:'example'}}, save, {...save,turn_quotes:[7]}, word, {...word,word_quote:"a".repeat(301)}, {...word,id:7}].entries()) {
+    const id = 'tutor-' + i;
+    const sealed = trial.h({toolName:'cos_tutor', params}, {...trial.context, runId:RUN, toolCallId:id});
+    const reply = await tutor(trial).execute(id, sealed.params);
+    assert.equal(reply.details.status, [2,3,5].includes(i) ? 'done' : 'refused');
+  }
+  const sent = trial.fetchImpl.calls.filter(c => c.url.endsWith('/tools/cos_tutor'));
+  assert.deepEqual(sent.map(c => c.body), [{arguments:{operation:'open',language:'german',reference:{installation:'test',environment:'dev',domain:'german',kind:'exc',platform_id:'example'}}},{arguments:save},{arguments:word}]);
 });
