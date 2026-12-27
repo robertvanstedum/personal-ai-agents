@@ -58,13 +58,16 @@ class CosTurns:
         row = self.history.turn(conversation, tid)
         if (not boundary or not row or boundary.get("channel") != "web" or row.get("channel") != "web"
                 or row.get("conversation_id") != conversation or row.get("turn_id") != tid
-                or row["seq"] > boundary["seq"] or row.get("failure_code") == "owner_stop"
-                or row.get("status") not in ("pending", "answered", "recovered")):
+                or row["seq"] > boundary["seq"]
+                or row.get("status") not in ("pending", "answered", "recovered", "failed")):
             return None
         if reply:
-            if tid == asking or row["status"] == "pending":
+            # Only a finished reply is the partner's word. What a stopped or failed turn left behind is not.
+            if (tid == asking or row["status"] not in ("answered", "recovered")
+                    or row.get("failure_code") == "owner_stop"):
                 return None
             return Turn(local, "cos", row["reply_text"])
+        # He said it, however the turn then ended. A save made from it must stay findable.
         return Turn(local, "owner", row["user_text"])
 
 

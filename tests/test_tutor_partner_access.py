@@ -482,6 +482,29 @@ def test_case_16_after_a_restart_an_unconfirmed_save_stays_unknown(world, seat):
     world.provider.assert_called_once()
 
 
+@pytest.mark.parametrize('ending', ['stopped', 'failed'])
+def test_a_save_is_still_found_when_its_turns_ended_without_an_answer(world, ending):
+    """His words stay his. What the partner had written of its unfinished reply is never offered as a turn."""
+    cid = world.ids['cos']
+
+    def end(key):
+        if ending == 'stopped':
+            world.cos.stop(cid, key, lambda: 'Half a reply about boats')
+        else:
+            world.cos.fail(cid, key, 'backend_error', 'Half a reply about boats')
+        assert world.cos.turn(cid, key)['status'] == 'failed'
+    end(world.say('cos', world.sentence))
+    use = world.turn('cos', ASK)
+    assert use('save', turn_quotes=['Half a reply about'], reason_quote=WHY)['code'] == 'turn_not_found'
+    saved = use('save', turn_quotes=[world.sentence], reason_quote=WHY)
+    assert saved['status'] == 'done', saved
+    end(use.bound[0].source_ref['turn_id'])
+    ref, asking = saved['data']['reference'], world.turn('cos', 'What did I save about the supplier draft?')
+    assert [m['reference'] for m in asking('find', query_quote='supplier draft')['data']['matches']] == [ref]
+    opened = asking('open', reference=ref)['data']['exchange']
+    assert world.sentence in json.dumps(opened, ensure_ascii=False)
+
+
 def test_only_the_owners_own_turns_reach_a_tutor(signed):
     ref = dict(conversation_id='cosc-1', turn_id='t-1')
     good = Binding('turn', 'dev', OWNER, 'owner', 'owner', 'cosc-1', 'req', 'run', 'cos-agent-a', source_ref=ref)
