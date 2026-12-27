@@ -100,9 +100,12 @@ class Authenticator:
         require_signed_environment(environment, 'installation_scope_invalid')
         self.lookup, self.domain, self.environment = lookup, domain, environment
         self.versions = frozenset({'1'} if versions is None else versions)
-        # One version per receiver. A tutor table is version 2 only; mixed mode would
-        # admit a version-1 request on a version-2 route with no origin.
+        # One version per receiver. German and Portuguese cannot be version 1, even
+        # when the caller skips tutor_authenticator. Mixed mode would admit a
+        # version-1 request on a version-2 route with no origin.
         require(self.versions in (frozenset({'1'}), frozenset({'2'})), 'installation_scope_invalid')
+        if domain in {'german', 'portuguese'}:
+            require(self.versions == frozenset({'2'}), 'installation_scope_invalid')
         if self.versions == frozenset({'1'}):
             require(installation is None and routes is None, 'installation_scope_invalid')
             self.installation, self.routes = None, None
@@ -213,7 +216,8 @@ class Authenticator:
 def tutor_authenticator(lookup, *, domain, environment, installation, **kwargs):
     """A tutor receiver is version 2 only. Mixed versions cannot be constructed.
 
-    The Board stays on Authenticator without routes (version 1). Callers must not
+    German and Portuguese also refuse version 1 on the generic constructor. The
+    Board stays on Authenticator without routes (version 1). Callers must not
     assume a tutor admits a version-1 request.
     """
     return Authenticator(lookup, domain=domain, environment=environment, installation=installation,

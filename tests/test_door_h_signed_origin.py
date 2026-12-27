@@ -206,6 +206,20 @@ def test_tutor_authenticator_is_version_2_only():
         auth.verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
 
 
+@pytest.mark.parametrize('domain', ['german', 'portuguese'])
+def test_both_tutors_accept_a_version_2_question(domain):
+    read, save = domain + '.tutor.read', domain + '.tutor.save'
+    key = profile(domain=domain, capabilities=frozenset({read, save}),
+                  key_id='cos-' + domain + '-staging')
+    query = '/internal/domain-api/v1/' + domain + '/tutor/exchanges/query'
+    raw = packed({'conversation_id': CNV, 'query': 'Hallo', 'which': 'all'})
+    headers = signed(key, route=query, raw=raw, operation='', kind='question', origin=origin())
+    auth = tutor_authenticator(lambda _: key, domain=domain, environment='staging',
+                               installation='production', clock=lambda: NOW)
+    context = auth.verify(method='POST', route=query, raw=raw, headers=headers, capability=read)
+    assert context.version == VERSION_2 and context.kind == 'question'
+
+
 def test_version_1_is_refused_on_a_tutor_receiver():
     key = profile()
     raw = packed({'conversation_id': CNV, 'query': 'Hallo', 'which': 'all'})
@@ -214,13 +228,24 @@ def test_version_1_is_refused_on_a_tutor_receiver():
         auth_for(key).verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
 
 
-def test_version_2_is_refused_on_a_version_1_receiver():
+def test_default_and_explicit_version_1_cannot_construct_a_tutor():
     key = profile(installation=None)
-    v1 = Authenticator(lambda _: key, domain='german', environment='staging', clock=lambda: NOW)
-    raw = packed({'german': 'Hallo'})
-    headers = signed(key, route=QUERY, raw=raw, operation='', kind='question', origin=origin())
+    for domain in ('german', 'portuguese'):
+        with pytest.raises(DomainError, match='installation_scope_invalid'):
+            Authenticator(lambda _: key, domain=domain, environment='staging', clock=lambda: NOW)
+        with pytest.raises(DomainError, match='installation_scope_invalid'):
+            Authenticator(lambda _: key, domain=domain, environment='staging', clock=lambda: NOW,
+                          versions=frozenset({'1'}))
+
+
+def test_version_2_is_refused_on_the_board_receiver():
+    board = KeyProfile('board-test-dev', 'robert', 'cos', 'staging', 'guild',
+                       frozenset({'guild.board.notes.read'}), b'k' * 32, numeric_user_id=7)
+    v1 = Authenticator(lambda _: board, domain='guild', environment='staging', clock=lambda: NOW)
+    raw = packed({'text': 'Hallo'})
+    headers = signed(profile(), route=QUERY, raw=raw, operation='', kind='question', origin=origin())
     with pytest.raises(DomainError, match='authentication_required'):
-        v1.verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
+        v1.verify(method='POST', route=QUERY, raw=raw, headers=headers, capability='guild.board.notes.read')
 
 
 def test_unsigned_and_wrongly_signed_answers_are_unknown():

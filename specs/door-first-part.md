@@ -95,7 +95,7 @@ The signed envelope carries the installation, a conversation and turn on a partn
 
 The receiver names each route as a question or a change, and names the HTTP methods it will take (`RouteRule`). A caller's `X-MiniMoi-Request-Kind` that says otherwise is refused. A method the rule does not name is refused. A change cannot be a `GET`, and every change needs a valid operation id. Find and Open share the `POST` question route with no operation id, so private words stay out of the address and nothing is changed. `DomainClient.ask` is that call. Practice and word lookup are `GET` questions.
 
-A tutor receiver is version 2 only by construction (`tutor_authenticator`). Mixed `{1, 2}` is refused at construction, and a version-2 receiver cannot carry a version-1 route. Version 1 on a tutor is refused. Version 2 on the Board's present receiver is refused.
+A tutor receiver is version 2 only by construction (`tutor_authenticator`). Mixed `{1, 2}` is refused at construction, and a version-2 receiver cannot carry a version-1 route. German and Portuguese also refuse version 1 on the generic `Authenticator`, including the default. Version 1 stays on the Board (`guild`). Version 2 on the Board's present receiver is refused. Existing shared version-1 tests use the Board's domain.
 
 The answer is signed with the same version. An unsigned or wrongly signed answer is unknown. No reply on a save is unknown, not failed. A retry is signed again and keeps its operation id.
 

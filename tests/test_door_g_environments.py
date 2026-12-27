@@ -14,16 +14,16 @@ from core.mc_tools.service import ToolService
 from domains.guild.board_operations import BOARD_ENVIRONMENTS, RECEIPT, board_environment
 from minimoi_portal.guild_ui.board_actions import BoardActions, BoardRefused
 
-CAP = 'german.phrases.create'
+CAP = 'guild.board.note.create'
 NOW = 1800000000
-ROUTE = '/internal/domain-api/v1/german/woerter/phrases'
+ROUTE = '/internal/domain-api/v1/guild/board/notes'
 OP = '12345678-1234-4234-8234-123456789abc'
-RAW = b'{"german":"Hallo"}'
+RAW = b'{"text":"Hallo"}'
 
 
 def profile(**kwargs):
-    params = dict(key_id='cos-german-dev', principal='robert', actor='cos', environment='dev',
-                  domain='german', capabilities=frozenset({CAP}), secret=b'k' * 32, numeric_user_id=7)
+    params = dict(key_id='board-test-dev', principal='robert', actor='cos', environment='dev',
+                  domain='guild', capabilities=frozenset({CAP}), secret=b'k' * 32, numeric_user_id=7)
     params.update(kwargs)
     return KeyProfile(**params)
 
@@ -59,8 +59,8 @@ def test_production_is_not_silently_prod_and_lab_is_refused():
 
 
 def test_staging_key_on_staging_receiver_is_admitted():
-    staging = profile(environment='staging', key_id='cos-german-staging')
-    auth = Authenticator(lambda _: staging, domain='german', environment='staging', clock=lambda: NOW)
+    staging = profile(environment='staging', key_id='board-test-staging')
+    auth = Authenticator(lambda _: staging, domain='guild', environment='staging', clock=lambda: NOW)
     headers = request_headers(staging, method='POST', route=ROUTE, raw=RAW, operation=OP, now=NOW)
     context = auth.verify(method='POST', route=ROUTE, raw=RAW, headers=headers, capability=CAP)
     assert context.profile.environment == 'staging'
@@ -71,7 +71,7 @@ def test_staging_key_on_staging_receiver_is_admitted():
 ])
 def test_mixed_environments_are_refused(key_env, receiver_env):
     key = profile(environment=key_env, key_id='k-' + key_env)
-    auth = Authenticator(lambda _: key, domain='german', environment=receiver_env, clock=lambda: NOW)
+    auth = Authenticator(lambda _: key, domain='guild', environment=receiver_env, clock=lambda: NOW)
     headers = request_headers(key, method='POST', route=ROUTE, raw=RAW, operation=OP, now=NOW)
     with pytest.raises(DomainError, match='scope_denied'):
         auth.verify(method='POST', route=ROUTE, raw=RAW, headers=headers, capability=CAP)
@@ -79,7 +79,7 @@ def test_mixed_environments_are_refused(key_env, receiver_env):
 
 def test_receiver_refuses_an_unlisted_environment():
     with pytest.raises(DomainError, match='installation_scope_invalid'):
-        Authenticator(lambda _: None, domain='german', environment='lab')
+        Authenticator(lambda _: None, domain='guild', environment='lab')
 
 
 def test_mc_tools_and_board_accept_staging_and_refuse_lab():
@@ -96,9 +96,9 @@ def test_board_receipt_shape_names_staging():
 
 
 def test_live_revalidate_refuses_a_key_moved_from_staging_to_dev():
-    staging = profile(environment='staging', key_id='cos-german-staging')
+    staging = profile(environment='staging', key_id='board-test-staging')
     current = [staging]
-    auth = Authenticator(lambda _: current[0], domain='german', environment='staging', clock=lambda: NOW)
+    auth = Authenticator(lambda _: current[0], domain='guild', environment='staging', clock=lambda: NOW)
     headers = request_headers(staging, method='POST', route=ROUTE, raw=RAW, operation=OP, now=NOW)
     context = auth.verify(method='POST', route=ROUTE, raw=RAW, headers=headers, capability=CAP)
     current[0] = replace(staging, environment='dev')
