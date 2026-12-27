@@ -1078,6 +1078,9 @@ def refresh_lesen_feed(*, now: datetime.datetime | None = None) -> dict:
             complete = counts["failed"] == 0
             if complete:
                 live["last_fetched"] = report["attempted_at"]
+            # Any refresh that brought articles in counts as the week's scheduled one (lesen_refresh_cli), also with a source
+            # down: retrying every hour for a dead feed fetched and paid for the other sources' new articles each time.
+            live["last_refreshed"] = report["attempted_at"]
             _atomic_write_lesen_articles(live)
 
         return {
