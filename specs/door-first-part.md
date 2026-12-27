@@ -114,6 +114,16 @@ The answer is signed with the same version. An unsigned or wrongly signed answer
 | `X-MiniMoi-Request-Kind` | `question` or `change`; must match the route |
 | `X-MiniMoi-Origin` | canonical JSON of the origin; inside the HMAC |
 
+## Part I-1 · one description, one decision
+
+A caller is described by kind, seat and principal, plus installation, environment, how it was proved, which one credential, its rights, expiry and whether it is withdrawn (`Caller`). It never holds the secret. An origin is not copied into it.
+
+The decision is yes only when that one credential still has the named right, the right is current, and the domain's own rule allows the record and the live turn. Rights of two credentials are never added together. Only the owner's proven person session carries the owner's authority. An agent seat never does.
+
+Rights are `domain.thing.verb`. For the tutors the three verbs are `read`, `save` and `review`. Saving without review does not need the review right and does not call the model provider. A seat that may only read cannot save or ask for a review. Both `cos` and `mc` may hold these rights.
+
+The final check and the change share one lock with withdrawal (`Admission`). A withdrawal is either before the change, and refuses it, or after it. The same check is used before private words are returned, before a review is sent, and between Find and Open. A rights file that is missing or unreadable means no; the last good copy is not used.
+
 ## What this does not do
 
-Step 3b (a new numbered migration so the tutor-path tables accept `staging`), I-1 (one description of a caller, one decision) and J (keys and the lock) wait. Historical migrations stay intact. 1.5's files are not edited. No secret, key or private text is in a log, an error, an address or a test.
+Step 3b (a new numbered migration so the tutor-path tables accept `staging`) and J (keys and the lock) wait. Historical migrations stay intact. 1.5's files are not edited. No secret, key or private text is in a log, an error, an address or a test.
