@@ -152,6 +152,18 @@ def test_chief_of_staff_starts_the_same_without_settings(setup, monkeypatch, cos
     assert tool is not None and bindings.on_stop == tool.partner.stops.stop and 'partner_sources' in app.blueprints
 
 
+@pytest.mark.parametrize('on', [False, True])
+def test_a_fault_in_the_tutor_code_cannot_stop_chief_of_staffs_listener(setup, monkeypatch, cos, on):
+    monkeypatch.setattr(cos, '_history', setup.history)
+    monkeypatch.setattr(cos, '_bindings', SimpleNamespace(on_stop=None))
+    for name in (KEYS, STATE):
+        monkeypatch.setenv(name, setup.environ[name]) if on else monkeypatch.delenv(name, raising=False)
+    # An import of any of these now fails, as it would with a fault in the module.
+    for name in ('partner_startup', 'partner_access', 'owner_choice', 'tutor_sources'):
+        monkeypatch.setitem(sys.modules, 'core.domain_operations.' + name, None)
+    assert cos._tutor_tool() is None and cos._bindings.on_stop is None
+
+
 def test_master_craftsman_starts_the_same_without_settings(setup, monkeypatch, tmp_path):
     from minimoi_portal.guild_ui import mc_tools_wiring as wiring
     monkeypatch.setattr(wiring, '_TUTOR_STOPS', [])
