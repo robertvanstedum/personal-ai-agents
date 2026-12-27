@@ -145,28 +145,51 @@ def _verified_receipt(body, *, profile, operation, capability, digest):
     return receipt
 
 
+CONNECT_S = 2
+ANSWER_S = 5
+# A tutor answers a save with a correction within 20 seconds. The rest is for the network.
+CORRECTION_S = 25
+_TUTOR_SAVE = re.compile(r'/internal/domain-api/v1/(?:german|portuguese)/tutor/exchanges')
+
+
+def _time_limit(method, route, raw):
+    """Seconds one call may take, read from the request that is sent. No caller can name a number.
+
+    Only a tutor save that asks for a correction gets longer. Reading a save
+    back runs no correction, so it keeps the ordinary limit.
+    """
+    if method == 'POST' and _TUTOR_SAVE.fullmatch(route) and decode(raw).get('review_requested') is True:
+        return CORRECTION_S
+    return ANSWER_S
+
+
 def _exchange(endpoint, method, route, raw, headers):
-    """2-second total DNS/connect/TLS and 5-second post-connect deadline.
+    """2-second total DNS/connect/TLS, then a total deadline for the whole answer.
+
+    The deadline is 5 seconds after connecting. A tutor save with a correction
+    has 25 seconds in all, connecting included.
 
     The watchdog shuts down the connected socket, including while HTTP headers
     are trickling in. A per-read inactivity timeout alone is not a total bound.
     http.client never reads HTTP_PROXY or follows Location headers.
     """
-    conn = http.client.HTTPConnection(endpoint.host, endpoint.port, timeout=2)
+    conn = http.client.HTTPConnection(endpoint.host, endpoint.port, timeout=CONNECT_S)
     timer = None
+    started, limit = time.monotonic(), _time_limit(method, route, raw)
     try:
         # TLS, if configured, is already established by _connect; HTTPConnection
         # only serializes HTTP on the supplied socket and preserves Host.
-        conn.sock = _connect(endpoint, time.monotonic() + 2)
+        conn.sock = _connect(endpoint, started + CONNECT_S)
         sock = conn.sock
-        sock.settimeout(5)
-        deadline = time.monotonic() + 5
+        deadline = started + limit if limit > ANSWER_S else time.monotonic() + limit
+        remaining = deadline - time.monotonic()
+        sock.settimeout(remaining)
         def abort():
             try:
                 sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-        timer = threading.Timer(5, abort)
+        timer = threading.Timer(remaining, abort)
         timer.daemon = True
         timer.start()
         conn.request(method, route, body=raw, headers=headers)
