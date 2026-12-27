@@ -140,6 +140,19 @@ def receipt_exists(conn, principal, environment, operation_id) -> bool:
         return False
 
 
+NEVER_SENT = {"never_sent": True}
+
+
+def never_sent(conn, principal, environment, operation_id) -> bool:
+    """Whether this operation's receipt is finished with proof that nothing left this host."""
+    with _cursor(conn) as cur:
+        cur.execute("""SELECT 1 FROM guild.mc_action_receipts r JOIN guild.mc_tool_evidence e
+                ON e.principal_id=r.principal_id AND e.environment=r.environment AND e.operation_id=r.operation_id
+            WHERE r.principal_id=%s AND r.environment=%s AND r.operation_id=%s AND r.state='failed' AND e.outcome=%s::jsonb""",
+            (principal, environment, operation_id, json.dumps(NEVER_SENT)))
+        return cur.fetchone() is not None
+
+
 def reconcile_effect(conn, *, principal, environment, operation_id, worker) -> EffectLease | None:
     """A dispatched or unknown receipt whose domain write may have happened: a reconcile lease to finish it from
     read-back (never a renewed grant, never a second write), or None when it is not waiting for that."""

@@ -88,6 +88,18 @@ class Unknown:
     state: str = field(default='unknown', init=False)
 
 
+@dataclass(frozen=True)
+class NotSent(Unknown):
+    """No byte of the request left this process, so it certainly had no effect and may be sent again.
+
+    It is an Unknown, so a caller that does not tell them apart stays on the safe side.
+    """
+
+
+class NothingSent(TransportUnknown):
+    """The connection failed before the request was written."""
+
+
 _RESOLVER_SLOTS = threading.BoundedSemaphore(4)
 
 
@@ -198,22 +210,26 @@ def _exchange(endpoint, method, route, raw, headers):
     timer = None
     started, limit = time.monotonic(), _time_limit(method, route, raw)
     try:
-        # TLS, if configured, is already established by _connect; HTTPConnection
-        # only serializes HTTP on the supplied socket and preserves Host.
-        conn.sock = _connect(endpoint, started + CONNECT_S)
-        sock = conn.sock
-        deadline = time.monotonic() + limit if limit == ANSWER_S else started + limit
-        remaining = deadline - time.monotonic()
-        require(remaining > 0, 'connection_deadline')
-        sock.settimeout(remaining)
-        def abort():
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-        timer = threading.Timer(remaining, abort)
-        timer.daemon = True
-        timer.start()
+        try:
+            # TLS, if configured, is already established by _connect; HTTPConnection
+            # only serializes HTTP on the supplied socket and preserves Host.
+            conn.sock = _connect(endpoint, started + CONNECT_S)
+            sock = conn.sock
+            deadline = time.monotonic() + limit if limit == ANSWER_S else started + limit
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, 'connection_deadline')
+            sock.settimeout(remaining)
+            def abort():
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            timer = threading.Timer(remaining, abort)
+            timer.daemon = True
+            timer.start()
+        except Exception:
+            raise NothingSent() from None
+        # From here on bytes may have left. No later failure can say that nothing happened.
         conn.request(method, route, body=raw, headers=headers)
         response = conn.getresponse()
         require(not response.getheader('Content-Encoding'), 'compressed_response')
@@ -258,7 +274,7 @@ class DomainClient:
     def submit(self, route, value, *, operation_id, capability, expected_request_digest, origin=None):
         """Return exactly Verified, NotApplied or Unknown after transport.
 
-        The trusted domain adapter supplies the digest of canonical *validated*
+        A NotSent is the Unknown of a request that never left. The trusted domain adapter supplies the digest of canonical *validated*
         values, including defaults/normalization. It is NOT necessarily the raw
         wire-body hash. Never take this expectation from a returned receipt or
         from the model. Local validation failures still raise DomainError before
@@ -282,6 +298,8 @@ class DomainClient:
             receipt = _verified_receipt(reply.body, profile=self.profile, operation=operation_id,
                                         capability=capability, digest=expected_request_digest)
             return Verified(receipt, reply.body)
+        except NothingSent:
+            return NotSent(operation_id)
         except Exception:
             return Unknown(operation_id)
 
@@ -344,5 +362,7 @@ class DomainClient:
                 return ReadReply(status, value)
             require(status in {200, 201}, 'status_unconfirmed')
             return ReadReply(status, value)
+        except NothingSent:
+            raise
         except Exception:
             raise TransportUnknown() from None

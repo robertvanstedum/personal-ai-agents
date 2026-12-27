@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from uuid import UUID, uuid5
 
 from core.partner_identities import IdentityUnavailable, by_conversation
-from core.domain_api.contract import RequestOrigin
-from core.domain_api.client import NotApplied, Verified
+from core.domain_api.contract import DomainError, RequestOrigin, TransportUnknown
+from core.domain_api.client import NotApplied, NotSent, Verified
 from .partner_selection import ExchangeRead, NativeSelection, clean, identify
 from .return_context import Conversation, intent_fingerprint
 from .tutor_returns import Turn
@@ -271,10 +271,14 @@ class PartnerTutor:
 
         initial = sent = False
 
-        def refused():
+        def not_sent():
+            # The first attempt certainly never left, so the same request may start afresh. Only the attempt
+            # that wrote the pending record reaches this, and every other one can only read back.
             with session_lock(self.folder, key):
                 if read_document(path) == pending:
-                    write_document(path, dict(identity, refused=True))
+                    path.unlink()
+            return dict(status="refused", code="save_not_sent",
+                        message="The save was not sent to the tutor, so nothing was saved. The same request can be tried again.")
 
         with self._out(binding, client, item.origin.conversation_id, item.requesting_turn) as call:
             def send(reconcile):
@@ -283,7 +287,12 @@ class PartnerTutor:
                 initial = not reconcile and previous is None
                 # The tutor may still be correcting after this call has ended without a final answer.
                 call.keep = item.review_requested
-                return client.submit(item, recover_only=not initial)
+                try:
+                    return client.submit(item, recover_only=not initial)
+                except TransportUnknown:
+                    raise
+                except DomainError:
+                    return NotSent(item.operation_id)       # refused by the client's own checks, before any sending
 
             try:
                 result = dispatch(identity, send) if dispatch else send(False)
@@ -291,17 +300,20 @@ class PartnerTutor:
                 # Only a first attempt that never left is known not to be saved. Any other may have been.
                 if sent or previous is not None:
                     raise
-                refused()
-                return _refuse("save_not_sent")
-            if (initial and isinstance(result, NotApplied)) or (
+                return not_sent()
+            if (initial and isinstance(result, (NotApplied, NotSent))) or (
                     isinstance(result, Verified) and result.body.get("review") != "review pending"):
                 call.keep = False
+        if initial and isinstance(result, NotSent):
+            return not_sent()
         if isinstance(result, NotApplied):
             # A denied read-back says nothing about whether an earlier attempt was saved.
             if previous is not None and "selection" in previous:
                 raise ValueError("unconfirmed")
             if initial:
-                refused()
+                with session_lock(self.folder, key):
+                    if read_document(path) == pending:
+                        write_document(path, dict(identity, refused=True))
             return _refuse(result.code)
         if not isinstance(result, Verified):
             raise ValueError("unconfirmed")

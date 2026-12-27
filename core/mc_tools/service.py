@@ -677,12 +677,18 @@ class ToolService:
             _log.warning("mc tools: a tutor save made before its turn ended is recorded but not shown")
 
     def _dispatch_tutor_save(self, caller, bound, identity, send):
-        """Commit the MC grant before dispatch. Existing receipts allow read-back only."""
-        from core.domain_api.client import NotApplied, Verified
+        """Commit the MC grant before dispatch. An existing receipt allows read-back only.
+
+        A receipt on record as never sent is the exception: the save may then be sent once more, under a receipt
+        of its own, because a finished receipt is never reopened.
+        """
+        from core.domain_api.client import NotApplied, NotSent, Verified
         op = identity["operation_id"]
         effect = lease = None
         with self._tx() as conn:
             bound = self._check_tutor_turn(conn, caller, bound)
+            while effects.never_sent(conn, bound.principal, bound.environment, op):
+                op = str(uuid.uuid5(uuid.UUID(op), "next attempt"))
             prior = effects.receipt_exists(conn, bound.principal, bound.environment, op)
             if prior:
                 lease = effects.reconcile_effect(conn, principal=bound.principal, environment=bound.environment,
@@ -692,9 +698,10 @@ class ToolService:
                 effect = effects.begin_standing_effect(conn, bound, req, operation_id=op, worker=self.worker)
         reply = send(prior)
         verified = isinstance(reply, Verified)
-        # A denied read-back says nothing about an earlier attempt. A denied first attempt is final.
-        known = verified or (effect is not None and isinstance(reply, NotApplied))
-        evidence = {"reference": reply.body["reference"]} if verified else {"code": getattr(reply, "code", None)}
+        # A denied or unsent read-back says nothing about an earlier attempt. For a first attempt both are final.
+        known = verified or (effect is not None and isinstance(reply, (NotApplied, NotSent)))
+        evidence = ({"reference": reply.body["reference"]} if verified else
+                    effects.NEVER_SENT if isinstance(reply, NotSent) else {"code": getattr(reply, "code", None)})
         if known and effect:
             try:
                 with self._tx() as conn:

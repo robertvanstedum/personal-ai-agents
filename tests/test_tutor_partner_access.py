@@ -21,8 +21,10 @@ from werkzeug.serving import make_server
 
 from core import names, platform_ids
 from core.domain_api.client import DomainClient, Endpoint, NotApplied
+from core.domain_api.contract import DomainError
 from core.domain_api.provision import load_source_host_keys, provision_source_keys
 from core.domain_api.source_client import ask_sources_for
+from core.domain_operations import tutor_api
 from core.domain_operations.owner_choice import OwnerChoices, cos_recent, mc_recent
 from core.domain_operations.partner_access import NotOwnersTurn, PartnerAccess, cos_turn, mc_turn
 from core.domain_operations.partner_tutor import PartnerTutor
@@ -362,6 +364,77 @@ def test_the_reply_shows_what_was_saved_from_this_hosts_own_selection(world, sea
     assert said['data']['saved'] == dict(tutor=world.language, reason=WHY, correction_requested=correct, turns=[
         dict(speaker='owner', text=world.sentence), dict(speaker=seat, text='Nice.')])
     assert WHY not in world.kept(seat)              # shown once, not kept
+
+
+def _routes(client):
+    """The routes a client sends to from now on."""
+    routes, send = [], client.exchange
+    client.exchange = lambda *args: routes.append(args[2].rsplit('/', 1)[1]) or send(*args)
+    return routes
+
+
+@both
+def test_a_save_that_never_left_can_be_sent_again(world, seat):
+    world.say(seat, world.sentence, 'Nice.')
+    use, tutor_client = world.turn(seat, ASK), world.access[seat].partner.clients[world.language]
+    client, fields = tutor_client.client, dict(SAVE, turn_quotes=[world.sentence])
+    real = client.endpoint
+    with socket.socket() as closed:                 # bound and not listening: a connection is refused
+        closed.bind(('127.0.0.1', 0))
+        client.endpoint = replace(real, port=closed.getsockname()[1])
+        for _ in range(2):
+            said = use('save', **fields)
+            assert (said['status'], said['code']) == ('refused', 'save_not_sent'), said
+            assert WHY not in world.kept(seat) and world.sentence not in world.kept(seat)
+    client.endpoint, submit = real, tutor_client.client.submit
+
+    def too_long(*args, **options):
+        raise DomainError('body_bound', 413)
+    client.submit = too_long                        # the client's own check, before any connection
+    assert use('save', **fields)['code'] == 'save_not_sent'
+    client.submit, routes = submit, _routes(client)
+    said = use('save', **fields)
+    assert said['status'] == 'done' and routes == ['exchanges'] and len(world.saved()) == 1, said
+    world.provider.assert_called_once()
+    again = use('save', **fields)
+    assert routes == ['exchanges', 'recover'] and again['data']['reference'] == said['data']['reference']
+    if seat == 'mc':
+        with closing(world.connect()) as conn, conn, conn.cursor() as cur:
+            cur.execute("SELECT state FROM guild.mc_action_receipts WHERE turn_id=%s ORDER BY created_at", (use.bound[0].turn_id,))
+            assert [state for state, in cur.fetchall()] == ['failed'] * 3 + ['verified']
+
+
+@both
+@pytest.mark.parametrize('how', ['no answer', 'too many requests'])
+def test_a_save_that_may_have_left_is_never_sent_again(world, seat, how, monkeypatch):
+    """The tutor turns a request away for too many requests without a signature, so that proves nothing either."""
+    world.say(seat, world.sentence, 'Nice.')
+    use, client = world.turn(seat, ASK), world.access[seat].partner.clients[world.language].client
+    fields, real, routes = dict(SAVE, turn_quotes=[world.sentence]), client.endpoint, _routes(client)
+    if how == 'no answer':
+        with socket.socket() as silent:
+            silent.bind(('127.0.0.1', 0))
+            silent.listen()
+
+            def hang_up():
+                conn, _ = silent.accept()
+                conn.recv(1)
+                conn.close()
+            worker = threading.Thread(target=hang_up)
+            worker.start()
+            client.endpoint = replace(real, port=silent.getsockname()[1])
+            said = use('save', **fields)
+            worker.join()
+        client.endpoint = real
+    else:
+        with monkeypatch.context() as local:
+            def turned_away(*args, **options):
+                raise DomainError('rate_limited', 429)
+            local.setattr(tutor_api, 'verify_request', turned_away)
+            said = use('save', **fields)
+    assert said['status'] == 'unknown' and WHY in world.kept(seat), said
+    assert use('save', **fields)['status'] == 'unknown'
+    assert routes == ['exchanges', 'recover'] and not world.saved()
 
 
 @both
