@@ -309,6 +309,8 @@ earlier CI runs is not explained.
 - `walk` catches the error at that question and raises `Refused("a folder could not be read; nothing was changed")`.
   On Python 3.12 and later nothing changes: the question answers no and `os.walk` refuses the folder as before.
 - `tests/test_working_files_publish.py` adds a case that forces the older behaviour on any Python.
+- A folder left out by name is still never looked into, so one that may not be entered is skipped as before
+  (second case in the same file).
 - The pull request also carries the one-line correction to `tests/pending_actions/test_slice1.py` from pull request
   1007 (a test on main that expected outdated comment text), so its checks can pass.
 
