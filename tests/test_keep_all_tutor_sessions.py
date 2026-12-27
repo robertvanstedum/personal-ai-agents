@@ -4,6 +4,7 @@ Synthetic files under tmp_path only. No host, live database, or real session.
 """
 from __future__ import annotations
 
+import multiprocessing
 import json
 import os
 import shutil
@@ -209,7 +210,9 @@ def test_portuguese_concurrent_conversation_saves_are_both_kept(pt):
 def test_portuguese_concurrent_conversations_from_two_processes(tmp_path):
     data_dir = str(tmp_path)
     labels = ["process-cs-a", "process-cs-b"]
-    with ProcessPoolExecutor(max_workers=2) as pool:
+    # Fresh processes, not forked ones: a forked child inherits a page module already imported for another data folder
+    # (Linux forks by default), so it saved outside tmp_path, into the checkout, and this test found no file.
+    with ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn")) as pool:
         list(pool.map(_process_save_conversas, [(data_dir, label) for label in labels]))
     saved = json.loads(
         (tmp_path / "conversas_sessions" / "user_7.json").read_text(encoding="utf-8")
