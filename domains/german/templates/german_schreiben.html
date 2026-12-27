@@ -153,12 +153,12 @@ function showSaveToast() {
 }
 
 const WRITE_SAVE_FAILED = 'Der Text wurde nicht gespeichert.';
-const WRITE_SAVE_UNCERTAIN = 'Der Text wurde nicht gespeichert. Prüfe die Liste, bevor du es erneut versuchst.';
+const WRITE_SAVE_UNCERTAIN = 'Speicherung nicht bestätigt. Prüfe die Liste, bevor du es erneut versuchst.';
 
 async function confirmWriteSave(res) {
-  // Fetch resolves on HTTP 500. Success is HTTP 2xx and an explicit ok:true
-  // body (specs/keep-all-tutor-sessions.md). Anything else must not toast,
-  // clear the draft or reload.
+  // "Not saved" only when the tutor said ok:false. A 504 or unreadable
+  // body can arrive after a successful write; HTTP status alone is not
+  // a refusal (specs/keep-all-tutor-sessions.md).
   let data = null;
   try {
     data = await res.json();
@@ -168,7 +168,7 @@ async function confirmWriteSave(res) {
   if (res.ok && data && data.ok === true) {
     return { saved: true, known: true };
   }
-  if (!res.ok || (data && data.ok === false)) {
+  if (data && data.ok === false) {
     return { saved: false, known: true };
   }
   return { saved: false, known: false };

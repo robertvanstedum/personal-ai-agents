@@ -21,7 +21,7 @@ Portuguese `html_server.py` and German `german_domain.py` append to the practice
 
 German `/api/write-save` answers `{"ok": false, "error": "the text was not saved"}` when the write fails. Portuguese writing and conversation pages already reported a failed save.
 
-The German writing page (Im Kontext and Tagebuch) shows "Gespeichert ✓", clears the draft or reloads only when the answer is HTTP success and `ok` is true. A refused save, an unreadable answer or a lost connection leaves the original and corrected text, keeps Speichern available and says in German that the text was not saved. When no answer came back, it also says to check the list before trying again. It never resends on its own.
+The German and Portuguese writing pages show saved, clear the draft or reload only when the answer is HTTP success and `ok` is true. "Not saved" is shown only when the body can be read and says `ok: false`. Every other non-success (unreadable body, portal timeout with no `ok`, lost connection) says the save is not confirmed and to check the list before trying again. The draft and correction stay, saving stays possible, and nothing is resent on its own. Portuguese correction calls still use `postJSON` as before.
 
 Visitor Portuguese conversation lists now apply the same newest-first limit the signed-in path already used, so the list cannot grow on the page.
 

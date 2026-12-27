@@ -148,7 +148,7 @@ def test_german_writing_handlers_require_ok_before_saved():
         timeout=20,
     )
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "10 german writing save handler cases passed" in done.stdout
+    assert "28 writing save handler cases passed" in done.stdout
 
 
 def _process_save_conversas(payload):
