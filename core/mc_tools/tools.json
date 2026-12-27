@@ -2,6 +2,34 @@
   "version": 1,
   "tools": [
     {
+      "name": "minimoi_tutor_save",
+      "capability": "tutor.save",
+      "label": "Save tutor exchange",
+      "description": "Save only the owner's approved German or Portuguese selection. Never supply text or IDs.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["operation"],
+        "properties": {
+          "operation": {"type": "string", "enum": ["save"]}
+        }
+      }
+    },
+    {
+      "name": "minimoi_tutor_read",
+      "capability": "tutor.read",
+      "label": "Read tutor exchanges",
+      "description": "Find matching exchanges and ask which if ambiguous. Open only the chosen reference. Practice and word are read-only. Never supply text or IDs.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["operation"],
+        "properties": {
+          "operation": {"type": "string", "enum": ["practice", "word", "find", "open"]}
+        }
+      }
+    },
+    {
       "name": "minimoi_host_health",
       "capability": "host.health",
       "label": "MiniMoi host health",

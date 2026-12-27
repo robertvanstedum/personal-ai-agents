@@ -1,5 +1,5 @@
 """
-German language domain — pure logic layer.
+German language domain. Session writes share the INIT-2026-0036 Language lock.
 
 Both telegram_bot.py and html_server.py import from here.
 Both @minimoi_cmd_bot and @minimoi_agent_bot route to the same Python entrypoint.
@@ -33,7 +33,7 @@ _sys.path.insert(0, str(_REPO_ROOT))
 from core.durable_files import write_bytes
 from core.get_secret import get_secret as _get_secret
 from domains.german.transcript_text import parse_review_turns as _parse_transcript_turns
-from domains.german.session_files import next_session_id as _next_session_id, session_sort_key
+from domains.german.session_files import append_session, next_session_id as _next_session_id, session_sort_key
 from domains.german.reading_rules import (
     normalize_url as _normalize_lesen_url,
     article_id as _lesen_article_id,
@@ -1526,6 +1526,13 @@ def get_phrasebook_entries(source: str = None, status: str = None,
     return sorted(entries, key=lambda e: e.get("added", ""), reverse=True)
 
 
+def visible_word(user_id, local_id):
+    """INIT-2026-0036. Return one owned, visible German phrase. No legacy user fallback."""
+    _require_numeric_user_id(user_id)
+    matches = [row for row in get_phrasebook_entries(user_id=user_id) if row.get("id") == local_id]
+    return matches[0] if len(matches) == 1 else None
+
+
 def get_personas() -> list:
     """Returns all personas from personas.json. Shared config — not user-scoped."""
     path = GERMAN_DIR / "config" / "personas.json"
@@ -2142,8 +2149,6 @@ def analyse_session(
 
     ts = datetime.datetime.now()
     date_str = ts.strftime("%Y-%m-%d")
-    file_stem = _next_session_filename(date_str)
-    session_id = f"session_{file_stem}"
 
     turns = _parse_transcript_turns(transcript)
 
@@ -2203,7 +2208,6 @@ def analyse_session(
             feedback["overall_summary"] = raw_text[:500]
 
     session = {
-        "session_id": session_id,
         "user_id": user_id,
         "date": date_str,
         "created_at": ts.astimezone().isoformat(timespec="seconds"),
@@ -2216,8 +2220,7 @@ def analyse_session(
         "anki_generated": False,
         "next_lesson_generated": False,
     }
-    session_path = _SESSIONS_DIR / f"{file_stem}.json"
-    safe_write_json(session_path, session)
+    append_session(_SESSIONS_DIR, session)
     _publish_activity()
 
     update_persona_memory(
@@ -2233,7 +2236,7 @@ def analyse_session(
         }
     )
 
-    return {"session_id": session_id, "feedback": feedback}
+    return {"session_id": session["session_id"], "feedback": feedback}
 
 
 def save_review_session(transcript: str, persona_name: str, scene: str,
@@ -2249,10 +2252,7 @@ def save_review_session(transcript: str, persona_name: str, scene: str,
 
     now = datetime.datetime.now()
     date_str = now.strftime("%Y-%m-%d")
-    file_stem = _next_session_filename(date_str)
-    session_id = f"session_{file_stem}"
     session_data = {
-        "session_id": session_id,
         "date": date_str,
         "created_at": now.astimezone().isoformat(timespec="seconds"),
         "persona": persona_name,
@@ -2266,9 +2266,9 @@ def save_review_session(transcript: str, persona_name: str, scene: str,
         "next_lesson_generated": False,
         "user_id": user_id,
     }
-    safe_write_json(_SESSIONS_DIR / f"{file_stem}.json", session_data)
+    append_session(_SESSIONS_DIR, session_data)
     _publish_activity()
-    return session_id
+    return session_data["session_id"]
 
 
 def get_gesprache_sessions(limit: int = 5, user_id=None) -> list:

@@ -1,5 +1,5 @@
 """
-html_server.py — German language HTML interface.
+html_server.py — German language HTML interface. INIT-2026-0036 Language keeps partner metadata private.
 
 Both telegram_bot.py and html_server.py import from german_domain.
 Keep-all writing save: specs/keep-all-tutor-sessions.md (INIT-2026-0037).
@@ -887,6 +887,7 @@ def api_gesprache_sessions():
 
 @app.route("/api/gesprache-session/<stem>")
 def api_gesprache_session_detail(stem):
+    """Return the owner's session without internal partner metadata. Hide missing or foreign records."""
     from german_domain import _SESSIONS_DIR
     path = _SESSIONS_DIR / f"{stem}.json"
     if not path.exists():
@@ -896,6 +897,10 @@ def api_gesprache_session_detail(stem):
     user_id = _de_numeric_user_id()
     if user_id is None or data.get("user_id") != user_id:
         return jsonify({"ok": False, "error": "not found"}), 404
+    data.pop("partner_record", None)
+    data.pop("partner_order", None)
+    data.pop("partner_credential", None)
+    data.pop("partner_version", None)
     return jsonify({"ok": True, "session": data})
 
 

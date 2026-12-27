@@ -1,0 +1,272 @@
+"""INIT-2026-0036 Language, first-save §§5–6. Verify selected native rows in the originating host."""
+from dataclasses import dataclass
+from pathlib import Path
+
+from core import names
+from .partner_selection import ExchangeRead, NativeSelection, clean
+from core.partner_identities import by_conversation, message_digest
+from .tutor_returns import Turn
+
+
+@dataclass(frozen=True)
+class CosTurns:
+    """Read owner and reply separately from one host history. Exclude private and non-web sources."""
+    history: object
+
+    def __call__(self, conversation, asking, local):
+        meta = self.history.conversation(conversation)
+        if (not meta or self.history.environment not in ("dev", "staging")
+                or meta.get("environment") != self.history.environment
+                or meta.get("conversation_id") != conversation or meta.get("data_scope") != "personal"
+                or meta.get("private") is not False or meta.get("read_only") is not False or meta.get("uat")):
+            return None
+        # CoS stores both speakers under a single native turn ID.
+        reply = local.startswith("reply/")
+        tid = local.removeprefix("reply/")
+        boundary = self.history.turn(conversation, asking)
+        row = self.history.turn(conversation, tid)
+        if (not boundary or not row or boundary.get("channel") != "web" or row.get("channel") != "web"
+                or row.get("conversation_id") != conversation or row.get("turn_id") != tid
+                or row["seq"] > boundary["seq"] or row.get("failure_code") == "owner_stop"
+                or row.get("status") not in ("pending", "answered", "recovered")):
+            return None
+        if reply:
+            if tid == asking or row["status"] == "pending":
+                return None
+            return Turn(local, "cos", row["reply_text"])
+        return Turn(local, "owner", row["user_text"])
+
+
+@dataclass(frozen=True)
+class McTurns:
+    """Use the owner's exact unarchived conversation and on-record notes through the asking note."""
+    conversations: object
+    floor: object
+    owner: str
+
+    def __call__(self, conversation, asking, local):
+        from minimoi_portal.guild_ui.conversations import MEETING_TITLE
+        meta = self.conversations.get(conversation, self.owner, migrate_legacy=False)
+        if (meta.get("principal") != self.owner or meta.get("id") != conversation
+                or meta.get("archived") or meta.get("uat") or meta.get("legacy")
+                or str(meta.get("title") or "").startswith(MEETING_TITLE)
+                or meta.get("notes_floor") != self.floor.floor + "/" + conversation):
+            return None
+        floor = self.floor.for_floor(meta["notes_floor"])
+        boundary = floor.get_owner_note(asking, self.owner)
+        if not boundary:
+            return None
+        if local == asking:
+            return Turn(local, "owner", boundary["text"])
+        row = floor.get_note(local)
+        if not row or row["id"] >= boundary["id"] or row.get("record_mode") != "on_record":
+            return None
+        if (row["who"], row["author_kind"]) == ("master_craftsman", "agent"):
+            return Turn(local, "mc", row["text"])
+        if (row["who"], row["author_kind"]) == (self.owner, "owner"):
+            return Turn(local, "owner", row["text"])
+        return None
+
+
+@dataclass(frozen=True)
+class TutorSource:
+    """One non-production host's own reader and identity map. A separate current access decision is mandatory."""
+    folder: Path
+    installation: str
+    seat: str
+    reader: object
+    allowed: object
+    environment: str = "dev"
+
+    def __post_init__(self):
+        if self.environment not in ("dev", "staging"):
+            raise ValueError("invalid tutor environment")
+        if isinstance(self.reader, CosTurns) and self.reader.history.environment != self.environment:
+            raise ValueError("wrong conversation environment")
+
+    def bind(self, profiles, ports, owner_id, lookup, *, staging_network=False):
+        """Bind loopback by default. Only staging hosts can opt into fixed private tutor services.
+
+        No tool argument can select a credential, native source, approval or destination.
+        """
+        from core.domain_api.client import DomainClient, Endpoint
+        from .partner_tutor import PartnerTutor, PendingSave
+        from .tutor_api import TutorClient
+
+        if (self.seat not in ("cos", "mc") or type(owner_id) is not int or owner_id <= 0
+                or not profiles or set(profiles) != set(ports)
+                or not set(profiles) <= {"german", "portuguese"}):
+            raise ValueError("invalid host configuration")
+        # Stage uses the portal and scheduler networks, never the model's choice of host.
+        if type(staging_network) is not bool or (staging_network and self.environment != "staging"):
+            raise ValueError("invalid tutor network")
+        clients = {}
+        for language, profile in profiles.items():
+            if (not profile.enabled or profile.actor != self.seat or profile.environment != self.environment
+                    or profile.principal != names.principal() or profile.numeric_user_id != owner_id
+                    or profile.domain != language or profile.installation != self.installation):
+                raise ValueError("wrong host credential")
+            if staging_network:
+                expected = {"german": 8767, "portuguese": 8770}[language]
+                if type(ports[language]) is not int or ports[language] != expected:
+                    raise ValueError("invalid staging tutor port")
+                endpoint = Endpoint(language, "minimoi-" + language, expected)
+            else:
+                endpoint = Endpoint(language, "127.0.0.1", ports[language])
+            clients[language] = TutorClient(DomainClient(profile, endpoint, version="2"))
+
+        def approved(seat, environment, owner, conversation, request):
+            if ((seat, environment, owner) != (self.seat, self.environment, names.principal())
+                    or self.allowed(seat, conversation) is not True):
+                return None
+            choice = lookup(seat, environment, owner, conversation, request)
+            if (isinstance(choice, (NativeSelection, PendingSave, ExchangeRead))
+                    and choice.installation == self.installation):
+                return choice
+            return None
+
+        return PartnerTutor(self.folder, clients, approved, read_turn=self.read,
+                            authorize_save=self._current)
+
+    def read(self, seat, environment, owner, conversation, asking, local):
+        """Read only a permitted owner conversation. The host supplies CoS's native asking turn."""
+        if ((seat, environment, owner) != (self.seat, self.environment, names.principal())
+                or self.allowed(seat, conversation) is not True):
+            return None
+        return self.reader(conversation, asking, local)
+
+    def can_open(self, profile, record):
+        """Confirm current access and exact attribution. Missing or changed sources disclose nothing."""
+        return self._current(profile, record.request)
+
+    def _current(self, profile, req):
+        origin = req.origin
+        if (origin.partner != self.seat or origin.installation != self.installation
+                or origin.environment != self.environment or profile.environment != self.environment
+                or origin.principal != names.principal() or profile.principal != origin.principal
+                or profile.domain != req.language or profile.actor not in ("cos", "mc")):
+            return False
+        try:
+            # The host keeps native keys private. The domain gets only a yes/no decision.
+            doc = by_conversation(self.folder, origin.conversation_id)
+            install, env, principal, seat, conv = doc["scope"]
+            if ([install, env, principal, seat] != [self.installation, self.environment, origin.principal, self.seat]
+                    or self.allowed(profile.actor, conv) is not True):
+                return False
+            keys = {row["id"]: key for key, row in doc["turns"].items()}
+            if len(keys) != len(doc["turns"]):
+                return False
+            asking = keys[req.requesting_turn]
+            for tid in (req.requesting_turn, *(turn.turn_id for turn in req.turns)):
+                local = keys[tid]
+                current = self.reader(conv, asking, local)
+                if not current:
+                    return False
+                if message_digest(doc["salt"], current.speaker, current.text) != doc["turns"][local]["fingerprint"]:
+                    return False
+                if tid == req.requesting_turn and current.speaker != "owner":
+                    return False
+                if any((t.speaker, clean(t.text)) != (current.speaker, clean(current.text))
+                       for t in req.turns if t.turn_id == tid):
+                    return False
+            return self.allowed(profile.actor, conv) is True
+        except Exception:
+            # A missing conversation, unreadable map or unavailable native store is never permission.
+            return False
+
+
+@dataclass(frozen=True)
+class HostRequest:
+    """One host-held choice while its listener owns the live turn. Never construct from tool arguments.
+
+    The listener keeps its turn lock throughout dispatch. The receiver may consult local
+    host facts only. This check cannot issue a grant, allocate an ID or extend a lease.
+    """
+    source: TutorSource
+    conversation: str
+    asking: str
+    request: str
+    choice: NativeSelection | ExchangeRead
+
+    def permits(self, ctx):
+        """Bind the exact signed request to the current owner row and approved choice."""
+        from dataclasses import asdict
+        from hashlib import sha256
+        from uuid import uuid5
+        from core.domain_api.contract import packed
+        from .partner_tutor import _key, _NAMESPACE
+
+        try:
+            src, choice, profile, origin = self.source, self.choice, ctx.profile, ctx.origin
+            if not isinstance(choice, (NativeSelection, ExchangeRead)):
+                return False
+            scope = [src.installation, src.environment, names.principal(), src.seat, self.conversation]
+            if ([profile.installation, profile.environment, profile.principal, profile.actor] != scope[:4]
+                    or origin.installation != src.installation or choice.installation != src.installation
+                    or choice.language != profile.domain or choice.work_id != origin.work_thread_id):
+                return False
+            doc = by_conversation(src.folder, origin.conversation_id)
+            if doc['scope'] != scope or doc['turns'][self.asking]['id'] != origin.turn_id:
+                return False
+            turn = src.read(src.seat, src.environment, profile.principal, self.conversation, self.asking, self.asking)
+            if (not turn or turn.speaker != 'owner' or turn.turn_id != self.asking
+                    or doc['turns'][self.asking]['fingerprint'] != message_digest(doc['salt'], 'owner', turn.text)):
+                return False
+            base = '/internal/domain-api/v1/' + choice.language + '/tutor'
+            if isinstance(choice, NativeSelection):
+                if (type(choice.slot) is not int or choice.slot < 0 or not self.request or not choice.turns
+                        or len(choice.turns) != len(set(choice.turns)) or len(choice.turns) > 100
+                        or (choice.reason is not None and (not choice.reason.strip() or choice.reason not in turn.text))):
+                    return False
+                key = (src.seat, src.environment, profile.principal, self.conversation, self.request)
+                if choice.slot:
+                    key += (choice.slot,)
+                if (ctx.operation_id != str(uuid5(_NAMESPACE, _key(src.installation, key)))
+                        or ctx.route not in (base + '/exchanges', base + '/exchanges/recover')
+                        or tuple(doc['turns'][k]['id'] for k in choice.turns) != origin.selected_message_ids):
+                    return False
+                turns = []
+                cleaned = False
+                for local in choice.turns:
+                    row = src.read(src.seat, src.environment, profile.principal, self.conversation, self.asking, local)
+                    known = doc['turns'][local]
+                    if (not row or row.turn_id != local or row.speaker not in ('owner', src.seat)
+                            or known['fingerprint'] != message_digest(doc['salt'], row.speaker, row.text)):
+                        return False
+                    text = clean(row.text)
+                    cleaned |= text != row.text
+                    turns.append(dict(turn_id=known['id'], speaker=row.speaker, text=text))
+                context = dict(topic=choice.topic, target=choice.target, reason=choice.reason)
+                safe = {key: clean(value) for key, value in context.items()}
+                body = dict(conversation_id=origin.conversation_id, requesting_turn=origin.turn_id, turns=turns,
+                            work_id=choice.work_id, review_requested=choice.review_requested,
+                            cleaned=cleaned or safe != context, **safe)
+                return ctx.request_digest == sha256(packed(body)).hexdigest()
+            if not isinstance(choice, ExchangeRead) or origin.selected_message_ids:
+                return False
+            if choice.operation == 'word':
+                return choice.word_id is not None and ctx.route == f'{base}/words/{choice.word_id}'
+            if choice.operation == 'practice':
+                return ctx.route == f'{base}/practice/{origin.conversation_id}/{choice.topic}'
+            body = dict(conversation_id=origin.conversation_id)
+            if choice.operation == 'find':
+                body.update(query=clean(choice.query), which=choice.which)
+            elif choice.operation == 'open':
+                body.update(reference=asdict(choice.reference))
+            else:
+                return False
+            return ctx.route == base + '/exchanges/query' and ctx.request_digest == sha256(packed(body)).hexdigest()
+        except Exception:
+            # Never authorize on an unavailable identity map or host reader. Do not log private rows.
+            return False
+
+    def selection(self, ctx, item):
+        """Recheck the native rows, the approved contextual wording and the selected order."""
+        c = self.choice
+        return (isinstance(c, NativeSelection) and self.permits(ctx)
+                and item.origin.conversation_id == ctx.origin.conversation_id
+                and item.requesting_turn == ctx.origin.turn_id and item.operation_id == ctx.operation_id
+                and item.review_requested is c.review_requested and item.work_id == c.work_id
+                and (item.topic, item.target, item.reason) == tuple(clean(x) for x in (c.topic, c.target, c.reason))
+                and tuple(t.turn_id for t in item.turns) == ctx.origin.selected_message_ids
+                and self.source._current(ctx.profile, item))

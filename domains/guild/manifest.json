@@ -10,6 +10,20 @@
   "purpose": "Where Robert works with Master Craftsman and the agents: conversations, Board, jobs, guest requests and operations.",
   "capabilities": [
     {
+      "id": "tutor.save",
+      "kind": "action",
+      "label": "Save an approved German or Portuguese exchange",
+      "mc_tool": "minimoi_tutor_save",
+      "status": "implemented"
+    },
+    {
+      "id": "tutor.read",
+      "kind": "read",
+      "label": "Find and open tutor exchanges, practice or look up a word",
+      "mc_tool": "minimoi_tutor_read",
+      "status": "implemented"
+    },
+    {
       "id": "guest.list",
       "kind": "read",
       "label": "List open guest requests",

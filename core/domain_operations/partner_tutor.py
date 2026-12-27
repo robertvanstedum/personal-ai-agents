@@ -1,0 +1,221 @@
+"""INIT-2026-0036 Language. Bind signed tutor calls to retained private owner requests."""
+from dataclasses import asdict, dataclass, replace
+from hashlib import sha256
+import json
+from pathlib import Path
+from uuid import UUID, uuid5
+
+from core.partner_identities import IdentityUnavailable, by_conversation
+from core.domain_api.contract import RequestOrigin
+from core.domain_api.client import NotApplied, Verified
+from .partner_selection import ExchangeRead, NativeSelection, clean, identify
+from .return_context import Conversation, intent_fingerprint
+from .tutor_returns import Turn
+from .session_files import read_document, session_lock, write_document
+from .tutor_sessions import Selection
+
+_NAMESPACE = UUID("4352c08c-54e8-430a-8961-db67664556a3")
+
+
+@dataclass(frozen=True)
+class TutorRequest:
+    """One trusted host selection per owner request. No text or IDs from tool arguments."""
+    operation: str
+    selection: Selection
+    word_id: str | None = None
+
+
+@dataclass(frozen=True)
+class PendingSave:
+    """A trusted host may reauthorize the exact pending selection after restart."""
+    installation: str
+    intent: str
+    slot: int = 0
+
+
+def _key(installation, source):
+    # Keep the request stable across runs, claim generations and tool calls.
+    return sha256(json.dumps([installation, *source]).encode()).hexdigest()
+
+
+def _refuse(code):
+    return dict(status="refused", code=code, message="This tutor request is unavailable.")
+
+
+class PartnerTutor:
+    """Use a private partner journal and a host lookup keyed by the bound source."""
+
+    def __init__(self, folder, clients, lookup, *, read_turn=None, authorize_save=None):
+        self.folder = Path(folder)
+        self.clients = clients
+        self.lookup = lookup
+        self.read_turn = read_turn
+        self.authorize_save = authorize_save
+
+    def serve(self, seat, binding, operation, args, *, dispatch=None):
+        """Retry the same save only. Never infer success from a prior local receipt."""
+        if args or binding.environment not in ("dev", "staging") or operation not in ("save", "practice", "word", "find", "open"):
+            return _refuse("arguments_invalid")
+        if seat == "cos":
+            if (binding.origin, binding.scope, binding.audience, binding.agent_entry) != (
+                    "owner", "owner", "owner", "cos-agent-a"):
+                return _refuse("scope_denied")
+            conversation = (binding.source_ref or {}).get("conversation_id")
+            request = binding.owner_request_id
+            asking = (binding.source_ref or {}).get("turn_id")
+        elif seat == "mc":
+            conversation, request = binding.conversation_id, binding.note_request_id
+            asking = request
+        else:
+            return _refuse("scope_denied")
+        if not all(isinstance(x, str) and x for x in (conversation, request)):
+            return _refuse("source_missing")
+        source = (seat, binding.environment, binding.principal, conversation, request)
+        try:
+            selected = self.lookup(*source)
+            # The host retains an ordinal for each approved save. Models cannot select it.
+            if isinstance(selected, (NativeSelection, PendingSave)) and selected.slot:
+                if type(selected.slot) is not int or selected.slot < 0:
+                    return _refuse("arguments_invalid")
+                operation_source = (*source, selected.slot)
+            else:
+                operation_source = source
+            if operation == "save" and not isinstance(selected, (NativeSelection, PendingSave)):
+                return _refuse("source_missing")
+            if operation in ("find", "open") and not isinstance(selected, ExchangeRead):
+                return _refuse("source_missing")
+            if isinstance(selected, PendingSave):
+                if operation != "save":
+                    return _refuse("selection_missing")
+                key = _key(selected.installation, operation_source)
+                with session_lock(self.folder, key):
+                    fields = read_document(self.folder / (key + ".json"))["selection"]
+                fields["origin"] = Conversation(**fields["origin"])
+                fields["turns"] = tuple(Turn(**t) for t in fields["turns"])
+                restored = Selection(**fields)
+                if (restored.origin.installation != selected.installation
+                        or restored.operation_id != str(uuid5(_NAMESPACE, key))
+                        or intent_fingerprint(restored) != selected.intent):
+                    return _refuse("selection_changed")
+                # An approval digest authenticates intent, not the completeness of a restored host.
+                try:
+                    doc = by_conversation(self.folder, restored.origin.conversation_id)
+                    if (doc["scope"] != [selected.installation, binding.environment, binding.principal, seat, conversation]
+                            or doc["turns"][asking]["id"] != restored.requesting_turn
+                            or not {t.turn_id for t in restored.turns} <= {r["id"] for r in doc["turns"].values()}):
+                        raise IdentityUnavailable("inconsistent recovery")
+                except (KeyError, TypeError, ValueError, OSError):
+                    return dict(status="unknown", code="identity_restore_required",
+                                message="Restore the original conversation identities before recovery.")
+                # Never retransmit a previously allowed secret after a stricter privacy rule.
+                words = [restored.reason, restored.topic, restored.target, *(t.text for t in restored.turns)]
+                if any(clean(word) != word for word in words):
+                    return dict(status="unknown", code="privacy_changed",
+                                message="The previous save is unconfirmed. Its wording needs a new privacy check.")
+                selected = TutorRequest("save", restored)
+            if not selected or operation != selected.operation:
+                return _refuse("selection_missing")
+            if isinstance(selected, ExchangeRead) and selected.operation not in ("find", "open", "word", "practice"):
+                return _refuse("arguments_invalid")
+            if isinstance(selected, (NativeSelection, ExchangeRead)):
+                if self.read_turn is None:
+                    return _refuse("source_missing")
+                try:
+                    resolved = identify(self.folder, source, asking, selected, self.read_turn)
+                except IdentityUnavailable:
+                    return _refuse("identity_restore_required")
+                except (ValueError, KeyError):
+                    return _refuse("source_unavailable")
+                if isinstance(selected, NativeSelection):
+                    item, origin = resolved, resolved.origin
+                else:
+                    item = selected
+                    origin, requesting_turn = resolved
+            else:
+                item = selected.selection
+                origin = item.origin
+                requesting_turn = item.requesting_turn
+            client = self.clients[item.language]
+            profile = client.client.profile
+            if ((origin.partner, origin.environment, origin.principal) != source[:3]
+                    or (profile.actor, profile.environment, profile.principal) != source[:3]
+                    or profile.installation != origin.installation or profile.domain != item.language):
+                return _refuse("scope_denied")
+            if operation == "save":
+                # A recovered journal cannot overrule a withdrawn grant or a changed native turn.
+                if self.authorize_save is not None and self.authorize_save(profile, item) is not True:
+                    return _refuse("source_unavailable")
+                return self._save(operation_source, item, client, dispatch)
+            # The requesting turn belongs to the reader, independently of the saved exchange.
+            source_origin = RequestOrigin(origin.installation, origin.conversation_id, requesting_turn,
+                                          work_thread_id=item.work_id)
+            def read(_reconcile):
+                if operation == "find":
+                    return client.find(source_origin, clean(item.query), item.which)
+                if operation == "open":
+                    return client.open_exchange(source_origin, item.reference)
+                if operation == "practice":
+                    return client.invite(source_origin, item.topic)
+                return client.word(source_origin, selected.word_id)
+
+            if operation == "word" and selected.word_id is None:
+                return _refuse("arguments_invalid")
+            reply = dispatch(None, read) if dispatch else read(False)
+            if reply.status != 200:
+                return _refuse("read_denied")
+            return dict(status="done", code="ok", message=reply.body.get("message", "Tutor lookup complete."), data=reply.body)
+        except Exception:
+            # A transport or local disk failure may follow a successful remote commit.
+            return dict(status="unknown", code="tutor_unconfirmed",
+                        message="Unconfirmed. Recover using the same owner request.")
+
+    def _save(self, source, item, client, dispatch):
+        # A new run, claim generation or lost local file must not mint a second save.
+        key = _key(item.origin.installation, source)
+        item = replace(item, operation_id=str(uuid5(_NAMESPACE, key)))
+        identity = dict(operation_id=item.operation_id, intent=intent_fingerprint(item))
+        # Retain only the selection while uncertain. Remove its text on confirmation.
+        pending = dict(identity, selection=json.loads(json.dumps(asdict(item))))
+        path = self.folder / (key + ".json")
+        with session_lock(self.folder, key):
+            try:
+                previous = read_document(path)
+            except FileNotFoundError:
+                previous = None
+                write_document(path, pending)
+            else:
+                if any(previous.get(k) != v for k, v in identity.items()):
+                    return _refuse("selection_changed")
+                if set(previous) == {*identity, "refused"}:
+                    return _refuse("save_refused")
+                if "selection" in previous:
+                    if previous != pending:
+                        raise ValueError("damaged pending request")
+                elif set(previous) != {*identity, "receipt"}:
+                    raise ValueError("damaged receipt")
+
+        initial = False
+
+        def send(reconcile):
+            nonlocal initial
+            initial = not reconcile and previous is None
+            return client.submit(item, recover_only=not initial)
+
+        result = dispatch(identity, send) if dispatch else send(False)
+        if isinstance(result, NotApplied):
+            # A denied read-back says nothing about whether an earlier attempt was saved.
+            if initial:
+                with session_lock(self.folder, key):
+                    if read_document(path) == pending:
+                        write_document(path, dict(identity, refused=True))
+            return _refuse(result.code)
+        if not isinstance(result, Verified):
+            raise ValueError("unconfirmed")
+        receipt = dict(reference=result.body["reference"], session_id=result.body["session_id"])
+        with session_lock(self.folder, key):
+            previous = read_document(path)
+            confirmed = dict(identity, receipt=receipt)
+            if previous not in (pending, confirmed):
+                raise ValueError("inconsistent receipt")
+            write_document(path, confirmed)
+        return dict(status="done", code="ok", message="Tutor save confirmed.", data=result.body)

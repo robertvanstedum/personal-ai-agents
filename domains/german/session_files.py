@@ -1,9 +1,13 @@
-"""Shared date and sequence rules for German session filenames.
+"""German session dates, sequences and publication for INIT-2026-0036 Language.
 
-This selects a candidate name from existing entries; it does not reserve the
-name or serialize concurrent writers. Callers own directories and publication.
+Use append_session or hold session_lock while appending. next_session_id alone reserves nothing.
 """
+from contextlib import contextmanager
 from datetime import datetime
+import fcntl
+import json
+import os
+import tempfile
 from pathlib import Path
 import re
 
@@ -43,3 +47,40 @@ def session_sort_key(path: Path) -> tuple[str, int, str]:
     if match:
         return match.group(1), int(match.group(2)), path.name
     return path.name, -1, path.name
+
+
+@contextmanager
+def session_lock(folder: Path):
+    """Lock the whole sequence. The standalone importer must work without the application package."""
+    folder.mkdir(parents=True, exist_ok=True)
+    fd = os.open(folder / ".sessions.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def append_locked(folder: Path, data: dict, *, prefix: str = "session_") -> Path:
+    """Allocate under the caller's lock and publish a complete new file without replacing an old one."""
+    stem = next_session_id(data["date"], folder)
+    path = folder / f"{stem}.json"
+    data["session_id"] = prefix + stem
+    with tempfile.NamedTemporaryFile(dir=folder, mode="w", encoding="utf-8") as out:
+        json.dump(data, out, ensure_ascii=False, indent=2, allow_nan=False)
+        out.flush()
+        os.fsync(out.fileno())
+        os.link(out.name, path)
+    directory = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return path
+
+
+def append_session(folder: Path, data: dict, *, prefix: str = "session_") -> Path:
+    """Serialize numbering and publication with partner sessions. No provider call holds this lock."""
+    validate_session_date(data["date"])
+    with session_lock(folder):
+        return append_locked(folder, data, prefix=prefix)
