@@ -13,7 +13,8 @@ Spec: specs/cos-to-mc.md. The model supplies nothing but the wish to send: the t
 - one delivery per CoS turn, recorded before the POST: calling again in that turn reads the record and never posts again. An
   unknown outcome stays unknown. CoS reports only what the receipt says, and the receipt names what was attached;
 - a hand-over MC was too busy for is refused, and nothing waits in line. When Robert says "Ask MC again", the SAME delivery is
-  posted once more under its own id (``_again``), so it can reach MC only once. Nothing is retried without his words.
+  posted once more under its own id (``_again``), so it can reach MC only once. Nothing is retried without his words. With
+  no such refusal waiting, those words send nothing and the answer says so (``_nothing_waiting``).
 
 Signing: the same assertion format as owner_assertion, in the other direction. cos-scheduler already holds the key it shares
 with the portal; audience ``mc-from-cos`` and subject ``service:cos`` keep this direction apart from the portal's own
@@ -75,6 +76,18 @@ AGAIN_ANEW = "he sends it again here in a new message, the whole of it."
 TRY_LATER = ("busy", "queue_pending", "paused")
 AGAIN_TELEGRAM = ("Nothing was sent: Telegram keeps no earlier messages on record here, so I can't tell what to send again. "
                   "Ask Robert to write the whole message again.")
+# "Ask MC again" with no refused hand-over to send. Those words alone would reach MC as a message that says nothing (issue 991).
+NOTHING_WAITING = "Nothing was sent: there is nothing waiting to send to MC again. "
+NOTHING_WAITING_END = " Tell Robert this plainly. Do not call this tool again for it now. If he wants to ask MC something, he writes the whole of it here."
+LAST_WAS = {
+    "none": "No message from this chat has gone to MC before.",
+    "sent": "The last one from this chat was delivered to MC.",
+    "answered": "The last one from this chat was delivered to MC and he answered it: his answer is a note in this chat.",
+    "not_answered": "The last one from this chat was delivered to MC, and a note in this chat says it was not answered.",
+    "unknown": "Whether the last one from this chat reached MC is not confirmed. MC's history under Through CoS will show it if it arrived.",
+    "too_old": "MC did not take the last one from this chat, and it is no longer among the recent messages here, so it cannot be sent as it was.",
+    "refused": "The last one from this chat did not go to MC, for a reason that asking again does not repair.",
+}
 TOO_LONG = (f"Nothing was sent: Robert's message is over {WORDS_MAX:,} characters, and his words are never cut. Ask him to shorten "
             "it or attach it in MC.")
 OLDER_MC = ("Not sent. MC's side did not accept the delivery, so MC received nothing. This happens while a new version is being put "
@@ -131,6 +144,13 @@ _CALLED_OFF = re.compile(r"\W*(?:never\s*mind|forget\s+(?:it|that|about)|cancel|
 _AGAIN = re.compile(r"(?:(?:ok|okay|yes|please|now|and|so)\b[\s,]*)*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
                     r"(?:(?:ask|tell|try)\s+" + _MC + r"\s+again|(?:send|give|pass)\s+(?:it|this|that)\s+(?:to\s+" + _MC
                     + r"\s+again|again\s+to\s+" + _MC + r"))(?:[\s,]+(?:now|please))*[\s.!?]*", re.I)
+
+
+def _says_again(text: str) -> bool:
+    """His whole message says to ask MC again and nothing else. The openings that say nothing to MC ("CoS, just ...") are the
+    ones ``_instruction`` skips too: counted as content, they would send MC those few words."""
+    text = text.strip()
+    return bool(_AGAIN.fullmatch(text) or _AGAIN.fullmatch(text, _LEAD.match(text).end()))
 
 
 def enabled(environ=None) -> bool:
@@ -340,15 +360,20 @@ class CosMcSend:
             if refusal:
                 return refusal
             return self._deliver(binding, did, words, items, missing, conversation, first=row)
-        if conversation is None and _AGAIN.fullmatch(source.strip()):
-            return _refuse(409, "no_referent", AGAIN_TELEGRAM)
+        if _says_again(source):
+            if conversation is None:
+                return _refuse(409, "no_referent", AGAIN_TELEGRAM)
+            # "Yes, ask MC again" may also be his yes to CoS's own offer: then his question goes, unless that is only "again" too.
+            offered = self._accepted_offer(binding, source, conversation) if parse(source) is None else None
+            if offered is None or _says_again(offered[0]):
+                return self._nothing_waiting(conversation)
         words, items, missing, refusal = self._chosen(binding, source, conversation)
         return refusal or self._deliver(binding, did, words, items, missing, conversation)
 
     def _again(self, source, conversation):
         """(the refused delivery, his turn it came from) when his whole message says to ask MC again and the newest hand-over of
-        this chat is one MC refused for a passing reason, not more than LOOK_BACK turns ago. None: his message is a new one."""
-        if conversation is None or not _AGAIN.fullmatch(source.strip()):
+        this chat is one MC refused for a passing reason, not more than LOOK_BACK turns ago. None: there is nothing to send again."""
+        if conversation is None or not _says_again(source):
             return None
         last = self.bindings.last_delivery(conversation["conversation_id"])
         receipt = (last or {}).get("receipt") or {}
@@ -361,6 +386,32 @@ class CosMcSend:
             return None
         turn = next((t for t in page["items"] if t["turn_id"] == receipt["turn"]), None)
         return (row, turn) if row and turn else None
+
+    def _nothing_waiting(self, conversation):
+        """The refusal for "Ask MC again" when ``_again`` found nothing. Posts and records nothing, so the chat's newest
+        hand-over stays what it was. It says how that one ended only as far as the records show it."""
+        last = self.bindings.last_delivery(conversation["conversation_id"])
+        receipt = (last or {}).get("receipt") or {}
+        if last is None:
+            was = "none"
+        elif last["state"] == "refused":
+            was = "too_old" if receipt.get("code") in TRY_LATER else "refused"
+        elif last["state"] == "sent":
+            was = self._answer_seen(conversation, receipt.get("delivery") or last["delivery_id"])
+        else:                                                  # unknown, or another turn is sending it now
+            was = "unknown"
+        return _refuse(409, "nothing_waiting", NOTHING_WAITING + LAST_WAS[was] + NOTHING_WAITING_END)
+
+    def _answer_seen(self, conversation, delivery) -> str:
+        """answered | not_answered from MC's note for this delivery, or "sent" when no such note is among the recent ones."""
+        try:
+            notes = self.history.turns(conversation["conversation_id"], before_seq=conversation["turn"]["seq"], limit=LOOK_BACK)["notes"]
+        except OSError:
+            return "sent"
+        note = next((n for n in notes if n["note_id"] == NOTE_PREFIX + delivery), None)
+        if note is None:
+            return "sent"
+        return "answered" if note["text"].startswith(ANSWERED_HEAD) else "not_answered"
 
     def _chosen(self, binding, source, conversation):
         """(words, items, what is missing and why, refusal) for one of his messages. The same message gives the same choice, so
@@ -553,7 +604,7 @@ class CosMcSend:
             receipt["attached"] = [{k: item[k] for k in ("author", "label", "cut")} for item in items] if confirmed else None
             receipt["not_attached"] = missing
             if first:
-                receipt["again"] = True
+                receipt.update(again=True, delivery=sent_as)       # MC's answer comes under that id, not this turn's
         elif state == "refused" and receipt["code"] in TRY_LATER and conversation:       # what _again needs to find it
             receipt.update(delivery=sent_as, turn=first["receipt"]["turn"] if first else conversation["turn"]["turn_id"])
         return self._close(dids, state, receipt)
