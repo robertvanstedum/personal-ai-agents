@@ -390,11 +390,14 @@ def test_an_edit_between_identification_and_sending_is_refused_and_no_marker_is_
 
 
 def test_the_publishers_consent_asks_only_for_listing_and_writing():
-    import sys
-    sys.path.insert(0, str(ROOT))
-    from core.shared_files import dropbox_oauth
-    assert dropbox_oauth.PUBLISH_SCOPES.split() == ["files.metadata.read", "files.content.write"]
-    assert '"--publish"' in (ROOT / "scripts/dropbox_oauth_authorize.py").read_text()
+    import ast
+    source = (ROOT / "scripts/dropbox_oauth_authorize.py").read_text()
+    values = [node.value.value for node in ast.parse(source).body if isinstance(node, ast.Assign)
+              and [getattr(t, "id", None) for t in node.targets] == ["PUBLISH_SCOPES"]]
+    assert values == ["files.metadata.read files.content.write"]
+    assert 'elif "--publish" in sys.argv[1:]:' in source and "begin(scopes=PUBLISH_SCOPES)" in source
+    # Not in core/: that folder is copied into the services' images, so a constant there would release them.
+    assert "PUBLISH_SCOPES" not in (ROOT / "core/shared_files/dropbox_oauth.py").read_text()
 
 
 # ---- Codex's additional checks at 311b78882: four cases where a malformed answer did not stop the run ----

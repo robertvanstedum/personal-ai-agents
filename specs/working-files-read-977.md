@@ -281,3 +281,19 @@ The section 17 corrections were confirmed. Four further cases, all simulated wit
 Limits, unchanged: all of this is against simulated answers, not observed store behaviour; files uploaded before a
 later failure are not rolled back; the app-folder limit rests on the store's app setting; no run against the real
 store has been made.
+
+## 19. Merging the upload route releases no service
+
+A merge to `main` starts a production release, and the release classifier treated the workstation's publisher and
+the consent script as unknown paths: a full nine-service release for files no service runs. Section 17 had also put
+the publisher's consent permissions in `core/shared_files/dropbox_oauth.py`, which is copied into seven services'
+images. Changed before merging, with no change to behaviour:
+
+- `PUBLISH_SCOPES` lives in `scripts/dropbox_oauth_authorize.py`, the only place that uses it; `core/` is as on main.
+- `scripts/ci/classify_release.py` lists three workstation-only files (`WORKSTATION_ONLY_FILES`): the publisher, its
+  launchd installer and the consent script. The host's worker and consent transfer scripts are not listed.
+- `tests/test_release_classifier.py` guards it: the three classify as documents; the host's scripts, neighbours and
+  `core/` keep their class; no production compose file, Dockerfile, deploy script, workflow or the host worker names
+  them, and no Python file outside tests imports them.
+
+The pull request as a whole now classifies as documents: a merge restarts nothing.

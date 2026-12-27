@@ -29,10 +29,6 @@ SCOPES = (
 )
 # Issue 977: the first delivery only reads, so its consent carries no write scope.
 READ_SCOPES = "account_info.read files.metadata.read files.content.read sharing.read"
-# Issue 977, the workstation publisher's upload route: list the store's files and their content hashes
-# (files.metadata.read), upload and remove files (files.content.write). Nothing else: it reads no file content,
-# no account details and no sharing settings.
-PUBLISH_SCOPES = "files.metadata.read files.content.write"
 APP_KEY_ENV = "MINIMOI_DROPBOX_APP_KEY"
 APP_KEY_FILE_ENV = "MINIMOI_DROPBOX_APP_KEY_FILE"
 STORE_ENV = "MINIMOI_DROPBOX_OAUTH_STORE"
