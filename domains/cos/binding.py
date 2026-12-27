@@ -31,9 +31,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from core import names
 from domains.cos.store.actions_v2 import BoundCall
 
 SCOPES = ("owner", "meeting")
+# What this store serves. Membership of names.environments() is not enough.
+COS_BINDING_ENVIRONMENTS = frozenset(("dev", "staging", "prod"))
 ORIGINS = ("owner", "service:mc", "service:telegram", "meeting")
 RUN_ID = re.compile(r"chatcmpl_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TOOL_CALL_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
@@ -116,8 +119,12 @@ class BindingStore:
     """One per cos-scheduler process. Thread-safe: one SQLite connection per thread."""
 
     def __init__(self, path, environment: str, *, clock=time.time):
-        if environment not in ("dev", "prod"):
-            raise ValueError("environment must be dev or prod")
+        try:
+            names.require_environment(environment)
+        except names.UnknownName as error:
+            raise ValueError("environment must be a listed name this store serves") from error
+        if environment not in COS_BINDING_ENVIRONMENTS:
+            raise ValueError("environment must be a listed name this store serves")
         self.path = Path(path)
         self.environment = environment
         self._clock = clock

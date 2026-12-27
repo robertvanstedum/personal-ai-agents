@@ -1,6 +1,6 @@
 ```
 Initiative:   INIT-2026-0037 MiniMoi 1.4
-Serves:       TECHNICAL_PLAN_1_4_DOOR_v0.3_2026-12-27.md, parts G and H; DESIGN_WORKING_NOTES_1_4_CHASSIS_v0.7_2026-12-26.md sections 3b and 4a; HANDOFF_CLAUDE_CODE_1_4_BUILD_DOOR_G_TO_J_2026-12-27.md
+Serves:       TECHNICAL_PLAN_1_4_DOOR_v0.3_2026-12-27.md, parts G, H, I-1 and 3b; DESIGN_WORKING_NOTES_1_4_CHASSIS_v0.7_2026-12-26.md sections 3b and 4a; HANDOFF_CLAUDE_CODE_1_4_BUILD_DOOR_G_TO_J_2026-12-27.md
 Purpose:      Record what was built for the first part of the door, and the choices the builder made
 Departs:      Nothing
 Supersedes:   None
@@ -124,6 +124,20 @@ Rights are `domain.thing.verb`. For the tutors the three verbs are `read`, `save
 
 The final check and the change share one lock with withdrawal (`Admission`). A withdrawal is either before the change, and refuses it, or after it. The same check is used before private words are returned, before a review is sent, and between Find and Open. A rights file that is missing or unreadable means no; the last good copy is not used.
 
+## Part 3b · staging on the partner-to-tutor path
+
+Staging is a served environment on the traced save path for both partners. Being on `names.environments()` still grants no route. Each receiver keeps its own set.
+
+| Receiver | Served set | Where |
+|---|---|---|
+| Action context, grants, receipts | `dev`, `staging`, `prod` | `ACTION_ENVIRONMENTS` in `core/minimoi_actions/context.py` |
+| CoS tutor binding | `dev`, `staging`, `prod` | `COS_BINDING_ENVIRONMENTS` in `domains/cos/binding.py` |
+| MC portal tools entry | the tools' served set | `minimoi_portal/guild_ui/mc_tools_wiring.py` using `served_environment` |
+
+New additive migrations `core/mc_tools/sql/025_staging_environment.sql` and `core/minimoi_actions/sql/013_staging_environment.sql` name staging on runtime, runtime history, policy, portal epoch, standing-save evidence, pre-admission refusals, action grants and action receipts. Historical files still say `dev` and `prod` only. No row is rewritten. Dev, staging and prod grants stay separate rows.
+
+The host value of `MINIMOI_MC_TOOLS_ENV` and `COS_STORE_ENVIRONMENT` is unchanged here. Claude Code owns staging host configuration. Board operations, handoffs, proposals, taint, installation and standing stay as they were. 1.5's `tool_listener.py` `dev` gate stays with 1.5.
+
 ## What this does not do
 
-Step 3b (a new numbered migration so the tutor-path tables accept `staging`) and J (keys and the lock) wait. Historical migrations stay intact. 1.5's files are not edited. No secret, key or private text is in a log, an error, an address or a test.
+J (keys and the exclusive receiver lock) waits. Historical migrations stay intact. 1.5's files are not edited. No secret, key or private text is in a log, an error, an address or a test. Host configuration is not applied.

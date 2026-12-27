@@ -1,5 +1,5 @@
 """MC's tool path in the portal (docs/design/mc_tool_path_design_2026-10-21.md). Off unless the mount's
-settings have MINIMOI_MC_TOOLS=1 with MINIMOI_MC_TOOLS_ENV=dev|prod, MINIMOI_MC_TOOLS_PRINCIPAL, the
+settings have MINIMOI_MC_TOOLS=1 with MINIMOI_MC_TOOLS_ENV on the tools' served set, MINIMOI_MC_TOOLS_PRINCIPAL, the
 executor credential's SHA-256 (MINIMOI_MC_TOOLS_TOKEN_SHA256) and DATABASE_URL, on the turn ledger.
 
 Three pieces:
@@ -22,13 +22,15 @@ import os
 import re
 import uuid
 
+from core.mc_tools.binding import served_environment
+
 FLAG = "MINIMOI_MC_TOOLS"
 _log = logging.getLogger("guild_ui.mc_tools")
 
 
 def settings(environ) -> dict | None:
     environ = environ or {}
-    if environ.get(FLAG) != "1" or environ.get("MINIMOI_MC_TOOLS_ENV") not in ("dev", "prod"):
+    if environ.get(FLAG) != "1" or not served_environment(environ.get("MINIMOI_MC_TOOLS_ENV") or ""):
         return None
     principal = (environ.get("MINIMOI_MC_TOOLS_PRINCIPAL") or "").strip()
     dsn = os.environ.get("DATABASE_URL")

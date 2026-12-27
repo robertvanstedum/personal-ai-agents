@@ -4,11 +4,33 @@ Construct only after authenticating the owner and admitting the turn. This
 immutable value is NOT an authentication mechanism, execution grant or network
 credential. Never deserialize it from model/tool arguments. The trusted adapter
 must bind a runtime run before tools; execution must recheck current authority.
+
+Door 3b: this path serves staging as well as dev and prod. List membership
+grants no route.
 """
 
 from dataclasses import dataclass, field
 from datetime import datetime
 import unicodedata
+
+from core import names
+
+# What this path serves. Membership of names.environments() is not enough.
+ACTION_ENVIRONMENTS = frozenset({'dev', 'staging', 'prod'})
+
+
+def served_action_environment(value: str) -> bool:
+    """True when ``value`` is on the names list and this action path serves it.
+
+    List membership grants no route. Refuses an unlisted name and any silent stand-in.
+    """
+    if type(value) is not str:
+        return False
+    try:
+        names.require_environment(value)
+    except names.UnknownName:
+        return False
+    return value in ACTION_ENVIRONMENTS
 
 
 class ActionContractError(ValueError):
@@ -62,7 +84,7 @@ class ActionContext:
         )
         if not all(_identifier(value) for value in identifiers):
             raise ActionContractError('context_identifier_invalid')
-        if type(self.environment) is not str or self.environment not in {'dev', 'prod'}:
+        if not served_action_environment(self.environment):
             raise ActionContractError('context_environment_invalid')
         if type(self.generation) is not int or self.generation < 1:
             raise ActionContractError('context_generation_invalid')
