@@ -1,0 +1,354 @@
+"""What a partner sends becomes the owner's own choice, and only that reaches a tutor.
+
+DESIGN_CLAUDE_CHAT_PARTNER_PERMISSION v0.2 section 3, cases 1, 3, 4, 10, 11, 14, 15 and 16. Real native stores,
+real bindings, the real listener of each partner and the real tutor, over local HTTP. Turns carry the ids the
+running hosts use: the portal's number for the owner and the conversation's own session.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from dataclasses import replace
+import json
+import socket
+import threading
+import time
+from types import SimpleNamespace
+from uuid import uuid4
+
+from flask import Flask
+import pytest
+from werkzeug.serving import make_server
+
+from core import names, platform_ids
+from core.domain_api.client import DomainClient, Endpoint
+from core.domain_api.provision import load_source_host_keys, provision_source_keys
+from core.domain_api.source_client import ask_sources_for
+from core.domain_operations.owner_choice import OwnerChoices, cos_recent, mc_recent
+from core.domain_operations.partner_access import NotOwnersTurn, PartnerAccess, cos_turn, mc_turn
+from core.domain_operations.partner_tutor import PartnerTutor
+from core.domain_operations.source_answer import source_blueprint
+from core.domain_operations.stop_sender import StopSender
+from core.domain_operations.tutor_sources import CosTurns, McTurns, TutorSource
+from core.mc_tools import binding as mc_binding
+from domains.cos import history
+from domains.cos.binding import BindingStore
+from minimoi_portal.guild_ui.conversations import ConversationStore
+from minimoi_portal.guild_ui.stores import Author, FloorStores, MASTER_CRAFTSMAN
+from test_tutor_api import postgres, signed
+from test_tutor_runtime import TEST_ENV, _runtime, ledger
+from test_tutor_sessions import tutor
+
+OWNER = '71'        # the portal's id for the owner, not the installation's name for him
+ASK = 'Save my sentence for the supplier draft, and have the tutor correct it.'
+WHY, CORRECT = 'the supplier draft', 'have the tutor correct it'
+CANNOT = "'s saves cannot be checked right now."
+# These run with a disposable PostgreSQL for Master Craftsman's side.
+pytestmark = pytest.mark.parametrize('signed', [{'hosts': True}], indirect=True)
+
+
+class World:
+    """Both partners' hosts and one tutor, each on its own port."""
+
+    def __init__(self, tmp_path, monkeypatch, signed, tutor, ledger):
+        self.root, self.connect = tmp_path, ledger
+        self.client, _, _, _, self.app, _ = signed
+        self.store, sample, self.provider, _, self.corrected = tutor
+        self.language, self.sentence = self.store.language, sample.turns[-1].text
+        self.servers, self.runs = [], []
+        monkeypatch.setattr(history.push_raise, 'reply_saved', lambda *a: None)
+        self.cos = history.History(tmp_path / 'cos-native', TEST_ENV)
+        cid = self.cos.create('Tutor test')['conversation_id']
+        chats = ConversationStore(str(tmp_path / 'mc-native'), base_floor='shop')
+        conv, _ = chats.create(OWNER, key=uuid4().hex)
+        floor = FloorStores(lambda: 'fixture', connect=lambda url: ledger(), floor='shop')
+        self.notes = floor.for_floor(conv['notes_floor'])
+        self.ids = dict(cos=cid, mc=conv['id'])
+        readers = dict(cos=CosTurns(self.cos), mc=McTurns(chats, floor, OWNER))
+        recent = dict(cos=cos_recent(self.cos), mc=mc_recent(readers['mc']))
+        turns = dict(cos=cos_turn({OWNER}, history.backend_session), mc=mc_turn(OWNER))
+        keys = tmp_path / 'source-keys'
+        where = dict(environment=TEST_ENV, installation=self.store.installation)
+        provision_source_keys(keys, principal=names.principal(), numeric_user_id=71, **where)
+        self.tutor_port = self.listen(self.app)
+        self.stops, self.access, ports = StopSender(), {}, {}
+        for seat in ('cos', 'mc'):
+            source = TutorSource(tmp_path / seat, self.store.installation, seat, readers[seat],
+                                 lambda reader, conversation: True, environment=TEST_ENV)
+            host = Flask(seat)
+            host.register_blueprint(source_blueprint(source, load_source_host_keys(keys, seat=seat, **where), owner_id=71))
+            ports[seat] = ('127.0.0.1', self.listen(host))
+            choices = OwnerChoices(tmp_path / seat, self.store.installation, source.read, recent[seat])
+            partner = PartnerTutor(tmp_path / seat, {self.language: self.client(seat, None, self.tutor_port)},
+                                   choices.lookup, read_turn=source.read, authorize_save=source._current,
+                                   stops=self.stops)
+            self.access[seat] = PartnerAccess(seat, partner, choices, turns[seat])
+        self.ask = ask_sources_for(keys, domain=self.language, endpoints=ports, **where)
+        for seat, mock in self.app.extensions['hosts'].items():
+            mock.side_effect = lambda reader, batch, seat=seat: self.ask[seat](reader, batch)
+
+    def listen(self, app):
+        http = make_server('127.0.0.1', 0, app, threaded=True)
+        worker = threading.Thread(target=http.serve_forever, args=(0.01,), daemon=True)
+        worker.start()
+        self.servers.append((http, worker))
+        return http.server_port
+
+    def close(self):
+        for http, worker in self.servers:
+            http.shutdown()
+            worker.join()
+            http.server_close()
+
+    def say(self, seat, text, reply=None):
+        key = 't-' + uuid4().hex if seat == 'cos' else uuid4().hex
+        if seat == 'cos':
+            self.cos.begin(dict(schema='minimoi.cos.send/1', conversation_id=self.ids[seat], turn_id=key, text=text,
+                                channel='web'))
+            if reply:
+                self.cos.answer(self.ids[seat], key, reply)
+        else:
+            assert self.notes.add_note(key, text, Author(OWNER, 'owner', 'Owner')).outcome == 'kept'
+            if reply:
+                assert self.notes.add_note('reply/' + key, reply, MASTER_CRAFTSMAN).outcome == 'kept'
+        return key
+
+    def turn(self, seat, text):
+        """One owner message with its live binding. The result calls the partner's tool through its listener."""
+        note = self.say(seat, text)
+        request = str(uuid4()) if seat == 'cos' else note
+        folder = self.root / ('runtime-' + uuid4().hex)
+        folder.mkdir()
+        call, _ = _runtime(seat, folder, self.connect, (seat, TEST_ENV, OWNER, self.ids[seat], request),
+                           native_turn=note, audience=history.backend_session(self.ids[seat]))
+        bound = []
+
+        def use(operation, access=None, **fields):
+            real = access or self.access[seat]
+
+            class Seen:
+                def serve(self, seat, binding, *args, **options):
+                    bound.append(binding)
+                    return real.serve(seat, binding, *args, **options)
+            return call(Seen(), operation=operation, language=self.language, **fields)
+
+        def stop():
+            if seat == 'cos':
+                store = BindingStore(folder / 'bindings/live.db', TEST_ENV)
+                store.on_stop = self.stops.stop
+                return store.revoke(bound[0].turn_id, 'owner_stop')
+            with closing(self.connect()) as conn, conn:
+                done = mc_binding.revoke(conn, ledger_id=bound[0].ledger_id, claim_generation=bound[0].generation)
+            self.stops.stop(bound[0].turn_id)
+            return done
+        use.stop, use.bound = stop, bound
+        return use
+
+    def saved(self):
+        """The partner's saved exchanges, from the tutor's own files."""
+        folder = 'sessions' if self.language == 'german' else 'conversas_sessions'
+        found = []
+        for path in (self.store.root / folder).glob('*.json'):
+            doc = json.loads(path.read_text())
+            found += [doc] if self.language == 'german' else doc['sessions']
+        return found
+
+    def kept(self, seat):
+        """Everything the partner's host keeps on disk about its tutor calls."""
+        folder = self.root / seat
+        return ''.join(p.read_text() for p in [*folder.glob('*.json'), *(folder / 'choices').glob('*.json')])
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch, signed, tutor, ledger):
+    made = World(tmp_path, monkeypatch, signed, tutor, ledger)
+    yield made
+    made.close()
+
+
+both = pytest.mark.parametrize('seat', ['cos', 'mc'])
+
+
+@both
+def test_his_own_words_are_saved_found_and_opened(world, seat):
+    world.say(seat, world.sentence, 'Nearly right.')
+    use = world.turn(seat, ASK)
+    said = use('save', turn_quotes=[world.sentence, 'Nearly right.'], reason_quote=WHY, correction_quote=CORRECT)
+    assert said['status'] == 'done', said
+    assert said['data']['feedback']['corrections'][0]['correction'] == world.corrected
+    again = use('save', turn_quotes=[world.sentence, 'Nearly right.'], reason_quote=WHY, correction_quote=CORRECT)
+    assert again['data']['reference'] == said['data']['reference'] and len(world.saved()) == 1
+    world.provider.assert_called_once()
+    # Nothing of his words stays with the host once the save is settled.
+    assert WHY not in world.kept(seat) and world.sentence not in world.kept(seat)
+    other = 'mc' if seat == 'cos' else 'cos'
+    for reader in (seat, other):
+        ask = world.turn(reader, 'What did I save about the supplier?')
+        found = ask('find', query_quote='supplier', which='latest')
+        assert [row['reference'] for row in found['data']['matches']] == [said['data']['reference']], found
+        opened = ask('open', reference=said['data']['reference'])['data']['exchange']
+        assert [turn['text'] for turn in opened['turns']] == [world.sentence, 'Nearly right.']
+
+
+@both
+def test_case_15_no_request_means_no_correction(world, seat):
+    world.say(seat, world.sentence, 'Nice.')
+    said = world.turn(seat, 'Save that for me.')('save', turn_quotes=[world.sentence])
+    assert said['status'] == 'done' and said['data'].get('feedback') is None
+    world.provider.assert_not_called()
+
+
+@both
+def test_case_14_invented_words_send_nothing(world, seat):
+    world.say(seat, world.sentence, 'Nice.')
+    use = world.turn(seat, 'Save that for me.')
+    sent = []
+    for access in world.access.values():
+        for client in access.partner.clients.values():
+            client.client.exchange = lambda *args: sent.append(args)
+    for code, operation, fields in (
+            ('turn_not_found', 'save', dict(turn_quotes=['Das habe ich nie gesagt'])),
+            ('not_his_words', 'save', dict(turn_quotes=[world.sentence], reason_quote='It is useful')),
+            ('not_his_words', 'save', dict(turn_quotes=[world.sentence], correction_quote='Correct it')),
+            ('not_his_words', 'find', dict(query_quote='my secrets')),
+            ('topic_unknown', 'practice', dict(topic='anything'))):
+        said = use(operation, **fields)
+        assert (said['status'], said['code']) == ('refused', code) and said['message']
+    assert not sent and not world.saved() and world.kept(seat) == ''
+
+
+@both
+def test_a_word_is_not_available_yet(world, seat):
+    sent = []
+    for client in world.access[seat].partner.clients.values():
+        client.client.exchange = lambda *args: sent.append(args)
+    said = world.access[seat].serve(seat, None, 'word', {'language': world.language, 'word_quote': 'x'})
+    assert said == dict(status='refused', code='tool_unavailable', message='Word lookup is not available yet.')
+    assert not sent
+
+
+@both
+def test_case_1_a_stop_before_the_last_check_sends_nothing(world, seat):
+    world.say(seat, world.sentence, 'Nice.')
+    use, access = world.turn(seat, ASK), world.access[seat]
+    choose = access.choices.choose
+
+    def stopped_while_choosing(*args):
+        choice = choose(*args)
+        assert use.stop()
+        return choice
+    access.choices.choose = stopped_while_choosing
+    said = use('save', turn_quotes=[world.sentence], reason_quote=WHY, correction_quote=CORRECT)
+    assert said['status'] == 'refused' and not world.saved()
+    world.provider.assert_not_called()
+
+
+@both
+def test_cases_3_and_4_a_slow_correction_blocks_nothing_and_a_stop_wins(world, seat):
+    """The stop note is lost here. The partner still gives no answer, and other work goes on meanwhile."""
+    world.say(seat, world.sentence, 'Nice.')
+    use, running, resume = world.turn(seat, ASK), threading.Event(), threading.Event()
+
+    def slow(*args, **options):
+        running.set()
+        assert resume.wait(15)
+        return world.provider.return_value
+    world.provider.side_effect = slow
+    tried = []
+
+    def lost(note):
+        tried.append(note)
+    world.stops._send = lost
+    other = 'mc' if seat == 'cos' else 'cos'
+    with ThreadPoolExecutor(1) as pool:
+        waiting = pool.submit(use, 'save', turn_quotes=[world.sentence], reason_quote=WHY, correction_quote=CORRECT)
+        try:
+            assert running.wait(8)
+            started = time.monotonic()
+            meanwhile = world.turn(other, 'What did I save about boats?')('find', query_quote='boats')
+            assert meanwhile['status'] == 'done' and time.monotonic() - started < 5
+            started = time.monotonic()
+            assert use.stop() and time.monotonic() - started < 1 and not waiting.done()
+        finally:
+            resume.set()
+        said = waiting.result(10)
+    assert said['status'] == 'refused' and world.corrected not in json.dumps(said)
+    assert len(world.saved()) == 1 and len(tried) == 1
+
+
+@both
+def test_cases_10_and_11_a_silent_host_is_named_and_hides_nothing(world, seat):
+    other = 'mc' if seat == 'cos' else 'cos'
+    refs = {}
+    for writer in (seat, other):
+        world.say(writer, world.sentence, 'Nice.')
+        refs[writer] = world.turn(writer, ASK)('save', turn_quotes=[world.sentence], reason_quote=WHY)['data']['reference']
+    with socket.socket() as silent:
+        silent.bind(('127.0.0.1', 0))
+        silent.listen()
+        world.ask[other].client.endpoint = replace(world.ask[other].client.endpoint, port=silent.getsockname()[1])
+        ask = world.turn(seat, 'What did I save about the supplier draft?')
+        found = ask('find', query_quote='supplier draft')
+        assert found['status'] == 'done', found
+        assert [row['reference'] for row in found['data']['matches']] == [refs[seat]]
+        assert CANNOT in found['message']
+        real = ask('open', reference=refs[other])
+        invented = ask('open', reference=dict(refs[other], platform_id=platform_ids.make('exc')))
+        assert real == invented and 'exchange' not in real['data'] and CANNOT in real['message']
+
+
+@both
+def test_case_16_after_a_restart_an_unconfirmed_save_stays_unknown(world, seat):
+    """The answer was lost and the host restarted. The same request reads back and never saves again."""
+    world.say(seat, world.sentence, 'Nice.')
+    use, first = world.turn(seat, ASK), world.access[seat]
+    client = first.partner.clients[world.language].client
+    send = client.exchange
+
+    def lost(*args):
+        send(*args)
+        raise TimeoutError
+    client.exchange = lost
+    fields = dict(turn_quotes=[world.sentence], reason_quote=WHY, correction_quote=CORRECT)
+    assert use('save', **fields)['status'] == 'unknown'
+    assert WHY in world.kept(seat)              # still needed to ask about the same save
+    # A new process: nothing in memory, the same private folder. The tutor has no fact yet that it restarted.
+    old = first.partner
+    partner = PartnerTutor(old.folder, {world.language: world.client(seat, None, world.tutor_port)}, None,
+                           read_turn=old.read_turn, authorize_save=old.authorize_save, stops=StopSender())
+    choices = OwnerChoices(old.folder, world.store.installation, first.choices.read_turn, first.choices.recent)
+    partner.lookup = choices.lookup
+    fresh = PartnerAccess(seat, partner, choices, first.turn)
+    routes = []
+    exchange = partner.clients[world.language].client.exchange
+    partner.clients[world.language].client.exchange = lambda *args: routes.append(args[2]) or exchange(*args)
+    world.app.config['live'] = False
+    said = use('save', access=fresh, **fields)
+    assert said['status'] == 'unknown', said
+    assert routes and all(route.endswith('/recover') for route in routes)
+    assert WHY in world.kept(seat) and len(world.saved()) == 1
+    world.app.config['live'] = True
+    said = use('save', access=fresh, **fields)
+    assert said['status'] == 'done', said
+    assert len(world.saved()) == 1 and WHY not in world.kept(seat)
+    world.provider.assert_called_once()
+
+
+def test_only_the_owners_own_turns_reach_a_tutor(signed):
+    ref = dict(conversation_id='cosc-1', turn_id='t-1')
+    from domains.cos.binding import Binding
+    good = Binding('turn', 'dev', OWNER, 'owner', 'owner', 'cosc-1', 'req', 'run', 'cos-agent-a', source_ref=ref)
+    turn = cos_turn({OWNER}, history.backend_session)
+    bound, source, asking = turn(good)
+    assert (bound.principal, bound.audience, bound.turn_id) == (names.principal(), 'owner', 'turn')
+    assert (source, asking) == (('cos', 'dev', names.principal(), 'cosc-1', 'req'), 't-1')
+    first = replace(good, audience='owner', source_ref=dict(ref, conversation_id=history.DEFAULT_CONVERSATION_ID))
+    assert turn(first)[1][3] == history.DEFAULT_CONVERSATION_ID
+    for bad in (dict(principal='72'), dict(audience='cosc-2'), dict(origin='service:mc'), dict(origin='service:telegram'),
+                dict(scope='meeting'), dict(source_ref=None), dict(owner_request_id=None), dict(read_only=True)):
+        with pytest.raises(NotOwnersTurn):
+            turn(replace(good, **bad))
+        said = PartnerAccess('cos', None, None, turn).serve('cos', replace(good, **bad), 'find', {})
+        assert said['status'] == 'refused'
+    note = SimpleNamespace(principal='72', conversation_id='c', note_request_id='n')
+    with pytest.raises(NotOwnersTurn):
+        mc_turn(OWNER)(note)
+    assert PartnerAccess('mc', None, None, mc_turn(OWNER)).serve('cos', note, 'find', {})['code'] == 'scope_denied'

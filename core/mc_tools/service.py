@@ -634,7 +634,8 @@ class ToolService:
                 self._check_tutor_turn(conn, caller, bound)
             return send(False)
 
-        answer = self.tutor_tool.serve("mc", bound, args["operation"], {}, dispatch=dispatch)
+        pointers = {key: value for key, value in args.items() if key != "operation"}
+        answer = self.tutor_tool.serve("mc", bound, args["operation"], pointers, dispatch=dispatch)
         compiled, _, refusal = self._admitting_policy(caller.tool)
         if refusal is not None or compiled.version != caller.policy_version:
             return refused("tool_policy_changed")

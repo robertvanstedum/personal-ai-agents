@@ -111,7 +111,8 @@ def _policy(folder, read_only):
     return policy.PolicySource(str(folder / "policy"), str(folder / "authority"))
 
 
-def _runtime(seat, folder, connect, source, resume_run=None, *, renew=False, native_turn=None, network=False, read_only=False):
+def _runtime(seat, folder, connect, source, resume_run=None, *, renew=False, native_turn=None, network=False, read_only=False,
+             audience="owner"):
     owner, conv, note = source[2:]
     run = resume_run or "chatcmpl_" + str(uuid4())
     instance = uuid4().hex if renew else INSTANCE
@@ -127,7 +128,7 @@ def _runtime(seat, folder, connect, source, resume_run=None, *, renew=False, nat
             bindings.start_epoch(str(uuid4()))
             assert create(None).test_client().post("/internal/cos/v1/instance", json={"instance": instance},
                                                    headers=AUTH).status_code == 200
-            assert bindings.record("turn-"+instance, principal=owner, origin="owner", scope="owner", audience="owner",
+            assert bindings.record("turn-"+instance, principal=owner, origin="owner", scope="owner", audience=audience,
                                    agent_entry=agent, session_user=user, lifetime_s=600, owner_request_id=note,
                                    supersession_key=TEST_ENV + ":owner", source_ref={"conversation_id": conv, "turn_id": native_turn or note})
             assert bindings.attach_run("turn-"+instance, run)
