@@ -29,3 +29,17 @@ def test_tutor_inventory_needs_a_real_adapter():
     assert all(result[t]["state"] == "disabled" for t in names)
     manifest = json.loads((ROOT / "domains/guild/manifest.json").read_text())
     assert {c["mc_tool"] for c in manifest["capabilities"] if c["id"].startswith("tutor.")} == names
+
+
+def test_mc_tutor_selection_is_operation_specific():
+    import pytest
+    from core.mc_tools.catalogue import validate, ArgumentsRefused
+    ref = dict(installation="one", environment="staging", domain="german", kind="exc", platform_id="example")
+    opening = dict(operation="open", language="german", reference=ref)
+    saving = dict(operation="save", language="portuguese", turn_quotes=["Bom dia"], correction_quote="please correct")
+    assert validate("minimoi_tutor_read", opening) == opening
+    assert validate("minimoi_tutor_save", saving) == saving
+    for args in (dict(opening, operation="find"), dict(opening, reference="example"),
+                 dict(opening, query_quote="invoice"), dict(operation="practice", language="german")):
+        with pytest.raises(ArgumentsRefused):
+            validate("minimoi_tutor_read", args)

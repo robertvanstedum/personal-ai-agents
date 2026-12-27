@@ -4,10 +4,13 @@ An opt-in non-production blueprint. No running app registers it. Bind a separate
 key registry, tutor root and numeric-owner mapping for each domain.
 """
 from dataclasses import asdict, replace
+from concurrent.futures import Future, wait
+import threading
+import time
 import hashlib
 import re
 
-from flask import Blueprint, Response, request
+from flask import Blueprint, Response, copy_current_request_context, request
 
 from core import names, platform_ids
 from core.domain_api.admission import caller_from_verified
@@ -19,7 +22,8 @@ from .return_context import Conversation
 from .tutor_history import OperationConflict, Record
 from .tutor_returns import QUESTIONS, Review, Turn
 from .tutor_search import search, clean_feedback, UNAVAILABLE
-from .tutor_sessions import Selection, TutorSessions
+from .tutor_permissions import SourceAnswers, StopNotes
+from .tutor_sessions import MissingSave, Selection, TutorSessions
 
 
 def _base(language):
@@ -129,7 +133,8 @@ def _result(ctx, result):
 
 
 def tutor_blueprint(*, language, installation, owner_id, registry, root, router, model, read_word, can_open=None,
-                    environment, receiver, admission, live_turn, request_ok, selection_ok, word_ok, record_ok, same_live_turn=None):
+                    environment, receiver, admission, live_turn, request_ok, selection_ok, word_ok, record_ok, same_live_turn=None,
+                    ask_sources=None, review_wait=19.0, confirmed_restart=None):
     """Build isolated dev or staging handlers. Actor, principal and user come solely from verified profiles.
 
     Lock order for a write is registry, native history, current rights. The native
@@ -147,9 +152,20 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
             (receiver.auth.domain, receiver.auth.installation, receiver.auth.environment, receiver.auth.lookup)
             == (language, installation, environment, registry.lookup), "receiver_mismatch")
     auth = receiver
+    stops = StopNotes(admission.store.directory)
+    require(0 < review_wait <= 19, "invalid_review_wait")
+    workers = threading.BoundedSemaphore(4)
 
     def dispatch(action, *, conversation_id=None, topic=None, word=None, recover_only=False, querying=False):
+        deadline = time.monotonic() + review_wait
         capability = language + ".tutor." + action
+        if action == "stop":
+            # Select a candidate capability only. Signature and rights checks follow.
+            candidate = registry.lookup(request.headers.get("X-MiniMoi-Key", ""))
+            if candidate is None:
+                return Response(status=401)
+            save = language + ".tutor.save"
+            capability = save if save in candidate.capabilities else language + ".tutor.read"
         try:
             ctx, raw = verify_request(auth, request, capability=capability)
         except DomainError as error:
@@ -157,6 +173,20 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
         profile = ctx.profile
 
         expected = caller_from_verified(ctx, kind="agent")
+        answers = SourceAnswers(ask_sources, profile.actor) if ask_sources is not None and action == "read" else None
+
+        # Only a trusted host fact about this operation may authorize post-restart
+        # receipt recovery. No transport argument can switch off live admission.
+        def restarted():
+            return recover_only and confirmed_restart is not None and confirmed_restart(ctx) is True
+
+        def live():
+            return stops.live(ctx) and (live_turn(ctx) is True or restarted())
+
+        def accessible(record):
+            if answers is not None:
+                return answers.permits(record)
+            return can_open is not None and can_open(profile, record) is True
 
         def guarded(permission, item, change):
             """Check current rights and identity at the effect. Provider work stays outside."""
@@ -175,9 +205,60 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
             def run():
                 auth.revalidate(ctx, capability=capability)
                 return change()
-            return admission.apply(profile.key_id, language + ".tutor." + permission, run,
-                                   expected=expected, live_turn=lambda: live_turn(ctx),
-                                   record_ok=available)
+            # A background completion and an Open can overlap. Never ask the
+            # registry for a key while another thread owns it and waits for rights.
+            with registry.admission():
+                return admission.apply(profile.key_id, language + ".tutor." + permission, run,
+                                       expected=expected, live_turn=live, record_ok=available)
+
+        def wait_review(record, review_once):
+            # Only the winning insert reaches here. Never queue another attempt.
+            if not workers.acquire(blocking=False):
+                return "review unavailable"
+            result = Future()
+            # The host may use the verified request's bound identity. The
+            # request body has already been consumed and is never reread.
+            @copy_current_request_context
+            def run_review():
+                try:
+                    return review_once()
+                except DomainError as exc:
+                    # Record a terminal denial only when it is authoritative.
+                    # An expired request or unavailable lock proves no denial.
+                    if exc.code in ("right_withdrawn", "record_refused"):
+                        def mark(finish):
+                            with admission._lock:
+                                receiver.lock.require_signed()
+                                finish("refused" if live() else "stopped")
+                        store.end_review(record, mark)
+                    raise
+            def run():
+                try:
+                    try:
+                        answer = run_review()
+                    finally:
+                        with admission._lock:
+                            stops.finish(ctx)
+                except Exception as exc:
+                    result.set_exception(exc)
+                else:
+                    result.set_result(answer)
+                finally:
+                    workers.release()
+            try:
+                guarded("review", record, lambda: stops.start(ctx))
+            except Exception:
+                workers.release()
+                raise
+            try:
+                threading.Thread(target=run, name="tutor-review", daemon=True).start()
+            except RuntimeError:
+                with admission._lock:
+                    stops.finish(ctx)
+                workers.release()
+                return "review unavailable"
+            done, _ = wait([result], timeout=max(0, deadline - time.monotonic()))
+            return result.result() if done else "review pending"
 
         def complete_review(record, attach):
             """Only finish an already dispatched review of this exact saved operation.
@@ -196,10 +277,10 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
             principal = replace(expected, expires_at=rights.expires_at)
             def finish():
                 admission.check(key, language + ".tutor.read", expected=principal,
-                                live_turn=lambda: live_turn(ctx), record_ok=current)
+                                live_turn=live, record_ok=current)
                 return attach()
             return admission.apply(key, language + ".tutor.review", finish, expected=principal,
-                                   live_turn=lambda: live_turn(ctx), record_ok=current)
+                                   live_turn=live, record_ok=current)
 
         def reply(value, status=200):
             blob = packed(value)
@@ -215,8 +296,7 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 # Filter individual candidates under live request authority. A
                 # denied record must not suppress unrelated visible exchanges.
                 def visible():
-                    return (isinstance(item, Record) and can_open is not None
-                            and can_open(profile, item) is True and record_ok(ctx, item) is True)
+                    return (isinstance(item, Record) and accessible(item) and record_ok(ctx, item) is True)
                 if not guarded(permission, None, visible):
                     return False
                 if not querying:
@@ -231,9 +311,25 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
         disclosed = []
         practice_sources = []
         saved_record = []
+        inserted = []
         try:
             require(profile.actor in ("cos", "mc") and profile.numeric_user_id == owner_id
                     and profile.principal == names.principal(), "scope_denied", 403)
+            if action == "stop":
+                require(decode(raw) == {"conversation_id": ctx.origin.conversation_id,
+                                        "requesting_turn": ctx.origin.turn_id}, "origin_mismatch")
+                def stop():
+                    auth.revalidate(ctx, capability=capability)
+                    stops.stop(ctx)
+                    return reply({"stopped": True})
+                with registry.admission():
+                    with admission._lock:
+                        rights = admission.store.load(profile.key_id)
+                        choice = next((language + ".tutor." + k for k in ("save", "read")
+                                       if language + ".tutor." + k in rights.rights & profile.capabilities), None)
+                        require(choice is not None, "scope_denied", 403)
+                        return admission.apply(profile.key_id, choice, stop, expected=expected,
+                                               live_turn=True, record_ok=True)
             if action == "word":
                 require(re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", word), "invalid_word")
                 auth.revalidate(ctx, capability=capability)
@@ -250,7 +346,12 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 platform_ids.parse(cid, "cnv")
                 caller = Conversation(installation, environment, profile.principal, profile.actor, cid)
                 store = TutorSessions(root, language, owner_id, installation, environment, profile.principal,
-                                      permitted, router, model, registry.admission, profile.key_id, guarded, complete_review)
+                                      permitted, router, model, registry.admission, profile.key_id, guarded, complete_review,
+                                      lambda record, receipt: inserted.append((record, receipt)), wait_review)
+                if answers is not None:
+                    guarded("read", None, lambda: True)
+                    candidates = store.source_candidates()
+                    answers.refresh(candidates)
                 if querying:
                     value, disclosed = search(store, caller, body)
                 elif action == "save":
@@ -258,32 +359,60 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                     require(permitted(caller, "read") and
                             (not selection.review_requested or permitted(caller, "review")), "scope_denied", 403)
                     writing = True
-                    result = store.submit(caller, selection, recover_only=recover_only)
+                    try:
+                        result = store.submit(caller, selection, recover_only=recover_only)
+                    except MissingSave:
+                        # A same-turn retry can race the first request. Only the
+                        # host can confirm that no original dispatch is still live.
+                        require(restarted(), "outcome_unconfirmed", 503)
+                        with registry.admission():
+                            return guarded("save", selection, lambda: reply(
+                                {"error": "not_saved", "state": "not_applied"}, 409))
+                    except DomainError as error:
+                        # Expiry cannot authorize a new effect or a late disclosure.
+                        # Confirm only this call's own completed insert, under current rights.
+                        if (not inserted or error.code not in ("scope_denied", "right_expired")
+                                or receiver.auth.clock() <= ctx.expires_at):
+                            raise
+                        record, pending = inserted[0]
+                        with registry.admission():
+                            return complete_review(record, lambda: reply(
+                                dict(_result(ctx, pending), cleaned=selection.cleaned)))
                     require(result is not None, "outcome_unconfirmed", 503)
                     value = dict(_result(ctx, result), cleaned=selection.cleaned)
-                    if recover_only and (same_live_turn is None or same_live_turn(ctx) is not True):
-                        # A restarted host receives a receipt and state only.
-                        value["feedback"] = None
+
                 else:
                     require((language, topic) in QUESTIONS, "unknown_topic")
+                    value = {"question": store.invite(caller, topic)}
+            if answers is not None and answers.clock() >= answers.until:
+                answers.refresh(candidates)
+                practice_sources.clear()
+                if querying:
+                    value, disclosed = search(store, caller, body)
+                else:
                     value = {"question": store.invite(caller, topic)}
             with registry.admission():
                 auth.revalidate(ctx, capability=capability)
                 # Even a question can reveal a prior topic after a source grant is withdrawn.
-                if any(can_open(profile, r) is not True for r in practice_sources):
+                if any(not accessible(r) for r in practice_sources):
                     value = {"question": None}
                 if any(not permitted(caller, "read", r) for r in disclosed):
                     value = {"message": UNAVAILABLE}
                 auth.revalidate(ctx, capability=capability)
                 def disclose():
                     if action == "save":
+                        if recover_only and (restarted() or live_turn(ctx) is not True or
+                                             same_live_turn is None or same_live_turn(ctx) is not True):
+                            value["feedback"] = None
                         require(len(saved_record) == 1, "record_refused", 403)
                         guarded("read", saved_record[0], lambda: True)
                         if selection.review_requested:
                             guarded("review", saved_record[0], lambda: True)
                     for item in disclosed + practice_sources:
+                        if answers is not None and not answers.permits(item):
+                            return reply({"message": UNAVAILABLE} if querying else {"question": None})
                         guarded("read", item, lambda: True)
-                    return reply(value)
+                    return reply(answers.notice(value) if querying and answers is not None else value)
                 # A query may legitimately return no records. Check the request
                 # itself and separately recheck each record we are disclosing.
                 if action == "save":
@@ -297,6 +426,10 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
             if writing:
                 return reply({"error": "outcome_unconfirmed", "state": "unknown"}, 503)
             return reply({"error": "request_refused", "state": "not_applied"}, 403)
+
+    @bp.post("/stops")
+    def stop_turn():
+        return dispatch("stop")
 
     @bp.post("/exchanges/query")
     def query():

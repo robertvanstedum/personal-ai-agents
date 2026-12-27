@@ -34,7 +34,9 @@ def _opening(record):
     state = "not requested"
     if req.review_requested:
         state = "review pending"
-        if record.review_finished:
+        if record.review_outcome:
+            state = record.review_outcome
+        elif record.review_finished:
             state = "reviewed" if record.feedback else "review unavailable"
     reason = clean(req.reason)
     turns = [dict(asdict(t), text=clean(t.text)) for t in req.turns]

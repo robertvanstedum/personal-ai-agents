@@ -62,6 +62,7 @@ class Record:
     fingerprint: str
     review_finished: bool = False
     feedback: TutorFeedback | None = None
+    review_outcome: Literal["stopped", "refused"] | None = None
 
     @property
     def reference(self) -> Reference:
@@ -108,7 +109,7 @@ def resolve_exchange(caller: Conversation, reference: Reference, records: Iterab
 
 def requested_review(caller: Conversation, record: Record, *, created: bool,
                      finish: Callable[[Record, Record], bool], allowed: Callable,
-                     routers: dict, model: str, completion=None) -> Review | Literal["review pending"] | None:
+                     routers: dict, model: str, completion=None) -> Review | Literal["review pending", "stopped", "refused"] | None:
     """Dispatch only for the transaction winner and replay finished feedback in its origin.
 
     Bind created to the domain insert outcome, never partner input. A retry of
@@ -119,6 +120,8 @@ def requested_review(caller: Conversation, record: Record, *, created: bool,
     if caller != request.origin or not request.review_requested:
         return None
     exchange = request._exchange(record.exchange_id)
+    if record.review_outcome:
+        return record.review_outcome if _visible(caller, record, allowed) else None
     if record.review_finished:
         return Review(exchange, record.feedback) if _visible(caller, record, allowed) else None
     if created is not True:

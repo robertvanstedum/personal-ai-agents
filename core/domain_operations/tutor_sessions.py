@@ -4,7 +4,7 @@ No default data path or live partner registration. Construct only from a trusted
 domain binding with its numeric user, current access callback and tutor router.
 """
 from contextlib import contextmanager, nullcontext
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -40,6 +40,10 @@ def _wording(turns):
     return tuple((turn.speaker, turn.text) for turn in turns)
 
 
+class MissingSave(ValueError):
+    """A read-only reconciliation found no record in the locked native history."""
+
+
 @dataclass(frozen=True)
 class Return:
     reference: Reference
@@ -59,6 +63,9 @@ def _decode(row):
         data["feedback"] = TutorFeedback(feedback["summary"], tuple(feedback["strengths"]),
                                          tuple(Correction(**c) for c in feedback["corrections"]))
     record = Record(request=Request(**fields), **data)
+    if record.review_outcome is not None and (record.review_outcome not in ("stopped", "refused")
+            or record.feedback is not None or not record.review_finished or not record.request.review_requested):
+        raise ValueError("Invalid correction outcome")
     # Validate persisted kinds and request fingerprint before recovery.
     return tutor_record(record.request, record, saved_at=record.saved_at)
 
@@ -107,6 +114,8 @@ class TutorSessions:
     credential_name: str | None = None
     guarded: Callable | None = None
     complete_review: Callable | None = None
+    inserted: Callable | None = None
+    wait_review: Callable | None = None
 
     def __post_init__(self):
         if type(self.user_id) is not int or self.user_id <= 0:
@@ -160,6 +169,18 @@ class TutorSessions:
             if record.request.language == self.language and self._scope(record.request.origin):
                 yield path, row, record
 
+    def end_review(self, pending, mark):
+        """Mark only the matching pending insert. Never attach words on denial."""
+        with self.admission(), self._history() as (data, rows):
+            matches = [(p, row) for p, row, record in self._entries(rows) if record == pending]
+            if len(matches) != 1 or pending.review_finished:
+                return
+            path, row = matches[0]
+            def finish(outcome):
+                _attach(row, replace(pending, review_finished=True, review_outcome=outcome))
+                write_document(path, row if data is None else data)
+            mark(finish)
+
     def _finish(self, pending, completed):
         caller = pending.request.origin
         if not self.complete_review and not self._allows(caller, "review", pending):
@@ -201,7 +222,7 @@ class TutorSessions:
             matches = [(row, r) for _, row, r in entries
                        if r.request.origin.partner == caller.partner and r.request.operation_id == op]
             if recover_only and not matches:
-                return None
+                raise MissingSave()
             if len(matches) > 1:
                 raise ValueError("Ambiguous tutor operation")
             stamp = datetime.now(timezone.utc).isoformat()
@@ -242,25 +263,39 @@ class TutorSessions:
                     self.guarded("save", selection, insert)
                 else:
                     insert()
+        if self.inserted and prior is None and request.review_requested:
+            self.inserted(record, Return(record.reference, session_id, "review pending", record.saved_at, False))
+
         def finished(_exchange):
             with self.admission():
                 return self.complete_review(record, lambda: True)
 
-        review = requested_review(caller, record, created=prior is None, finish=self._finish,
-                                  allowed=lambda c, r: self._allows(c, "review", r) and self._allows(c, "read", r),
-                                  routers={self.language: self.router}, model=self.model,
-                                  completion=finished if self.complete_review else None)
+        def review_once():
+            return requested_review(caller, record, created=prior is None, finish=self._finish,
+                                    allowed=lambda c, r: self._allows(c, "review", r) and self._allows(c, "read", r),
+                                    routers={self.language: self.router}, model=self.model,
+                                    completion=finished if self.complete_review else None)
+
+        if prior is None and request.review_requested and self.wait_review:
+            review = self.wait_review(record, review_once)
+        else:
+            review = review_once()
         if request.review_requested and review is None:
             return None
         if not self._allows(caller, "read", record):
             return None
         return Return(record.reference, session_id, review, record.saved_at, prior is not None)
 
+    def source_candidates(self):
+        """Snapshot before calling a host. The host receives only its own source IDs."""
+        with self.admission(), self._history() as (_, rows):
+            return [record for _, _, record in self._entries(rows)]
+
     def visible_history(self, caller):
         """Filter before matching. Refuse an uncertain order instead of guessing first or latest."""
         if not self._allows(caller, "read"):
             return []
-        with self._history() as (_, rows):
+        with self.admission(), self._history() as (_, rows):
             visible = [(row.get("partner_order"), r) for _, row, r in self._entries(rows)
                        if self._allows(caller, "read", r)]
             if (any(type(n) is not int or n <= 0 for n, _ in visible)
@@ -272,7 +307,7 @@ class TutorSessions:
         """Return only an exact accessible exchange. Missing, expired and denied references stay silent."""
         if not self._allows(caller, "read"):
             return None
-        with self._history() as (_, rows):
+        with self.admission(), self._history() as (_, rows):
             return resolve_exchange(caller, reference, (r for _, _, r in self._entries(rows)),
                                     allowed=lambda c, r: self._allows(c, "read", r))
 
@@ -280,7 +315,7 @@ class TutorSessions:
         """Find a practice opportunity in this tutor without an ID. Never return the target or transcript."""
         if not self._allows(caller, "read"):
             return None
-        with self._history() as (_, rows):
+        with self.admission(), self._history() as (_, rows):
             return later_question(caller, (r for _, _, r in self._entries(rows)), language=self.language,
                                   topic=topic, questions=QUESTIONS,
                                   allowed=lambda c, r: self._allows(c, "read", r))

@@ -106,9 +106,15 @@ def signed(tutor, tmp_path, request):
     app.config["record_access"] = True
     admission = app.extensions["admission"] = Admission(rights)
     app.extensions["receiver"] = receiver
-    app.register_blueprint(tutor_blueprint(language=language, installation=store.installation, environment=env,
+    settings = getattr(request, "param", {})
+    if "hosts" in settings:
+        app.extensions["hosts"] = {seat: Mock(side_effect=lambda reader, batch: [True]*len(batch))
+                                   for seat in profiles}
+    app.register_blueprint(tutor_blueprint(ask_sources=app.extensions.get("hosts"),
+        review_wait=settings.get("wait", 19), language=language, installation=store.installation, environment=env,
         owner_id=store.user_id, registry=registry, root=store.root, router=store.router, model=store.model,
         read_word=native.visible_word, can_open=lambda p, r: app.config["allow_exchange"](p, r),
+        confirmed_restart=lambda ctx: app.config.get("restart_operation") == ctx.operation_id,
         same_live_turn=lambda ctx: app.config.get("retry_operation") == ctx.operation_id,
         receiver=receiver, admission=admission, live_turn=lambda ctx: app.config["live"] and app.config.get("bound", lambda c: True)(ctx),
         request_ok=lambda ctx: app.config["access"] and app.config.get("current", lambda c: True)(ctx),
@@ -452,7 +458,9 @@ def test_expiry_allows_attachment_but_no_late_words(signed, tutor, seat):
         return provider.return_value
     provider.side_effect = expire
     req = select(seat)
-    assert isinstance(client(seat).submit(req), Unknown)
+    late = client(seat).submit(req)
+    assert isinstance(late, Verified) and late.body["review"] == "review pending"
+    assert late.body["feedback"] is None
     # A fresh signed request can recover the state after the clock settles.
     receiver.auth.clock = time.time
     tick = app.extensions["test_tick"]
@@ -463,6 +471,7 @@ def test_expiry_allows_attachment_but_no_late_words(signed, tutor, seat):
     new_client.client.clock = receiver.auth.clock
     recovered = new_client.submit(req, recover_only=True)
     assert isinstance(recovered, Verified)
+    assert late.body["reference"] == recovered.body["reference"]
     assert recovered.receipt["replayed"] and recovered.body["review"] == "reviewed"
     assert recovered.body["feedback"] is None
     from core.domain_operations.return_context import Reference
@@ -531,4 +540,160 @@ def test_recovery_feedback_requires_same_live_turn(signed, tutor, seat):
     recovered = client(seat).submit(req, recover_only=True)
     assert recovered.body["reference"] == first.body["reference"]
     assert recovered.body["review"] == "reviewed" and recovered.body["feedback"] is None
+    tutor[2].assert_called_once()
+
+
+@pytest.mark.parametrize("signed", [{"hosts": True}], indirect=True)
+@pytest.mark.parametrize("seat,other", [("cos","mc"), ("mc","cos")])
+def test_batched_source_outage(signed, tutor, seat, other):
+    from core.domain_operations.return_context import Reference
+    client, select, _, _, app, _ = signed
+    hosts = app.extensions["hosts"]
+    req = select(seat)
+    own = client(seat).submit(req)
+    hidden = client(other).submit(select(other))
+    hosts[other].side_effect = lambda reader, batch: None
+    origin = _reader(seat)
+    found = client(seat).find(origin, req.reason).body
+    assert [r["reference"] for r in found["matches"]] == [own.body["reference"]]
+    assert "cannot be checked right now" in found["message"]
+    for host in hosts.values():
+        host.assert_called_once()
+        reader, batch = host.call_args.args
+        assert reader == seat and len(batch) == 1
+        assert set(batch[0]) == {"conversation_id", "requesting_turn", "turns"}
+        assert req.reason not in str(batch)
+    ref = Reference(**hidden.body["reference"])
+    missing = replace(ref, platform_id=platform_ids.make("exc"))
+    denied = client(seat).open_exchange(origin, ref).body
+    assert denied == client(seat).open_exchange(origin, missing).body
+    assert "cannot be checked right now" in denied["message"]
+    hosts[other].side_effect = lambda reader, batch: [1]
+    assert client(seat).open_exchange(origin, ref).body == denied
+    hosts[other].side_effect = lambda reader, batch: [True]
+    assert "exchange" in client(seat).open_exchange(origin, ref).body
+
+
+@pytest.mark.parametrize("signed", [{"wait": 0.15}], indirect=True)
+@pytest.mark.parametrize("seat", ["cos", "mc"])
+@pytest.mark.parametrize("stop", [False, True])
+def test_pending_then_open_or_stop(signed, tutor, seat, stop):
+    from core.domain_operations.return_context import Reference
+    from core.domain_api.contract import RouteRule
+    import time
+    client, select, _, _, app, _ = signed
+    req = select(seat)
+    partner = client(seat)
+    entered, resume = threading.Event(), threading.Event()
+    running = []
+    def slow(*args, **kwargs):
+        running.append(threading.current_thread())
+        entered.set()
+        assert resume.wait(6)
+        return tutor[2].return_value
+    tutor[2].side_effect = slow
+    try:
+        saved = partner.submit(req)
+        assert entered.is_set() and isinstance(saved, Verified)
+        assert saved.body["review"] == "review pending" and saved.body["feedback"] is None
+        ref = Reference(**saved.body["reference"])
+        reader = _reader(seat)
+        assert partner.open_exchange(reader, ref).body["exchange"]["review"] == "review pending"
+        if stop:
+            # Stand-in for the new 1.4 route entry only. Use real signatures, nonces and grants.
+            route = partner.base + "/stops"
+            table = app.extensions["receiver"].auth.routes
+            table.exact.setdefault(route, RouteRule("question", frozenset({"2"}), frozenset({"POST"}), conversation=True))
+            origin = RequestOrigin(req.origin.installation, req.origin.conversation_id, req.requesting_turn)
+            body = dict(conversation_id=origin.conversation_id, requesting_turn=origin.turn_id)
+            for _ in range(2):
+                assert partner.client.ask(route, body, origin=origin, capability=req.language+".tutor.save").body == {"stopped": True}
+            assert isinstance(partner.submit(req, recover_only=True), (Unknown, NotApplied))
+    finally:
+        resume.set()
+        for thread in running:
+            thread.join(4)
+            assert not thread.is_alive()
+    opened = partner.open_exchange(reader, ref).body["exchange"]
+    assert bool(opened["feedback"]) is not stop
+    assert opened["review"] == ("stopped" if stop else "reviewed")
+    tutor[2].assert_called_once()
+
+
+def test_trial_startup(tutor, tmp_path, monkeypatch):
+    from core.domain_api import protocol
+    from core.domain_api.contract import RouteRule
+    from core.domain_api.provision import provision_tutor_keys, provision_tutor_rights
+    from core.domain_operations.tutor_startup import install_tutor
+    import time
+    store, _, provider, server, _ = tutor
+    assert not server.install_partner_tutor()
+    assert not server.install_partner_tutor({"enabled": True, "environment": "prod"})
+    key_root = tmp_path / "private-keys"
+    scope = dict(environment=store.environment, installation=store.installation)
+    provision_tutor_keys(key_root, principal=store.principal, numeric_user_id=store.user_id, **scope)
+    provision_tutor_rights(key_root, expires_at=time.time()+300, **scope)
+    settings = dict(scope, key_root=key_root, owner_id=store.user_id, enabled=True, model="fixture",
+                    router=provider, ask_sources={s: Mock() for s in ("cos", "mc")},
+                    **{k: Mock(return_value=False) for k in
+                       ("live_turn", "request_ok", "selection_ok", "word_ok", "record_ok")})
+    trial = Flask("isolated_tutor")
+    trial.add_url_rule("/page", "page", lambda: "ready")
+    def install(app, options):
+        return install_tutor(app, language=store.language, root=tmp_path/"history", read_word=Mock(), settings=options)
+    (tmp_path/"history").mkdir()
+    assert not install(trial, dict(settings, owner_id=72))
+    base = protocol.tutor_signed_routes
+    def routes(domain):
+        table = base(domain)
+        table.exact.setdefault(f"/internal/domain-api/v1/{domain}/tutor/stops",
+                               RouteRule("question", frozenset({"2"}), frozenset({"POST"}), conversation=True))
+        return table
+    monkeypatch.setattr(protocol, "tutor_signed_routes", routes)
+    assert install(trial, settings)
+    try:
+        assert not install(Flask("duplicate"), settings)
+        assert trial.test_client().get("/page").data == b"ready"
+        prefix = f"/internal/domain-api/v1/{store.language}/tutor"
+        assert trial.test_client().post(prefix+"/stops", json={}).status_code == 401
+        assert trial.test_client().post(prefix+"/exchanges", json={}).status_code != 200
+        provider.assert_not_called()
+    finally:
+        trial.extensions["partner_tutor"].close()
+
+
+def test_stop_lifetime_and_restart(tmp_path):
+    from types import SimpleNamespace
+    from core.domain_operations.tutor_permissions import StopNotes
+    now = [10]
+    notes = StopNotes(tmp_path, lambda: now[0])
+    profile = SimpleNamespace(installation="one", environment="dev", domain="german", principal="owner",
+                              numeric_user_id=71, actor="cos")
+    ctx = SimpleNamespace(profile=profile, origin=_reader("cos"))
+    notes.start(ctx)
+    notes.stop(ctx)
+    assert not StopNotes(tmp_path, lambda: now[0]).live(ctx)
+    profile.actor = "mc"
+    assert notes.live(ctx)
+    profile.actor = "cos"
+    now[0] += 61
+    assert not notes.live(ctx)
+    notes.finish(ctx)
+    assert notes.live(ctx)
+
+
+@pytest.mark.parametrize("seat", ["cos", "mc"])
+def test_restart_does_not_need_a_new_turn_or_create_an_exchange(signed, tutor, seat):
+    client, select, _, _, app, _ = signed
+    partner, req = client(seat), select(seat)
+    first = partner.submit(req)
+    app.config.update(live=False, restart_operation=req.operation_id, retry_operation=req.operation_id)
+    receipt = partner.submit(req, recover_only=True)
+    assert receipt.body["reference"] == first.body["reference"]
+    assert receipt.body["feedback"] is None and receipt.body["review"] == "reviewed"
+    missing = select(seat)
+    app.config["restart_operation"] = missing.operation_id
+    assert not isinstance(partner.submit(missing), Verified)
+    absent = partner.submit(missing, recover_only=True)
+    assert isinstance(absent, NotApplied) and absent.code == "not_saved"
     tutor[2].assert_called_once()

@@ -1818,7 +1818,21 @@ def api_pt_persona_advance():
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
+def install_partner_tutor(settings=None):
+    """INIT-2026-0036. The isolated host injects its signed trial settings before serving."""
+    if not settings:
+        return False
+    try:
+        from core.domain_operations.tutor_startup import install_tutor
+        return install_tutor(app, language="portuguese", root=_PT_DATA_DIR,
+                             read_word=visible_word, settings=settings)
+    except Exception:
+        app.logger.warning("Partner tutor unavailable. Specialist pages remain available.")
+        return False
+
+
 def main():
+    install_partner_tutor(app.config.get("PARTNER_TUTOR"))
     port = int(os.environ.get("PORT", 8770))
     app.run(host="0.0.0.0", port=port, debug=False)
 

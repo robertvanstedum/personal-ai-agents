@@ -150,6 +150,14 @@ def validate(name: str, arguments) -> dict:
             _check(props[key], value, (name, key) in MULTILINE)
         except ArgumentsRefused as exc:
             raise ArgumentsRefused(str(exc), problems(invalid=[key])) from None
+    if name in {"minimoi_tutor_save", "minimoi_tutor_read"} and set(arguments) != {"operation"}:
+        # Host-held choices take only an operation. A proposal must supply
+        # exactly the fields for its own operation, never a different action.
+        fields = {"save": ("turn_quotes", "reason_quote", "correction_quote"),
+                  "open": ("reference",), "find": ("query_quote", "which"), "practice": ("topic",)}
+        keys = fields.get(arguments["operation"])
+        if not keys or not {"language", keys[0]} <= arguments.keys() <= {"operation", "language", *keys}:
+            raise ArgumentsRefused("tool_arguments_invalid")
     return dict(arguments)
 
 

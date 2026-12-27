@@ -40,6 +40,13 @@ const UNKNOWN = 'MiniMoi could not confirm what happened. Do not repeat it; tell
 // Anthropic rejects top-level combinators before any tool can run. Project only
 // the known contact conditional for provider display; execution keeps the catalogue.
 function providerParameters(spec) {
+  if (TUTOR_TOOLS.has(spec.name)) {
+    const params = structuredClone(spec.parameters);
+    params.required = ['operation','language'];
+    if (spec.name === 'minimoi_tutor_save') params.required.push('turn_quotes');
+    else params.properties.operation.enum = ['find','open','practice'];
+    return params;
+  }
   if (spec.name !== 'minimoi_agent_contact') return spec.parameters;
   const {allOf, ...parameters} = spec.parameters;
   return structuredClone(parameters);
@@ -534,6 +541,16 @@ export function announcer({url, token, instance = INSTANCE, fetchImpl = fetch, s
 }
 
 // INIT-2026-0036 Language. An allowlist alone cannot enable a new private tool.
+// The listener also serves host-held selections. The model must always
+// identify the exact owner passages and never supply a vocabulary row ID.
+function tutorArguments(args) {
+  const fields = {save:['turn_quotes','reason_quote','correction_quote'], find:['query_quote','which'],
+    open:['reference'], practice:['topic']};
+  const keys = Object.hasOwn(fields, args.operation) && fields[args.operation];
+  return keys && Object.hasOwn(args,'language') && Object.hasOwn(args,keys[0]) &&
+    Object.keys(args).every(k => ['operation','language',...keys].includes(k));
+}
+
 const TUTOR_TOOLS = new Set(['minimoi_tutor_save', 'minimoi_tutor_read']);
 export function toolFactory({tutorEnabled = false, endpoint, token, tokenFile, agents, tools, diskPaths, docker, fetchImpl = fetch,
                              allowTokenReadableByAgent = false, configuredWorkspaceOnly = [], sealer, instance = INSTANCE, hostPython, hostHelper, hostDeniedPaths = [], hostArtifactHelper, hostArtifactRoot, hostCareerHelper, hostCareerKit}) {
@@ -591,6 +608,7 @@ export function toolFactory({tutorEnabled = false, endpoint, token, tokenFile, a
         const args = opened.args;
         const boardTool = spec.name.startsWith('minimoi_board_') || spec.name === 'minimoi_clarify_action' || spec.name === 'minimoi_working_write';
         if (!(boardTool ? checkBoardValue(spec.parameters, args) : checkArguments(spec.parameters, args, spec.name))
+            || (TUTOR_TOOLS.has(spec.name) && !tutorArguments(args))
             || (spec.name === 'minimoi_agent_contact' && !contactModeMatches(args))
             || (spec.name === 'minimoi_recall' && !recallArguments(args))) {
           return text('Those arguments do not fit this tool, so nothing was sent to MiniMoi.', {status: 'refused', code: 'arguments_invalid'});

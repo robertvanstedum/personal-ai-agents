@@ -783,8 +783,10 @@ test('INIT-0036 only opted-in MC gets tutor tools and sees the authorized answer
     const operation = i ? 'practice' : 'save';
     const bad = await call(t, 'bad'+i, {operation, text:'extra'});
     assert.equal(bad.details.code,'arguments_invalid');
-    const ok = await call(t, 'ok'+i, {operation});
+    const proposal = i ? {operation:'find',language:'german',query_quote:'greeting'} :
+      {operation,language:'portuguese',turn_quotes:['Bom dia'],correction_quote:'please correct'};
+    const ok = await call(t, 'ok'+i, proposal);
     assert.match(ok.content[1].text,/Synthetic practice/);
-    assert.deepEqual(JSON.parse(sent[i].init.body),{arguments:{operation}});
+    assert.deepEqual(JSON.parse(sent[i].init.body),{arguments:proposal});
   }
 });
