@@ -133,27 +133,39 @@ def _load_existing(path):
         raise DomainError('key_already_present') from None
 
 
+def _pair_matches(existing, profile):
+    return (existing.key_id == profile.key_id and existing.actor == profile.actor
+            and existing.domain == profile.domain
+            and existing.environment == profile.environment
+            and existing.installation == profile.installation
+            and existing.principal == profile.principal
+            and existing.numeric_user_id == profile.numeric_user_id
+            and existing.capabilities == profile.capabilities)
+
+
 def _plan_pair(caller, receiver, profile):
     document = encode_profile(profile)
     c_exists, r_exists = caller.exists(), receiver.exists()
     if not c_exists and not r_exists:
         return document, True, True
     if c_exists and r_exists:
-        raise DomainError('key_already_present')
+        left = _load_existing(caller)
+        right = _load_existing(receiver)
+        require(_pair_matches(left, profile) and _pair_matches(right, profile)
+                and encode_profile(left) == encode_profile(right), 'key_already_present')
+        return encode_profile(left), False, False
     existing = _load_existing(caller if c_exists else receiver)
-    require(existing.key_id == profile.key_id and existing.actor == profile.actor
-            and existing.domain == profile.domain
-            and existing.environment == profile.environment
-            and existing.installation == profile.installation
-            and existing.principal == profile.principal
-            and existing.numeric_user_id == profile.numeric_user_id
-            and existing.capabilities == profile.capabilities, 'key_already_present')
+    require(_pair_matches(existing, profile), 'key_already_present')
     return encode_profile(existing), not c_exists, not r_exists
 
 
 def provision_tutor_keys(root, *, environment, installation, principal, numeric_user_id,
                          actors=PARTNER_ACTORS, domains=TUTOR_DOMAINS):
-    """Write caller and receiver copies. Finishes a matching half pair. Changes no live key."""
+    """Write caller and receiver copies. Recovers a matching half pair.
+
+    A complete matching pair is left in place during recovery. A second full
+    setup is refused. Changes no live key.
+    """
     require_signed_environment(environment)
     require(isinstance(principal, str) and principal, 'key_profile_invalid')
     require(type(numeric_user_id) is int and numeric_user_id > 0, 'key_profile_invalid')
@@ -169,6 +181,8 @@ def provision_tutor_keys(root, *, environment, installation, principal, numeric_
                 principal=principal, numeric_user_id=numeric_user_id)
             document, write_caller, write_receiver = _plan_pair(caller, receiver, profile)
             planned.append((profile, document, caller, receiver, write_caller, write_receiver))
+    if not any(item[4] or item[5] for item in planned):
+        raise DomainError('key_already_present')
     written = []
     for profile, document, caller, receiver, write_caller, write_receiver in planned:
         if write_caller:

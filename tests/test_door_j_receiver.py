@@ -516,3 +516,88 @@ def test_setup_script_requires_principal_and_owner_number(tmp_path):
     )
     assert result.returncode != 0
     assert 'secret' not in result.stdout.lower()
+
+
+def test_retry_after_fourth_write_finishes_matching_pairs(tmp_path, monkeypatch):
+    import core.domain_api.provision as api
+
+    original = api.write_private
+    writes = []
+
+    def interrupted(path, document):
+        writes.append(path)
+        if len(writes) == 4:
+            raise OSError('interrupted')
+        original(path, document)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(api, 'write_private', interrupted)
+        with pytest.raises(OSError):
+            provision(tmp_path)
+    assert len(writes) == 4
+    provision(tmp_path)
+    for seat in ('cos', 'mc'):
+        for domain in ('german', 'portuguese'):
+            key = load_caller_profile(tmp_path, actor=seat, domain=domain, environment='staging')
+            registry = load_receiver_profiles(
+                tmp_path, domain=domain, installation='production', environment='staging',
+                allowed_actors={seat})
+            assert registry.lookup(key.key_id) == key
+    with pytest.raises(DomainError, match='key_already_present'):
+        provision(tmp_path)
+
+
+def test_failed_open_releases_the_receiver_lock(tmp_path):
+    provision(tmp_path)
+    registry = load_receiver_profiles(
+        tmp_path, domain='german', installation='production', environment='staging',
+        allowed_actors={'cos'})
+    args = dict(domain='german', environment='staging', installation='production',
+                folder=tmp_path / 'locks', lookup=registry.lookup)
+    with pytest.raises(DomainError, match='receiver_scope_invalid'):
+        SignedReceiver.open(**args, allowed_actors=set())
+    receiver = SignedReceiver.open(**args, allowed_actors={'cos'}, wait_s=0)
+    receiver.close()
+
+
+def test_apply_reads_live_turn_inside_admission(tmp_path):
+    clock = Clock()
+    provision(tmp_path)
+    key = load_caller_profile(tmp_path, actor='cos', domain='german', environment='staging')
+    receiver = open_receiver(tmp_path, clock, wait_s=0)
+    raw = save_raw()
+    headers = signed(key, route=SAVE, raw=raw, operation=OP, kind='change',
+                     selected_message_ids=(TRN2,))
+    verified = receiver.verify(method='POST', route=SAVE, raw=raw, headers=headers,
+                               capability=SAVE_RIGHT)
+    store = RightsStore(tmp_path / 'rights')
+    store.write(caller_from_verified(verified, kind='agent'))
+    admission = Admission(store, clock=clock.time)
+    live = {'turn': True}
+    started, order = threading.Event(), []
+
+    def hold():
+        with admission._lock:
+            started.set()
+            time.sleep(0.05)
+            live['turn'] = False
+            order.append('cleared')
+
+    def waiter():
+        started.wait(1)
+        try:
+            receiver.apply(
+                verified, admission, SAVE_RIGHT, lambda: order.append('saved') or 'new',
+                record_ok=True, live_turn=lambda: live['turn'])
+            order.append('yes')
+        except DomainError as error:
+            order.append(error.code)
+
+    first = threading.Thread(target=hold)
+    second = threading.Thread(target=waiter)
+    first.start()
+    second.start()
+    first.join()
+    second.join()
+    assert order == ['cleared', 'record_refused']
+    receiver.close()

@@ -127,15 +127,19 @@ class SignedReceiver:
         lock = ReceiverLock.acquire(
             folder, domain=domain, installation=installation, environment=environment,
             wait_s=wait_s, monotonic=monotonic)
-        auth_kwargs = dict(kwargs)
-        if clock is not None:
-            auth_kwargs['clock'] = clock
-        if monotonic is not None:
-            auth_kwargs['monotonic'] = monotonic
-        auth = tutor_authenticator(
-            lookup, domain=domain, environment=environment, installation=installation,
-            **auth_kwargs)
-        return cls(lock, auth, allowed_actors=allowed_actors)
+        try:
+            auth_kwargs = dict(kwargs)
+            if clock is not None:
+                auth_kwargs['clock'] = clock
+            if monotonic is not None:
+                auth_kwargs['monotonic'] = monotonic
+            auth = tutor_authenticator(
+                lookup, domain=domain, environment=environment, installation=installation,
+                **auth_kwargs)
+            return cls(lock, auth, allowed_actors=allowed_actors)
+        except BaseException:
+            lock.close()
+            raise
 
     def pages_open(self):
         """Specialist pages keep working during the wait and without the lock."""
@@ -180,8 +184,6 @@ class SignedReceiver:
                 record_ok=record_ok, live_turn=True,
                 gate=self._gate(verified, verified.capability))
             return already_done
-        require(type(live_turn) is bool, 'record_refused', 403)
-        require(live_turn, 'record_refused', 403)
         return admission.apply(
             verified.profile.key_id, capability, change, expected=expected,
             record_ok=record_ok, live_turn=live_turn,
