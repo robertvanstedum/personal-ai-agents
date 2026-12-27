@@ -29,7 +29,7 @@
     <button class="day-btn" data-day="gestern">Gestern</button>
   </div>
 
-  <!-- Staleness notice (shown when pool is older than yesterday) -->
+  <!-- Staleness notice (shown when the pool is more than a week old) -->
   <div id="lesen-stale-notice" class="lesen-stale-notice" style="display:none">
     <span id="lesen-stale-text"></span>
     <button class="strip-action-btn" id="btn-artikel-laden"
@@ -291,13 +291,13 @@
 
     applyDayFilter(currentDay);
 
-    // Staleness notice — show if newest article is older than yesterday
+    // Staleness notice — the pool is refreshed once a week, so show it only when the newest article is older than that
     const staleNotice = document.getElementById('lesen-stale-notice');
     const staleText = document.getElementById('lesen-stale-text');
     if (staleNotice) {
       if (heuteDate) {
-        const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
-        if (heuteDate < yesterday) {
+        const weekAgo = new Date(Date.now() - 8 * 864e5).toISOString().slice(0, 10);
+        if (heuteDate < weekAgo) {
           const days = Math.round((Date.now() - new Date(heuteDate)) / 864e5);
           staleText.textContent = `Letzte Aktualisierung vor ${days} Tag${days === 1 ? '' : 'en'}`;
           staleNotice.style.display = '';

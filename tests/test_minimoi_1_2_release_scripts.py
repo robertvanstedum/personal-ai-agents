@@ -513,3 +513,63 @@ def test_mc_layer_takes_the_release_image_over_a_stale_env_file(tmp_path):
     assert out.returncode == 0, out.stderr
     services = json.loads(out.stdout)["services"]
     assert services["mc-agent"]["image"] == "release:image" and services["mc-relay"]["image"] == "release:image"
+
+
+# ── the runtime's default model for turns that name no route is the host's (specs/mm13-path2.md section 22) ─────────────
+
+GROK, GROK_MID = "minimoi-gateway/minimoi-xai-strong", "minimoi-gateway/minimoi-xai-mid"
+ASTRA, SOL, LUNA = "openai/gpt-6-astra", "openai/gpt-6-sol", "openai/gpt-6-luna"
+SYNTHETIC_KEY = "sk-synthetic-test-key-not-real"
+RENDER_CASES = pytest.mark.parametrize("setting,primary,on_astra,on_sol", [
+    (None, GROK, GROK, GROK), ("", "", ASTRA, SOL), (GROK_MID, GROK_MID, GROK_MID, GROK_MID)])
+
+
+def _runtime_default(script, env):
+    """What the image's own policy makes of the environment Compose rendered."""
+    if not shutil.which("node"):
+        pytest.skip("node needed for the runtime's policy")
+    run = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30, cwd=ROOT,
+                         env={"PATH": os.environ.get("PATH", ""), **{k: str(v) for k, v in env.items() if v is not None}})
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+@RENDER_CASES
+@pytest.mark.parametrize("plan", [{}, {"MINIMOI_COS_PLAN_MODEL": SOL, "MINIMOI_COS_PLAN_ROUTES": f"{ASTRA},{LUNA}"}])
+def test_cos_default_is_the_hosts(tmp_path, setting, primary, on_astra, on_sol, plan):
+    host = {} if setting is None else {"MINIMOI_COS_PRIMARY_ROUTE": setting}
+    out = _render(tmp_path, "docker-compose.prod.yml", LAYER_12, profile="minimoi-1-2", **{**SETUP_ENV, **plan, **host})
+    assert out.returncode == 0, out.stderr
+    env = json.loads(out.stdout)["services"]["cos-agent-a"]["environment"]
+    assert env["COS_PRIMARY_ROUTE"] == primary
+    agents = _runtime_default(
+        "const p=require('./docker/cos-agent-a/plan-access.cjs'),c=JSON.parse(require('fs').readFileSync('./docker/cos-agent-a/openclaw.json'));"
+        "console.log(JSON.stringify(p.apply(c,process.env).agents))", {**env, "COS_GATEWAY_KEY_CAPPED": "1"})
+    for agent in (agents["defaults"], *agents["entries"].values()):
+        assert agent["model"] == {"primary": on_sol if plan else on_astra, "fallbacks": []}
+        assert {ASTRA, SOL, LUNA, GROK, GROK_MID, "minimoi-gateway/minimoi-openai-mid"} <= set(agent["modelPolicy"]["allow"])
+
+
+@RENDER_CASES
+def test_mc_default_is_the_hosts(tmp_path, setting, primary, on_astra, on_sol):
+    executable = shutil.which("docker-compose")
+    if not executable:
+        pytest.skip("standalone Compose CLI needed for the offline render")
+    env_file = tmp_path / "mc.env"                      # the file the host sets it in, so an empty line is read as empty
+    env_file.write_text("MC_CONTAINER_GATEWAY_TOKEN=x\nMC_RELAY_CALLER_TOKEN=x\nMINIMOI_MC_RUNTIME_MODEL_ACCESS=plan\n"
+                        f"MINIMOI_MC_PLAN_MODEL={SOL}\nMINIMOI_MC_PLAN_ROUTES={ASTRA},{LUNA}\n"
+                        f"MINIMOI_MC_PLAN_AUTH_PROFILE=openai:x\nMINIMOI_MC_MODEL_GATEWAY_KEY={SYNTHETIC_KEY}\n"
+                        + ("" if setting is None else f"MINIMOI_MC_PRIMARY_ROUTE={setting}\n"))
+    out = subprocess.run([executable, "-p", "minimoi-mc", "--env-file", str(env_file), "-f", str(ROOT / "docker-compose.mc.prod.yml"),
+                          "-f", str(ROOT / LAYER_MC), "config", "--format", "json"],
+                         env={"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "MC_IMAGE_TAG": "mc-agent-v1.0.0",
+                              "MINIMOI_MC_IMAGE": "release:image", "DOCKER_HOST": "unix:///nonexistent/no-daemon.sock"},
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    env = json.loads(out.stdout)["services"]["mc-agent"]["environment"]
+    assert env["MC_PRIMARY_ROUTE"] == primary
+    agents = _runtime_default("const p=require('./docker/mc-agent-container/model-access.cjs');"
+                              "console.log(JSON.stringify(p.overlay(process.env).agents))", env)
+    for agent in (agents["defaults"], *agents["entries"].values()):
+        assert agent["model"] == {"primary": on_sol, "fallbacks": []}
+        assert {ASTRA, SOL, LUNA, GROK, GROK_MID, "minimoi-gateway/minimoi-openai-mid"} <= set(agent["modelPolicy"]["allow"])

@@ -60,13 +60,17 @@ services:
     environment:
       COS_AGENT_ROLE: cos
       COS_RUNTIME_MODEL_ACCESS: plan
-      COS_PLAN_MODEL: openai/gpt-6-astra
-      COS_PLAN_ROUTES: openai/gpt-6-sol,openai/gpt-6-luna
+      # The plan model, and the other plan models a turn may ask for. A host that changes one changes both, or the model that
+      # was the default can no longer be asked for. An empty value means nothing here, so it counts as unset (`:-`).
+      COS_PLAN_MODEL: ${MINIMOI_COS_PLAN_MODEL:-openai/gpt-6-astra}
+      COS_PLAN_ROUTES: ${MINIMOI_COS_PLAN_ROUTES:-openai/gpt-6-sol,openai/gpt-6-luna}
       COS_PLAN_AUTH_PROFILE: ${MINIMOI_COS_PLAN_AUTH_PROFILE:?the plan sign-in profile on production required}
       # API tiers a route may switch to: the plan routes' own, and Claude's at the same level for Grok routes (#466).
       COS_FAILOVER_ROUTES: minimoi-gateway/minimoi-openai-strong,minimoi-gateway/minimoi-openai-mid,minimoi-gateway/minimoi-openai-low,minimoi-gateway/minimoi-anthropic-strong,minimoi-gateway/minimoi-anthropic-mid,minimoi-gateway/minimoi-anthropic-low
-      # The runtime's default where a turn names no route: Grok, not the plan.
-      COS_PRIMARY_ROUTE: minimoi-gateway/minimoi-xai-strong
+      # The runtime's default where a turn names no route. Unset on the host: Grok. Set to nothing
+      # (MINIMOI_COS_PRIMARY_ROUTE= in .env): the plan model above. Set to a tier of COS_METERED_ROUTES: that tier.
+      # `-` and not `:-` on purpose, as for MC: with `:-` an empty setting would quietly mean Grok again.
+      COS_PRIMARY_ROUTE: ${MINIMOI_COS_PRIMARY_ROUTE-minimoi-gateway/minimoi-xai-strong}
       # Offered pay-per-use API. Not a default and not a fallback. These and the failover targets use CoS's own capped key,
       # already mounted at /run/cos-key by docker-compose.prod.yml (scripts/operations/cos_prod.sh key). Without it, neither is there.
       COS_METERED_ROUTES: minimoi-gateway/minimoi-xai-strong,minimoi-gateway/minimoi-xai-mid,minimoi-gateway/minimoi-xai-low,minimoi-gateway/minimoi-xai-strong-deep,minimoi-gateway/minimoi-xai-strong-light

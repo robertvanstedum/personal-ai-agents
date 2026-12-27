@@ -39,6 +39,11 @@ def _successful_local_date(value: str | None) -> dt.date | None:
         return None
 
 
+def _week_start(day: dt.date) -> dt.date:
+    """The Sunday that starts the week `day` falls in (Sunday, as for the Curator's weekly run)."""
+    return day - dt.timedelta(days=(day.weekday() + 1) % 7)
+
+
 def run_scheduled_refresh(
     *,
     now: dt.datetime | None = None,
@@ -52,8 +57,16 @@ def run_scheduled_refresh(
         data = german_domain._load_lesen_articles_strict()
     except german_domain.LesenRefreshError as exc:
         return 1, {"ok": False, "status": "invalid_store", "error": str(exc)}
-    if _successful_local_date(data.get("last_fetched")) == current.date():
-        return 0, {"ok": True, "status": "already_succeeded", "local_date": current.date().isoformat()}
+    # One complete refresh a week (the owner, 27 Dec 2026: each new article costs a model call). The cron still checks hourly,
+    # so a week whose first try failed is retried the same day or the next; a check that skips calls no model.
+    succeeded = _successful_local_date(data.get("last_fetched"))
+    if succeeded is not None and _week_start(succeeded) == _week_start(current.date()):
+        return 0, {
+            "ok": True,
+            "status": "already_succeeded",
+            "local_date": current.date().isoformat(),
+            "week_start": _week_start(current.date()).isoformat(),
+        }
 
     try:
         result = refresh_func(now=current)

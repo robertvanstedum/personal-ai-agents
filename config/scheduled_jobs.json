@@ -688,10 +688,10 @@
     },
     {
       "id": "lesen-refresh",
-      "name": "German Lesen refresh (hourly check, one refresh a day)",
+      "name": "German Lesen refresh (hourly check, one refresh a week)",
       "host": "ec2",
       "schedule": {
-        "text": "5 past each hour (root cron); refreshes once a day, 06:00-22:00 Chicago",
+        "text": "5 past each hour (root cron); refreshes once a week, from Sunday, 06:00-22:00 Chicago",
         "kind": "interval",
         "every_s": 3600
       },

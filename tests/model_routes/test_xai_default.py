@@ -114,3 +114,23 @@ def test_light_alias_is_the_quick_model_with_no_reasoning():
         quick, light = models["minimoi-xai-strong"], models["minimoi-xai-strong-light"]
         assert quick["model"] == light["model"] == "xai/grok-4.7"
         assert (quick["reasoning_effort"], light["reasoning_effort"]) == ("low", "minimal")
+
+
+SOL_PLAN = "openai/gpt-6-astra,openai/gpt-6-luna"
+MC_SOL = {**MC_ENV, "MC_PLAN_MODEL": "openai/gpt-6-sol", "MC_PLAN_ROUTES": SOL_PLAN, "MC_PRIMARY_ROUTE": ""}
+COS_SOL = {"COS_RUNTIME_MODEL_ACCESS": "plan", "COS_PLAN_MODEL": "openai/gpt-6-sol", "COS_PLAN_ROUTES": SOL_PLAN, "COS_PRIMARY_ROUTE": "",
+           "COS_PLAN_AUTH_PROFILE": "openai:owner", "COS_METERED_ROUTES": XAI_ALL, "COS_GATEWAY_KEY_CAPPED": "1"}
+MC_AGENTS = "const p=require('./docker/mc-agent-container/model-access.cjs');console.log(JSON.stringify(p.overlay(process.env).agents))"
+COS_AGENTS = ("const p=require('./docker/cos-agent-a/plan-access.cjs'),c=JSON.parse(require('fs').readFileSync('./docker/cos-agent-a/openclaw.json'));"
+              "console.log(JSON.stringify(p.apply(c,process.env).agents))")
+
+
+@pytest.mark.parametrize("script,env", [(MC_AGENTS, MC_SOL), (COS_AGENTS, COS_SOL)], ids=["mc", "cos"])
+def test_a_host_makes_sol_on_the_plan_the_default_and_keeps_grok_offered(script, env):
+    """specs/mm13-path2.md section 22: an empty primary route is the plan model, for every agent, with no fallback."""
+    run = _node(script, env)
+    assert run.returncode == 0, run.stderr
+    agents = json.loads(run.stdout)
+    for agent in (agents["defaults"], *agents["entries"].values()):
+        assert agent["model"] == {"primary": "openai/gpt-6-sol", "fallbacks": []}
+        assert agent["modelPolicy"]["allow"] == ["openai/gpt-6-sol", *SOL_PLAN.split(","), *XAI_ALL.split(",")]
