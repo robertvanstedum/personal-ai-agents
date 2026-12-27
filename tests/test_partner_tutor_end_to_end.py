@@ -16,7 +16,6 @@ import subprocess
 import sys
 import threading
 import time
-from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -28,102 +27,14 @@ from core.domain_operations.partner_startup import FILE, KEYS, STATE
 from core.mc_tools import binding
 from domains.cos import history
 from domains.cos.binding import BindingStore
+from partner_tutor_processes import OWNER, TALK
 from test_tutor_api import postgres
 from test_tutor_runtime import AUTH, DIGEST, _policy, ledger
 
-ENV, INSTALL, OWNER = 'staging', 'production', '71'
+ENV, INSTALL = 'staging', 'production'
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = dict(cos="Chief of Staff", mc="Master Craftsman")
-TALK = dict(german=("Ich nehme die Kosten im Kauf", "Ich nehme die Kosten in Kauf"),
-            portuguese=("Precisamos levar em conta os custo", "Precisamos levar em conta os custos"))
 WORDS = dict(german=("Rechnung", "invoice"), portuguese=("fatura", "invoice"))
-
-
-# ── the four processes ──
-
-def _isolate():
-    """No other machine and no stored key, whatever a module tries while it loads."""
-    resolve = socket.getaddrinfo
-
-    def local(host, *args, **options):
-        if host not in ('127.0.0.1', 'localhost'):
-            raise OSError('not reachable in this test')
-        return resolve(host, *args, **options)
-    socket.getaddrinfo = local
-
-
-def _serve(app, port):
-    from werkzeug.serving import make_server
-    server = make_server('127.0.0.1', port, app, threaded=True)
-    print('READY', flush=True)
-    server.serve_forever()
-
-
-def tutor_process(cfg):
-    import core.get_secret as secrets_module
-
-    def no_secret(*args, **options):
-        raise RuntimeError('offline')
-    secrets_module.get_secret = no_secret
-    import psycopg2
-    if cfg['language'] == 'german':
-        from domains.german import html_server as server
-        from domains.german.providers import review_router as router
-        import german_domain
-        german_domain._publish_activity = lambda: None
-    else:
-        from domains.portuguese import html_server as server, review_router as router
-        server._publish_activity = lambda: None
-        server._db_conn = lambda: psycopg2.connect(cfg['dsn'])
-    said, better = TALK[cfg['language']]
-    raw = json.dumps(dict(overall_summary='Clear.', strengths=['Good verb.'],
-                          errors=[dict(original=said, correction=better, explanation='Made up.')]))
-    hold, calls = Path(cfg['hold']), Path(cfg['calls'])
-
-    def review(*args, **options):
-        with calls.open('a') as stream:
-            stream.write('x')
-        while hold.exists():
-            time.sleep(0.02)
-        return {'feedback': router._parse_feedback(raw)}
-    router._review_claude = review
-    assert server.install_partner_tutor(server.app.config.get('PARTNER_TUTOR'))
-    # A tutor answers nothing for its first half minute. Only that wait is skipped here.
-    lock, began = server.app.extensions['partner_tutor'].lock, time.monotonic()
-    lock.monotonic = lambda ready=lock.ready_at: ready + time.monotonic() - began
-    _serve(server.app, cfg['port'])
-
-
-def cos_process(cfg):
-    import domains.cos.chief_of_staff as cos      # loading it runs the scheduler's own start-up
-    assert cos._bindings is not None and cos._bindings.on_stop is not None
-
-    @cos.app.post('/internal/test/stop/<turn>')
-    def stop(turn):
-        cos._stop_history_turn(turn)
-        return {}
-    _serve(cos.app, cfg['port'])
-
-
-def mc_process(cfg):
-    from flask import Flask, request
-    from minimoi_portal.guild_ui import mc_tools_wiring as wiring
-    from minimoi_portal.guild_ui.stores import FloorStores
-    app = Flask('portal')
-    app.extensions['guild'] = {'feature_environ': os.environ}
-    services = SimpleNamespace(
-        mc=SimpleNamespace(kind='openclaw', chat_model='openclaw/mc-chat', session_user=str),
-        store=SimpleNamespace(folder=cfg['chats'], path=cfg['chats'] + '/queue'),
-        floor=FloorStores(lambda: cfg['dsn'], floor='shop'))
-    assert wiring.attach(app, 'guild', services) is not None and wiring._TUTOR_STOPS
-
-    @app.post('/internal/test/stop')
-    def stop():
-        claim = SimpleNamespace(**request.get_json())
-        turn = wiring.binder(services, SimpleNamespace(claim=claim), environ=os.environ, principal=OWNER,
-                             conversation_id='c', note_id='n', session_conversation_id='c')
-        return {'result': turn.revoke()}
-    _serve(app, cfg['port'])
 
 
 # ── the installation ──
@@ -208,19 +119,21 @@ class Installation:
                 language: ['127.0.0.1', self.ports[language]] for language in ('german', 'portuguese')}))
         shutil.rmtree(made)
 
-    def start(self, name, role, cfg, environ):
-        cfg = dict(cfg, port=self.ports[name], dsn=self.dsn)
-        clean = dict(PATH=os.environ['PATH'], HOME=str(self.folder('home')), LC_ALL='en_US.UTF-8', TMPDIR=str(self.folder('tmp')),
+    def clean_environ(self):
+        return dict(PATH=os.environ['PATH'], HOME=str(self.folder('home')), LC_ALL='en_US.UTF-8', TMPDIR=str(self.folder('tmp')),
                      PYTHONPATH=':'.join(
                          str(p) for p in (ROOT, ROOT / 'tests', ROOT / 'domains/german', ROOT / 'domains/portuguese')), PYTHONDONTWRITEBYTECODE='1', FLASK_SECRET='synthetic',
                      PYTHON_KEYRING_BACKEND='keyring.backends.null.Keyring', AWS_EC2_METADATA_DISABLED='true',
                      MINIMOI_ROLE='standby', MINIMOI_ENV=ENV, DISABLE_TELEGRAM_POLL='1', COS_BACKGROUND_JOBS='0',
                      DATABASE_URL=self.dsn, MINIMOI_LIMITS_DIR=str(self.folder('limits')))
-        code = f'import json, sys, test_partner_tutor_end_to_end as t; t._isolate(); t.{role}(json.loads(sys.argv[1]))'
+
+    def start(self, name, role, cfg, environ):
+        cfg = dict(cfg, port=self.ports[name], dsn=self.dsn)
+        code = f'import json, sys, partner_tutor_processes as t; t.isolate(); t.{role}(json.loads(sys.argv[1]))'
         self.logs[name] = self.root / (name + '.log')
         with self.logs[name].open('w') as log:
             self.children[name] = subprocess.Popen([sys.executable, '-c', code, json.dumps(cfg)], cwd=ROOT,
-                                                   env={**clean, **environ}, stdout=log, stderr=subprocess.STDOUT)
+                                                   env={**self.clean_environ(), **environ}, stdout=log, stderr=subprocess.STDOUT)
 
     def wait(self, name):
         until = time.monotonic() + 40
@@ -230,8 +143,8 @@ class Installation:
 
     def start_tutor(self, language):
         data = self.folder(language + '-data')
-        self.start(language, 'tutor_process', dict(language=language, hold=str(self.root / (language + '.hold')),
-                                                   calls=str(self.root / (language + '.calls'))),
+        self.start(language, 'tutor_process', dict(language=language, hold=str(self.folder(language + '-correction') / 'hold'),
+                                                   calls=str(self.folder(language + '-correction') / 'calls')),
                    dict(MINIMOI_TUTOR_DIR=str(self.root / (language + '-keys')), GERMAN_STATE_DIR=str(data),
                         PORTUGUESE_DATA_DIR=str(data)))
 
@@ -267,7 +180,7 @@ class Installation:
                 child.wait()
 
     def reviews(self, language):
-        calls = self.root / (language + '.calls')
+        calls = self.root / (language + '-correction') / 'calls'
         return len(calls.read_text()) if calls.exists() else 0
 
 
@@ -393,7 +306,7 @@ def test_stop_during_a_correction(running, seat, language):
     subject = 'the ' + uuid4().hex[:8] + ' draft'
     talk, before, answer = Talk(running, seat, language), running.reviews(language), []
     talk.say(said, 'Nearly.')
-    use, hold = talk.ask(f'Save my sentence for {subject}, have the tutor correct it.'), running.root / (language + '.hold')
+    use, hold = talk.ask(f'Save my sentence for {subject}, have the tutor correct it.'), running.root / (language + '-correction') / 'hold'
     hold.touch()
     try:
         work = threading.Thread(target=lambda: answer.append(use(
