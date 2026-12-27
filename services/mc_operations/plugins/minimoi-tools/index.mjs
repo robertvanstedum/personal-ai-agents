@@ -44,7 +44,7 @@ function providerParameters(spec) {
     const params = structuredClone(spec.parameters);
     params.required = ['operation','language'];
     if (spec.name === 'minimoi_tutor_save') params.required.push('turn_quotes');
-    else params.properties.operation.enum = ['find','open','practice'];
+    else params.properties.operation.enum = ['find','open','practice','word'];
     return params;
   }
   if (spec.name !== 'minimoi_agent_contact') return spec.parameters;
@@ -545,7 +545,7 @@ export function announcer({url, token, instance = INSTANCE, fetchImpl = fetch, s
 // identify the exact owner passages and never supply a vocabulary row ID.
 function tutorArguments(args) {
   const fields = {save:['turn_quotes','reason_quote','correction_quote'], find:['query_quote','which'],
-    open:['reference'], practice:['topic']};
+    open:['reference'], practice:['topic'], word:['word_quote']};
   const keys = Object.hasOwn(fields, args.operation) && fields[args.operation];
   return keys && Object.hasOwn(args,'language') && Object.hasOwn(args,keys[0]) &&
     Object.keys(args).every(k => ['operation','language',...keys].includes(k));
@@ -631,7 +631,9 @@ export function toolFactory({tutorEnabled = false, endpoint, token, tokenFile, a
         const repositoryUnknown = code => text(UNKNOWN + ' Use minimoi_repository_read with action receipt, repository, and no receipt_id to find recent attempts; do not save again.', {status:'unknown', code, data:{repository:args.repository || 'planning', recovery_action:'receipt'}});
         let response;
         try {
-          const abort = signal ? AbortSignal.any([AbortSignal.timeout(25000), signal]) : AbortSignal.timeout(25000);
+          // The signed client can spend 25 seconds awaiting a correction.
+          const deadline = AbortSignal.timeout(spec.name === 'minimoi_tutor_save' ? 30000 : 25000);
+          const abort = signal ? AbortSignal.any([deadline, signal]) : deadline;
           response = await fetchImpl(`${url.href}/${spec.name}`, {method: 'POST', redirect: 'error', signal: abort,
             headers: {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
                       'X-MC-Session': sessionKey, 'X-MC-Agent': agentId,

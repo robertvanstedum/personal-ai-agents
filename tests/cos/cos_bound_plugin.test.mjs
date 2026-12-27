@@ -532,13 +532,14 @@ test('INIT-0036 tutor calls need the owner seat, explicit enablement and exact q
   for (const tutorEnabled of [false,'true',1]) assert.equal(tutor(rig({tutorEnabled})), undefined);
   assert.equal(tutor(rig({tutorEnabled:true,agent:'cos-meeting',accept:['cos-meeting']})), undefined);
   const trial = rig({tutorEnabled:true});
+  const word = {operation:'word',language:'portuguese',word_quote:'ação'};
   const save = {operation:'save',language:'german',turn_quotes:['Guten Tag'],reason_quote:'greeting'};
-  for (const [i, params] of [{operation:'save',text:'extra'}, {operation:'delete'}, {operation:'open',language:'german',reference:{installation:'test',environment:'dev',domain:'german',kind:'exc',platform_id:'example'}}, save, {...save,turn_quotes:[7]}].entries()) {
+  for (const [i, params] of [{operation:'save',text:'extra'}, {operation:'delete'}, {operation:'open',language:'german',reference:{installation:'test',environment:'dev',domain:'german',kind:'exc',platform_id:'example'}}, save, {...save,turn_quotes:[7]}, word, {...word,word_quote:"a".repeat(301)}, {...word,id:7}].entries()) {
     const id = 'tutor-' + i;
     const sealed = trial.h({toolName:'cos_tutor', params}, {...trial.context, runId:RUN, toolCallId:id});
     const reply = await tutor(trial).execute(id, sealed.params);
-    assert.equal(reply.details.status, [2,3].includes(i) ? 'done' : 'refused');
+    assert.equal(reply.details.status, [2,3,5].includes(i) ? 'done' : 'refused');
   }
   const sent = trial.fetchImpl.calls.filter(c => c.url.endsWith('/tools/cos_tutor'));
-  assert.deepEqual(sent.map(c => c.body), [{arguments:{operation:'open',language:'german',reference:{installation:'test',environment:'dev',domain:'german',kind:'exc',platform_id:'example'}}},{arguments:save}]);
+  assert.deepEqual(sent.map(c => c.body), [{arguments:{operation:'open',language:'german',reference:{installation:'test',environment:'dev',domain:'german',kind:'exc',platform_id:'example'}}},{arguments:save},{arguments:word}]);
 });

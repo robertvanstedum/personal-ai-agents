@@ -2,8 +2,7 @@
 
 Serves CONTRACT_1_4_1_5_STOP_NOTE_AND_SOURCE_QUESTION v0.1. Each process reads only its own private folder and
 talks over local HTTP. All data is made up. The correction service is replaced, and a process here can reach
-neither another machine nor a stored key. One thing is a stand-in: Master Craftsman's tool list does not
-carry the word field yet, so his process accepts it here.
+neither another machine nor a stored key. Both partners validate vocabulary requests through their real tool lists.
 """
 from contextlib import closing
 import http.client
@@ -108,13 +107,8 @@ def cos_process(cfg):
 
 def mc_process(cfg):
     from flask import Flask, request
-    from core.mc_tools import catalogue
     from minimoi_portal.guild_ui import mc_tools_wiring as wiring
     from minimoi_portal.guild_ui.stores import FloorStores
-    real = catalogue.validate
-    catalogue.validate = lambda name, args: (
-        dict(args) if args.get('operation') == 'word' and set(args) == {'operation', 'language', 'word_quote'}
-        else real(name, args))
     app = Flask('portal')
     app.extensions['guild'] = {'feature_environ': os.environ}
     services = SimpleNamespace(
