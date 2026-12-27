@@ -218,16 +218,18 @@ def test_read_save_and_review_stay_separate_on_provisioned_keys(tmp_path):
         caller.expires_at, False, caller.numeric_user_id)
     store.write(reader)
     admission = Admission(store, clock=clock.time)
-    admission.check(key.key_id, READ)
+    admission.check(key.key_id, READ, expected=reader, record_ok=True, live_turn=True)
     with pytest.raises(DomainError, match='scope_denied'):
-        admission.check(key.key_id, SAVE_RIGHT)
-    store.write(type(caller)(
+        admission.check(key.key_id, SAVE_RIGHT, expected=reader, record_ok=True, live_turn=True)
+    writer = type(caller)(
         caller.kind, caller.seat, caller.principal, caller.installation, caller.environment,
         caller.domain, caller.proved_by, caller.credential_id, frozenset({READ, SAVE_RIGHT}),
-        caller.expires_at, False, caller.numeric_user_id))
-    admission.apply(key.key_id, SAVE_RIGHT, lambda: 'saved')
+        caller.expires_at, False, caller.numeric_user_id)
+    store.write(writer)
+    admission.apply(key.key_id, SAVE_RIGHT, lambda: 'saved', expected=writer,
+                    record_ok=True, live_turn=True)
     with pytest.raises(DomainError, match='scope_denied'):
-        admission.check(key.key_id, REVIEW)
+        admission.check(key.key_id, REVIEW, expected=writer, record_ok=True, live_turn=True)
     receiver.close()
 
 

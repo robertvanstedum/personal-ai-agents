@@ -118,11 +118,11 @@ The answer is signed with the same version. An unsigned or wrongly signed answer
 
 A caller is described by kind, seat and principal, plus installation, environment, how it was proved, which one credential, its rights, expiry and whether it is withdrawn (`Caller`). It never holds the secret. An origin is not copied into it.
 
-The decision is yes only when that one credential still has the named right, the right is current, and the domain's own rule allows the record and the live turn. Rights of two credentials are never added together. Only the owner's proven person session carries the owner's authority. An agent seat never does.
+The decision is yes only when that one credential still has the named right, the right is current, and the domain's own rule allows the record and the live turn. Rights of two credentials are never added together. A signed key never carries the owner's authority. Only a later person-session adapter can.
 
-Rights are `domain.thing.verb`. For the tutors the three verbs are `read`, `save` and `review`. Saving without review does not need the review right and does not call the model provider. A seat that may only read cannot save or ask for a review. Both `cos` and `mc` may hold these rights.
+Rights are `domain.thing.verb`. For the tutors the four verbs are `read`, `save`, `review` and `word`. A right whose tutor is not the credential's domain is refused. Saving without review does not need the review right and does not call the model provider. A seat that may only read cannot save or ask for a review. Both `cos` and `mc` may hold these rights.
 
-The final check and the change share one lock with withdrawal (`Admission`). A withdrawal is either before the change, and refuses it, or after it. The same check is used before private words are returned, before a review is sent, and between Find and Open. A rights file that is missing or unreadable means no; the last good copy is not used. When the verified caller is supplied, the live file must still name that same credential, kind, seat, principal, installation, environment, domain, proof and owner number. Turn and record facts are read inside the lock. Two handles on one store share the lock. The write is atomic. A model wait does not belong inside `change()`.
+The final check and the change share one file lock with withdrawal (`Admission`), including across processes. A withdrawal is either before the change, and refuses it, or after it. The signed path must name the verified caller and the current turn and record facts; there are no defaults. The same check is used before private words are returned, before a review is sent, and between Find and Open. A rights file that is missing or unreadable means no, including on withdraw. Expiry must be a finite number. Two handles on one store share the lock. The write is atomic. A model wait does not belong inside `change()`.
 
 ## Part 3b · staging on the partner-to-tutor path
 
