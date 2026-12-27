@@ -1,0 +1,100 @@
+{
+  "caller_kinds": ["person", "agent", "program"],
+  "seats": ["owner", "mc", "cos", "claude-code", "codex", "grok", "apprentice", "ea", "merger"],
+  "principal": "robert",
+  "environments": ["dev", "staging", "prod"],
+  "installations": {
+    "production": {
+      "thread_names": {
+        "prod": "production",
+        "staging": "staging",
+        "dev": null
+      }
+    }
+  },
+  "kinds": {
+    "lib": {
+      "code": "lib-",
+      "name": "article",
+      "item": "One article or other source kept in the Library, however often it is saved."
+    },
+    "sav": {
+      "code": "sav-",
+      "name": "saved item",
+      "item": "One deliberate save of a source, with its own reason."
+    },
+    "itm": {
+      "code": "itm-",
+      "name": "tutor item",
+      "item": "One word, phrase or text a tutor keeps."
+    },
+    "exc": {
+      "code": "exc-",
+      "name": "tutor exchange",
+      "item": "One time the owner's words were given to a tutor and answered."
+    },
+    "cnv": {
+      "code": "cnv-",
+      "name": "conversation",
+      "item": "One conversation with a partner."
+    },
+    "trn": {
+      "code": "trn-",
+      "name": "turn",
+      "item": "One turn within a conversation."
+    },
+    "thr": {
+      "code": "thr-",
+      "name": "work thread",
+      "item": "One thread. Its existing database id shown in this form; no new id is ever made.",
+      "make": false
+    },
+    "act": {
+      "code": "act-",
+      "name": "action or note",
+      "item": "As the Action Log has it today."
+    },
+    "cmt": {
+      "code": "cmt-",
+      "name": "comment",
+      "item": "As the Action Log has it today."
+    },
+    "rem": {
+      "code": "rem-",
+      "name": "reminder",
+      "item": "As the Action Log has it today."
+    },
+    "his": {
+      "code": "his-",
+      "name": "history line",
+      "item": "As the Action Log has it today."
+    },
+    "rcp": {
+      "code": "rcp-",
+      "name": "receipt",
+      "item": "As the Action Log has it today."
+    },
+    "hlt": {
+      "code": "hlt-",
+      "name": "health observation",
+      "item": "One run or one deployment. Registered for the 1.3 follow-on."
+    },
+    "dep": {
+      "code": "dep-",
+      "name": "staging deployment",
+      "item": "One run or one deployment. Registered for the 1.3 follow-on."
+    },
+    "tst": {
+      "code": "tst-",
+      "name": "test run",
+      "item": "One run or one deployment. Registered for the 1.3 follow-on."
+    }
+  },
+  "domains": ["german", "portuguese", "curator", "guild", "records"],
+  "old_spellings": {
+    "owner:robert": {
+      "seat": "owner",
+      "principal": "robert"
+    }
+  }
+}

@@ -107,8 +107,14 @@ def _operation_key(actor: str, operation_id: str) -> str:
 
 
 def _new(prefix: str) -> str:
-    """A record's id: a type prefix and randomness. Made once, stored with the operation that made it."""
-    return prefix + uuid.uuid4().hex
+    """A record's id: a type prefix and randomness. Made once, stored with the operation that made it.
+
+    Form unchanged: the prefix plus 32 lowercase hex from core.platform_ids.make.
+    The maker remembers nothing; a retry that must return the same id is this
+    room's job, via the operation key.
+    """
+    from core.platform_ids import make
+    return make(prefix)
 
 
 def _text(value, limit, code):
