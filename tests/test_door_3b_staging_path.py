@@ -204,6 +204,41 @@ def pg():
         shutil.rmtree(root, ignore_errors=True)
 
 
+@pytest.mark.parametrize("table,script", [
+    ("mc_tool_runtime", "core/mc_tools/sql/025_staging_environment.sql"),
+    ("mc_action_grants", "core/minimoi_actions/sql/013_staging_environment.sql"),
+])
+@pytest.mark.parametrize("predicate", [
+    "environment IN ('dev', 'staging', 'prod', 'sandbox')",
+    "environment IN ('dev', 'staging', 'prod') OR environment = 'sandbox'",
+    "environment IN ('dev', 'staging', 'prod') AND environment <> 'prod'",
+    "environment NOT IN ('dev', 'prod')",
+])
+def test_unknown_same_column_rule_survives(pg, table, script, predicate):
+    """INIT-2026-0037 3b. Unknown single-column checks must abort without changing the original."""
+    import psycopg2
+    conn = psycopg2.connect(pg)
+    conn.autocommit = True
+    key = table + "_environment_check"
+    sql = (REPO / script).read_text()
+    with conn.cursor() as cur:
+        cur.execute(f"ALTER TABLE guild.{table} DROP CONSTRAINT {key}, ADD CONSTRAINT {key} CHECK ({predicate})")
+        lookup = "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname=%s AND conrelid=%s::regclass"
+        args = (key, "guild." + table)
+        cur.execute(lookup, args)
+        original = cur.fetchone()
+        try:
+            with pytest.raises(psycopg2.errors.RaiseException, match="unexpected target definition"):
+                cur.execute(sql)
+            cur.execute("ROLLBACK")
+            cur.execute(lookup, args)
+            assert cur.fetchone() == original
+        finally:
+            cur.execute("ROLLBACK")
+            cur.execute(f"ALTER TABLE guild.{table} DROP CONSTRAINT {key}, ADD CONSTRAINT {key} CHECK (environment IN ('dev','staging','prod'))")
+    conn.close()
+
+
 def test_disposable_postgres_runtime_binding_grant_receipt_and_evidence(pg):
     import psycopg2
     from psycopg2 import errors
@@ -424,4 +459,3 @@ def test_board_installation_standing_and_guest_stay_off_staging():
     migrate = (REPO / 'scripts/operations/mc_prod_db_migrate.sh').read_text()
     assert 'core/mc_tools/sql/025_staging_environment.sql' in migrate
     assert 'core/minimoi_actions/sql/013_staging_environment.sql' in migrate
-

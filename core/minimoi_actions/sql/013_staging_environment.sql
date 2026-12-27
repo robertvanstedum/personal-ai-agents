@@ -28,13 +28,13 @@ BEGIN
         SELECT pg_get_constraintdef(c.oid), c.conkey INTO def, keys
         FROM pg_constraint c
         WHERE c.conrelid = tbl AND c.conname = item.conname AND c.contype = 'c';
-        IF def IS NULL THEN
-            CONTINUE;
-        END IF;
-        IF keys IS DISTINCT FROM ARRAY[env_att]::int[]
-           OR def ~* '\mand\m'
-           OR def !~* 'dev'
-           OR def !~* 'prod' THEN
+        -- Compare PostgreSQL's full canonical definition. Additional values or
+        -- predicates can carry policy and must never be silently discarded.
+        IF def IS NULL OR keys IS DISTINCT FROM ARRAY[env_att]::int[]
+           OR def NOT IN (
+               $rule$CHECK ((environment = ANY (ARRAY['dev'::text, 'prod'::text])))$rule$,
+               $rule$CHECK ((environment = ANY (ARRAY['dev'::text, 'staging'::text, 'prod'::text])))$rule$
+           ) THEN
             RAISE EXCEPTION 'unexpected target definition for %.%: %', item.rel, item.conname, def;
         END IF;
         EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', tbl, item.conname);
