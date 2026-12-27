@@ -1043,7 +1043,8 @@ def test_stop_during_tutor_call(runtime, tutor, request, operation):
         finally:
             resume.set()
         answer = pending.result(timeout=8)
-    assert answer["status"] == "refused", answer
+    # A save that was made is said to be made. Nothing else of the answer is given.
+    assert answer["status"] == ("done" if operation == "save" else "refused") and not answer["data"].get("reference"), answer
     assert "private answer" not in json.dumps(answer) and tutor[4] not in json.dumps(answer)
     if operation == "save":
         tutor[2].assert_called_once()

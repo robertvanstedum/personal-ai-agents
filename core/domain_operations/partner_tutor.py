@@ -44,6 +44,21 @@ def _refuse(code):
     return dict(status="refused", code=code, message="This tutor request is unavailable.")
 
 
+def after_turn(operation, answer):
+    """What may still be said of a save whose turn ended while it was out, or None for the ordinary refusal.
+
+    A made save stays made and an unknown one stays unknown. Neither carries
+    anything of the tutor's answer, because this goes back to the model.
+    """
+    if operation != "save" or answer["status"] not in ("done", "unknown"):
+        return None
+    if answer["status"] == "done":
+        return dict(status="done", code="saved_turn_ended", data={},
+                    message="The save was already made when this turn ended. It stays, and MiniMoi has recorded it.")
+    return dict(status="unknown", code="tutor_unconfirmed", data={},
+                message="This turn ended before the tutor confirmed the save. It is not known whether it was made.")
+
+
 class PartnerTutor:
     """Use a private partner journal and a host lookup keyed by the bound source."""
 
@@ -249,17 +264,30 @@ class PartnerTutor:
                 elif set(previous) != {*identity, "receipt"}:
                     raise ValueError("damaged receipt")
 
-        initial = False
+        initial = sent = False
+
+        def refused():
+            with session_lock(self.folder, key):
+                if read_document(path) == pending:
+                    write_document(path, dict(identity, refused=True))
 
         with self._out(binding, client, item.origin.conversation_id, item.requesting_turn) as call:
             def send(reconcile):
-                nonlocal initial
+                nonlocal initial, sent
+                sent = True
                 initial = not reconcile and previous is None
                 # The tutor may still be correcting after this call has ended without a final answer.
                 call.keep = item.review_requested
                 return client.submit(item, recover_only=not initial)
 
-            result = dispatch(identity, send) if dispatch else send(False)
+            try:
+                result = dispatch(identity, send) if dispatch else send(False)
+            except Exception:
+                # Only a first attempt that never left is known not to be saved. Any other may have been.
+                if sent or previous is not None:
+                    raise
+                refused()
+                return _refuse("save_not_sent")
             if (initial and isinstance(result, NotApplied)) or (
                     isinstance(result, Verified) and result.body.get("review") != "review pending"):
                 call.keep = False
@@ -268,9 +296,7 @@ class PartnerTutor:
             if previous is not None and "selection" in previous:
                 raise ValueError("unconfirmed")
             if initial:
-                with session_lock(self.folder, key):
-                    if read_document(path) == pending:
-                        write_document(path, dict(identity, refused=True))
+                refused()
             return _refuse(result.code)
         if not isinstance(result, Verified):
             raise ValueError("unconfirmed")

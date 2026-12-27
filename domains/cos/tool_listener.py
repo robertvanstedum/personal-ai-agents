@@ -393,6 +393,8 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return _answer("done", "output_staged", "File staged. Delivery is pending.")
         # INIT-2026-0036 Language. Never hold the binding database across a tutor call.
         if name == "cos_tutor":
+            from core.domain_operations.partner_tutor import after_turn
+            out = None
             try:
                 def live():
                     return bindings.hold_live(binding, tool_call_id=ids["tool_call_id"],
@@ -404,6 +406,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                     return send(False)
 
                 out = tutor_tool.serve("cos", binding, op, args, dispatch=dispatch)
+                # Before the turn is checked again: a made save is recorded even when the owner has stopped the turn.
                 if op == "save" and out["status"] == "done":
                     receipt = out["data"]["receipt"]
                     bindings.record_receipt(binding, ids["tool_call_id"], command_id=receipt["operation_id"],
@@ -411,7 +414,8 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                 with live():
                     return _answer(**out)
             except NotBound as exc:
-                return _answer("refused", exc.code, "This turn is no longer live.")
+                ended = out and after_turn(op, out)
+                return _answer(**ended) if ended else _answer("refused", exc.code, "This turn is no longer live.")
         if name == "cos_tasks":
             try:
                 if op in ("repository_save", "work_save", "planning_create", "planning_update"):

@@ -624,6 +624,7 @@ class ToolService:
     def _call_tutor(self, args, caller):
         # Release the ledger and turn locks while the tutor runs. A Stop must
         # still win at delivery even if a remote save has already committed.
+        from core.domain_operations.partner_tutor import after_turn
         with self._tx() as conn:
             bound = self._bind(conn, caller)
 
@@ -636,12 +637,34 @@ class ToolService:
 
         pointers = {key: value for key, value in args.items() if key != "operation"}
         answer = self.tutor_tool.serve("mc", bound, args["operation"], pointers, dispatch=dispatch)
+        ended = after_turn(args["operation"], answer)
         compiled, _, refusal = self._admitting_policy(caller.tool)
         if refusal is not None or compiled.version != caller.policy_version:
-            return refused("tool_policy_changed")
-        with self._tx() as conn:
-            self._check_tutor_turn(conn, caller, bound)
-            return answer
+            if ended is None:
+                return refused("tool_policy_changed")
+        else:
+            try:
+                with self._tx() as conn:
+                    self._check_tutor_turn(conn, caller, bound)
+                    return answer
+            except NotBound:
+                if ended is None:
+                    raise
+        if ended["status"] == "done":
+            self._show_ended_save(bound, answer["data"])
+        return ended
+
+    def _show_ended_save(self, bound, saved):
+        """The host's own note to the owner about a save that stands. No words and no correction in it."""
+        ref = saved["reference"]
+        text = (f"Platform: the save with the {ref['domain'].capitalize()} tutor was already made when this turn "
+                f"ended. It stays. Reference: {ref['platform_id']}.")
+        try:
+            if self.show is None or not self._show(bound.conversation_id, "tutor-save-" + ref["platform_id"], text,
+                                                   owner_turn=bound.note_request_id):
+                _log.warning("mc tools: a tutor save made before its turn ended is recorded but not shown")
+        except Exception:
+            _log.warning("mc tools: a tutor save made before its turn ended is recorded but not shown")
 
     def _dispatch_tutor_save(self, caller, bound, identity, send):
         """Commit the MC grant before dispatch. Existing receipts allow read-back only."""
@@ -659,14 +682,29 @@ class ToolService:
                 effect = effects.begin_standing_effect(conn, bound, req, operation_id=op, worker=self.worker)
         reply = send(prior)
         verified = isinstance(reply, Verified)
-        with self._tx() as conn:
-            if verified or (effect and isinstance(reply, NotApplied)):
-                evidence = {"reference": reply.body["reference"]} if verified else {"code": reply.code}
-                if effect:
+        # A denied read-back says nothing about an earlier attempt. A denied first attempt is final.
+        known = verified or (effect is not None and isinstance(reply, NotApplied))
+        evidence = {"reference": reply.body["reference"]} if verified else {"code": getattr(reply, "code", None)}
+        if known and effect:
+            try:
+                with self._tx() as conn:
                     effect.finish(conn, "tutor_exchange", evidence, verified=verified)
-                elif lease:
+                return reply
+            except ActionContractError:
+                # The grant allowed the sending. If it ended meanwhile the tutor's answer still stands, so
+                # finish the receipt the way a read-back does, with no new permission to act.
+                with self._tx() as conn:
+                    try:
+                        effects.RECEIPTS.finish(conn, effect.lease, "unknown")
+                    except ActionContractError:
+                        pass            # the lease has run out, which also frees the receipt
+                    lease = effects.reconcile_effect(conn, principal=bound.principal, environment=bound.environment,
+                                                     operation_id=op, worker=self.worker)
+        with self._tx() as conn:
+            if known:
+                if lease:
                     ref = effects.record_evidence(conn, bound.context(), op, "tutor_exchange", evidence)
-                    effects.RECEIPTS.finish(conn, lease, "verified", evidence_refs=(ref,))
+                    effects.RECEIPTS.finish(conn, lease, "verified" if verified else "failed", evidence_refs=(ref,))
                 if verified and effects.RECEIPTS.read(conn, bound.principal, bound.environment, op)["state"] != "verified":
                     raise ValueError("unconfirmed MC receipt")
             elif effect or lease:

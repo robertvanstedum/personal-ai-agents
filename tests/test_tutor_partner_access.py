@@ -1,12 +1,13 @@
 """What a partner sends becomes the owner's own choice, and only that reaches a tutor.
 
 DESIGN_CLAUDE_CHAT_PARTNER_PERMISSION v0.2 section 3, cases 1, 3, 4, 10, 11, 14, 15 and 16. Real native stores,
-real bindings, the real listener of each partner and the real tutor, over local HTTP. Turns carry the ids the
+real bindings, the real listener of each partner and the real tutor, over local HTTP. Case 2 is here too. Turns carry the ids the
 running hosts use: the portal's number for the owner and the conversation's own session.
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+from functools import partial
 import json
 import socket
 import threading
@@ -19,7 +20,7 @@ import pytest
 from werkzeug.serving import make_server
 
 from core import names, platform_ids
-from core.domain_api.client import DomainClient, Endpoint
+from core.domain_api.client import DomainClient, Endpoint, NotApplied
 from core.domain_api.provision import load_source_host_keys, provision_source_keys
 from core.domain_api.source_client import ask_sources_for
 from core.domain_operations.owner_choice import OwnerChoices, cos_recent, mc_recent
@@ -32,7 +33,9 @@ from core.mc_tools import binding as mc_binding
 from domains.cos import history
 from domains.cos.binding import Binding, BindingStore
 from minimoi_portal.guild_ui.conversations import ConversationStore
-from minimoi_portal.guild_ui.stores import Author, FloorStores, MASTER_CRAFTSMAN
+from minimoi_portal.guild_ui.mc_tools_wiring import proposal_shower
+from minimoi_portal.guild_ui.stores import Author, FloorStores, GUILD_PLATFORM, MASTER_CRAFTSMAN
+import test_tutor_runtime
 from test_tutor_api import postgres, signed
 from test_tutor_runtime import TEST_ENV, _runtime, ledger
 from test_tutor_sessions import tutor
@@ -62,6 +65,10 @@ class World:
         conv, _ = chats.create(OWNER, key=uuid4().hex)
         floor = FloorStores(lambda: 'fixture', connect=lambda url: ledger(), floor='shop')
         self.notes = floor.for_floor(conv['notes_floor'])
+        # Master Craftsman's tools show the owner notes in his conversation, as the portal wires them.
+        folder = str(tmp_path / 'mc-native')
+        show = proposal_shower(SimpleNamespace(store=SimpleNamespace(folder=folder, path=folder + '/queue'), floor=floor), OWNER)
+        monkeypatch.setattr(test_tutor_runtime, 'ToolService', partial(test_tutor_runtime.ToolService, show=show))
         self.ids = dict(cos=cid, mc=conv['id'])
         readers = dict(cos=CosTurns(self.cos), mc=McTurns(chats, floor, OWNER))
         recent = dict(cos=cos_recent(self.cos), mc=mc_recent(readers['mc']))
@@ -140,7 +147,22 @@ class World:
                 done = mc_binding.revoke(conn, ledger_id=bound[0].ledger_id, claim_generation=bound[0].generation)
             self.stops.stop(bound[0].turn_id)
             return done
-        use.stop, use.bound = stop, bound
+
+        def receipt():
+            """What the host itself has on record for this turn's save: its state and the tutor's reference."""
+            if seat == 'cos':
+                calls = BindingStore(folder / 'bindings/live.db', TEST_ENV).trace(bound[0].turn_id)['calls']
+                refs = [c['receipt_id'].rsplit(':', 1)[1] for c in calls if c['receipt_id']]
+                return ('verified', *refs) if refs else ('unknown',)
+            with closing(self.connect()) as conn, conn, conn.cursor() as cur:
+                cur.execute("SELECT state, evidence_refs FROM guild.mc_action_receipts WHERE turn_id=%s", (bound[0].turn_id,))
+                (state, refs), = cur.fetchall()
+                found = [state]
+                for ref in refs:
+                    cur.execute("SELECT outcome FROM guild.mc_tool_evidence WHERE evidence_id=%s", (ref,))
+                    found.append(cur.fetchone()[0].get('reference', {}).get('platform_id'))
+                return tuple(found)
+        use.stop, use.bound, use.receipt = stop, bound, receipt
         return use
 
     def call(self, seat, text, operation, **fields):
@@ -276,6 +298,96 @@ def test_case_1_a_stop_before_the_last_check_sends_nothing(world, seat):
     said = use('save', turn_quotes=[world.sentence], reason_quote=WHY, correction_quote=CORRECT)
     assert said['status'] == 'refused' and not world.saved()
     world.provider.assert_not_called()
+    # Nothing left this host, so nothing waits to be read back and his words are not kept.
+    assert WHY not in world.kept(seat) and world.sentence not in world.kept(seat)
+
+
+SAVE = dict(reason_quote=WHY, correction_quote=CORRECT)
+
+
+def _stood(world, seat, use, said):
+    """One save, on record here with its reference, his words gone, and nothing of the answer given to the partner."""
+    exchange, = world.saved()
+    ref = said['data'].get('reference')
+    assert (said['status'], said['code'], said['data'], ref) == ('done', 'saved_turn_ended', {}, None), said
+    state, kept = use.receipt()
+    assert state == 'verified' and kept in json.dumps(exchange) and kept not in json.dumps(said)
+    assert world.corrected not in json.dumps(said)
+    assert WHY not in world.kept(seat) and world.sentence not in world.kept(seat)
+    if seat == 'mc':
+        note = world.notes.get_note('tutor-save-' + kept)
+        assert note['who'] == GUILD_PLATFORM.id and kept in note['text'] and world.corrected not in note['text'] and world.sentence not in note['text']
+
+
+@both
+def test_case_2_a_stop_just_after_the_save_reports_it_as_made(world, seat):
+    world.say(seat, world.sentence, 'Nice.')
+    use, client = world.turn(seat, ASK), world.access[seat].partner.clients[world.language].client
+    send = client.exchange
+
+    def stopped_on_arrival(*args):
+        answer = send(*args)
+        assert use.stop()
+        return answer
+    client.exchange = stopped_on_arrival
+    _stood(world, seat, use, use('save', **dict(SAVE, turn_quotes=[world.sentence])))
+
+
+@both
+def test_an_answer_lost_after_a_stop_stays_unknown(world, seat):
+    world.say(seat, world.sentence, 'Nice.')
+    use, client = world.turn(seat, ASK), world.access[seat].partner.clients[world.language].client
+    send = client.exchange
+
+    def lost(*args):
+        send(*args)
+        assert use.stop()
+        raise TimeoutError
+    client.exchange = lost
+    said = use('save', **dict(SAVE, turn_quotes=[world.sentence]))
+    assert said['status'] == 'unknown' and not said['data'], said
+    assert use.receipt() == ('unknown',) and len(world.saved()) == 1
+    assert WHY in world.kept(seat)              # needed until the save is known to be made or refused
+
+
+@both
+def test_a_stop_the_tutor_heard_during_the_correction_leaves_the_save_unknown(world, seat):
+    """The tutor gives a stopped turn no signed word about its save, so the host may not guess either way."""
+    world.say(seat, world.sentence, 'Nice.')
+    use, noted = world.turn(seat, ASK), threading.Event()
+    send = world.stops._send
+    world.stops._send = lambda call: (send(call), noted.set())
+
+    def stopped(*args, **options):
+        assert use.stop() and noted.wait(6)
+        return world.provider.return_value
+    world.provider.side_effect = stopped
+    said = use('save', **dict(SAVE, turn_quotes=[world.sentence]))
+    assert said['status'] == 'unknown' and world.corrected not in json.dumps(said), said
+    assert use.receipt() == ('unknown',) and len(world.saved()) == 1 and WHY in world.kept(seat)
+
+
+@pytest.mark.parametrize('made', [True, False])
+def test_a_grant_that_ended_during_the_call_does_not_lose_the_tutors_answer(world, made):
+    """Master Craftsman's grant allows the sending. What the tutor then signed is recorded without it."""
+    world.say('mc', world.sentence, 'Nice.')
+    use, client = world.turn('mc', ASK), world.access['mc'].partner.clients[world.language].client
+    submit = client.submit
+
+    def ended(*args, **options):
+        answer = submit(*args, **options) if made else NotApplied(options['operation_id'], 'scope_denied')
+        with closing(world.connect()) as conn, conn, conn.cursor() as cur:
+            cur.execute("""UPDATE guild.mc_action_grants SET revoked_at=clock_timestamp() WHERE grant_id=
+                (SELECT grant_id::uuid FROM guild.mc_action_receipts WHERE turn_id=%s)""", (use.bound[0].turn_id,))
+            assert cur.rowcount == 1
+        assert use.stop()
+        return answer
+    client.submit = ended
+    said = use('save', **dict(SAVE, turn_quotes=[world.sentence]))
+    if made:
+        return _stood(world, 'mc', use, said)
+    assert said['status'] == 'refused' and use.receipt()[0] == 'failed' and not world.saved()
+    assert WHY not in world.kept('mc') and world.sentence not in world.kept('mc')
 
 
 @both
@@ -307,8 +419,9 @@ def test_cases_3_and_4_a_slow_correction_blocks_nothing_and_a_stop_wins(world, s
         finally:
             resume.set()
         said = waiting.result(10)
-    assert said['status'] == 'refused' and world.corrected not in json.dumps(said)
-    assert len(world.saved()) == 1 and len(tried) == 1
+    # Without the note the tutor signs that the save was made. The host records that and gives no correction.
+    _stood(world, seat, use, said)
+    assert len(tried) == 1
 
 
 @both

@@ -208,7 +208,8 @@ def test_a_stop_ends_a_running_correction_at_the_tutor(runtime, signed, tutor, r
         http.shutdown()
         worker.join()
         http.server_close()
-    assert said['status'] == 'refused' and corrected not in json.dumps(said)
+    # The tutor does not say after a Stop that the save was made, so it is not known here.
+    assert said['status'] == 'unknown' and corrected not in json.dumps(said)
     provider.assert_called_once()
     kept = json.dumps([json.loads(p.read_text()) for p in store.root.rglob('*.json')], ensure_ascii=False)
     assert corrected not in kept
