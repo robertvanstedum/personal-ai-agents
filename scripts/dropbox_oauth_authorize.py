@@ -80,6 +80,10 @@ def main():
         if "--read-only" in sys.argv[1:]:
             from core.shared_files.dropbox_oauth import READ_SCOPES
             session = begin(scopes=READ_SCOPES)
+        elif "--publish" in sys.argv[1:]:
+            # --publish (issue 977): the workstation publisher's consent; it may list and write, nothing else.
+            from core.shared_files.dropbox_oauth import PUBLISH_SCOPES
+            session = begin(scopes=PUBLISH_SCOPES)
         else:
             session = begin()
     except SecretRefused as exc:

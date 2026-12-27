@@ -163,26 +163,41 @@ store's desktop folder (`copy failed at step 'replace the store copy with the ne
 while the same script in a terminal can. With the upload route the publisher sends files to the store over the
 store's API and does not touch that folder, so no macOS permission is involved.
 
-What it needs, each the owner's step:
-1. A consent on the workstation that may write, in its own file, separate from the host's read-only consent:
+What it needs, each the owner's step. Pause the scheduled job first
+(`bash scripts/operations/working_files_publish_install.sh remove`) and keep it paused until step 5 has passed, so
+the first write cannot come before the dry run.
+1. Confirm in the store's app console that the app named in `core/shared_files/register.py` (`ALLOWED_APP`) has
+   access type "App folder", and that the store path in step 3 is the staging destination. The app-folder limit
+   comes from that setting and from nothing in this code.
+2. A consent on the workstation for the publisher alone, in its own file, separate from the host's read-only one:
    ```
-   MINIMOI_DROPBOX_OAUTH_STORE="$HOME/minimoi-runtime/secrets/working-files-publish-oauth.json" PYTHONPATH=. venv/bin/python scripts/dropbox_oauth_authorize.py
+   MINIMOI_DROPBOX_OAUTH_STORE="$HOME/minimoi-runtime/secrets/working-files-publish-oauth.json" PYTHONPATH=. venv/bin/python scripts/dropbox_oauth_authorize.py --publish
    ```
-   The store's app is limited to its own app folder, so this consent can write there and nowhere else in the
-   owner's store. The host keeps its read-only consent.
-2. The app key in a file only the owner can read (`chmod 600`), for example
-   `~/minimoi-runtime/secrets/working-files-app-key`. The system Python that runs the job cannot read the Keychain
-   entry the other scripts use.
-3. In `~/minimoi-runtime/working-files/manifest.json`, replace `destination` with
-   `"upload": {"consent": "<file from 1>", "app_key_file": "<file from 2>", "path": "/MiniMoi/planning-studio"}`.
+   `--publish` asks for two permissions and no others: `files.metadata.read` (list the files and their content
+   hashes) and `files.content.write` (upload and remove files). It cannot read file content, account details or
+   sharing settings. The host keeps its read-only consent.
+3. The app key in its own file, for example `~/minimoi-runtime/secrets/working-files-app-key`. The system Python
+   that runs the job cannot read the Keychain entry the other scripts use.
+   Both files must be regular files, not links, with mode exactly 0600 (`chmod 600`); the publisher checks both
+   before its first request, on a dry run too, and refuses otherwise.
+4. In `~/minimoi-runtime/working-files/manifest.json`, replace `destination` with
+   `"upload": {"consent": "<file from 2>", "app_key_file": "<file from 3>", "path": "/MiniMoi/planning-studio"}`.
    A manifest with both is refused.
-4. Dry run from a terminal, then the installed job as before:
-   `/usr/bin/python3 ~/minimoi-runtime/working-files/working_files_publish.py --dry-run`
+5. Dry run from a terminal: `/usr/bin/python3 ~/minimoi-runtime/working-files/working_files_publish.py --dry-run`.
+   A dry run uploads and removes nothing, but it does renew the consent file on the workstation when the consent
+   is due. Then one real run from the terminal, then install the job again.
 
-How it decides: the whole source is scanned and every file's content identified first, then the store is listed; if
-either fails, nothing is changed. A file is uploaded only when the store's own content hash differs from the
-source's, so quick same-size edits are seen and no record on the workstation is needed. Removal only with
-`--prune`. The marker is uploaded last. A failure reads `upload failed at step '<step>': HTTP <code> <reason>`, no
-path. One file per call, at most 25 MB (the publisher's existing limit).
+How it decides: the whole source is scanned and every file's content identified first, both private files are
+checked, then the store is listed; if any of that fails, nothing is changed. A listing page that is not in the
+expected shape stops the run. A file is uploaded only when the store's own content hash differs from the source's,
+so quick same-size edits are seen and no record on the workstation is needed. The marker is uploaded last and
+signals a complete run; files uploaded before a later failure stay in the store and the next run carries on.
+
+Removal: only with `--prune`, and only inside the approved folders. A file elsewhere under the same store path, a
+folder with a similar name, and a folder taken off the manifest are never compared and never removed.
+
+Requests go to the store's two API hosts only; a redirect is refused and no second request is made. A failure
+reads `upload failed at step '<step>': HTTP <code> <reason>`, where the reason is one of a fixed list or `other`;
+the store's own error text is never copied, because it can quote a path. One file per call, at most 25 MB.
 
 To go back: put `destination` back in the manifest and remove `upload`.

@@ -246,3 +246,22 @@ to its app folder.
 Tests: `tests/test_working_files_publish_upload.py` (8), with a fake store and the network call replaced so a test
 cannot reach out. Not done: a run against the real store, which waits for the owner's choice and the new consent;
 Codex's review of this section.
+
+## 17. Corrections to the upload route after Codex's review of pull request 1002
+
+Codex held the pull request before any write consent (REVIEW_CODEX_PR_1002, 26 December). Corrected:
+
+| Finding | Correction | Tests in `tests/test_working_files_publish_upload.py` |
+|---|---|---|
+| 1. Prune removed a file outside the approved folders | Comparison and removal are limited to the approved folders, matched with a closing "/" so a similar name is not covered | sibling, similar prefix, top-level file and other case kept while a real removal inside the folder goes; a folder taken off the manifest is kept |
+| 2. A renewed consent could be left readable by others; the app key was checked only on renewal | Both files must be regular, not links, mode exactly 0600, checked before the first request on every run; the renewed consent is written to a new exclusively created private file beside it and renamed, removed on failure | four modes for each file on a dry run with no request made; a link; an old readable temporary file beside it; a failed renewal |
+| 3. The two-host rule did not cover redirects | Redirects are refused, no second request | a local server that redirects: one request seen, fixed failure; three addresses outside the two hosts never asked |
+| 4. The store's error text reached the status reason | The reason is one of a fixed list or "other"; malformed answers and listing pages not in the expected shape are fixed failures before any write | four store answers that quote a path, status file and console checked; eight broken listing pages; a malformed renewal answer |
+
+Also: a `--publish` consent that asks only for `files.metadata.read` and `files.content.write` (section 16 had
+pointed at the default, wider set). Kept from Codex's own checks as tests: a pause asked by the store followed by a
+two-page listing; the content hash of empty and block-boundary files; an edit between identification and sending.
+
+Known and unchanged: the marker signals a complete run; files uploaded before a later failure are not rolled back.
+The app-folder limit depends on the store's app setting and cannot be shown with a fake store; the runbook has the
+owner confirm it before the first write. A dry run may renew the consent file on the workstation.

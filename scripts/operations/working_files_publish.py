@@ -30,7 +30,9 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -361,11 +363,17 @@ def _publish(manifest, at, *, prune, dry_run, clock, home) -> dict:
 # ---------------------------------------------------------------------------------------------------------------
 STORE_API, STORE_CONTENT = "https://api.dropboxapi.com/2/", "https://content.dropboxapi.com/2/"
 STORE_TOKEN = "https://api.dropboxapi.com/oauth2/token"
+STORE_HOSTS = ("https://api.dropboxapi.com/", "https://content.dropboxapi.com/")
 BLOCK = 4 * 1024 * 1024
+# The only words a failure may carry from the store's answer. Anything else the store says is reported as "other",
+# because its error text can quote a path.
+STORE_REASONS = ("not_found", "conflict", "insufficient_space", "no_write_permission", "disallowed_name",
+                 "malformed_path", "too_many_write_operations", "too_many_requests", "expired_access_token",
+                 "invalid_access_token", "missing_scope", "payload_too_large", "restricted_content")
 
 
 class StoreError(OSError):
-    """A refused or failed call to the store. Carries the step and the store's short reason, never a path."""
+    """A refused or failed call to the store. Carries a fixed step name and a fixed reason, never a path."""
 
     def __init__(self, step, why):
         super().__init__(why)
@@ -386,16 +394,29 @@ def both_ids(path: Path):
     return whole.hexdigest(), blocks.hexdigest()
 
 
-def _send(url, headers, body):
-    """(status, body bytes, Retry-After). Only the store's two API hosts are ever called."""
+def _opener():
+    """An opener that follows no redirect: a redirect is a failure, and no second request is made."""
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *_args, **_kwargs):
+            raise StoreError("reach the store", "redirect refused")
+    return urllib.request.build_opener(NoRedirect)
+
+
+def _send(url, headers, body, *, hosts=STORE_HOSTS):
+    """(status, body bytes, Retry-After). The request goes to one of the store's two API hosts or is not made,
+    and a redirect is refused, so no other host is ever asked."""
     import urllib.error
     import urllib.request
-    if not url.startswith(("https://api.dropboxapi.com/", "https://content.dropboxapi.com/")):
-        raise PermissionError
+    if not url.startswith(hosts):
+        raise StoreError("reach the store", "host refused")
     request = urllib.request.Request(url, data=body, method="POST", headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with _opener().open(request, timeout=60) as response:
             return response.status, response.read(), None
+    except StoreError:
+        raise
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()[:2000], exc.headers.get("Retry-After")
     except (urllib.error.URLError, OSError) as exc:
@@ -403,12 +424,32 @@ def _send(url, headers, body):
 
 
 def _private_file(path: Path) -> str:
+    """The text of a file that is a regular file, not a link, with mode exactly 0600. Anything else is refused."""
     try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
-            raise Refused("the consent or app key file is missing or readable by others")
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
+            raise Refused("the consent or app key file must be a regular file with mode 0600")
         return path.read_text()
-    except OSError as exc:
-        raise Refused("the consent or app key file is missing or readable by others") from exc
+    except (OSError, UnicodeError) as exc:
+        raise Refused("the consent or app key file must be a regular file with mode 0600") from exc
+
+
+def _write_private(path: Path, text: str):
+    """Replace a 0600 file by a new one made beside it: created exclusively, private from its first byte."""
+    handle, name = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
+    try:
+        os.fchmod(handle, 0o600)
+        with os.fdopen(handle, "w") as out:
+            out.write(text)
+        if stat.S_IMODE(os.lstat(name).st_mode) != 0o600:
+            raise Refused("the renewed consent could not be kept private")
+        os.replace(name, path)
+    except BaseException:
+        try:
+            os.remove(name)
+        except OSError:
+            pass
+        raise
 
 
 class Store:
@@ -416,70 +457,101 @@ class Store:
         self.settings, self.send, self.clock, self.sleep = settings, send or _send, clock, sleep
         self.base, self.token = settings["path"], None
 
-    def _token(self):
-        if self.token:
-            return self.token
+    def ready(self):
+        """Both private files are checked and the consent renewed if due, before the first request to the store.
+
+        A dry run comes through here too, so a dry run may renew the consent file on the workstation.
+        """
         try:
             record = json.loads(_private_file(self.settings["consent"]))
             refresh, expires = record["refresh_token"], int(record.get("expires_at") or 0)
-        except (ValueError, KeyError, TypeError) as exc:
+            if not isinstance(refresh, str) or not refresh:
+                raise ValueError
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise Refused("the consent file is not usable") from exc
+        key = _private_file(self.settings["app_key_file"]).strip()
+        if not key or "\n" in key:
+            raise Refused("the app key file is not usable")
         if expires <= self.clock() + 120:
             from urllib.parse import urlencode
-            key = _private_file(self.settings["app_key_file"]).strip()
             status, body, _ = self.send(STORE_TOKEN, {"Content-Type": "application/x-www-form-urlencoded"},
                                         urlencode({"grant_type": "refresh_token", "refresh_token": refresh,
                                                    "client_id": key}).encode())
             if status != 200:
                 raise StoreError("renew the consent", "HTTP %d" % status)
-            fresh = json.loads(body)
-            record = dict(record, access_token=fresh["access_token"],
-                          expires_at=int(self.clock()) + int(fresh.get("expires_in") or 0))
-            tmp = self.settings["consent"].with_name("." + self.settings["consent"].name + ".tmp")
-            handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(handle, "w") as out:
-                out.write(json.dumps(record))
-            os.replace(tmp, self.settings["consent"])
+            try:
+                fresh = json.loads(body)
+                record = dict(record, access_token=str(fresh["access_token"]),
+                              expires_at=int(self.clock()) + int(fresh.get("expires_in") or 0))
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                raise StoreError("renew the consent", "malformed answer") from exc
+            _write_private(self.settings["consent"], json.dumps(record))
+        if not isinstance(record.get("access_token"), str) or not record["access_token"]:
+            raise Refused("the consent file is not usable")
         self.token = record["access_token"]
-        return self.token
 
     def _call(self, step, url, headers, body, *, missing_ok=False):
-        headers = dict(headers, Authorization="Bearer " + self._token())
+        if self.token is None:
+            self.ready()
+        headers = dict(headers, Authorization="Bearer " + self.token)
         for attempt in (1, 2, 3):
             status, answer, wait = self.send(url, headers, body)
             if status == 429 and attempt < 3:                      # the store asks for a pause
-                self.sleep(min(float(wait or 2), 30))
+                try:
+                    pause = float(wait or 2)
+                except (TypeError, ValueError):
+                    pause = 2.0
+                self.sleep(min(max(pause, 0.0), 30))
                 continue
             break
         if status == 200:
-            return json.loads(answer or b"{}")
-        tag = ""
+            try:
+                data = json.loads(answer or b"{}")
+            except (ValueError, UnicodeError) as exc:
+                raise StoreError(step, "malformed answer") from exc
+            if not isinstance(data, dict):
+                raise StoreError(step, "malformed answer")
+            return data
+        reason = "other"
         try:
-            tag = str(json.loads(answer).get("error_summary", ""))[:60]
-        except (ValueError, AttributeError):
+            parts = str(json.loads(answer).get("error_summary", "")).split("/")
+            reason = next((known for known in STORE_REASONS if known in parts), "other")
+        except (ValueError, UnicodeError, AttributeError):
             pass
-        if missing_ok and status == 409 and "not_found" in tag:
+        if missing_ok and status == 409 and reason == "not_found":
             return None
-        # The store's short reason is a fixed vocabulary ("path/conflict/..", "insufficient_space"); no path.
-        raise StoreError(step, "HTTP %d %s" % (status, tag.split("/..")[0].strip(" ./")))
+        raise StoreError(step, "HTTP %d %s" % (status, reason))
 
     def listing(self) -> dict:
-        """{relative path, lower case: (relative path as stored, store content hash)} for every file there."""
+        """{relative path, lower case: (relative path as stored, store content hash)} for every file there.
+
+        Complete or it raises: a page that is not in the expected shape stops the run before anything is written.
+        """
         found, step, json_head = {}, "list the store", {"Content-Type": "application/json"}
         page = self._call(step, STORE_API + "files/list_folder", json_head, json.dumps(
             {"path": self.base, "recursive": True, "include_deleted": False, "limit": 2000}).encode(), missing_ok=True)
         while page is not None:
-            for entry in page.get("entries", []):
-                if entry.get(".tag") == "file":
-                    shown = entry["path_display"]
-                    if not shown.lower().startswith(self.base.lower() + "/"):
-                        raise StoreError(step, "an entry outside the store path")
-                    rel = shown[len(self.base) + 1:]
-                    found[rel.lower()] = (rel, entry.get("content_hash"))
-            if not page.get("has_more"):
+            entries, more = page.get("entries"), page.get("has_more")
+            if not isinstance(entries, list) or not isinstance(more, bool):
+                raise StoreError(step, "incomplete listing")
+            for entry in entries:
+                if not isinstance(entry, dict) or entry.get(".tag") not in ("file", "folder", "deleted"):
+                    raise StoreError(step, "incomplete listing")
+                if entry[".tag"] != "file":
+                    continue
+                shown, content = entry.get("path_display"), entry.get("content_hash")
+                if (not isinstance(shown, str) or not isinstance(content, str)
+                        or not shown.lower().startswith(self.base.lower() + "/")):
+                    raise StoreError(step, "incomplete listing")
+                rel = shown[len(self.base) + 1:]
+                found[rel.lower()] = (rel, content)
+            if not more:
                 break
+            cursor = page.get("cursor")
+            if not isinstance(cursor, str) or not cursor:
+                raise StoreError(step, "incomplete listing")
             page = self._call(step, STORE_API + "files/list_folder/continue", json_head,
-                              json.dumps({"cursor": page["cursor"]}).encode())
+                              json.dumps({"cursor": cursor}).encode())
         return found
 
     def put(self, rel: str, data: bytes, modified: float, step="upload a file"):
@@ -494,29 +566,38 @@ class Store:
                    {"Content-Type": "application/json"}, json.dumps({"path": self.base + "/" + rel}).encode())
 
 
+def _approved(manifest):
+    """The approved folders as lower-case store paths ending in "/", so "harbor" never covers "harbor-2"."""
+    return tuple(root.relative_to(manifest["source"]).as_posix().lower() + "/" for root in manifest["roots"])
+
+
 def publish_upload(manifest, *, prune=False, dry_run=False, clock=time.time, store=None) -> dict:
     """The same guarantees as publish(), over the store's API.
 
-    The whole source is scanned and every file's content identified first, then the store is listed; if either
-    fails nothing is changed. A file is uploaded only when the store's content hash differs from the source's, so
-    no record on the workstation is needed. Removal only with prune. The marker goes last.
+    The whole source is scanned and every file's content identified first, the two private files are checked, then
+    the store is listed; if any of that fails nothing is changed. A file is uploaded only when the store's content
+    hash differs from the source's, so no record on the workstation is needed. Removal only with prune, and only
+    of files inside an approved folder: what the store holds elsewhere under the same path is never compared and
+    never removed. The marker goes last and signals a complete run; files uploaded before a later failure stay.
     """
     files, left_out = walk(manifest)
     plan = {}
     for rel, src in files.items():
         try:
             sha, block_hash = both_ids(src)
-            stat = src.stat()
+            info = src.stat()
         except OSError as exc:
             raise Refused("a file could not be read; nothing was changed") from exc
-        plan[rel] = (src, sha, block_hash, stat.st_size, stat.st_mtime)
-    store = store or Store(manifest["upload"], clock=clock)
-    there = store.listing()
+        plan[rel] = (src, sha, block_hash, info.st_size, info.st_mtime)
     ours = {rel.lower() for rel in plan}
     if len(ours) != len(plan):
         raise Refused("two files differ only by upper and lower case; the store cannot hold both")
+    store = store or Store(manifest["upload"], clock=clock)
+    store.ready()
+    there = store.listing()
+    inside = _approved(manifest)
     extra = [shown for low, (shown, _hash) in there.items()
-             if low not in ours and shown != MARKER and not shown.rsplit("/", 1)[-1].startswith(".")]
+             if low not in ours and low.startswith(inside) and not shown.rsplit("/", 1)[-1].startswith(".")]
     copied = 0
     for rel, (src, sha, block_hash, size, mtime) in plan.items():
         if there.get(rel.lower(), (None, None))[1] == block_hash:
