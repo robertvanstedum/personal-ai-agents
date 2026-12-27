@@ -651,6 +651,12 @@ class AgentAsker:
         self.earlier_notes = earlier_notes
         self.handoffs = handoffs                 # #756: handoff_reader's ``read``, or None (no pasted text ever travels)
 
+    def instruction(self, note_request_id, note_text):
+        """The part of a note that came through CoS that he says to MC (cos_delivery.instruction); any other note as it is.
+        The caller passes this, never the whole delivered message, to ``admit`` and to the call itself."""
+        from .cos_delivery import instruction
+        return instruction(note_request_id, note_text)
+
     def admit(self, conversation_id, note_request_id, note_text, to):
         """(the words to send, None) or (None, (code, plain words)). His note itself first; failing that, a note that only
         names an agent, answering MC's question, sends his instruction from just before it (agent_ask.answered_ask)."""
@@ -713,6 +719,10 @@ class AgentAsker:
         composed = attached_item(note_text, earlier, note_request_id, hint) if earlier is not None else None
         if composed is None:
             return (None, ("no_referent", ITEM_UNAVAILABLE)) if hint is not None else (note_text, None)
+        from core.agent_requests import ACTION_MAX
+        if len(composed) > ACTION_MAX:           # a message through CoS may fill the whole request: never drop its items unsaid
+            return None, ("request_too_long", "Not sent. His message is too long to go to an agent together with the earlier "
+                          "messages it leans on. Nothing was put to any agent. Ask him for a shorter one.")
         return composed, None
 
     def _already_asked(self, conversation_id, words, to):
@@ -815,7 +825,7 @@ def build_service(cfg, *, lessons_root=None, lessons_env=None, invites=None, sho
     if lessons_root and os.path.isabs(lessons_root) and lessons_env in ("dev", "prod"):
         from core.mc_lessons.ledger import LessonLedger
         lessons = LessonLedger(lessons_root, principal=cfg["principal"], environment=lessons_env)
-    return ToolService(_connect(cfg["dsn"]), principal=cfg["principal"], environment=cfg["environment"],
+    tools = ToolService(_connect(cfg["dsn"]), principal=cfg["principal"], environment=cfg["environment"],
                        allowed_agents=cfg["agents"], lessons=lessons, delegation=cfg["delegation"],
                        build_jobs=cfg["build_jobs"],
                        invites=cfg["invites"] if invites is None else invites,
@@ -830,8 +840,30 @@ def build_service(cfg, *, lessons_root=None, lessons_env=None, invites=None, sho
                        artifact_root=artifact_root(os.environ), agent_ask=agent_ask, build_log=build_log,
                        # MC's build update (CoS 1.2 spec section 4.4): MINIMOI_ACTIVITY_DIR names the portal's
                        # data/activity/guild-build/ folder; off unless it and MINIMOI_ACTIVITY_ENVIRONMENT are set.
+                       # The Action Log (specs/action-log.md): off unless MINIMOI_ACTION_LOG is on and the portal
+                       # holds MC's seat token for the task service (PARTNERSHIP_TASKS_URL, PARTNERSHIP_MC_TOKEN_FILE).
+                       actions=_actions_client(os.environ),
                        activity_update=activity_config.writer_from_environ(
                            domain="guild-build", part="update", metric="build_update", service="minimoi-portal"))
+    # An action MC saves carries the work thread of the conversation it was saved in. The portal looks the thread up
+    # from the turn's own conversation and signs the save; the model never names a thread.
+    from core.mc_tools import actions
+    tools.action_thread, tools.action_context = _action_thread, actions.context_from_environ(os.environ)
+    return tools
+
+
+def _actions_client(environ):
+    from core.mc_tools import actions
+    return actions.client_from_environ(environ)
+
+
+def _action_thread(conversation_id):
+    """The reference of the work thread opened from this conversation, or None. Off while work threads are off."""
+    from . import work_threads
+    if not work_threads.installation():
+        return None
+    work = work_threads.find(conversation_id)
+    return "T-" + str(work).replace("-", "")[:8].lower() if work else None
 
 
 def artifact_root(environ):

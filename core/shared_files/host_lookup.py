@@ -37,8 +37,47 @@ class Calls:
             raise PermissionError from None
 
 
+def _working(working, actor, binding, chat, resolve, private_owner, admit, hold,
+             headers, limit, arguments, calls, deliver):
+    """Find or open one of the owner's working files for a live owner turn (issue 977). Read only.
+
+    Guarantees the same turn checks as the sealed lookup below: one claim per call, the owner's own private chat,
+    a live binding before the read and again while the turn is held for delivery. It adds the grant: this partner
+    must hold read on the served workspace when the call starts and still hold it at delivery.
+    Refuses (PermissionError) any other caller, and (ValueError) any argument shape but find, or open with offset.
+    Unlike the sealed lookup it runs on production too, where the host's own switch is the permission to exist.
+    """
+    def permitted(bound):
+        return private_owner(bound) is True and working.allowed(actor, bound.principal) is True
+
+    if (working is None or binding.environment not in ('dev', 'prod') or type(chat) is not str
+            or not chat.strip() or type(limit) is not int or limit < 1 or not permitted(binding)):
+        raise PermissionError
+    keys = set(arguments)
+    if keys == {'find'}:
+        def run():
+            return working.view.find(arguments['find'])
+    elif 'open' in keys and keys <= {'open', 'offset'}:
+        def run():
+            return working.view.open(arguments['open'], arguments.get('offset', 0))
+    else:
+        raise ValueError
+    if resolve() != binding:
+        raise PermissionError
+    calls.claim(actor, binding.turn_id, headers['tool_call_id'])
+    admit()
+    result = run()
+    with hold():
+        if resolve() != binding or not permitted(binding):
+            raise PermissionError
+        return deliver(binding, result)
+
+
 def _lookup(adapter, actor, binding, chat, resolve, private_owner, admit, hold,
-            headers, limit, arguments, calls, deliver, snapshots, clock, max_age):
+            headers, limit, arguments, calls, deliver, snapshots, clock, max_age, working=None):
+    if 'find' in arguments or 'open' in arguments:
+        return _working(working, actor, binding, chat, resolve, private_owner, admit, hold,
+                        headers, limit, arguments, calls, deliver)
     if (binding.environment != 'dev' or binding.principal != adapter.broker.owner
             or type(chat) is not str or not chat.strip() or type(limit) is not int or limit < 1
             or private_owner(binding) is not True):
@@ -67,7 +106,7 @@ def _lookup(adapter, actor, binding, chat, resolve, private_owner, admit, hold,
 
 
 def cos_lookup(adapter, store, sealed, private_owner, limit, arguments, *,
-               calls, deliver, snapshots=None, clock=None, max_age=None):
+               calls, deliver, snapshots=None, clock=None, max_age=None, working=None):
     if backend_session is None:
         raise PermissionError
     headers = dict(sealed)
@@ -95,11 +134,11 @@ def cos_lookup(adapter, store, sealed, private_owner, limit, arguments, *,
 
     return _lookup(adapter, 'CoS', bound, chat, resolve, private_owner, admit,
                    lambda: store.hold_live(bound, **identity), headers, limit, arguments, calls, deliver,
-                   snapshots, clock, max_age)
+                   snapshots, clock, max_age, working)
 
 
 def mc_lookup(adapter, transaction, sealed, private_owner, limit, arguments, *,
-              calls, deliver, snapshots=None, clock=None, max_age=None):
+              calls, deliver, snapshots=None, clock=None, max_age=None, working=None):
     if mc is None:
         raise PermissionError
     headers = dict(sealed)
@@ -144,4 +183,4 @@ def mc_lookup(adapter, transaction, sealed, private_owner, limit, arguments, *,
                      policy_version=bound.policy_version, tool_call_id=headers['tool_call_id'])
 
     return _lookup(adapter, 'MC', bound, bound.conversation_id, resolve, private_owner, admit,
-                   hold, headers, limit, arguments, calls, deliver, snapshots, clock, max_age)
+                   hold, headers, limit, arguments, calls, deliver, snapshots, clock, max_age, working)

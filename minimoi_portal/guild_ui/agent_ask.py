@@ -499,14 +499,18 @@ def pointed_at(owner_text):
 
 
 def attached_item(words, earlier, note_request_id, hint):
-    """His words, then the item, within what the request ledger holds, cut visibly. None: nothing to attach. A delivered
-    item is the one kept beside his note; otherwise the latest prior message, his or an agent's. Platform lines are not messages."""
-    from .cos_delivery import attachment_key
+    """His words, then the item, within what the request ledger holds, cut visibly. None: nothing to attach. Delivered
+    items are those kept beside his note, oldest first; otherwise the latest prior message, his or an agent's. Platform lines are not messages."""
+    from .cos_delivery import attachment_keys
     room = ar.ACTION_MAX - len(words) - 2
-    key = attachment_key(note_request_id)
-    delivered = next((n for n in reversed(earlier) if isinstance(n, dict) and n.get("request_id") == key), None) if key else None
-    if delivered is not None:
-        return f"{words}\n\n" + owner_referent.cut(str(delivered.get("text") or ""), room)[0]
+    kept = {n.get("request_id"): str(n.get("text") or "") for n in earlier if isinstance(n, dict)}
+    delivered = [kept[key] for key in attachment_keys(note_request_id) if kept.get(key)]
+    if delivered:
+        for left in range(len(delivered), 0, -1):        # a short item leaves its room to the ones after it
+            at = len(delivered) - left
+            delivered[at] = owner_referent.cut(delivered[at], max(0, (room - 2 * (left - 1)) // left))[0]
+            room -= len(delivered[at]) + 2
+        return f"{words}\n\n" + "\n\n".join(delivered)
     if hint is None:
         return None
     want = {"agent": ("agent",), "owner": ("owner",), "": ("owner", "agent")}[hint]
@@ -574,7 +578,8 @@ def answered_ask(current_text, earlier, to):
     if (mc.get("who") != "master_craftsman" or "?" not in str(mc.get("text") or "")
             or owner.get("author_kind") != "owner" or not isinstance(owner.get("text"), str)):
         return None, OWNER_INTENT_REFUSED
-    instruction = owner["text"]
+    from .cos_delivery import instruction as said_to_mc
+    instruction = said_to_mc(owner.get("request_id"), owner["text"])
     pending = None
     for clause in _owner_clauses(instruction):
         for match in _OWNER_PENDING.finditer(clause):

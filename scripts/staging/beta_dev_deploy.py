@@ -60,6 +60,11 @@ VOICE_JS = "core/realtime_voice/static/realtime-voice-controller.js"
 TEXT = (".py", ".js", ".mjs", ".cjs", ".json", ".html", ".css")
 
 
+# Both partners' plugins load the depth-proof rules from this one file in their image (each Dockerfile's MINIMOI_RUNTIME_PROOF_MODULE).
+# Left out, an update ships the plugin beside the old rules, and those refuse a skill draft (specs/mm13-path2.md section 21).
+RUNTIME_PROOF = ("core/model_routes/runtime_proof.cjs", "/opt/minimoi/runtime-proof.cjs")
+
+
 def _app(*paths):
     return tuple((p, "/app/" + p) for p in paths)
 
@@ -111,7 +116,7 @@ TARGETS = {
                         rules=(("docker/cos-agent-a/apply-config.sh", COS_DIR + "apply-config.sh"), ("docker/cos-agent-a/plan-access.cjs", COS_DIR + "plan-access.cjs"),
                                ("docker/cos-agent-a/build-mc-handbook.mjs", COS_DIR + "build-mc-handbook.mjs"),
                                ("docker/cos-agent-a/openclaw.json", COS_DIR + "openclaw.json"), ("docker/cos-agent-a/COS_AGENTS.md", COS_DIR + "COS_AGENTS.md"),
-                               ("docker/cos-agent-a/plugins/cos-bound/", PLUGINS + "cos-bound/"), (HANDBOOK, COS_DIR + "handbook/")),
+                               ("docker/cos-agent-a/plugins/cos-bound/", PLUGINS + "cos-bound/"), RUNTIME_PROOF, (HANDBOOK, COS_DIR + "handbook/")),
                         always=(("docker/cos-agent-a/AGENTS.md", COS_DIR + "AGENTS.md"),), executables=(COS_DIR + "apply-config.sh",),
                         down="up to 11 minutes (gateway owner lease); CoS refuses messages meanwhile"),
     "portal": dict(container="minimoi-portal", repo="portal", tier=4, base="portal", old="route-roles-20261105g", wait=DEFAULT_WAIT,
@@ -134,7 +139,7 @@ TARGETS = {
     "mc-agent": dict(container="minimoi-mc-agent", repo="mc-agent", tier=6, base="portal", old="route-roles-20261105g", wait=MC_WAIT, kind="node", build="mc",
                      rules=(("docker/mc-agent-container/start.sh", MC_DIR + "start.sh"), ("docker/mc-agent-container/model-access.cjs", MC_DIR + "model-access.cjs"),
                             ("docker/mc-agent-container/handbook.mjs", MC_DIR + "handbook.mjs"), ("docker/mc-agent/relay_v2.mjs", MC_DIR + "relay_v2.mjs"),
-                            ("services/mc_operations/plugins/minimoi-tools/", MC_DIR + "plugins/minimoi-tools/"),
+                            ("services/mc_operations/plugins/minimoi-tools/", MC_DIR + "plugins/minimoi-tools/"), RUNTIME_PROOF,
                             (PERSONA, MC_DIR + "persona/"), (HANDBOOK + "manifest.json", MC_DIR + "handbook/manifest.json"),
                             (HANDBOOK + "v0.1.3/", MC_DIR + "handbook/v0.1.3/"),
                             ("scripts/ops/mc_container_security_test.py", "/opt/minimoi/mc-release/mc_container_security_test.py")),

@@ -1183,7 +1183,8 @@ def _delivery_requested(note):
     from . import feature_environ, mc_deliveries
     if has_app_context() and g.get("mc_held_lines"):
         return False        # joined conversation lines: their sort is final, the joined words are not read again
-    return feature_environ().get(mc_deliveries.FLAG) == "1" and mc_deliveries.requested(note.get("text"))
+    from .cos_delivery import instruction
+    return feature_environ().get(mc_deliveries.FLAG) == "1" and mc_deliveries.requested(instruction(note.get("request_id"), note.get("text")))
 
 
 def _command_alone(found, turn, result):
@@ -3054,7 +3055,7 @@ def conversation_retry_release(cid):
 
 def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_id,
                 request_id: str | None = None, capture: bool = True, attachment_ids=None, host_channel=None,
-                ledger_turn=None, voice_only: bool = False, delivered_data=None) -> tuple[dict, int]:
+                ledger_turn=None, voice_only: bool = False, delivered_data=None, slot_held: bool = False) -> tuple[dict, int]:
     """One Master Craftsman turn for a kept owner note, after the route's
     guards (write guard, turn gate, the note is this owner's): one reply per
     note, MC's state must allow turns, one turn in flight per owner, the note
@@ -3064,6 +3065,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
     operator probes); ``history_saved`` in the answer says whether it was
     written (absent when nothing was meant to be). A capture failure never
     changes the answer, the status or the kept notes.
+    ``slot_held``: the caller already holds this owner's in-flight slot (``_mc_acquire``) and releases it itself; so a
+    caller that has to say "accepted" before the turn runs cannot find MC busy afterwards (cos_delivery.py).
     Used by the /mc/turns route and by the operator-only cost probe
     (mc/cost_probe.py), which reaches it only through docker exec."""
     import hashlib
@@ -3143,18 +3146,20 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
     if files is not None and files.report and not getattr(services.mc, "accepts_files", True):
         return {"error": "files_unsupported", "message": f"The {getattr(services.mc, 'display_name', 'assistant')} does not read "
                 "attached documents. Your note is kept; nothing was sent."}, 422
-    route, route_refusal = _route_snapshot(services, conv, _owner_words(note["text"]),  # before attachment/context augmentation
+    from .cos_delivery import instruction           # "ask MC to think hard about ...": the depth words open what he says to MC
+    route, route_refusal = _route_snapshot(services, conv, instruction(note_id, _owner_words(note["text"])),  # before attachment/context augmentation
                                            attached=_turn_attached(files, note.get("context")), principal=principal)
     if route_refusal is None:
         carried, route_refusal = _carried_history(services, conv, principal, route, note)
     if route_refusal is not None:
         return {"error": route_refusal.code, "message": route_refusal.message}, 409
-    if not _mc_acquire(principal):
+    if not slot_held and not _mc_acquire(principal):
         return {"error": "busy", "message": MC_WORDS["busy"], "mc_state": shown["state"]}, 409
     if request_id:
         earlier = DISPATCHED.claim(request_id, principal, turn_id)
         if earlier is not None:
-            _mc_release(principal)
+            if not slot_held:
+                _mc_release(principal)
             return DISPATCHED.refusal(earlier, principal), 409
     staged_copy = None
     try:
@@ -3309,7 +3314,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         _mc_log().info("mc turn %s end status=%s class=%s echo=%s response=%s", turn_id, result.status,
                        result.failure_class, trace.get("correlation_echo") == turn_id, bool(trace.get("response_id")))
     finally:
-        _mc_release(principal)
+        if not slot_held:
+            _mc_release(principal)
         if services.mc_health is not None:
             services.mc_health.invalidate()
     answer = {"turn_id": turn_id, "status": result.status, "backend_kind": result.backend_kind,
@@ -4036,6 +4042,10 @@ RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view
 # the signed-in owner over its exact bytes (connection design v0.2 §2).
 from .tasks_owner_api import RULES as _TASK_OWNER_RULES
 RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _TASK_OWNER_RULES)
+
+# specs/action-log.md: the owner's Actions page. Owner-only; each call is signed for the signed-in owner.
+from .action_log_page import RULES as _ACTION_LOG_RULES
+RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _ACTION_LOG_RULES)
 
 from .task_view import RULES as _TASK_VIEW_RULES
 RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _TASK_VIEW_RULES)

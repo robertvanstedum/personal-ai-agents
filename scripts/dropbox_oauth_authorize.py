@@ -76,7 +76,12 @@ def _wait(redirect_uri: str, timeout=300):
 
 def main():
     try:
-        session = begin()
+        # --read-only (issue 977): consent without any write scope, for the working-files copy that only reads.
+        if "--read-only" in sys.argv[1:]:
+            from core.shared_files.dropbox_oauth import READ_SCOPES
+            session = begin(scopes=READ_SCOPES)
+        else:
+            session = begin()
     except SecretRefused as exc:
         print("need App key file and oauth store path:", exc, file=sys.stderr)
         return 2

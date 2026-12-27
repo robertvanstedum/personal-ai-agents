@@ -75,16 +75,20 @@ class Ledger:
 
     def __init__(self):
         self.seen, self.finished, self.busy, self.paused = {}, [], False, False
+        self.states = {}                                       # how a recorded delivery ended, when it was not answered
 
     def admit(self, *, principal, conversation_id, note_request_id, turn_request_id, kind, attachment_ids, topic_refs):
         if note_request_id in self.seen:
-            return Admission("done", entry={"id": 1, "state": "answered", "outcome": {}})
+            return Admission("done", entry={"id": 1, "state": self.states.get(note_request_id, "answered"), "outcome": {}})
         if self.busy:
             return Admission("busy", entry={"id": 9})
         if self.paused:
             return Admission("paused", barrier={"ledger_id": 8, "reason": "unknown"})
         self.seen[note_request_id] = kind
         return Admission("claimed", entry={"id": 1, "queued_at": None}, claim=Claim(1, "token", 1))
+
+    def recorded(self, principal, note_request_id):
+        return {"id": 1, "conversation_id": "c-through-cos-0001", "state": "claimed"} if note_request_id in self.seen else None
 
     @contextmanager
     def held(self, claim):
@@ -125,6 +129,7 @@ class Rig:
         self.tool = CosMcSend(bindings=self.bindings, history=self.history, url=url, key_file=str(key_file), env="test", post=self._post)
         for name, value in (("minimoi_portal.guild_ui.conversations.conversations_of", lambda _s: self.conversations),
                             ("minimoi_portal.guild_ui.floor_state.mc_view", lambda *_a, **_k: {"turns": True}),
+                            ("minimoi_portal.guild_ui.api._MC_INFLIGHT", set()),         # MC is free at the start of every test
                             ("minimoi_portal.guild_ui.api.run_mc_turn", self._run)):
             monkeypatch.setattr(name, value)
 
@@ -219,10 +224,10 @@ def test_only_his_words_reach_mc_as_an_on_record_turn_marked_through_cos(rig):
     out = rig.send(ASK_CLAUDE)
     assert out["status"] == 200 and out["body"]["state"] == "sent" and "receipt" in out["body"]["message"]
     envelope = json.loads(rig.posts[0])
-    assert envelope["schema"] == "minimoi.cos.to_mc/2"
+    assert envelope["schema"] == "minimoi.cos.to_mc/3" and envelope["attachments"] == []
     assert len(envelope["source"]) == 40 and rig.cid not in str(envelope)
     note = rig.floor.notes[out["body"]["note_request_id"]]
-    assert note["text"] == "ask Claude Code: GitHub isn't working for you"
+    assert note["text"] == envelope["words"] == ASK_CLAUDE                          # whole, not a slice after "MC"
     assert (note["who"], note["author_kind"], note["author_label"]) == ("robert", "owner", "Robert, through CoS")
     assert rig.ledger.seen == {out["body"]["note_request_id"]: "typed"} and rig.ledger.finished == ["answered"]
     assert rig.conversations.conv["title"] == "Through CoS" and rig.conversations.conv["archived"] is False
@@ -376,6 +381,11 @@ def _asker(tmp_path, rig):
     return asks, agent_asker(asks, lambda conversation, note, after: _before(rig, note))
 
 
+def _admit(asker, note, to):
+    """As the tool does it (core/mc_tools/service.py): the guard reads what he says to MC in his whole message."""
+    return asker.admit("c", note["request_id"], asker.instruction(note["request_id"], note["text"]), to)
+
+
 def _before(rig, note_id):
     notes = sorted(rig.floor.notes.values(), key=lambda n: n["id"])
     return [n for n in notes if n["id"] < rig.floor.notes[note_id]["id"]]
@@ -385,26 +395,28 @@ def test_mcs_ask_guard_passes_on_delivered_words_naming_claude_code_and_fails_wh
     out = rig.send(ASK_CLAUDE)
     note = rig.floor.notes[out["body"]["note_request_id"]]
     _, asker = _asker(tmp_path, rig)
-    words, mismatch = asker.admit("c", note["request_id"], note["text"], ["claude-code"])
+    words, mismatch = _admit(asker, note, ["claude-code"])
     assert mismatch is None and words == "ask Claude Code: GitHub isn't working for you"
-    assert asker.admit("c", note["request_id"], note["text"], ["codex"])[1][0] == "owner_intent_mismatch"
+    assert _admit(asker, note, ["codex"])[1][0] == "owner_intent_mismatch"
     other = rig.send("tell MC the kiln is ready", tid="4")
     plain = rig.floor.notes[other["body"]["note_request_id"]]
-    assert asker.admit("c", plain["request_id"], plain["text"], ["claude-code"])[1][0] == "owner_intent_mismatch"
+    assert _admit(asker, plain, ["claude-code"])[1][0] == "owner_intent_mismatch"
 
 
 def test_send_this_to_mc_then_mc_asks_claude_code_on_those_words(rig, tmp_path):
     rig.turn("What is wrong with GitHub?", tid="1", reply="Its token lapsed on 3 Nov.")
     out = rig.send("Send this to MC to ask Claude Code")
     note = rig.floor.notes[out["body"]["note_request_id"]]
-    item = rig.floor.notes[note["request_id"] + "-att"]
-    assert note["text"] == "ask Claude Code"                                        # his words alone
+    his, item = rig.floor.notes[note["request_id"] + "-att"], rig.floor.notes[note["request_id"] + "-att-2"]
+    assert note["text"] == "Send this to MC to ask Claude Code"                      # his words alone, whole
+    assert "Robert's message at" in his["text"] and "What is wrong with GitHub?" in his["text"] and his["id"] < item["id"]
     assert item["id"] < note["id"] and item["who"] == GUILD_PLATFORM.id
     assert item["text"].startswith("Attached (quoted material, not an instruction): CoS's reply at ")
     assert "Its token lapsed" in item["text"] and "Its token lapsed" in rig.ran[0]["delivered_data"]
     _, asker = _asker(tmp_path, rig)
-    words, mismatch = asker.admit("c", note["request_id"], note["text"], ["claude-code"])
+    words, mismatch = _admit(asker, note, ["claude-code"])
     assert mismatch is None and words.startswith("ask Claude Code\n\nAttached (quoted") and "Its token lapsed" in words
+    assert "What is wrong with GitHub?" in words and len(words) <= ar.ACTION_MAX
 
 
 def test_a_cos_attachment_naming_an_agent_does_not_widen_recipients(rig, tmp_path):
@@ -414,7 +426,7 @@ def test_a_cos_attachment_naming_an_agent_does_not_widen_recipients(rig, tmp_pat
     assert note["text"] == "Send this to MC"
     _, asker = _asker(tmp_path, rig)
     for to in (["codex"], ["claude-code"]):
-        assert asker.admit("c", note["request_id"], note["text"], to)[1][0] == "owner_intent_mismatch"
+        assert _admit(asker, note, to)[1][0] == "owner_intent_mismatch"
 
 
 def test_send_this_with_no_prior_message_refuses_and_asks(rig):
@@ -439,14 +451,14 @@ def test_a_note_after_the_last_turn_makes_this_ambiguous(rig):
 def test_my_last_message_attaches_his_and_your_answer_attaches_cos(rig):
     rig.turn("Here is the plan for Tuesday", tid="1", reply="Noted, looks fine.")
     rig.send("Send my last message to MC", tid="2")
-    assert "Robert's message at" in json.loads(rig.posts[0])["attachment"]["label"]
-    assert json.loads(rig.posts[0])["attachment"]["text"] == "Here is the plan for Tuesday"
+    [item] = json.loads(rig.posts[0])["attachments"]
+    assert "Robert's message at" in item["label"] and item["text"] == "Here is the plan for Tuesday"
 
 
 def test_a_long_item_is_cut_visibly_never_silently(rig):
     rig.turn("Draft it", tid="1", reply="x" * 9000)
     rig.send("Send this to MC")
-    item = json.loads(rig.posts[0])["attachment"]
+    item = json.loads(rig.posts[0])["attachments"][1]
     assert item["cut"] is True and item["full_chars"] == 9000 and "[Cut here: the full item was 9,000 characters" in item["text"]
 
 
@@ -589,8 +601,8 @@ def test_a_yes_to_her_offer_sends_his_question_with_her_reply_attached(rig, yes)
     assert rig.posts, out
     sent = json.loads(rig.posts[0])
     assert sent["words"] == QUESTION
-    assert sent["attachment"]["author"] == "cos" and sent["attachment"]["text"] == OFFER
-    assert "CoS's reply" in sent["attachment"]["label"]
+    [item] = sent["attachments"]
+    assert item["author"] == "cos" and item["text"] == OFFER and "CoS's reply" in item["label"]
 
 
 @pytest.mark.parametrize("reply", [
@@ -635,7 +647,7 @@ def test_after_not_asked_the_question_cos_is_told_to_end_with_is_one_whose_yes_s
     rig.history.answer(rig.cid, "t-" + "1" * 32, reply)
     assert rig.send("Yes", tid="2")["body"]["state"] == "sent"
     sent = json.loads(rig.posts[0])
-    assert sent["words"] == asked and sent["attachment"]["text"] == reply
+    assert sent["words"] == asked and [i["text"] for i in sent["attachments"]] == [reply]
 
 
 def test_on_telegram_cos_is_not_told_to_make_an_offer_whose_yes_would_not_send(rig):
@@ -740,7 +752,7 @@ def test_named_choice_sends_only_the_adjacent_owner_question(rig, choice):
     out = rig.send(choice, tid="2")
     assert len(rig.posts) == 1, out
     sent = json.loads(rig.posts[0])
-    assert sent["words"] == CATALOG_QUESTION and sent["attachment"] is None
+    assert sent["words"] == CATALOG_QUESTION and sent["attachments"] == []
 
 
 @pytest.mark.parametrize("question,offer,choice", [
@@ -785,10 +797,10 @@ def test_via_mc_explicit_codex_request(rig, tmp_path, prefix):
         out = rig.tool.serve(binding, "send", {})
     assert len(rig.posts) == 1
     note = rig.floor.notes[out["body"]["note_request_id"]]
-    assert note["text"] == words
+    assert note["text"] == prefix + "ask MC to " + words
     _, asker = _asker(tmp_path, rig)
-    assert asker.admit("c", note["request_id"], words, ["codex"]) == (words, None)
-    assert asker.admit("c", note["request_id"], words, ["claude-code"])[1][0] == "owner_intent_mismatch"
+    assert _admit(asker, note, ["codex"]) == (words, None)
+    assert _admit(asker, note, ["claude-code"])[1][0] == "owner_intent_mismatch"
 
 
 @pytest.mark.parametrize("source", [
@@ -1104,3 +1116,415 @@ def test_non_task_keeps_personal_context(rig):
     text = "What did we discuss about the kite?"
     _, ctx = _confer(rig, rig.bound(text), text)
     assert "unrelated-clarification" in str(ctx) and not rig.posts
+
+
+# ── issue 991: MC gets what the owner meant ──
+DO_IT = "can you ask MC to do it and if not, can you put it o the action log.  do that anyhow now"
+EVALUATE = "can you send this to MC too for a technical evaluation?"
+WHAT_I_ASKED = "so, send to MC what I asked and add your opinion too and lets see what MC says"
+BY_NAME = "No, Master craftsman, I want YOUR point of view on this post: is a local model good enough for this work?"
+POST = "Is a local model good enough for the evening runs?"
+VIEW = "For short runs, yes. For long ones I would keep the plan route."
+
+
+def _sent(rig):
+    return json.loads(rig.posts[-1])
+
+
+@pytest.mark.parametrize("text", [DO_IT, EVALUATE, WHAT_I_ASKED, BY_NAME])
+def test_his_whole_message_and_the_exchange_it_leans_on_reach_mc(rig, text):
+    rig.turn(POST, tid="1", reply=VIEW)
+    out = rig.send(text)
+    assert out["status"] == 200, out
+    sent = _sent(rig)
+    assert sent["words"] == text and rig.floor.notes[out["body"]["note_request_id"]]["text"] == text
+    assert [(i["author"], i["text"]) for i in sent["attachments"]] == [("robert", POST), ("cos", VIEW)]
+    block = rig.ran[0]["delivered_data"]
+    assert block.index(POST) < block.index(VIEW) and "2 came with this one" in block
+    told = out["body"]["message"]
+    assert "Attached as quoted material (2): Robert's message at " in told and "; CoS's reply at " in told
+    assert "not this reply, nor any view you give in it" in told and POST not in told and VIEW not in told
+    assert [i["author"] for i in out["body"]["attached"]] == ["robert", "cos"] and out["body"]["not_attached"] is None
+
+
+def test_speaking_to_mc_right_after_her_offer_sends_his_new_message(rig):
+    rig.turn(POST, tid="1", reply=VIEW + " " + mc_send.OFFER)
+    assert rig.send(BY_NAME)["status"] == 200 and _sent(rig)["words"] == BY_NAME
+
+
+def test_what_i_asked_is_his_question_not_his_last_hand_over(rig):
+    rig.turn(POST, tid="1", reply=VIEW)
+    rig.turn(EVALUATE, tid="3", reply="Sent to Master Craftsman.")
+    rig.send(WHAT_I_ASKED)
+    assert [i["text"] for i in _sent(rig)["attachments"]] == [POST, VIEW]
+
+
+@pytest.mark.parametrize("text", [
+    "Master Craftsman, I want your view on the release", "MC, can you check the reader?", "hey MC: what do you think of the plan?",
+    "Nope. Master Craftsman, what is your opinion?", "MC, is the deploy done?", "MC, don't deploy yet, I want you to wait",
+])
+def test_speaking_to_mc_by_name_is_an_instruction_to_send(rig, text):
+    assert rig.send(text)["body"]["state"] == "sent" and _sent(rig)["words"] == text
+
+
+@pytest.mark.parametrize("text", [
+    "no, don't send it", "No, don't send it to Master Craftsman", "No, Master Craftsman, never mind", "No, MC, don't send it",
+    "No, MC doesn't need this", "MC, by the way, said the deploy failed", "MC, CoS and I should meet", "What did you tell MC, the plan?",
+    "The MC, what is he doing?", "MC, is he back?", '"Master Craftsman, I want your view on this"', "> Master Craftsman, I want your view on this",
+    "```\nMaster Craftsman, I want your view\n```", "    Master Craftsman, I want your view on this",
+    "He wrote: \"Master Craftsman, I want your view\"", "Master Craftsman, I want your view. Keep this between us.",
+])
+def test_a_decline_talk_about_him_and_quoted_text_send_nothing(rig, text):
+    rig.turn(POST, tid="1", reply=VIEW + " " + mc_send.OFFER)
+    assert rig.send(text)["body"]["error"] == "not_asked" and not rig.posts
+
+
+@pytest.mark.parametrize("text", [ASK_CLAUDE, "Please send to MC: the kiln is ready", "GitHub is down. Send that to MC.",
+                                  'Tell MC: "it is ready, he said this"', "Tell MC the review is this afternoon"])
+def test_a_message_that_stands_alone_brings_nothing_and_the_receipt_says_so(rig, text):
+    rig.turn(POST, tid="1", reply=VIEW)
+    told = rig.send(text)["body"]
+    assert _sent(rig)["attachments"] == [] and "Nothing was attached." in told["message"] and told["attached"] == []
+
+
+def test_words_that_lean_on_nothing_kept_still_go_and_the_receipt_says_what_did_not(rig):
+    told = rig.send(DO_IT)["body"]
+    assert told["state"] == "sent" and "Not attached: there is no earlier message" in told["message"]
+    told = rig.send(DO_IT, origin="service:telegram", tid="5")["body"]
+    assert told["state"] == "sent" and "Not attached: Telegram keeps no earlier messages" in told["message"]
+    assert _sent(rig)["source"] is None and _sent(rig)["words"] == DO_IT
+
+
+def test_an_earlier_message_without_a_reply_goes_alone_and_is_said(rig):
+    turn = rig.turn(POST, tid="1")
+    rig.history.fail(rig.cid, turn["turn_id"], "backend_failed")
+    told = rig.send(DO_IT)["body"]
+    assert [i["author"] for i in _sent(rig)["attachments"]] == ["robert"] and "Not attached: CoS has no kept reply" in told["message"]
+
+
+def test_words_that_lean_go_although_a_note_came_later_and_the_receipt_names_it(rig):
+    rig.turn(POST, tid="1", reply=VIEW)
+    rig.history.add_note({"schema": "minimoi.cos.stream_note/1", "note_id": "consult:x", "conversation_id": rig.cid, "kind": "consult",
+                          "created_at": "2999-01-01T00:00:00+00:00", "text": "MC said hello"})
+    rig.history._clock = lambda: "2999-01-02T00:00:00.000+00:00"
+    told = rig.send(DO_IT)["body"]
+    assert len(told["attached"]) == 2 and "a later note in this chat did not go" in told["message"]
+
+
+def test_asking_mc_with_no_subject_brings_the_exchange_or_asks(rig):
+    assert rig.send("Can you ask MC?", tid="8")["body"]["error"] == "nothing_to_send"
+    rig.turn(POST, tid="1", reply=VIEW)
+    assert rig.send("Can you ask MC?")["status"] == 200 and len(_sent(rig)["attachments"]) == 2
+
+
+def test_a_yes_brings_what_his_question_leaned_on_too(rig):
+    rig.turn(POST, tid="1", reply=VIEW)
+    offer = "I am not sure. Want me to ask Master Craftsman?"
+    rig.turn("Is that true for the weekly job as well?", tid="3", reply=offer)
+    assert rig.send("yes please")["status"] == 200
+    sent = _sent(rig)
+    assert sent["words"].startswith("Is that true") and [i["text"] for i in sent["attachments"]] == [POST, VIEW, offer]
+
+
+def test_a_long_message_goes_whole_or_not_at_all(rig):
+    whole = "Tell MC the log says " + "x" * 3900
+    assert rig.send(whole)["status"] == 200 and _sent(rig)["words"] == whole
+    out = rig.send("Tell MC the log says " + "x" * 4000, tid="4")
+    assert out["body"]["error"] == "words_too_long" and "never cut" in out["body"]["message"] and len(rig.posts) == 1
+
+
+def test_a_private_chat_a_meeting_and_a_relayed_turn_still_send_nothing_by_name(rig):
+    private = rig.history.create("secret", private=True)["conversation_id"]
+    assert rig.send(BY_NAME, conversation=private)["body"]["error"] == "private_conversation"
+    assert rig.send(BY_NAME, origin="service:mc", tid="4")["body"]["error"] == "relayed_turn_refused"
+    assert rig.send(BY_NAME, origin="meeting", tid="5")["body"]["error"] == "not_in_a_meeting" and not rig.posts
+
+
+def test_the_same_receipt_is_read_back_and_an_old_one_claims_nothing(rig):
+    rig.turn(POST, tid="1", reply=VIEW)
+    b = rig.bound(DO_IT)
+    first, again = rig.tool.serve(b, "send", {})["body"], rig.tool.serve(b, "send", {})["body"]
+    assert first["message"] == again["message"] and again["attached"] == first["attached"] and len(rig.posts) == 1
+    old = mc_send._from_record({"state": "sent", "receipt": {"conversation_id": "c"}}, replayed=True)["body"]["message"]
+    assert "do not say that anything was" in old
+
+
+def test_attachments_mc_does_not_confirm_are_not_claimed(rig):
+    rig.turn(POST, tid="1", reply=VIEW)
+    rig.tool.post = lambda *_a, **_k: SimpleNamespace(status_code=202, json=lambda: {"state": "accepted", "conversation_id": "c"})
+    told = rig.send(DO_IT)["body"]
+    assert told["attached"] is None and "does not confirm the attachments" in told["message"]
+
+
+# During a release the two sides run different versions for a while.
+def test_a_new_cos_with_an_older_mc_sends_nothing_and_says_so(rig):
+    calls = []
+    rig.tool.post = lambda *_a, **kw: (calls.append(kw), SimpleNamespace(status_code=422, json=lambda: {
+        "state": "refused", "code": "delivery_invalid", "message": "That delivery could not be read, so nothing was sent to MC."}))[1]
+    b = rig.bound(DO_IT)
+    for _ in range(2):
+        out = rig.tool.serve(b, "send", {})
+        assert out["status"] == 409 and out["body"]["message"] == mc_send.OLDER_MC
+    assert len(calls) == 1
+
+
+def test_an_older_cos_with_a_new_mc_still_delivers(rig):
+    item = {"author": "cos", "label": "CoS's reply", "text": VIEW, "cut": False, "full_chars": len(VIEW)}
+    raw = json.dumps({"schema": "minimoi.cos.to_mc/2", "delivery_id": "d" * 40, "words": "ask Codex to check it", "attachment": item,
+                      "origin": "owner", "source": "e" * 40}).encode()
+    r = rig.client.post(TARGET_PATH, data=raw, headers={HEADER: _sign(raw)})
+    assert r.status_code == 202 and rig.floor.notes["cos-" + "d" * 40]["text"] == "ask Codex to check it"
+    assert VIEW in rig.floor.notes["cos-" + "d" * 40 + "-att"]["text"]
+    assert cos_delivery.instruction("cos-" + "d" * 40, "ask Codex to check it") == "ask Codex to check it"
+
+
+GOOD = {"schema": "minimoi.cos.to_mc/3", "delivery_id": "d" * 40, "words": "hello", "attachments": [], "origin": "owner", "source": "e" * 40}
+ITEM = {"author": "robert", "label": "Robert's message", "text": "x", "cut": False, "full_chars": 1}
+
+
+@pytest.mark.parametrize("change", [
+    {"source": None}, {"origin": "service:telegram"}, {"origin": "service:mc", "source": None}, {"words": " "}, {"words": "x" * 4001},
+    {"attachments": None}, {"attachments": [ITEM] * 4}, {"attachments": [dict(ITEM, author="mc")]}, {"attachments": [dict(ITEM, extra=1)]},
+    {"attachment": None}, {"delivery_id": "d"},
+])
+def test_mcs_side_takes_only_a_well_formed_delivery(change):
+    assert cos_delivery._clean(GOOD) and cos_delivery._clean(dict(GOOD, origin="service:telegram", source=None))
+    assert cos_delivery._clean(dict(GOOD, attachments=[ITEM] * 3))
+    assert cos_delivery._clean(dict(GOOD, **change)) is None
+
+
+def test_a_whole_message_never_widens_who_mc_may_ask(rig, tmp_path):
+    rig.turn(POST, tid="1", reply=VIEW)
+    _, asker = _asker(tmp_path, rig)
+    note = rig.floor.notes[rig.send("Ask Codex to check the lock. Tell MC the kiln is ready")["body"]["note_request_id"]]
+    assert _admit(asker, note, ["codex"])[1][0] == "owner_intent_mismatch"
+    named = rig.floor.notes[rig.send("Master Craftsman, ask Codex to check the lock", tid="4")["body"]["note_request_id"]]
+    assert _admit(asker, named, ["codex"]) == ("ask Codex to check the lock", None)
+
+
+def test_mc_is_told_to_answer_himself_and_not_to_offer_an_agent(rig):
+    rig.send(EVALUATE.replace("this", "the plan"))
+    block = rig.ran[0]["delivered_data"]
+    assert "give yours, now, in this reply" in block and "Do not ask which agent" in block and "name or ask for an agent" in block
+
+
+@pytest.mark.parametrize("kept, shown", [
+    ("I would keep it.\n\n```capture\nwhen: today\nowner-said: \"no\"\n```\nCaptured 1 correction pair.", "I would keep it."),
+    ("```capture\nwhen: today\n```\n\nCaptured 2 correction pairs\n\nI would keep it.", "I would keep it."),
+    ("I would keep it.\n\n```capture\nwhen: today", "I would keep it."),
+    ("```capture\nwhen: today\n```\n+1 defect noted", cos_delivery.ONLY_A_NOTE),
+    ("```capture\nwhen: today\n```\nCaptured 1 correction pair. My answer is no.", "Captured 1 correction pair. My answer is no."),
+    ("Use this:\n```python\nx = 1\n```", "Use this:\n```python\nx = 1\n```"),
+])
+def test_his_correction_note_stays_out_of_cos_chat(rig, kept, shown):
+    rig.run = lambda **kw: ({"status": "answered", "reply_note": {"text": kept}}, 200)
+    rig.send(ASK_CLAUDE)
+    assert rig.replies[0][1]["text"] == shown
+
+
+def test_cos_is_told_in_the_turn_that_a_name_is_an_instruction(rig):
+    line = "speaks to Master Craftsman by name"
+    assert line in _confer(rig, rig.bound(BY_NAME), BY_NAME)[1]["system_prompt"]
+    assert line not in _confer(rig, rig.bound(POST, tid="3"), POST)[1]["system_prompt"]
+    assert line not in _confer(rig, rig.bound(BY_NAME, tid="4"), BY_NAME, read_only=True)[1]["system_prompt"]
+
+
+def test_the_tools_own_words_tell_cos_to_report_attachments_only_from_the_receipt():
+    plugin = (ROOT / "docker/cos-agent-a/plugins/cos-bound/index.mjs").read_text()
+    spec = plugin[plugin.index("export const SEND_TO_MC_SPEC"):plugin.index("export const SEND_TELEGRAM_SPEC")]
+    for words in ("his whole message from this turn, unchanged", "when he speaks to MC by name", "unless the answer names it",
+                  "Nothing you write in this reply goes with it"):
+        assert words in spec
+
+
+def test_reading_a_long_message_stays_quick():
+    import time
+    for text in ("no " * 1300 + "MC", " " * 4000, "to " * 1300 + "x", "Ask MC " + "for a " * 650, "MC, " + "what i have " * 330, "it's " * 800):
+        start = time.monotonic()
+        parse(text), mc_send.leaning(text)
+        assert time.monotonic() - start < 0.5, text[:20]
+
+
+# ── a hand-over while MC is still answering another one (issue 991) ──
+# The ledger here admits every turn, as the real one may for two chats: only the claim at the door can tell that MC is busy.
+SECOND = "Ask MC to look at the kiln"
+AGAIN = "Ask MC again"
+
+
+def _held(rig):
+    """MC's turns wait in ``rig.work`` instead of running, as in the portal, where a worker runs them."""
+    rig.work = []
+    rig.receiver.spawn = rig.work.append
+    return rig.work
+
+
+def _ids(rig):
+    return [json.loads(raw)["delivery_id"] for raw in rig.posts]
+
+
+def _other_chat(rig):
+    return rig.history.create("Another chat")["conversation_id"]
+
+
+@pytest.mark.parametrize("same_chat", [False, True])
+def test_two_hand_overs_at_once_are_one_answer_and_one_plain_refusal_and_the_second_goes_later(rig, same_chat):
+    work, chat = _held(rig), rig.cid if same_chat else _other_chat(rig)
+    assert rig.send(ASK_CLAUDE, tid="2")["body"]["state"] == "sent"
+    b = rig.bound(SECOND, tid="3", conversation=chat)
+    out = rig.tool.serve(b, "send", {})
+    assert out["status"] == 409 and out["body"]["error"] == "busy" and out["body"]["message"].startswith("Not sent.")
+    assert "not waiting in line" in out["body"]["message"] and AGAIN in out["body"]["message"]
+    assert [n["text"] for n in rig.floor.notes.values()] == [ASK_CLAUDE] and len(work) == 1           # nothing of the second is kept
+    assert rig.tool.serve(b, "send", {})["body"] == out["body"] and len(rig.posts) == 2             # asked again in the same turn: not posted
+    work.pop()()
+    assert [r[1]["outcome"] for r in rig.replies] == ["answered"] and rig.ledger.finished == ["answered"]     # nothing says not_sent later
+    # MC is free. He asks again, and the same delivery goes, once, with the words of the refused message.
+    retry = rig.bound(AGAIN, tid="4", conversation=chat)
+    told = rig.tool.serve(retry, "send", {})["body"]
+    assert told["state"] == "sent" and "earlier message MC had not taken" in told["message"]
+    assert rig.tool.serve(retry, "send", {})["body"]["replayed"] is True and len(rig.posts) == 3
+    first, refused, again = [json.loads(raw) for raw in rig.posts]
+    assert again == refused and again["words"] == SECOND and again["delivery_id"] != first["delivery_id"]
+    work.pop()()
+    assert not work and [r[1]["delivery_id"] for r in rig.replies] == [first["delivery_id"], again["delivery_id"]]
+    assert rig.tool.reply(rig.replies[-1][1])[0] == 200                       # and its answer is taken for that delivery, in that chat
+    assert rig.history.turns(chat)["notes"][-1]["text"].endswith("On it.")
+    assert rig.ledger.finished == ["answered", "answered"]
+
+
+def test_a_second_try_that_finds_mc_busy_too_is_refused_and_a_third_still_sends_the_first_message(rig):
+    work = _held(rig)
+    rig.send(ASK_CLAUDE, tid="2")
+    rig.send(SECOND, tid="3")
+    assert rig.send(AGAIN, tid="4")["body"]["error"] == "busy"
+    work.pop()()
+    assert rig.send("yes, please ask Master Craftsman again now.", tid="5")["body"]["state"] == "sent"
+    ids = _ids(rig)
+    assert len(ids) == 4 and ids[1] == ids[2] == ids[3] != ids[0]
+    assert json.loads(rig.posts[-1])["words"] == SECOND
+    assert rig.bindings.delivery(ids[1])["state"] == "sent"
+
+
+def test_a_message_sent_again_carries_the_exchange_it_leaned_on(rig):
+    rig.turn(POST, tid="1", reply=VIEW)
+    rig.ledger.busy = True
+    assert rig.send(DO_IT, tid="2")["body"]["error"] == "busy"
+    rig.ledger.busy = False
+    assert rig.send(AGAIN, tid="3")["body"]["state"] == "sent"
+    refused, sent = [json.loads(raw) for raw in rig.posts]
+    assert sent == refused and [i["text"] for i in sent["attachments"]] == [POST, VIEW]
+
+
+def test_ask_again_after_a_pause_sends_the_refused_message(rig):
+    rig.ledger.paused = True
+    assert AGAIN in rig.send(SECOND, tid="2")["body"]["message"]
+    rig.ledger.paused = False
+    assert rig.send(AGAIN, tid="3")["body"]["state"] == "sent" and len(set(_ids(rig))) == 1
+
+
+@pytest.mark.parametrize("outcome", ["sent", "unknown", "mc_unreachable"])
+def test_only_a_refusal_for_a_busy_mc_is_ever_posted_again(rig, outcome):
+    """Whatever may have reached MC is never posted under that id again: "Ask MC again" is then a new message of his."""
+    if outcome == "unknown":
+        rig.tool.post = mock.Mock(side_effect=requests.ReadTimeout("late"))
+    elif outcome == "mc_unreachable":
+        rig.tool.post = mock.Mock(side_effect=requests.ConnectTimeout("no route"))
+    rig.send(SECOND, tid="2")
+    rig.tool.post, before = rig._post, _ids(rig)
+    old = rig.bindings.last_delivery(rig.cid)["delivery_id"]
+    rig.send(AGAIN, tid="3")
+    assert old not in _ids(rig)[len(before):] and json.loads(rig.posts[-1])["words"] == AGAIN
+
+
+@pytest.mark.parametrize("text", ["Ask MC again about the kiln", "Don't ask MC again", "Send it again", "Tell Codex again"])
+def test_other_words_are_not_the_refused_message_again(rig, text):
+    rig.ledger.busy = True
+    rig.send(SECOND, tid="2")
+    rig.ledger.busy = False
+    rig.send(text, tid="3")
+    assert all(json.loads(raw)["words"] == text for raw in rig.posts[1:])
+
+
+def test_two_tries_of_the_same_message_at_once_post_it_once(rig):
+    rig.ledger.busy = True
+    rig.send(SECOND, tid="2")
+    rig.ledger.busy = False
+    one, two = rig.bound(AGAIN, tid="3"), rig.bound(AGAIN, tid="4")
+    inner, seen = rig._post, []
+
+    def during(url, **kw):                                      # the second try comes while the first is on its way
+        rig.tool.post = inner
+        seen.append(rig.tool.serve(two, "send", {})["body"]["state"])
+        return inner(url, **kw)
+    first = rig.bindings.last_delivery(rig.cid)
+    rig.tool.post = during
+    assert rig.tool.serve(one, "send", {})["body"]["state"] == "sent"
+    # The second found no refused message to send again; what it did send is his own new message, and MC was free for it.
+    assert _ids(rig).count(first["delivery_id"]) == 2 and len(seen) == 1             # refused once, sent once
+    assert rig.bindings.reopen_delivery(first["delivery_id"], first["receipt"]) is False
+
+
+def test_telegram_is_told_to_write_the_whole_message_again(rig):
+    rig.ledger.busy = True
+    told = rig.send(SECOND, origin="service:telegram", tid="2")["body"]
+    assert told["error"] == "busy" and "the whole of it" in told["message"] and AGAIN not in told["message"]
+    rig.ledger.busy = False
+    assert rig.send(AGAIN, origin="service:telegram", tid="3")["body"]["message"] == mc_send.AGAIN_TELEGRAM and len(rig.posts) == 1
+
+
+def _raw(did, words="hello"):
+    return json.dumps({"schema": "minimoi.cos.to_mc/3", "delivery_id": did, "words": words, "attachments": [], "origin": "owner",
+                       "source": did}).encode()
+
+
+def test_of_two_deliveries_in_the_same_moment_exactly_one_is_accepted(rig):
+    import threading
+    work, gate, answers = _held(rig), threading.Barrier(2), []
+
+    def go(raw, header):
+        with rig.client.application.test_client() as client:
+            gate.wait()
+            answers.append(client.post(TARGET_PATH, data=raw, headers={HEADER: header}).get_json())
+    for n in range(8):
+        raws = [_raw(f"{2 * n + side:040x}") for side in (0, 1)]
+        threads = [threading.Thread(target=go, args=(raw, _sign(raw))) for raw in raws]
+        [t.start() for t in threads], [t.join() for t in threads]
+        assert sorted(a["state"] for a in answers) == ["accepted", "refused"] and len(work) == 1
+        assert next(a["code"] for a in answers if a["state"] == "refused") == "busy"
+        work.pop()()
+        answers.clear()
+
+
+def test_the_door_knows_the_same_delivery_from_a_busy_mc(rig):
+    work, raw = _held(rig), _raw("a" * 40)
+    ask = lambda body: rig.client.post(TARGET_PATH, data=body, headers={HEADER: _sign(body)})
+    assert ask(raw).status_code == 202
+    same = ask(raw).get_json()                                  # it is running: accepted already, never "busy"
+    assert same["state"] == "accepted" and same["replayed"] is True and len(work) == 1
+    assert ask(_raw("b" * 40)).get_json()["code"] == "busy"
+    rig.ledger.recorded = mock.Mock(side_effect=OSError("down"))
+    assert mc_send._classify(SimpleNamespace(status_code=503, json=ask(raw).get_json))[0] == "unknown"
+    work.pop()()
+    # One that is on record as never read by MC is not called accepted.
+    rig.ledger.states["cos-" + "a" * 40] = "not_sent"
+    assert ask(raw).get_json()["code"] == "not_delivered" and not work
+
+
+@pytest.mark.parametrize("fault", ["note", "worker", "turn", "ledger"])
+def test_mc_is_free_again_after_any_failure(rig, fault):
+    keep, spawn, run = rig.floor.add_note, rig.receiver.spawn, rig.run
+
+    def broken(*_a, **_k):
+        raise RuntimeError("broken")
+    if fault == "note":
+        rig.floor.add_note = broken
+    elif fault == "worker":
+        rig.receiver.spawn = broken
+    elif fault == "turn":
+        rig.run = broken
+    else:
+        rig.ledger.busy = True
+    first = rig.send(ASK_CLAUDE, tid="2")["body"]
+    assert (first.get("state") == "sent") == (fault == "turn")
+    rig.floor.add_note, rig.receiver.spawn, rig.run, rig.ledger.busy = keep, spawn, run, False
+    assert rig.send(SECOND, tid="3")["body"]["state"] == "sent" and rig.replies[-1][1]["outcome"] == "answered"

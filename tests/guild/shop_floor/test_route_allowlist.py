@@ -225,6 +225,10 @@ EXPECTED = {
     "/guild-next/api/v1/library/links",
     "/guild-next/api/v1/",
     "/guild-next/api/v1/<path:rest>",
+    # specs/action-log.md: the owner's Actions page and its routes; 404 unless switched on.
+    "/guild-next/guild/actions",
+    "/guild-next/api/v1/action-log",
+    "/guild-next/api/v1/action-log/<action_id>",
     # Work threads (Spec 60) and the send card; each route checks for the owner itself.
     "/guild-next/guild/threads",
     "/guild-next/guild/threads/<cid>",

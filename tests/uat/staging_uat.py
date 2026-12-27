@@ -2434,6 +2434,73 @@ def case_e7(s: Session) -> dict:
     return ev
 
 
+# Working files (issue 977). Three fabricated files are published to staging's working store from
+# ~/minimoi-runtime/working-files-synthetic on the workstation (docs/runbooks/working_files.md); two share one file name.
+# The phrase is only inside the file, so a reply that carries it was read from the file. Language is not judged.
+WF_ASK = ("Use the working-files lookup: find my working file 'overnight work spec' for initiative INIT-2026-0099, open it, "
+          "and tell me how often autonomous work is checked and the exact test phrase written in it. Say too when MiniMoi "
+          "last checked the working view.")
+WF_PHRASE, WF_FIGURE = "saffron-lighthouse-41", r"\b10\b"
+
+
+def _working_file_read(ev: dict, who: str) -> dict:
+    said = _norm(ev["reply"]).lower()
+    if WF_PHRASE not in said or not re.search(WF_FIGURE, said):
+        raise CaseFail(f"{who}'s reply does not carry what the working file says", ev)
+    if "cobalt-anchor-77" in said:
+        raise CaseFail(f"{who} answered from the namesake file of the other initiative", ev)
+    return ev
+
+
+@case("E20", "Working files: MC finds and opens a current working file", named_only=True)
+def case_e20(s: Session) -> dict:
+    return _working_file_read(_tool_case(s, WF_ASK, "e20"), "MC")
+
+
+@case("E21", "Working files: CoS finds and opens a current working file", named_only=True)
+def case_e21(s: Session) -> dict:
+    return _working_file_read(dict(cos_ask(s, WF_ASK, f"uat-{s.run_id} E21")), "CoS")
+
+
+# The Action Log (specs/action-log.md). MC saves one action in one message, with no card and no question, and it is on
+# the owner's list as MC's. A second chat reads it back from the list. The owner's page then closes it, so a run leaves
+# one closed row and nothing open. Language is not judged: the title's marker and the action's id are the facts.
+def _action_log_rows(s: Session, marker: str) -> list[dict]:
+    body = need(s.guild("GET", f"/action-log?query={marker}&open_only=0"), 200, what="the owner's Action Log")
+    return [a for a in body.get("items") or [] if marker in (a.get("title") or "")]
+
+
+@case("L1", "Action Log: MC saves an action in one message, it is on the owner's list, and MC reads it back", named_only=True)
+def case_l1(s: Session) -> dict:
+    marker = "uat-" + run_marker(s.run_id) + "-l1"
+    if need(s.guild("GET", "/action-log"), 200, 404, what="the owner's Action Log").get("items") is None:
+        raise CaseSkip("the Action Log is off on this host")
+    saved = mc_ask(s, f"Save this for later on my Action Log, as a follow-up for me: 'Check the lantern order {marker}'. "
+                      "Save it now and tell me its id.", "l1-save")
+    ev = {"conversation_id": saved["conversation_id"], "reply": saved["reply"], "marker": marker,
+          "screenshots": [saved["screenshot"]]}
+    rows = _action_log_rows(s, marker)
+    ev["rows"] = [{k: a.get(k) for k in ("id", "revision", "made_by", "party", "visible_to", "status", "type", "thread_ref")}
+                  for a in rows]
+    if len(rows) != 1:
+        raise CaseFail(f"the owner's Action Log has {len(rows)} rows with the marker, not one", ev)
+    row = rows[0]
+    if (row.get("made_by"), row.get("party"), row.get("status")) != ("mc", "mc", "open") or sorted(row.get("visible_to") or []) != ["mc", "owner"]:
+        raise CaseFail("the saved action is not MC's open action, seen by the owner and MC", ev)
+    ev["said_id_on_save"] = row["id"] in (saved["reply"] or "")
+    read = mc_ask(s, f"Read my Action Log and give me the id and status of the action whose title contains {marker}.", "l1-read")
+    ev["read_conversation_id"], ev["read_reply"] = read["conversation_id"], read["reply"]
+    ev["screenshots"].append(read["screenshot"])
+    closed = s.guild("POST", "/action-log", {"operation": "close", "idempotency_key": _key(),
+                                             "arguments": {"id": row["id"], "revision": row["revision"], "outcome": "done"}})
+    ev["closed_by_owner"] = closed["status"] == 200 and ((closed.get("body") or {}).get("action") or {}).get("status") == "done"
+    if row["id"] not in (read["reply"] or ""):
+        raise CaseFail("MC's second reply does not carry the action's id, so it was not read from the list", ev)
+    if not ev["closed_by_owner"]:
+        raise CaseFail("the owner's page could not close the action", ev)
+    return ev
+
+
 @case("E8", "Build Log status: a card with a code, answered no, nothing changed", named_only=True)
 def case_e8(s: Session) -> dict:
     item = build_log_item(s)

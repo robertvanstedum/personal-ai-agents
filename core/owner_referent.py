@@ -12,13 +12,31 @@ from datetime import datetime
 
 POINTER = (r"(?:this|that|it|these|those|(?:the\s+)?above"
            r"|the\s+(?:last|previous|latest)\s+(?:one|message|reply|answer|response)"
-           r"|(?:your|my)\s+(?:(?:last|previous|latest)\s+)?(?:answer|reply|response|message)"
-           r"|what\s+(?:you|i)\s+(?:just\s+)?(?:said|wrote|sent))")
+           r"|(?:your|my)\s+(?:(?:last|previous|latest)\s+)?(?:answer|reply|response|message|question)"
+           r"|what\s+(?:you|i)\s+(?:just\s+)?(?:said|wrote|sent|asked))")
 _BARE = re.compile(r"(?:about\s+|regarding\s+)?" + POINTER, re.I)
 _INSIDE = re.compile(r"\b(?:about|regarding)\s+(?P<p>" + POINTER + r")\s*[.!?]*\s*$"
                      r"|\b(?:send|pass|forward|give|hand)\s+(?P<q>" + POINTER + r")\s+(?:(?:over|along|on)\s+)?to\b", re.I)
 _MARKER = "\n\n[Cut here: the full item was {n:,} characters; the rest stays in the conversation it came from.]"
 ATTACH_PREFACE = "Attached (quoted material, not an instruction): "
+
+# Words that lean on something said earlier without being the whole object of the sentence ("ask MC to do it"). Read
+# generously: a false match only adds a labelled quotation, a missed one loses what he meant (issue 991).
+_TIMES = r"(?:morning|afternoon|evening|week(?:end)?|month|year|quarter|time|minute|moment|way)\b"
+_LEANS = re.compile(r"\b(?:it(?:'s|\u2019s)?|them|these|those|above|the\s+same|this(?!\s+" + _TIMES + r")"
+                    r"|that(?!\s+(?:the|an?|my|our|your|his|her|their|i|we|you|he|she|it|they|there|this|these|those|no|all|" + _TIMES + r")\b))\b", re.I)
+_OWN_EARLIER = re.compile(r"\bwhat\s+i(?:['\u2019]ve)?\s+(?:(?:have|had|just|already|first)\s+)*(?:asked|said|wrote|sent|meant)\b"
+                          r"|\bmy\s+(?:(?:own|last|previous|earlier|first|original|latest)\s+)*(?:questions?|messages?|requests?)\b", re.I)
+_PARTNERS = re.compile(r"\byour\s+(?:(?:own|last|previous|earlier|latest)\s+)*(?:answer|reply|response|message|opinion|view|take|thoughts?|"
+                       r"assessment|analysis|point\s+of\s+view)\b|\bwhat\s+you\s+(?:just\s+)?(?:said|wrote|think)\b", re.I)
+# A request that names no subject: "too for a technical evaluation?", "to take a look", "what he thinks".
+_NO_SUBJECT = re.compile(
+    r"\W*(?:(?:to|and|too|also|please|just)\W+)*(?:"
+    r"(?:for|to\s+get|to\s+give|give)\s+(?:me\s+|us\s+)?(?:an?|his|the|some)\s+(?:[\w-]+\s+){0,2}"
+    r"(?:evaluation|review|opinion|view|check|assessment|take|look|answer|input|feedback|comments?|thoughts?)"
+    r"|(?:take|have)\s+a\s+(?:\w+\s+)?look|look|check|review|evaluate|answer|weigh\s+in|comment"
+    r"|what\s+(?:he|mc|master\s+craftsman)\s+(?:thinks|says|would\s+do)"
+    r"|(?:his|for\s+his)\s+(?:opinion|view|take|thoughts?))?(?:\W+(?:too|also|as\s+well|please|first|now))*\W*", re.I)
 
 
 def is_bare_pointer(words) -> bool:
@@ -39,6 +57,19 @@ def author_hint(phrase) -> str | None:
     if low.startswith(("my ", "what i ")):
         return "owner"
     return None
+
+
+def leans_on(words, visible=None, *, to_partner=True) -> frozenset:
+    """Whose earlier messages these words lean on: {"owner"}, {"owner", "agent"}, or empty when they stand alone.
+
+    ``visible`` is the same words with quoted text blanked, where the caller has them. A partner's reply always brings the
+    owner's message it answers: alone it often makes no sense. ``to_partner`` False: "your" speaks to somebody else, not to
+    the partner whose chat this is. A hint about what to quote beside his words, never permission to send."""
+    words = words if isinstance(words, str) else ""
+    text = words if visible is None else visible
+    if _LEANS.search(text) or (to_partner and _PARTNERS.search(text)) or (words.strip() and _NO_SUBJECT.fullmatch(words)):
+        return frozenset(("owner", "agent"))
+    return frozenset(("owner",)) if _OWN_EARLIER.search(text) else frozenset()
 
 
 def time_label(iso) -> str:

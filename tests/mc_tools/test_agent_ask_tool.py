@@ -195,6 +195,41 @@ class AgentAskToolTests(unittest.TestCase):
         self.assertEqual(req["action"], "Can you send this to claude\n\nAttached (quoted material, not an instruction): "
                                         "Master Craftsman's reply at 23:36 UTC\n\nIts token lapsed.")
 
+    def through_cos(self, whole, items=()):
+        """The tool on a note that came through Chief of Staff: his whole message to her, and the items kept beside it."""
+        note_id = "cos-" + "a" * 40
+        rows = [{"author_kind": "platform", "who": "guild_platform", "request_id": key, "text": text, "created_at": "2026-12-26T10:00:00+00:00"}
+                for key, text in zip((note_id + "-att", note_id + "-att-2"), items)]
+        self.say(whole)
+        s = self.service_with_history(rows)
+        s._bind(None, None).note_request_id = note_id
+        return s
+
+    def test_a_whole_message_through_cos_asks_only_what_he_says_to_mc(self):
+        r = self.call(self.through_cos("tell MC to ask Codex about this", ("His question.", "Her answer.")), {"to": "codex", "title": "T"})
+        self.assertEqual((r["status"], r["code"]), ("done", "asked"), r)
+        [req] = self.requests()
+        self.assertEqual(req["action"], "ask Codex about this\n\nHis question.\n\nHer answer.")
+        for whole in ("Ask Codex to check the lock. Tell MC the kiln is ready", "can you send this to MC too for a technical evaluation?"):
+            r = self.call(self.through_cos(whole), {"to": "codex", "title": "T"})
+            self.assertEqual(r["code"], "owner_intent_mismatch", whole)
+        self.assertEqual(len(self.requests()), 1)
+
+    def test_keep_this_here_counts_anywhere_in_a_message_through_cos(self):
+        r = self.call(self.through_cos("Keep this between us. Tell MC to ask Codex to check the lock"), {"to": "codex", "title": "T"})
+        self.assertEqual(r["status"], "refused")
+        self.assertEqual(self.requests(), [])
+
+    def test_long_items_through_cos_share_the_room_and_a_message_too_long_for_them_says_so(self):
+        r = self.call(self.through_cos("tell MC to ask Codex about this", ("short", "y" * 3990)), {"to": "codex", "title": "T"})
+        self.assertEqual(r["code"], "asked")
+        [req] = self.requests()
+        self.assertIn("\n\nshort\n\n", req["action"])
+        self.assertIn("[Cut here: the full item was 3,990 characters", req["action"])
+        self.assertGreater(len(req["action"]), 3900)
+        r = self.call(self.through_cos("tell MC to ask Codex to read " + "x" * 3940, ("one", "y" * 3900)), {"to": "codex", "title": "T"})
+        self.assertEqual((r["status"], r["code"]), ("refused", "request_too_long"))
+
     def test_my_last_message_attaches_his_own(self):
         rows = [{"author_kind": "owner", "text": "The kiln plan", "created_at": "2026-11-06T23:30:00+00:00"},
                 {"author_kind": "agent", "author_label": "Master Craftsman", "text": "Fine.", "created_at": "2026-11-06T23:36:00+00:00"}]

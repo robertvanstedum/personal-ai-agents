@@ -1,0 +1,27 @@
+/* The owner's Actions page (specs/action-log.md). Plain and quiet: the rows are the content. */
+.al {max-width: 64rem; margin: 0 auto; padding: 1rem;}
+.al-heading {display:flex; align-items:start; justify-content:space-between; gap:1rem;}
+.al-heading p {max-width:42rem; line-height:1.5;}
+.al-tool, .al-new {display:flex; flex-wrap:wrap; align-items:center; gap:.7rem; margin:.8rem 0;}
+.al-new {padding:.7rem; border:1px solid var(--border, #d5d5d0); border-radius:.6rem;}
+.al-new input[name=title] {flex:1 1 16rem; min-width:10rem;}
+.al-new input[name=party] {width:8rem;}
+.al button, .al input, .al select {min-height:2.4rem; font:inherit;}
+.al-views button[aria-pressed=true] {font-weight:700; border-bottom:2px solid currentColor;}
+.al-row {display:grid; grid-template-columns:3rem 1fr auto; gap:.8rem; align-items:baseline; width:100%; text-align:left;
+  padding:.7rem .4rem; border:0; border-bottom:1px solid var(--border, #d5d5d0); background:none; cursor:pointer;}
+.al-row:hover, .al-row:focus-visible {background:rgba(0,0,0,.04);}
+.al-row.is-closed .al-title {text-decoration:line-through; opacity:.7;}
+.al-title {overflow-wrap:anywhere;}
+.al-meta {font-size:.85rem; opacity:.8; white-space:nowrap;}
+.al-detail {margin-top:1.2rem; padding:1rem; border:1px solid var(--border, #d5d5d0); border-radius:.6rem;}
+.al-detail h2 {margin:0 0 .6rem; overflow-wrap:anywhere;}
+.al-detail dl {display:grid; grid-template-columns:9rem 1fr; gap:.4rem; margin:.6rem 0;}
+.al-detail dt {font-weight:600;} .al-detail dd {margin:0; overflow-wrap:anywhere;}
+.al-comment {margin:.6rem 0; padding:.5rem .8rem; border-left:3px solid var(--border, #d5d5d0); white-space:pre-wrap; overflow-wrap:anywhere;}
+.al-comment small {display:block; opacity:.75;}
+.al-edit {display:flex; flex-wrap:wrap; gap:.7rem; align-items:end; margin:.8rem 0;}
+.al-edit label {display:flex; flex-direction:column; gap:.2rem; font-size:.85rem;}
+.al-detail textarea {box-sizing:border-box; width:100%; min-height:4.5rem; padding:.5rem; font:inherit;}
+.al-who input {width:14rem;}
+@media(max-width:600px){.al{padding:.6rem}.al-row{grid-template-columns:2.4rem 1fr}.al-meta{grid-column:2;white-space:normal}.al-detail dl{grid-template-columns:1fr}}

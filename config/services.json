@@ -411,7 +411,7 @@
     {
       "id": "curator-daily",
       "host": "ec2",
-      "why": "the Curator's daily briefing"
+      "why": "the Curator's weekly briefing"
     }
   ]
 }

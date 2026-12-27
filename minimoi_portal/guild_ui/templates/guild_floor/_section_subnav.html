@@ -4,7 +4,11 @@
    (mobile-nav.js); every other page keeps its More menu. #}
 {% from 'founders_ui/components.html' import domain_header %}
 {% set primary = [] %}
-{% for id,label,href,ids in [('chat','Craft',urls.floor,('floor',)),('board','Board',urls.board,('board','bench','postits')),('build-log','Build Log',urls.build_log,('build_log','queue','item')),('rooms','Guildhall',urls.rooms,('rooms',))] %}
+{# Actions (specs/action-log.md) sits after Board, as it does in CoS's row; drawn only while the page is on. #}
+{% set tabs = [('chat','Craft',urls.floor,('floor',)),('board','Board',urls.board,('board','bench','postits'))]
+   + ([('actions','Actions',url_for('.actions'),('actions',))] if actions_nav and actions_nav.on else [])
+   + [('build-log','Build Log',urls.build_log,('build_log','queue','item')),('rooms','Guildhall',urls.rooms,('rooms',))] %}
+{% for id,label,href,ids in tabs %}
   {% set _ = primary.append({'label':label,'href':href,'active':page_id in ids,'classes':'subnav-link' ~ (' subnav-active' if page_id in ids else ''),'attrs':{'data-section':id}}) %}
 {% endfor %}
 {% set secondary = [] %}

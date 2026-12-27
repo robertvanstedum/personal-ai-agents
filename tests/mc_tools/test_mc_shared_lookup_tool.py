@@ -18,8 +18,9 @@ class Contract(unittest.TestCase):
     def test_arguments_need_planning_and_view(self):
         self.assertEqual(validate("minimoi_shared_lookup", {"planning": "harbor-01", "view": "working"})["view"],
                          "working")
-        for bad in ({}, {"planning": "harbor-01"}, {"view": "working"},
-                    {"planning": "harbor-01", "view": "live"},
+        # Issue 977 added find and open, so the schema no longer requires planning and view together: a half-formed
+        # call is refused by the handler (host_working.shape), tested in tests/shared_files/test_working_lookup.py.
+        for bad in ({"planning": "harbor-01", "view": "live"},
                     {"planning": "harbor-01", "view": "working", "owner": "robert"}):
             with self.assertRaises(ArgumentsRefused, msg=bad):
                 validate("minimoi_shared_lookup", bad)

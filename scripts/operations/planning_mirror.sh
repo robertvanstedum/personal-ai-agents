@@ -12,6 +12,7 @@ BRANCH="${MINIMOI_PLANNING_BRANCH:-main}"
 PARAM="${MINIMOI_PLANNING_TOKEN_PARAM:-/minimoi/production/planning_read_token}"
 REGION="${AWS_REGION:-us-east-1}"
 GD="$ROOT/git"; TREE="$ROOT/tree"; SN=PLANNING_STATUS.txt; STATUS="$TREE/$SN"; IX=PLANNING_INDEX.txt
+BH=PLANNING_BEHIND.txt  # issue 977: how far this copy is behind the newest planning work on any branch
 ETC="${MINIMOI_ETC:-/etc}"; SCTL="${SYSTEMCTL:-systemctl}"
 unset GIT_TRACE GIT_TRACE_CURL GIT_TRACE_PACKET GIT_CURL_VERBOSE GIT_TRACE2 GIT_TRACE2_EVENT GIT_TRACE2_PERF
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false
@@ -57,7 +58,7 @@ core.sparseCheckout true
 core.sparseCheckoutCone false
 gc.auto 0
 EOF
-  mkdir -p "$GD/info"; printf '/%s\n/.%s.tmp\n' "$SN" "$SN" "$IX" "$IX" > "$GD/info/exclude"
+  mkdir -p "$GD/info"; printf '/%s\n/.%s.tmp\n' "$SN" "$SN" "$IX" "$IX" "$BH" "$BH" > "$GD/info/exclude"
   local want re=0
   want="$(rules)"
   if [[ "$(cat "$GD/info/sparse-checkout" 2>/dev/null)" != "$want" ]]; then
@@ -76,9 +77,22 @@ EOF
   cur="$(g rev-parse -q --verify HEAD 2>/dev/null || true)"
   if [[ "$new" != "$cur" ]]; then g checkout -q -f --detach "$new" || skip checkout_failed
   elif [[ "$re" == 1 ]]; then g read-tree -mu HEAD || skip reapply_failed; fi
+  behind "$new" || true
   H=""
   index
   put "status=ok commit=$new fetched=$(now)"
+}
+
+behind() {  # "ok" above only means this branch was fetched. This compares it with every branch: commits only, no files
+  local nd=unknown nb=unknown n=unknown
+  if g fetch -q --no-tags --filter=tree:0 origin '+refs/heads/*:refs/remotes/all/*' 2>/dev/null; then
+    read -r nd nb < <(g for-each-ref --sort=-committerdate --count=1 \
+      --format='%(committerdate:iso-strict) %(refname:lstrip=3)' refs/remotes/all) || true
+    n="$(g rev-list --count "$1..refs/remotes/all/$nb" 2>/dev/null || echo unknown)"
+  fi
+  printf 'commit_date=%s newest=%s newest_branch=%s behind=%s compared=%s\n' "$(g log -1 --format=%cI "$1")" \
+    "${nd:-unknown}" "${nb:-unknown}" "$n" "$(now)" > "$TREE/.$BH.tmp"
+  chmod 0644 "$TREE/.$BH.tmp"; mv -f "$TREE/.$BH.tmp" "$TREE/$BH"
 }
 
 index() {  # MC's starting point (#608): each NOW.md with its last commit date, newest first; no blob is fetched

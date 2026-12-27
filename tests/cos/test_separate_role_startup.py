@@ -18,7 +18,9 @@ class SeparateRoleStartup(unittest.TestCase):
         self.state = self.root / 'state'
         self.workspace = self.state / 'workspace-cos-agent-a'
         self.workspace.mkdir(parents=True)
-        self.config = b'{"synthetic":"configuration"}\n'
+        # The real files: the start now refuses a config that does not hold her to proposing.
+        self.config = (ROOT / 'docker/cos-agent-a/openclaw.json').read_bytes()
+        (self.image / 'plan-access.cjs').write_bytes((ROOT / 'docker/cos-agent-a/plan-access.cjs').read_bytes())
         (self.image / 'openclaw.json').write_bytes(self.config)
         (self.image / 'AGENTS.md').write_text('legacy shared runtime policy\n')
         self.policy = (ROOT / 'docker/cos-agent-a/COS_AGENTS.md').read_bytes()

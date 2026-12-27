@@ -79,7 +79,9 @@
       "minimoi_build_log_view",
       "minimoi_build_log_item",
       "minimoi_agent_notes",
-      "minimoi_work_threads"
+      "minimoi_work_threads",
+      "minimoi_actions_read",
+      "minimoi_actions_write"
     ]
   },
   "configSchema": {
@@ -105,7 +107,7 @@
       },
       "tools": {
         "type": "array",
-        "maxItems": 76,
+        "maxItems": 78,
         "items": {
           "type": "string"
         }

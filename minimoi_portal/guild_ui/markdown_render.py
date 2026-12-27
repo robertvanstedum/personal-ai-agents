@@ -156,7 +156,12 @@ _FENCE = re.compile(r"^\s*(```|~~~)")
 _MODEL_DETAILS_OPEN = re.compile(r"^\s*<details(?:\s[^>]*)?>\s*(?:<summary(?:\s[^>]*)?>.*?</summary>\s*)?$", re.IGNORECASE)
 _MODEL_DETAILS_LINE = re.compile(r"^\s*(?:<summary(?:\s[^>]*)?>.*?</summary>|</details>)\s*$", re.IGNORECASE)
 # MC's correction capture, folded as the Guildhall folds it. Only a complete fence; the stored text keeps it for the judgment store.
-_LEARNING = re.compile(r"^```capture[^\S\r\n]*\r?\n[\s\S]*?^```[^\S\r\n]*$(?:\r?\n(?:\r?\n)?Captured \d+ correction pairs?[^\S\r\n]*$)?", re.MULTILINE)
+_LEARNING = re.compile(r"^```capture[^\S\r\n]*\r?\n[\s\S]*?^```[^\S\r\n]*$(?:\r?\n(?:\r?\n)?(?:Captured \d+ correction pairs?|\+1 defect noted)(?:[ .,;]*\+1 defect noted)?[.!]?[^\S\r\n]*$)?", re.MULTILINE)
+
+
+def without_learning(source: str) -> str:
+    """MC's text without his correction notes and their count lines, for a place that is not his own page."""
+    return re.sub(r"\n{3,}", "\n\n", _LEARNING.sub("", source)).strip() if _LEARNING.search(source) else source
 
 
 def _unwrap_model_details(source: str) -> str:

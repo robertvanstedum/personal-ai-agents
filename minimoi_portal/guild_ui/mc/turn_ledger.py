@@ -811,6 +811,14 @@ class TurnLedger:
                 **({"reviewing": next((r for r in active if r["kind"] == "lead_review"), None)} if self.split else {}),
                 "queued": waiting, "recent": entries, "released": released}
 
+    def recorded(self, principal: str, note_request_id: str) -> dict | None:
+        """The owner's entry for this kept note, or None if none was ever recorded. It reads only: it claims nothing."""
+        with self._tx(principal) as cur:
+            cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s AND note_request_id = %s",
+                        (principal, note_request_id))
+            row = cur.fetchone()
+        return _entry(row) if row else None
+
     def paused_entry(self, principal: str) -> dict | None:
         """The oldest pause's ledger entry (so a link can open that conversation), or None.
         Other chats stay sendable. Read-only: nothing is released, expired or lifted here (#690)."""

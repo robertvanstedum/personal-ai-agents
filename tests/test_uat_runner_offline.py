@@ -815,8 +815,8 @@ def _t(n, state, lines, reply="", started=0.0, ended=None, **kw):
 
 
 def test_the_13_cases_run_only_when_named(capsys):
-    ids = [f"E{n}" for n in range(1, 20)]
-    assert [i for i in uat.case_ids(named_only=True) if i.startswith("E")] == ids
+    ids = [f"E{n}" for n in range(1, 22)]                    # E20 and E21: working files (issue 977)
+    assert sorted((i for i in uat.case_ids(named_only=True) if i.startswith("E")), key=lambda i: int(i[1:])) == ids
     assert not [c for c in uat.select_cases(None) if c.id.startswith("E")]
     assert [c.id for c in uat.select_cases("e13,A1,E2")] == ["A1", "E2", "E13"]
     for cid in ids:

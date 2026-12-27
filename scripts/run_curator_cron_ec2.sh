@@ -1,6 +1,6 @@
 #!/bin/bash
 # Curator cron job for EC2 — mirrors run_curator_cron.sh but runs via docker exec.
-# Scheduled hourly via crontab (see setup_ec2_cron.sh). Idempotent — skips if
+# Scheduled hourly on Sundays via crontab (see setup_ec2_cron.sh; weekly since #600). Idempotent — skips if
 # briefing already ran today or node is not production.
 
 LOG_PREFIX="[curator-cron]"
