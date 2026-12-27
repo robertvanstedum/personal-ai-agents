@@ -1044,6 +1044,24 @@ def open_agent_requests(root):
     return {"requests": out, "damaged": damaged, "capped": len(ids) >= ledger.LIST_MAX}
 
 
+def _tutor_tool(app, environ, services, cfg):
+    """The tutors, for MC's tools. None, and nothing changes, unless both private folders are named."""
+    from core.domain_operations.partner_startup import KEYS, STATE, start_partner
+    if not environ.get(KEYS) and not environ.get(STATE):
+        return None
+    from core.domain_operations.owner_choice import mc_recent
+    from core.domain_operations.partner_access import mc_turn
+    from core.domain_operations.tutor_sources import McTurns
+    from .conversations import conversations_of
+    notes = McTurns(conversations_of(services), services.floor, cfg["principal"])
+    connected = start_partner("mc", app, environ, environment=cfg["environment"], reader=notes, recent=mc_recent(notes),
+                              turn=lambda owners: mc_turn(cfg["principal"], owners))
+    if connected is None:
+        return None
+    _TUTOR_STOPS[:] = [connected.stops]
+    return connected.access
+
+
 def attach(app, blueprint_name, services):
     """Start the tool listener for this mount (once per process). Nothing happens while tools are off."""
     environ = app.extensions[blueprint_name].get("feature_environ") or {}
@@ -1151,6 +1169,10 @@ def attach(app, blueprint_name, services):
     handoff_sha = (environ.get("MINIMOI_MC_HANDOFF_TOKEN_SHA256") or "").strip().lower()
     receiver = (handoff_receiver(services, cfg, app.extensions[blueprint_name].get("url_prefix", ""))
                 if re.fullmatch(r"[0-9a-f]{64}", handoff_sha) else None)
+    try:
+        service.tutor_tool = _tutor_tool(app, environ, services, cfg)
+    except Exception as exc:                               # MC's other tools never depend on the tutors
+        _log.warning("mc tools: tutor access stays off (%s)", type(exc).__name__)
     listener = create_app(service, token_sha256=cfg["token_sha256"], handoff=receiver,
                           handoff_token_sha256=handoff_sha if receiver else None,
                           agent_worker_token_sha256=agent_worker_sha or None)

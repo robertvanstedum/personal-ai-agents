@@ -39,8 +39,11 @@ def cos_turn(owners, session_of):
     return turn
 
 
-def mc_turn(owner):
-    """Master Craftsman's owner turns. ``owner`` is the portal's id for the owner, as his notes carry it."""
+def mc_turn(owner, owners):
+    """Master Craftsman's owner turns. ``owner`` is the id his notes carry, and must be one of ``owners``."""
+    if owner not in owners:
+        raise ValueError("the notes belong to another owner")
+
     def turn(binding):
         if binding.principal != owner or not binding.conversation_id or not binding.note_request_id:
             raise NotOwnersTurn()

@@ -64,7 +64,7 @@ class World:
         self.ids = dict(cos=cid, mc=conv['id'])
         readers = dict(cos=CosTurns(self.cos), mc=McTurns(chats, floor, OWNER))
         recent = dict(cos=cos_recent(self.cos), mc=mc_recent(readers['mc']))
-        turns = dict(cos=cos_turn({OWNER}, history.backend_session), mc=mc_turn(OWNER))
+        turns = dict(cos=cos_turn({OWNER}, history.backend_session), mc=mc_turn(OWNER, {OWNER}))
         keys = tmp_path / 'source-keys'
         where = dict(environment=TEST_ENV, installation=self.store.installation)
         provision_source_keys(keys, principal=names.principal(), numeric_user_id=71, **where)
@@ -350,5 +350,5 @@ def test_only_the_owners_own_turns_reach_a_tutor(signed):
         assert said['status'] == 'refused'
     note = SimpleNamespace(principal='72', conversation_id='c', note_request_id='n')
     with pytest.raises(NotOwnersTurn):
-        mc_turn(OWNER)(note)
-    assert PartnerAccess('mc', None, None, mc_turn(OWNER)).serve('cos', note, 'find', {})['code'] == 'scope_denied'
+        mc_turn(OWNER, {OWNER})(note)
+    assert PartnerAccess('mc', None, None, mc_turn(OWNER, {OWNER})).serve('cos', note, 'find', {})['code'] == 'scope_denied'
