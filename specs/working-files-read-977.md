@@ -54,7 +54,8 @@ Store client additions: `DropboxLive.pages` and `DropboxLive.fetch` (full metada
    changed access state leaves the previous copy in place and records a reason code. A failed scan can never read
    as a deletion.
 6. **References name one exact revision.** When a file changes, its old reference stops working and the partner is
-   told to find it again, so a partner never quotes an old revision as current.
+   told to find it again, so a partner never quotes an old revision as current. Section 16 changes this for the first
+   minutes after a change.
 7. **Staleness is data in every answer**, with a plain sentence for each view. After five minutes without a good
    pass the working view is marked stale and offered only as the last confirmed copy. The filed view's gap comes
    from the mirror, which until now reported "ok" while standing still.
@@ -228,3 +229,31 @@ source no longer has; write the new marker beside the old one; replace the marke
 "copy failed at step '<step>': <error name> (<code>)". Still no path. A successful run also counts
 `store_copies_unreadable`: store copies it had to compare by content and could not read.
 Tests: a refused operation is named by its step and never by a path; unreadable store copies are counted.
+
+## 16. A pass between find and open (issue 1004, added 27 December)
+
+Seen on staging: find gave a reference, the worker's pass replaced the copy, and open refused that reference as "not a
+current working file". A partner could then tell the owner that an existing file is not available.
+
+Find and open are two calls, and each already reads one index. So one consistent index for each call does not close the
+gap, and neither does reading the index again: the reference is a one-way name of a revision that the new index no
+longer lists. The worker now writes into each index which references it replaced in the last 15 minutes and the store's
+identity of each file. Open uses this to find the same file in the current index and returns its current revision, with
+a `changed` line that says it is not the one that was found. It starts from the beginning, also when a later piece was
+asked for, so pieces of two revisions are never joined. The old revision is never served. A removed file, or a new file
+at the same path under another identity, is still refused, and so is a reference replaced longer ago.
+
+The pass also removes the bytes of replaced revisions right after it publishes. A find or open that began just before
+could miss them and answer "could not check". Such a call now runs once more, whole, on the new index. Damaged bytes are
+still refused.
+
+The first pass of the new worker writes the list. Worker and tool services can be released in either order: without the
+list, open refuses as before. The match needs the store to keep a file's identity when the publisher replaces it. The
+tests assume that; it is to be confirmed on staging.
+
+Not changed: during a pass longer than five minutes the view still reports stale. The copy really was last confirmed
+that long ago, and saying "a check is running" needs a sign of life from the worker during a pass.
+
+Tests in `tests/shared_files/test_working_files.py`: the index swapped between find and open, changed twice, a later
+piece, after the window, a long pass, a new file at the same path, a removed file, a swap in the middle of either call,
+and an index without the list.

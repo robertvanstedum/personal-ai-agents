@@ -26,6 +26,7 @@ SCHEMA = 1
 INDEX, STATUS, BLOBS = "index.json", "status.json", "blobs"
 MARKER = "_minimoi_publish.json"       # written by the workstation publisher; never served as a file
 MAX_FILE = 25 * 1024 * 1024            # larger files are listed, marked held, and not copied
+KEEP_REPLACED = 900                    # how long a replaced reference still leads to its document (issue 1004)
 FULL_EVERY = 6 * 3600                  # a complete listing replaces the incremental one this often
 _BLOCK = 4 * 1024 * 1024
 _HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -128,6 +129,20 @@ def _publisher(blob: bytes):
     return {"published": float(published), "files": count, "digest": digest}
 
 
+def _replaced(prior, files, at):
+    """References of revisions this pass or a recent one replaced: old reference -> the file's store id and when.
+
+    A reference is a one-way name, so without this the reader cannot tell "the document changed a moment ago" from
+    "no such document". It holds only files that are still in the index, under the same store id.
+    """
+    if not prior:
+        return {}
+    ids, refs = {f["id"] for f in files}, {f["ref"] for f in files}
+    kept = {ref: row for ref, row in (prior.get("replaced") or {}).items() if at - row["at"] < KEEP_REPLACED}
+    kept.update((f["ref"], {"id": f["id"], "at": at}) for f in prior["files"])
+    return {ref: row for ref, row in kept.items() if row["id"] in ids and ref not in refs}
+
+
 def sync(transport, folder: Folder, root, *, owner: str, clock=time.time, max_file=MAX_FILE) -> dict:
     """One pass. Guarantees: the index on disk is replaced only by a complete listing in which every copied file
     matched the provider's id, revision, size and content hash; a failure leaves the previous index and its files
@@ -139,7 +154,7 @@ def sync(transport, folder: Folder, root, *, owner: str, clock=time.time, max_fi
         raise PermissionError
     now = clock()
     try:
-        summary = _pass(transport, folder, root, owner, now, max_file)
+        summary = _pass(transport, folder, root, owner, now, max_file, clock)
     except PermissionError:
         reason = "access-unverified"
     except (Gap, CursorExpired, KeyError, ValueError, TypeError, AttributeError):
@@ -153,7 +168,7 @@ def sync(transport, folder: Folder, root, *, owner: str, clock=time.time, max_fi
     return {"ok": False, "reason": reason}
 
 
-def _pass(transport, folder, root, owner, now, max_file):
+def _pass(transport, folder, root, owner, now, max_file, clock):
     binding = {"owner": owner, "account": folder.account, "folder_id": folder.folder_id,
                "workspace": folder.workspace, "root": folder.root}
     prior = load_index(root)
@@ -212,7 +227,8 @@ def _pass(transport, folder, root, owner, now, max_file):
     transport.enroll(folder)   # access is checked again before anything is published
     index = dict(binding, schema=SCHEMA, checked=now, cursor=cursor_out,
                  full_at=now if cursor is None else (prior or {}).get("full_at", now),
-                 publisher=publisher, excluded=excluded, files=files, entries=entries)
+                 publisher=publisher, excluded=excluded, files=files, entries=entries,
+                 replaced=_replaced(prior, files, clock()))   # timed at the swap: a pass can be longer than the window
     _atomic(root / INDEX, json.dumps(index, separators=(",", ":")) + "\n")
     keep = {f["sha256"] for f in files if f.get("sha256")}
     for path in blobs.iterdir():
