@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from pathlib import Path
 
 LIST_PATH = Path(__file__).with_name("names.json")
 REPO = Path(__file__).resolve().parents[1]
 
-# Places the build brief named as a start, not a complete list.
+# Places the build brief named as a start, plus the environment list Codex found outside them.
 DIFFERENCE_START = (
     "core/agent_requests/connection.py",
     "core/mc_delegation_dispatcher/relay.py",
@@ -22,6 +23,7 @@ DIFFERENCE_START = (
     "core/mc_notes/register.py",
     "core/mc_tools/service.py",
     "core/domain_api/contract.py",
+    "core/domain_api/auth.py",
     "contracts/partnership/v1",
     "contracts/cos/v1",
     "scripts/operations/mm13_production/seats.production.json",
@@ -35,11 +37,6 @@ PURPOSEFUL_SHORT = frozenset({
     "core/mc_delegation_runner/envelope.py",
     "core/mc_notes/register.py",
 })
-
-# Files whose seat names are compared to the list even when the short list is not on purpose.
-SEATS_COMPARE = PURPOSEFUL_SHORT | {
-    "scripts/operations/mm13_production/seats.production.json",
-}
 
 
 class UnknownName(ValueError):
@@ -176,22 +173,20 @@ def thread_name(installation: str, environment: str) -> str | None:
     return _load()["installations"][inst]["thread_names"][env]
 
 
-def _thread_names_for(installation: str) -> set[str]:
-    return {v for v in _load()["installations"][installation]["thread_names"].values() if v}
-
-
-def _installation_from_thread_name(thread: str, environment: str | None) -> str | None:
-    matches: list[str] = []
+def _namespace_pairs(namespace: str) -> set[tuple[str, str]]:
+    """(installation, environment) pairs whose thread name is ``namespace``."""
+    found: set[tuple[str, str]] = set()
     for inst, data in _load()["installations"].items():
-        mapping = data["thread_names"]
-        if environment is not None:
-            if mapping.get(environment) == thread:
-                matches.append(inst)
-        elif thread == inst or thread in {v for v in mapping.values() if v}:
-            matches.append(inst)
-    if len(matches) == 1:
-        return matches[0]
-    return None
+        for env, name in data["thread_names"].items():
+            if name == namespace:
+                found.add((inst, env))
+    return found
+
+
+def _present(value: str | None) -> str | None:
+    if value is None or value == "":
+        return None
+    return value
 
 
 def check_installation_settings(
@@ -205,22 +200,25 @@ def check_installation_settings(
     """Refuse host settings that disagree with the list. Returns the installation word.
 
     The three named settings need not be the same string. ``MINIMOI_INSTALLATION`` is
-    the installation word. The seats file's ``installation`` is the work-thread
-    namespace for that environment (``production`` on prod, ``staging`` on staging).
-    ``MINIMOI_INSTALLATION_ID`` is accepted only when it is a listed installation
-    word; other identifiers (lab SSM namespaces) disagree with this list. Nothing
-    calls this yet. Grants no rights. Never prints setting values.
+    the installation word. The seats file's ``installation`` and work-threads namespace
+    are thread names for one environment (``production`` on prod, ``staging`` on staging).
+    When environment is omitted, those namespaces are resolved together: the same
+    mapping is accepted, and two namespaces that imply different environments are
+    refused. Work threads are never assumed to be prod. ``MINIMOI_INSTALLATION_ID``
+    is accepted only when it is a listed installation word; other identifiers (lab
+    SSM namespaces) disagree with this list. Nothing calls this yet. Grants no
+    rights. Never prints setting values.
     """
     if environment is not None:
         require_environment(environment)
 
     word: str | None = None
-    if minimoi_installation:
+    if _present(minimoi_installation):
         if minimoi_installation not in installations():
             raise SettingsDisagree("settings_disagree")
         word = minimoi_installation
 
-    if minimoi_installation_id:
+    if _present(minimoi_installation_id):
         if minimoi_installation_id not in installations():
             raise SettingsDisagree("settings_disagree")
         if word is None:
@@ -228,33 +226,44 @@ def check_installation_settings(
         elif word != minimoi_installation_id:
             raise SettingsDisagree("settings_disagree")
 
-    if seats_installation:
+    namespaces = [n for n in (_present(seats_installation), _present(work_threads)) if n]
+
+    if environment is not None:
         if word is None:
-            inferred = _installation_from_thread_name(seats_installation, environment)
-            if inferred is None:
+            inferred: set[str] = set()
+            for ns in namespaces:
+                matches = {inst for inst, env in _namespace_pairs(ns) if env == environment}
+                if len(matches) != 1:
+                    raise SettingsDisagree("settings_disagree")
+                inferred |= matches
+            if len(inferred) != 1:
                 raise SettingsDisagree("settings_disagree")
-            word = inferred
-        elif environment is not None:
-            expected = thread_name(word, environment)
-            if expected is None or seats_installation != expected:
+            word = next(iter(inferred))
+        expected = thread_name(word, environment)
+        for ns in namespaces:
+            if expected is None or ns != expected:
                 raise SettingsDisagree("settings_disagree")
-        elif seats_installation not in (_thread_names_for(word) | {word}):
+        if word is None:
             raise SettingsDisagree("settings_disagree")
+        return word
 
-    if work_threads:
+    if not namespaces:
         if word is None:
-            inferred = _installation_from_thread_name(work_threads, environment)
-            if inferred is None:
-                raise SettingsDisagree("settings_disagree")
-            word = inferred
-        else:
-            expected = thread_name(word, environment or "prod")
-            if expected is None or work_threads != expected:
-                raise SettingsDisagree("settings_disagree")
+            raise SettingsDisagree("settings_disagree")
+        return word
 
-    if word is None:
+    common: set[tuple[str, str]] | None = None
+    for ns in namespaces:
+        pairs = _namespace_pairs(ns)
+        if word is not None:
+            pairs = {(i, e) for i, e in pairs if i == word}
+        if not pairs:
+            raise SettingsDisagree("settings_disagree")
+        common = pairs if common is None else common & pairs
+    if common is None or len(common) != 1:
         raise SettingsDisagree("settings_disagree")
-    return word
+    inst, _env = next(iter(common))
+    return inst
 
 
 def _kind_key(name: str) -> str:
@@ -263,95 +272,219 @@ def _kind_key(name: str) -> str:
     return name[:-1] if name.endswith("-") else name
 
 
-def _string_constants(tree: ast.AST) -> set[str]:
-    found: set[str] = set()
+def _const_strings(node: ast.AST) -> list[str] | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        values: list[str] = []
+        for elt in node.elts:
+            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                values.append(elt.value)
+            else:
+                return None
+        return values
+    if isinstance(node, ast.Dict):
+        values = []
+        for key in node.keys:
+            if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                values.append(key.value)
+            else:
+                return None
+        return values
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"frozenset", "set"}:
+        if node.args:
+            return _const_strings(node.args[0])
+    return None
+
+
+_SEAT_TOKENS = frozenset({
+    "agent", "agents", "actor", "actors", "writer", "writers", "speaker", "speakers",
+    "delegate", "names", "login", "participant", "participants", "seat", "seats",
+})
+_ENV_TOKENS = frozenset({"environment", "environments"})
+_DOMAIN_TOKENS = frozenset({"domain", "domains"})
+_OTHER_TOKENS = frozenset({"origin", "author", "role", "roles"})
+_OTHER_NAMES = frozenset({"TEST_FAMILY", "READ_ROLES"})
+
+
+def _classify_declaration(name: str) -> str | None:
+    short = name.split(":")[-1]
+    if short in _OTHER_NAMES or name.endswith("TEST_FAMILY") or name.endswith("READ_ROLES"):
+        return "other"
+    tokens = {t for t in re.split(r"[^a-z0-9]+", short.lower()) if t}
+    if tokens & _DOMAIN_TOKENS:
+        return "domains"
+    if tokens & _ENV_TOKENS:
+        return "environments"
+    if tokens & _SEAT_TOKENS:
+        return "seats"
+    if tokens & _OTHER_TOKENS:
+        return "other"
+    return None
+
+
+def _py_declarations(tree: ast.AST) -> list[tuple[str, str, list[str]]]:
+    found: list[tuple[str, str, list[str]]] = []
+
+    def add(name: str, values: list[str] | None, category: str | None = None) -> None:
+        if not values:
+            return
+        kind = category or _classify_declaration(name)
+        if kind is None:
+            return
+        found.append((name, kind, values))
+
+    for node in tree.body if isinstance(tree, ast.Module) else []:
+        if isinstance(node, ast.Assign):
+            values = _const_strings(node.value)
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    add(target.id, values)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            add(node.target.id, _const_strings(node.value))
+
     for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            found.add(node.value)
+        if isinstance(node, ast.FunctionDef):
+            args = node.args
+            for arg, default in zip(args.args[-len(args.defaults):], args.defaults):
+                add(arg.arg, _const_strings(default))
+            for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+                if default is not None:
+                    add(arg.arg, _const_strings(default))
+        elif isinstance(node, ast.Compare):
+            left = node.left
+            left_name = None
+            if isinstance(left, ast.Name):
+                left_name = left.id
+            elif isinstance(left, ast.Attribute):
+                left_name = left.attr
+            elif isinstance(left, ast.Subscript):
+                sl = left.slice
+                if isinstance(sl, ast.Constant) and sl.value == "environment":
+                    left_name = "environment"
+            if left_name != "environment":
+                continue
+            if not any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
+                continue
+            for comparator in node.comparators:
+                add("environment", _const_strings(comparator), "environments")
     return found
 
 
-def _json_strings(value, into: set[str]) -> None:
-    if isinstance(value, str):
-        into.add(value)
-    elif isinstance(value, dict):
+def _json_enum_declarations(value, key: str = "") -> list[tuple[str, str, list[str]]]:
+    found: list[tuple[str, str, list[str]]] = []
+    if isinstance(value, dict):
+        enum = value.get("enum")
+        if key and isinstance(enum, list) and enum and all(isinstance(x, str) for x in enum):
+            kind = _classify_declaration(key)
+            if kind:
+                found.append((key, kind, list(enum)))
         for k, v in value.items():
-            if isinstance(k, str):
-                into.add(k)
-            _json_strings(v, into)
+            found.extend(_json_enum_declarations(v, k if isinstance(k, str) else key))
     elif isinstance(value, list):
         for item in value:
-            _json_strings(item, into)
+            found.extend(_json_enum_declarations(item, key))
+    return found
 
 
-def _collect_from_path(path: Path) -> set[str]:
-    found: set[str] = set()
+def _seats_file_declarations(data: dict) -> list[tuple[str, str, list[str]]]:
+    found: list[tuple[str, str, list[str]]] = []
+    participants = data.get("participants")
+    if isinstance(participants, dict):
+        found.append(("participants", "seats", [k for k in participants if isinstance(k, str)]))
+    installation = data.get("installation")
+    if isinstance(installation, str):
+        found.append(("installation", "other", [installation]))
+    return found
+
+
+def _extract_declarations(path: Path) -> list[tuple[str, str, list[str]]] | str:
+    """Return declarations or a problem code: unreadable, unscanned."""
     if path.is_dir():
+        found: list[tuple[str, str, list[str]]] = []
+        readable = False
         for child in sorted(path.rglob("*")):
             if child.is_file() and child.suffix in {".py", ".json"}:
-                found |= _collect_from_path(child)
-        return found
-    text = path.read_text(encoding="utf-8")
+                readable = True
+                part = _extract_declarations(child)
+                if isinstance(part, list):
+                    found.extend((f"{child.name}:{name}", kind, values) for name, kind, values in part)
+        return found if found else ("unscanned" if readable else "unreadable")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return "unreadable"
     if path.suffix == ".py":
         try:
-            found = _string_constants(ast.parse(text))
+            tree = ast.parse(text)
         except SyntaxError:
-            return found
-    elif path.suffix == ".json":
+            return "unreadable"
+        decls = _py_declarations(tree)
+        return decls if decls else "unscanned"
+    if path.suffix == ".json":
         try:
-            _json_strings(json.loads(text), found)
+            data = json.loads(text)
         except json.JSONDecodeError:
-            return found
-    return found
+            return "unreadable"
+        if path.name.endswith("seats.production.json") or "participants" in data:
+            decls = _seats_file_declarations(data)
+        else:
+            decls = _json_enum_declarations(data)
+        return decls if decls else "unscanned"
+    return "unscanned"
+
+
+def _listed_for(category: str) -> set[str]:
+    if category == "seats":
+        return set(seats())
+    if category == "environments":
+        return set(environments())
+    if category == "domains":
+        return set(domains())
+    return seats() | caller_kinds() | environments() | installations() | domains() | {principal()}
 
 
 def differences(root: Path | None = None) -> list[dict]:
-    """Read the named places and report each difference from the list. Never fails the build."""
+    """Read named lists in the start paths and report each difference. Never fails the build.
+
+    Compares declaration keys and allowed values by category. Unfamiliar names in a
+    declaration are extras. Unrelated literals in the same file are ignored. Paths
+    with no extractable list, and paths that cannot be read, are named as such.
+    """
     base = Path(root) if root is not None else REPO
-    listed = seats() | caller_kinds() | environments() | installations() | domains() | {principal()}
-    listed |= {f"{k}-" for k in kind_codes()}
-    listed |= set(_load()["old_spellings"])
     rows: list[dict] = []
     for rel in DIFFERENCE_START:
         path = base / rel
         if not path.exists():
-            rows.append({"path": rel, "kind": "missing_path", "names": [], "note": "path not in this tree"})
+            rows.append({"path": rel, "kind": "missing_path", "declaration": "", "category": "",
+                         "extra": [], "missing": [], "note": "path not in this tree"})
             continue
-        names = {n for n in _collect_from_path(path) if _looks_like_name(n)}
-        extra = sorted(names - listed)
-        missing_seats = sorted(seats() - names) if rel in SEATS_COMPARE else []
-        missing_envs = sorted(environments() - names) if rel in {
-            "core/domain_api/contract.py",
-            "core/mc_delegation_runner/envelope.py",
-        } else []
+        extracted = _extract_declarations(path)
+        if extracted == "unreadable":
+            rows.append({"path": rel, "kind": "unreadable", "declaration": "", "category": "",
+                         "extra": [], "missing": [], "note": "could not read a declaration"})
+            continue
+        if extracted == "unscanned":
+            rows.append({"path": rel, "kind": "unscanned", "declaration": "", "category": "",
+                         "extra": [], "missing": [], "note": "no named seat, environment or domain list extracted"})
+            continue
         note = "short on purpose" if rel in PURPOSEFUL_SHORT else ""
-        if extra or missing_seats or missing_envs:
-            rows.append({
-                "path": rel,
-                "kind": "difference",
-                "extra": extra,
-                "seats_not_in_file": missing_seats,
-                "environments_not_in_file": missing_envs,
-                "note": note,
-            })
+        for declaration, category, values in extracted:
+            present = set(values)
+            listed = _listed_for(category)
+            extra = sorted(present - listed)
+            missing = sorted(listed - present) if category in {"seats", "environments", "domains"} else []
+            if extra or missing or note:
+                rows.append({
+                    "path": rel,
+                    "kind": "difference",
+                    "declaration": declaration,
+                    "category": category,
+                    "extra": extra,
+                    "missing": missing,
+                    "note": note,
+                })
     return rows
-
-
-# Identity-like words the start files use that may sit beside the list.
-_INTERESTING = frozenset({
-    "robert", "owner", "mc", "cos", "codex", "grok", "apprentice", "ea", "merger",
-    "claude-code", "fakework", "fakecli", "platform", "worker-a", "observer",
-    "prod", "dev", "staging", "production", "person", "agent", "program",
-    "german", "portuguese", "curator", "guild", "records", "reader",
-    "master-craftsman",
-})
-
-
-def _looks_like_name(value: str) -> bool:
-    if not isinstance(value, str) or not value or len(value) > 40:
-        return False
-    listed = seats() | caller_kinds() | environments() | installations() | domains() | {principal()}
-    return value in listed or value in _INTERESTING
 
 
 def format_differences(rows: list[dict]) -> str:
@@ -359,17 +492,33 @@ def format_differences(rows: list[dict]) -> str:
         return "no differences from the start paths\n"
     lines = ["name differences (read only; not faults when the list is short on purpose)", ""]
     for row in rows:
-        extra = ", ".join(row.get("extra") or []) or "-"
-        missing = ", ".join(row.get("seats_not_in_file") or []) or "-"
-        missing_envs = ", ".join(row.get("environments_not_in_file") or []) or "-"
-        note = row.get("note") or ""
-        lines.append(f"{row['path']}")
-        lines.append(f"  extra: {extra}")
-        lines.append(f"  seats on the list not in this file: {missing}")
-        if row.get("environments_not_in_file"):
-            lines.append(f"  environments on the list not in this file: {missing_envs}")
-        if note:
-            lines.append(f"  note: {note}")
+        kind = row.get("kind")
+        decl = row.get("declaration") or ""
+        category = row.get("category") or ""
+        heading = row["path"]
+        if decl:
+            heading = f"{heading}  {decl}" + (f" ({category})" if category else "")
+        lines.append(heading)
+        if kind == "missing_path":
+            lines.append("  missing: path not in this tree")
+        elif kind == "unreadable":
+            lines.append("  unreadable: could not read a declaration")
+        elif kind == "unscanned":
+            lines.append("  unscanned: no named seat, environment or domain list extracted")
+        else:
+            extra = ", ".join(row.get("extra") or []) or "-"
+            missing = ", ".join(row.get("missing") or []) or "-"
+            lines.append(f"  extra: {extra}")
+            if row.get("category") == "seats":
+                lines.append(f"  seats on the list not in this declaration: {missing}")
+            elif row.get("category") == "environments":
+                lines.append(f"  environments on the list not in this declaration: {missing}")
+            elif row.get("category") == "domains":
+                lines.append(f"  domains on the list not in this declaration: {missing}")
+            elif row.get("missing"):
+                lines.append(f"  on the list not in this declaration: {missing}")
+        if row.get("note") and kind == "difference":
+            lines.append(f"  note: {row['note']}")
         lines.append("")
     return "\n".join(lines)
 

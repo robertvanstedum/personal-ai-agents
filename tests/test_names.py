@@ -1,7 +1,14 @@
 """The list of names: lookups refuse unknowns; host settings that disagree are refused."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from core import names
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def test_listed_names_are_accepted():
@@ -79,10 +86,109 @@ def test_installation_settings_that_disagree_are_refused():
         )
     with pytest.raises(names.SettingsDisagree):
         names.check_installation_settings()
+    with pytest.raises(names.SettingsDisagree):
+        names.check_installation_settings(
+            minimoi_installation="production",
+            environment="dev",
+            work_threads="production",
+        )
 
 
-def test_difference_report_runs_and_does_not_raise():
+@pytest.mark.parametrize("installation", ["production", None])
+def test_conflicting_thread_namespaces_are_refused(installation):
+    kwargs = {}
+    if installation is not None:
+        kwargs["minimoi_installation"] = installation
+    with pytest.raises(names.SettingsDisagree):
+        names.check_installation_settings(
+            seats_installation="staging", work_threads="production", **kwargs
+        )
+    with pytest.raises(names.SettingsDisagree):
+        names.check_installation_settings(
+            seats_installation="production", work_threads="staging", **kwargs
+        )
+
+
+@pytest.mark.parametrize("installation", ["production", None])
+def test_consistent_thread_namespaces_without_environment_are_accepted(installation):
+    kwargs = {}
+    if installation is not None:
+        kwargs["minimoi_installation"] = installation
+    assert names.check_installation_settings(
+        seats_installation="staging", work_threads="staging", **kwargs
+    ) == "production"
+
+
+def test_difference_report_reads_real_declarations():
     rows = names.differences()
-    assert isinstance(rows, list)
     text = names.format_differences(rows)
-    assert "core/agent_requests/connection.py" in text or "no differences" in text
+    connection = [r for r in rows if r["path"] == "core/agent_requests/connection.py" and r.get("declaration") == "AGENT_NAMES"]
+    assert connection and connection[0]["extra"] == []
+    assert "owner" in connection[0]["missing"]
+    assert "grok" in connection[0]["missing"]
+    service_env = [r for r in rows if r["path"] == "core/mc_tools/service.py" and r["category"] == "environments"]
+    assert service_env and "staging" in service_env[0]["missing"]
+    service_agents = [r for r in rows if r["path"] == "core/mc_tools/service.py" and r.get("declaration") == "allowed_agents"]
+    assert service_agents and "mc-chat" in service_agents[0]["extra"]
+    auth_env = [r for r in rows if r["path"] == "core/domain_api/auth.py" and r["category"] == "environments"]
+    assert auth_env and "staging" in auth_env[0]["missing"]
+    envelope_env = [r for r in rows if r["path"] == "core/mc_delegation_runner/envelope.py" and r["category"] == "environments"]
+    assert envelope_env and "staging" in envelope_env[0]["missing"]
+    assert "core/agent_requests/connection.py" in text
+
+
+def test_difference_report_fixture_finds_unfamiliar_seat_and_missing_environment(tmp_path):
+    conn = tmp_path / "core/agent_requests"
+    conn.mkdir(parents=True)
+    (conn / "connection.py").write_text(
+        'AGENT_NAMES = {"claude-code": "Claude Code", "future-seat": "Future"}\n'
+        'note = "owner"\n',
+        encoding="utf-8",
+    )
+    tools = tmp_path / "core/mc_tools"
+    tools.mkdir(parents=True)
+    (tools / "service.py").write_text(
+        "class ToolService:\n"
+        "    def __init__(self, *, environment, allowed_agents=('mc-chat',)):\n"
+        "        if environment not in ('dev', 'prod'):\n"
+        "            raise ValueError('tool_service_config_invalid')\n",
+        encoding="utf-8",
+    )
+    rows = names.differences(root=tmp_path)
+    text = names.format_differences(rows)
+    connection = next(r for r in rows if r["path"] == "core/agent_requests/connection.py" and r.get("declaration") == "AGENT_NAMES")
+    assert "future-seat" in connection["extra"]
+    assert "owner" in connection["missing"]
+    assert "owner" not in connection["extra"]
+    service_env = next(r for r in rows if r["path"] == "core/mc_tools/service.py" and r["category"] == "environments")
+    assert "staging" in service_env["missing"]
+    service_agents = next(r for r in rows if r["path"] == "core/mc_tools/service.py" and r.get("declaration") == "allowed_agents")
+    assert "mc-chat" in service_agents["extra"]
+    missing = [r for r in rows if r["kind"] == "missing_path"]
+    assert missing
+    assert "missing: path not in this tree" in text
+
+
+def test_difference_module_entry_point_runs():
+    result = subprocess.run(
+        [sys.executable, "-m", "core.names", "differences"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert "name differences" in result.stdout
+
+
+def test_difference_script_runs_without_pythonpath():
+    result = subprocess.run(
+        [sys.executable, str(REPO / "scripts/report_name_differences.py")],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+        check=False,
+    )
+    assert result.returncode == 0
+    assert "name differences" in result.stdout

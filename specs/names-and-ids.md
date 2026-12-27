@@ -49,9 +49,9 @@ The `cos-scheduler` image already copies `core/` whole (`docker/Dockerfile.cos-s
 
 **Old spellings.** `owner:robert` is understood when read and is not a seat.
 
-**Installation check.** Callers pass the three named settings. They need not be the same string: `MINIMOI_INSTALLATION` is the installation word; the seats file's `installation` is the thread namespace for that environment. `MINIMOI_INSTALLATION_ID` is accepted only when it is a listed installation word; other identifiers disagree with this list. Nothing calls this yet. Values of settings are never printed.
+**Installation check.** Callers pass the three named settings. They need not be the same string: `MINIMOI_INSTALLATION` is the installation word; the seats file's `installation` is the thread namespace for that environment. When environment is omitted, seats and work-thread namespaces are resolved together: the same mapping is accepted, and two namespaces that imply different environments are refused. Work threads are never assumed to be prod. `MINIMOI_INSTALLATION_ID` is accepted only when it is a listed installation word; other identifiers disagree with this list. Nothing calls this yet. Values of settings are never printed.
 
-**Difference report.** `python -m core.names differences` (or `scripts/report_name_differences.py`). Reads the start paths named in the brief. It only reads, and it does not fail the build. Short lists are reported with the note "short on purpose". None of the differences were fixed.
+**Difference report.** The tested command is `python -m core.names differences` from the repository root. `scripts/report_name_differences.py` adds the repository root to `sys.path` and calls the same function. It reads named declarations (assignment keys, allowed values, environment membership) in the start paths, plus `core/domain_api/auth.py`. Unfamiliar names in a declaration are extras. Unrelated literals in the same file are ignored. Missing, unreadable and unscanned paths are labelled as such. It only reads, and it does not fail the build. Short lists are reported with the note "short on purpose". None of the differences in today's code were fixed.
 
 ## Piece B · the maker
 
