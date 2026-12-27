@@ -2,6 +2,7 @@
 import json
 import logging
 import sys
+from unittest.mock import MagicMock
 from types import SimpleNamespace
 
 from flask import Flask
@@ -128,6 +129,9 @@ def cos(monkeypatch):
     for name, value in dict(DATABASE_URL='postgresql://u:p@127.0.0.1:1/none', DISABLE_TELEGRAM_POLL='1',
                             COS_BACKGROUND_JOBS='0', MINIMOI_ROLE='standby', COS_BACKEND_TYPE='grok').items():
         monkeypatch.setenv(name, value)
+    # The scheduler library is in her image, not in the test requirements.
+    for name in ('', '.schedulers', '.schedulers.background', '.triggers', '.triggers.cron', '.triggers.interval'):
+        monkeypatch.setitem(sys.modules, 'apscheduler' + name, MagicMock())
     sys.modules.pop('domains.cos.chief_of_staff', None)
     import domains.cos.chief_of_staff as module
     yield module

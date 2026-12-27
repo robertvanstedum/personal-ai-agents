@@ -167,7 +167,9 @@ def pg():
     bindir = _pg_bindir()
     if bindir is None:
         pytest.skip('local PostgreSQL is not installed')
-    root = Path(tempfile.mkdtemp(prefix='door3b.', dir='/private/tmp'))
+    # A short folder: a socket path has a small length limit, and macOS's own temporary folder is too long.
+    short = '/private/tmp' if Path('/private/tmp').is_dir() else None
+    root = Path(tempfile.mkdtemp(prefix='door3b.', dir=short))
     data, sock = root / 'data', root / 's'
     sock.mkdir(mode=0o700)
     env = {**os.environ, 'TZ': 'UTC'}
