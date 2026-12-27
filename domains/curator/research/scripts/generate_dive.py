@@ -53,13 +53,20 @@ CHALLENGER_PROMPT_FILE  = PROMPTS_DIR / 'challenger_geopolitics_finance.md'
 
 DOMAIN = 'Research'
 
-DEFAULT_DIVE_MODEL = 'claude-opus-4-5'
-# Standard pricing per token (in, out), reviewed 2026-08-17. A model missing here is refused, not costed by guesswork.
+DEFAULT_DIVE_MODEL = 'claude-opus-5-6'
+# Standard pricing per token (in, out). A model missing here is refused, not costed by guesswork.
+# claude-opus-5-6: $4 and $20 per million, read from Anthropic's pricing page on 27 Dec 2026; the others reviewed 2026-08-17.
 DIVE_RATES = {
+    'claude-opus-5-6':   (0.000004, 0.000020),
     'claude-opus-4-5':   (0.000005, 0.000025),
     SONNET_MODEL:        (SONNET_USD_IN, SONNET_USD_OUT),
     'claude-haiku-4-5':  (0.000001, 0.000005),
 }
+# The most a pass may produce. Opus 5.6 always thinks, thinking is paid from this same limit and billed as output, and the
+# same text can take about a third more tokens than on Opus 4.5 (Anthropic's migration guide). 4,000 was sized for the essay
+# alone, so on that model a pass would be cut off; the limit is a ceiling, only tokens used are charged.
+DIVE_MAX_TOKENS = 4000
+DIVE_MAX_TOKENS_BY_MODEL = {'claude-opus-5-6': 16000}
 
 
 def dive_model() -> str:
@@ -286,7 +293,7 @@ def run_agent(client, system_prompt: str, user_prompt: str,
     print(f"  → Running {label} ({model})…", flush=True)
     response = client.messages.create(
         model=model,
-        max_tokens=4000,
+        max_tokens=DIVE_MAX_TOKENS_BY_MODEL.get(model, DIVE_MAX_TOKENS),
         system=system_prompt,
         messages=[{'role': 'user', 'content': user_prompt}],
         **request_options(model),

@@ -416,7 +416,8 @@ def test_scheduled_time_gate_uses_chicago(monkeypatch, tmp_path, hour, expected_
     assert bool(calls) is (expected_status == "ran")
 
 
-def test_same_day_success_skips_but_failed_attempt_retries(monkeypatch, tmp_path):
+def test_success_this_week_skips_but_last_weeks_success_retries(monkeypatch, tmp_path):
+    # 20 July 2026 is a Monday; its week started on Sunday 19 July.
     articles_file = _configure_store(
         monkeypatch,
         tmp_path,
@@ -436,7 +437,7 @@ def test_same_day_success_skips_but_failed_attempt_retries(monkeypatch, tmp_path
     assert calls == []
 
     data = json.loads(articles_file.read_text())
-    data["last_fetched"] = "2026-07-19T06:15:00-05:00"
+    data["last_fetched"] = "2026-07-18T06:15:00-05:00"   # Saturday of the week before
     _write(articles_file, data)
     exit_code, result = lesen_refresh_cli.run_scheduled_refresh(
         now=datetime(2026, 7, 20, 8, 0, tzinfo=CHICAGO),
@@ -444,6 +445,44 @@ def test_same_day_success_skips_but_failed_attempt_retries(monkeypatch, tmp_path
     )
     assert exit_code == 1
     assert result["status"] == "partial_failure"
+
+
+@pytest.mark.parametrize(
+    ("last_fetched", "now_day", "expected_status"),
+    [
+        ("2026-07-19T06:15:00-05:00", 19, "already_succeeded"),   # Sunday, same day
+        ("2026-07-19T06:15:00-05:00", 20, "already_succeeded"),   # Monday after a Sunday refresh
+        ("2026-07-19T06:15:00-05:00", 25, "already_succeeded"),   # Saturday, last day of that week
+        ("2026-07-19T06:15:00-05:00", 26, "ran"),                 # the next Sunday
+        ("2026-07-18T21:00:00-05:00", 19, "ran"),                 # Saturday night, then Sunday: a new week
+        ("2026-07-22T09:00:00-05:00", 26, "ran"),                 # a late catch-up does not shift the week
+        (None, 21, "ran"),                                        # never refreshed
+    ],
+)
+def test_one_refresh_a_week_starting_sunday(monkeypatch, tmp_path, last_fetched, now_day, expected_status):
+    _configure_store(monkeypatch, tmp_path, articles={"articles": [], "last_fetched": last_fetched})
+    calls = []
+
+    def refresh(*, now):
+        calls.append(now)
+        return {"ok": True, "status": "success", "added": 0}
+
+    exit_code, result = lesen_refresh_cli.run_scheduled_refresh(
+        now=datetime(2026, 7, now_day, 8, 0, tzinfo=CHICAGO),
+        refresh_func=refresh,
+    )
+
+    assert exit_code == 0
+    assert result["status"] == expected_status
+    assert len(calls) == (1 if expected_status == "ran" else 0)
+
+
+def test_the_job_register_says_weekly():
+    import pathlib
+    jobs = json.loads((pathlib.Path(__file__).resolve().parents[1] / "config" / "scheduled_jobs.json").read_text())
+    job = next(j for j in jobs["jobs"] if j["id"] == "lesen-refresh")
+    assert "one refresh a week" in job["name"]
+    assert "once a week" in job["schedule"]["text"]
 
 
 def test_schedule_converts_utc_to_chicago_across_daylight_saving(monkeypatch, tmp_path):

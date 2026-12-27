@@ -100,9 +100,9 @@ def test_dive_model_is_one_configured_value_with_its_true_cost_and_label(monkeyp
     module = _generate_dive_module("test_generate_dive_model")
     config = tmp_path / "config.json"
     monkeypatch.setattr(module, "PATHS", types.SimpleNamespace(config=config, repo=tmp_path))
-    assert module.dive_model() == "claude-opus-4-5"                               # no config file: the default
+    assert module.dive_model() == "claude-opus-5-6"                               # no config file: the default
     config.write_text('{"models": {"synthesis": {"model": "claude-sonnet-4-5"}}}')
-    assert module.dive_model() == "claude-opus-4-5"                               # no dive entry: the default
+    assert module.dive_model() == "claude-opus-5-6"                               # no dive entry: the default
     config.write_text('{"models": {"dive": {"model": "claude-sonnet-5-5"}}}')
     assert module.dive_model() == "claude-sonnet-5-5"
     config.write_text('{"models": {"dive": {"model": "claude-sonnet-4-5"}}}')     # retired 30 Nov 2026: its replacement
@@ -119,6 +119,11 @@ def test_dive_model_is_one_configured_value_with_its_true_cost_and_label(monkeyp
     client = types.SimpleNamespace(messages=Messages())
     assert module.run_agent(client, "s", "u", "claude-opus-4-5", 0.3, "x")[1] == pytest.approx(0.030)
     assert "thinking" not in seen                                                 # Opus 4.5 refuses Sonnet 5.5's setting
+    assert seen["max_tokens"] == 4000
+    # Opus 5.6: $4 and $20 per million; room for its thinking, which is paid from max_tokens; none of the settings it refuses.
+    assert module.run_agent(client, "s", "u", "claude-opus-5-6", 0.3, "x")[1] == pytest.approx(0.024)
+    assert seen["model"] == "claude-opus-5-6" and seen["max_tokens"] == 16000
+    assert not {"thinking", "temperature", "top_p", "top_k"} & set(seen)
     assert module.run_agent(client, "s", "u", "claude-sonnet-5-5", 0.3, "x")[1] == pytest.approx(0.012)
     assert seen["model"] == "claude-sonnet-5-5" and seen["thinking"] == {"type": "between_tools"}
 
