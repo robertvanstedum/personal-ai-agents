@@ -133,12 +133,10 @@ def test_reads_keep_nothing(host):
     assert (found.operation, found.query, found.which) == ("find", "the past tense", "latest")
     ref = dict(installation="production", environment="staging", domain="german", kind="exchange", platform_id="exc-1")
     assert ask("open", reference=ref).reference.platform_id == "exc-1"
-    assert ask("practice", topic="delivery").topic == "delivery"
     refused("reference_invalid", ask, "open", reference=dict(ref, domain="portuguese"))
-    refused("topic_unknown", ask, "practice", topic="anything")
-    refused("topic_unknown", ask, "practice", topic=["delivery"])
+    refused("practice_unavailable", ask, "practice", topic="delivery")
     refused("operation_unknown", ask, "delete")
-    refused("language_unknown", host().choose, SOURCE, "ask", "practice", dict(language="french", topic="delivery"))
+    refused("language_unknown", host().choose, SOURCE, "ask", "find", dict(language="french", query_quote="saved"))
     assert not host.folder.exists()
 
 

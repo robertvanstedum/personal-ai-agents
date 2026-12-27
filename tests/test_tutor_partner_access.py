@@ -514,6 +514,15 @@ def test_case_16_after_a_restart_an_unconfirmed_save_stays_unknown(world, seat):
 
 
 @both
+def test_practice_is_refused_here_and_nothing_is_sent(world, seat):
+    client, sent = world.access[seat].partner.clients[world.language].client, []
+    client.exchange = lambda *args: sent.append(args)
+    said = world.turn(seat, 'Let me practise delivery')('practice', topic='delivery')
+    assert (said['status'], said['code'], sent) == ('refused', 'practice_unavailable', [])
+    assert 'not available yet' in said['message']
+
+
+@both
 def test_spoken_turns_are_saved_and_found_like_typed_ones(world, seat):
     world.say(seat, world.sentence, 'Nice.', channel='voice')
     said = world.turn(seat, ASK, 'voice')('save', turn_quotes=[world.sentence, 'Nice.'], reason_quote=WHY)
