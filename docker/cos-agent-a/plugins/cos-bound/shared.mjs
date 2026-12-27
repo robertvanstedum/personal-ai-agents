@@ -1,7 +1,8 @@
 /** Shared with MC's minimoi-tools plugin, copied verbatim (tests/cos/test_cos_bound_plugin.py fails if they drift).
- * The run sealer, the refusal line, the skills-folder rule, the credential reader and the bounded JSON reader. */
+ * The run sealer, the refusal line, the rule for background reviews, the skills-folder rule, the credential reader and the bounded JSON reader. */
 import {openSync, closeSync, fstatSync, readSync, lstatSync, constants} from 'node:fs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
+import {createRequire} from 'node:module';
 import {homedir} from 'node:os';
 import {posix} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -39,6 +40,26 @@ export function refusalLog(plugin, write = line => console.warn(line)) {
       if (event?.toolKind === 'code_mode_exec') line.code_mode = true;
       write(`${plugin}: tool call refused ${JSON.stringify({...line, rule, review: typeof run === 'string' && run.startsWith('skill-workshop-review:')})}`);
     } catch { /* a report never changes the refusal */ }
+  };
+}
+
+// The rules that hold with depth proof off too come from the file that has the depth-proof rules (each Dockerfile names it).
+const PROOF_RULES = '../../../../core/model_routes/runtime_proof.cjs';
+export const proofRules = () => createRequire(import.meta.url)(process.env.MINIMOI_RUNTIME_PROOF_MODULE || PROOF_RULES);
+/** A before_tool_call handler that asks the rule for background reviews first, then `rest`. For hosts without depth proof, where
+ *  nothing else stops an unwatched review from running a program (specs/mm13-path2.md section 23). No setting turns it off. If the
+ *  rule cannot be loaded, every call of a review is refused; other calls are not touched. */
+export function reviewFirst(rest, report, load = proofRules) {
+  let rule;
+  try { rule = load().reviewCall; } catch { /* refused below */ }
+  if (typeof rule !== 'function') rule = (event, ctx) =>
+    [ctx?.runId, event?.runId, ctx?.sessionKey, event?.sessionKey].some(id => typeof id === 'string' && id.includes('skill-workshop-review'))
+      ? {rule: 'review_rule_missing', blockReason: 'The rule for background reviews could not be loaded, so this review may call nothing'} : undefined;
+  return (event, ctx) => {
+    const refusal = rule(event, ctx);
+    if (!refusal) return rest(event, ctx);
+    report(refusal.rule, event, ctx);
+    return {block: true, blockReason: refusal.blockReason};
   };
 }
 

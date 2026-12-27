@@ -22,6 +22,21 @@ const REVIEW_ACTIONS = new Set(['list', 'view', 'draft']);
 const REVIEW_RUN = /^skill-workshop-review:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const reviewSession = (agent, run) => `agent:${agent}:internal-session-effects:${run.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48)}-`
   + crypto.createHash('sha256').update(run).digest('hex').slice(0, 16);
+const REVIEW_MARK = 'skill-workshop-review';       // in the run's name, and in the session OpenClaw derives from it
+/** The rule for a background review's tool calls, on every host: the tracker below asks it with depth proof on, and both partners'
+ *  plugins ask it with depth proof off (reviewFirst there). undefined: no review's call, nothing is said about it. null: a review's
+ *  call that may run. Otherwise the refusal, {rule, blockReason}. A call that only looks like a review's is refused, never passed on.
+ *  It refuses code mode's exec and wait on every engine: running programs on the isolated engine does not open reviews on GPT-6
+ *  models, which is a decision of its own (specs/mm13-path2.md sections 20 and 23). */
+function reviewCall(event, ctx) {
+  if (![ctx?.runId, event?.runId, ctx?.sessionKey, event?.sessionKey].some(id => typeof id === 'string' && id.includes(REVIEW_MARK))) return undefined;
+  if (ctx?.runId && event?.runId && ctx.runId !== event.runId) return {rule: 'proof_identity_conflict', blockReason: 'Runtime turn identity conflicts'};
+  const run = ctx?.runId ?? event?.runId;
+  if (typeof run !== 'string' || !REVIEW_RUN.test(run) || !ctx?.agentId || ctx.sessionKey !== reviewSession(ctx.agentId, run))
+    return {rule: 'proof_untracked', blockReason: 'Runtime turn tracking is unavailable'};
+  return event?.toolName === 'skill_workshop' && REVIEW_ACTIONS.has(event.params?.action) ? null
+    : {rule: 'proof_review', blockReason: 'A background review may only call skill_workshop, with action=list, action=view or action=draft'};
+}
 const SIGNERS = Symbol.for('minimoi/depth-runtime-signers/v1');
 globalThis[SIGNERS] ??= new Map();
 // Longer than any gap OpenClaw leaves between attempts (exponential backoff caps at
@@ -97,12 +112,9 @@ function tracker({instance, publish, states = globalThis[KEY], limit = 4096, set
       // Native CLI runs cannot produce continuation receipts. Preserve their
       // existing tool policy; a missing/malformed/conflicting identity still fails closed.
       if (typeof run === 'string' && NATIVE_RUN.test(run)) return undefined;
-      // Such a review may look at the skills and save a draft, and nothing else. It gets no row and no receipt, so it can prove nothing about a turn.
-      // That refuses code mode's exec and wait too, on every engine: running programs on the isolated engine does not open reviews on GPT-6
-      // models, which is a decision of its own (specs/mm13-path2.md section 20).
-      if (typeof run === 'string' && REVIEW_RUN.test(run) && ctx?.agentId && ctx.sessionKey === reviewSession(ctx.agentId, run))
-        return event?.toolName === 'skill_workshop' && REVIEW_ACTIONS.has(event.params?.action) ? undefined
-          : refuse('proof_review', 'With depth proof on, a background review may only call skill_workshop, with action=list, action=view or action=draft', event, ctx);
+      // A review gets no row and no receipt, so it can prove nothing about a turn.
+      const review = reviewCall(event, ctx);
+      if (review !== undefined) return review === null ? undefined : refuse(review.rule, review.blockReason, event, ctx);
       const row = find(event, ctx);
       if (!row || !row.valid) return refuse('proof_untracked', 'Runtime turn tracking is unavailable', event, ctx);
       if (row.terminal) return refuse('proof_finished', 'This runtime turn has finished', event, ctx);
@@ -124,4 +136,4 @@ function tracker({instance, publish, states = globalThis[KEY], limit = 4096, set
   };
 }
 
-module.exports = {tracker, identity, SETTLE_MS};
+module.exports = {tracker, reviewCall, identity, SETTLE_MS};
