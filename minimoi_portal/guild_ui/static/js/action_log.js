@@ -147,9 +147,11 @@ function detail(root, panel, data) {
   panel.append(who);
 }
 
+// Binds the page and loads the list. Returns { refresh }: read the list again and leave an open action as it is.
 export function initActionLog() {
   const root = $('[data-al]');
-  if (!root) return;
+  if (!root) return null;
+  state.agent = $('[data-al-agent]', root).value;          // the page may open on one agent's actions
   const reload = () => { $('[data-al-detail]', root).hidden = true; return load(root); };
   $('[data-al-refresh]', root).addEventListener('click', reload);
   $('[data-al-more]', root).addEventListener('click', () => load(root, true));
@@ -183,4 +185,5 @@ export function initActionLog() {
     if (saved) { key = newKey(); form.querySelector('[name=title]').value = ''; form.querySelector('[name=due]').value = ''; toast('Saved.'); reload(); }
   });
   load(root);
+  return { refresh: () => load(root) };
 }

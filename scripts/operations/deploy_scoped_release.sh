@@ -146,6 +146,13 @@ if [[ -f "$PLANNING_WRITER_LAYER" ]]; then
   COMPOSE+=(-f "$PLANNING_WRITER_LAYER")
 fi
 
+# The Action Log's layer (specs/action-log.md): on the host only once switched on, then kept on every release. Dropping it
+# would take the Action Log's folder away from the task service and give the worker back the service's own folders.
+ACTION_LOG_LAYER=/opt/minimoi/docker-compose.action-log.yml
+if [[ -f "$ACTION_LOG_LAYER" ]]; then
+  COMPOSE+=(-f "$ACTION_LOG_LAYER")
+fi
+
 # MINIMOI_PARTNERSHIP_CARD_REF for this release; an exported value beats .env. EXACT=1: this release recreates the portal, so
 # the commit must be this tag's. EXACT=0: the portal isn't recreated, so any good commit lets the layer render; with none,
 # nothing is exported and the render below stops the release. Reads no other setting from the portal.

@@ -201,6 +201,11 @@ EXPECTED = {
     "/guild-next/api/v1/tasks/recover",
     "/guild-next/api/v1/tasks/confirm",
     # CoS's Board page, served by the Guild portal (cos_board.py; owner-only, tested below).
+    "/guild-next/cos-actions",                       # the Action Log framed in CoS's page (cos_actions.py)
+    "/guild-next/cos-actions/assets/<path:filename>",
+    "/guild-next/cos-actions/api/v1/session",
+    "/guild-next/cos-actions/api/v1/action-log",
+    "/guild-next/cos-actions/api/v1/action-log/<action_id>",
     "/guild-next/cos-board",
     "/guild-next/cos-board/popout",
     "/guild-next/cos-board/assets/<path:filename>",

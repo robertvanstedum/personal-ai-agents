@@ -19,6 +19,7 @@ from typing import Callable
 
 import requests
 
+from core.action_log_flag import action_log_on
 from core.canonical_json import digest
 
 
@@ -55,6 +56,16 @@ class TaskServiceRefused(RuntimeError):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+
+
+def action_log_client(environ, token_setting: str):
+    """One partner's seat client for the Action Log, its token read from the file ``token_setting`` names. None while
+    the Action Log is off or the seat is not configured: a caller then says it is unavailable, and sends nothing."""
+    url = str(environ.get("PARTNERSHIP_TASKS_URL", "") or "").strip()
+    token_file = str(environ.get(token_setting, "") or "").strip()
+    if not action_log_on(environ) or not url.startswith(("http://", "https://")) or not token_file:
+        return None
+    return TaskClient(url, lambda: read_token(token_file))
 
 
 DEFINITE_REFUSALS = {

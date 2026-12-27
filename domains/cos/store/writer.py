@@ -123,13 +123,16 @@ class StoreWriter:
 
     def __init__(self, root: Path | str, environment: str, *,
                  verify_robert_source: Callable[[dict, str], bool] | None = None,
-                 clock: Callable[[], str] = _now):
+                 clock: Callable[[], str] = _now, action_log_on: bool = False):
+        """``action_log_on``: the owner's actions are kept in the Action Log (specs/action-log.md), so every change to an
+        In flight row is refused here with ``action_log_is_on``. The rows stay on disk and can still be read."""
         if environment not in ("dev", "staging", "prod"):
             raise ValueError("environment must be dev, staging or prod")
         self.root = Path(root)
         self.environment = environment
         self._verify = verify_robert_source
         self._clock = clock
+        self._action_log_on = action_log_on
         self._thread_lock = threading.Lock()
         self._index: dict[str, tuple[str, dict]] = {}
         self._recovered = False
@@ -294,6 +297,8 @@ class StoreWriter:
 
     def _plan_in_flight(self, command: dict) -> _Plan:
         """An In flight row: the command is folded onto the stored row, and the folded row is written whole."""
+        if self._action_log_on:
+            raise StoreRefused("action_log_is_on")
         payload = command["payload"]
         kind = command["kind"]
         if command["target"]["id"] != payload["item_id"]:

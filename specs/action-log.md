@@ -4,7 +4,7 @@ Serves:       The handoff from Claude Chat with the owner's decisions, revision 
 Purpose:      One Action Log for the whole installation: the owner's list of actions and notes with any agent, kept by a service that no partner's container owns.
 Departs:      None from the handoff. Storage stays files first.
 Supersedes:   The pick recorded in specs/action-log-options.md (PostgreSQL), and the desk design of draft pull request 980 (branch claude/guild-actions)
-Status:       partly built, not deployed. Step 1 and a made-up marker action are proved on staging, the marker on a side copy that was removed afterwards. The store and its door in the task service, Master Craftsman's tools and the owner's page on the Guild side are built and tested offline, and all are off until switched on   Claude Code   25 December 2026
+Status:       built, off until switched on, not on production. The whole feature is built and tested offline: the store, both partners' tools, the owner's page on both sides, reminders and the production compose layer. Staging runs an earlier part, without Chief of Staff's tool and page. The parts added on 27 December 2026 are not deployed anywhere and not reviewed. Nothing is moved from the older list   Claude Code   27 December 2026
 ```
 
 # Action Log
@@ -36,7 +36,7 @@ The owner found an inconsistency on production on 25 December 2026. Chief of Sta
 | 7 | Helpers can be a party from the start. In the owner's All view, every helper item shows. In his daily view, only helper items that need him or that he picked | The owner |
 | 8 | "Save this for later" stays one sentence. The defaults apply and the owner is asked nothing | The owner |
 | 9 | Naming an agent on an action sends no work and changes no other rule. CoS still reaches worker agents through MC | The handoff |
-| 10 | CoS's existing rows move second, after the new list is proved with new actions for both partners. Her list works until then | The owner |
+| 10 | CoS's existing rows do not move. Both partners start on an empty Action Log. This replaces the decision of 25 December, that her rows move second | The owner, 27 December 2026 |
 | 11 | Pull request 980 stays on hold. The desk design is not merged | The owner |
 
 **When to move the storage to PostgreSQL.** When one of these appears, and it will be said when it does: actions must be queried together with threads, tests and deployments; a second writer is needed; an edit, its receipt and its reminder cannot be kept together reliably in files.
@@ -181,7 +181,7 @@ Codex corrected this table on 25 December 2026: the first version said reminders
 
 ## What is built
 
-Tested offline. Nothing is deployed, and everything is off until switched on.
+Everything is off until switched on. Production has none of it on. Staging runs the parts built up to 26 December 2026.
 
 | Piece | Where |
 | --- | --- |
@@ -190,10 +190,14 @@ Tested offline. Nothing is deployed, and everything is off until switched on.
 | The client call | `services/partnership_tasks/client.py`, `TaskClient.action_log` |
 | The seat permission `action_log` (`read`, `write`) | `services/partnership_tasks/auth.py`, `contracts/partnership/v1/evidence.schema.json` |
 | The versioned shape of the records | `contracts/action-log/v1/records.schema.json` |
-| The opt-in compose add-on that gives the service the folder | `docker-compose.action-log.yml` |
+| The opt-in production compose layer: the folder for the service alone, and folders of its own for the worker | `docker-compose.action-log.yml` |
 | The owner's Actions page and its routes, each call signed for the signed-in owner | `minimoi_portal/guild_ui/action_log_page.py`, `templates/guild_floor/action_log.html`, `static/js/action_log.js`, `static/css/action_log.css` |
 | Master Craftsman's two tools, calling the service with his seat | `core/mc_tools/actions.py`, both `tools.json` copies, the example policy |
-| Tests | `tests/partnership/test_action_log.py` |
+| Chief of Staff's tool, calling the service with her seat | `domains/cos/action_log_tool.py`, `domains/cos/tool_listener.py` |
+| The same page in her Actions tab | `minimoi_portal/guild_ui/cos_actions.py`, `templates/guild_floor/cos_actions.html`, `static/js/cos_actions.js`, `domains/cos/static/cos-action-log.js` |
+| The one setting everyone reads | `core/action_log_flag.py` |
+| The production step that gives or takes the seats' permission | `scripts/operations/action_log_seats.py` |
+| Tests | `tests/partnership/test_action_log.py`, `test_action_log_seats.py`, `tests/cos/test_action_log_tool.py`, `tests/guild/shop_floor/test_action_log_page.py`, `browser_checks_cos_actions.py` |
 
 **Operations.** Reads: `list`, `get`, `reminders_due`. Writes: `open`, `update`, `comment`, `close`, `reopen`, `share`, `pick`. The deliverer alone has `reminders_waiting`, `reminder_sending`, `reminder_sent` and `reminder_cleared`; a party cannot mark a reminder sent.
 
@@ -212,9 +216,9 @@ Tested offline. Nothing is deployed, and everything is off until switched on.
 - There is one reminder per action. A changed date is the same reminder, pending again.
 - `reopen` exists and is the owner's only.
 
-**Step 7, the reminder leak.** A new action's reminder holds ids and a date and never passes through CoS's store, so it cannot leak a title. The old reminder that copies a title is still used by CoS's existing rows. It is retired when those rows move (step 8). Delivery from the new records is built ("Reminder delivery", below) and carries no title.
+**Step 7, the reminder leak.** A new action's reminder holds ids and a date and never passes through CoS's store, so it cannot leak a title. The old reminder that copies a title belongs to CoS's older list. No new one is made while the Action Log is on. Delivery from the new records is built ("Reminder delivery", below) and carries no title.
 
-**Step 8, the move of CoS's rows: the tool and its rehearsal.** `services/partnership_tasks/action_log_move.py` reads her list and her reminder file and writes only into the Action Log. It never writes to her store, so her list keeps working, and a rehearsal runs on copies.
+**Step 8, the move of CoS's rows: retired.** The owner dropped the move on 27 December 2026 ("The move is dropped", below). This describes the tool that was built and rehearsed. Nothing runs it. `services/partnership_tasks/action_log_move.py` reads her list and her reminder file and writes only into the Action Log. It never writes to her store, so her list keeps working, and a rehearsal runs on copies.
 
 The whole run is refused before anything is written when the source is not what a move may read: no row folder, rows with no journal, a reminder folder that is missing, empty of its file or unreadable, or due-date reminders for rows the store does not hold. A reminder file with nothing in it is a valid source. A caller with no reminder source must say so, and that is refused while any open row has a date. Her store keeps no list of the reminders it should have; in its place the report names each open, dated row for whose day the reminder file has no record, and the rehearsal command fails on it. (Added after Codex's review of dc87796f1.)
 
@@ -248,7 +252,7 @@ The whole run is refused before anything is written when the source is not what 
 - No second notice: the door answers the same reminder and day with the notice that is already open, so a pass that stopped part way raises nothing new. One case remains: the owner dismisses the notice between its raising and the mark, and then sees it once more.
 - If the door or the service cannot be reached, the reminder stays pending and the next pass tries again. Nothing is reported as sent that was not.
 - A notice the door refused after the service recorded its day leaves a record with no notice. Withdrawing a notice that is not there is accepted by the door, so the record clears like any other.
-- Not built: withdrawing CoS's own old reminders at the real move, so that a moved row is not announced by both. Until then her due-date job and this one must not both run for the same rows.
+- No action is announced twice. Nothing is moved, so an action is on one list only, and her due-date job works only on the older one.
 
 **Step 5, the thread reference.** An action MC saves in a conversation carries the reference of that conversation's work thread, if it has one.
 
@@ -261,35 +265,103 @@ The whole run is refused before anything is written when the source is not what 
 
 **Switching it on on staging.** `scripts/staging/action_log_enable.sh`, by hand, as root on the staging host. The script's header is the runbook.
 
-1. Promote the commit with `promote_candidate.sh` and `PORTAL_SET=MINIMOI_ACTION_LOG=on`. That builds the scheduler's image, which is also the task service's and its worker's.
+1. Promote the commit with `promote_candidate.sh`, with `PORTAL_SET` and `SCHEDULER_SET` both `MINIMOI_ACTION_LOG=on`. The scheduler's setting is what gives Chief of Staff the Action Log. That builds the scheduler's image, which is also the task service's and its worker's.
 2. From a checkout of the same commit: `AL_COMMIT=<full sha> AL_RELEASE=<name> bash scripts/staging/action_log_enable.sh`.
 3. To undo: `AL_RELEASE=<that name> bash scripts/staging/action_log_enable.sh rollback`. It restores the seat records first, because the older service refuses records that name the new permission. The Action Log's folder is kept.
 
 The folder is mounted with `clone_container.py --mount-own`, new with this step. It adds one writable folder for one container and refuses if any other container on the host, running or stopped, mounts that folder, one above it or one inside it. The step ends by saving, reading and closing one made-up action as MC and checking that CoS is refused alike for its id and for a made-up id.
 
-**Not built yet:**
+**Chief of Staff's tool, `cos_actions`.** `domains/cos/action_log_tool.py`, served by her tool listener. Built 27 December 2026.
 
-- CoS's tool calling the service. Her existing list is untouched and works as before.
-- Master Craftsman's tools are built but off: they need `MINIMOI_ACTION_LOG`, his seat's permission, and two policy rules that only the example policy carries. Production's policy and his runtime tool list are unchanged.
-- The owner's page on Chief of Staff's side. The page exists on the Guild side only (`/guild/actions`, tab after Board). It is plain: a list with All and Daily views, an agent filter, a type filter, search, a form to add, and one panel to change, comment, close, reopen and set who can see and work on an action. It is off unless `MINIMOI_ACTION_LOG` is on.
-- Work cards waiting for the owner are not on this page. They stay where they are today.
-- The thread reference for an action saved by CoS or from the owner's page. It is set for an action MC saves in a conversation (below).
-- Reminder delivery on a host. It is built and tested offline (below); the worker's seat has the `deliver` permission nowhere yet.
-- The real move of CoS's rows. The tool and its rehearsal are built (below); it has run only on made-up rows on the Mac. Withdrawing her old reminders and switching her tool belong to the real move and are not built.
-- Any host change: the folder, the settings, and the `action_log` permission on each seat's binding.
+- One setting decides, `MINIMOI_ACTION_LOG`. On: her tool uses the Action Log through the same client as Master Craftsman's, with her own seat. Off: her tool uses her older list, as before.
+- Her tool keeps its operations and field names. "Save this for later" is one `open` call and asks the owner nothing. The detail is saved in the same operation, as the first comment.
+- The operation id is the call's own reference. A retry returns the first result.
+- She sees only actions she is named on. An action kept with Master Craftsman gives her the same answer as one that does not exist. The same holds the other way.
+- If the service does not answer a save, she is told it is not confirmed as saved, to say so to the owner, and to list before trying again. If it does not answer a read, she is told the list could not be read. Neither falls back to the older list.
+- If the setting is on and her seat is not configured, her tool says it is unavailable. It does not fall back.
+- Her daily catch-up reads a background copy of her actions in the Action Log, and names the time of the copy.
+- A meeting can read and cannot change anything, as before.
+- She saves actions, not notes: her tool has no field for the type. A note comes from the owner's page or from Master Craftsman.
+- "The three of us should discuss this" is kept as a line in the detail. The reminder does not repeat it, because a reminder carries no words.
+
+**What happens to her older list while the Action Log is on.** Her store refuses every change to it with `action_log_is_on`: from her tool, from an old open page, from the older internal routes and from jobs. Nothing is deleted. The rows can still be read on disk, and the list works again as it was when the setting is off.
+
+**The owner's page on Chief of Staff's side.** `minimoi_portal/guild_ui/cos_actions.py`, shown inside her Actions tab. Built 27 December 2026.
+
+- It is the Guild page. The list markup (`_action_log_view.html`), the script, the styles and the routes are shared. It has an address of its own (`/guild-next/cos-actions`), as her Board has, because only that page may be framed and only by the portal's own pages.
+- It opens on his actions with Chief of Staff. He can choose All agents and see everything.
+- The list is read again when the tab opens and when a chat reply lands.
+- Work cards waiting for him stay above the list.
+- With the setting off, her page is as it was.
+
+**The move is dropped.** The owner decided on 27 December 2026: "existing actions don't need to move. I can close them now and we start fresh on both MC and CoS", and then "all canceled now for CoS so no risk anymore". So both partners start on an empty Action Log. No step on staging or production runs the move tool. The tool and its tests are kept, because the store can still read a moved row. Its description above is the record of what it does, not a step.
+
+**Not built:**
+
+- A thread reference for an action saved by Chief of Staff or from the owner's page.
+- Work cards inside the list. They stay where they are.
+- A backup job for the Action Log's folder. The backup and restore were proved by hand on staging. Which job takes the folder is still open.
+- Any change on the production host.
+
+## Switching it on on production
+
+Only on the owner's word, with a ticket. Every step is by hand on the host, as root. Settings are named here and never printed.
+
+**What must be true first**
+
+1. The production release holds this code and runs with `MINIMOI_ACTION_LOG` unset. Nothing changes for anyone. The service must have the new code first, because older code refuses to start on seat records that name the new permission.
+2. Master Craftsman's production policy, `services/mc_operations/policy/mc-policy.prod.json`, holds the two rules `actions_read_v1` and `actions_write_v1`. **It does not hold them today.** They are copied from the example policy in a reviewed change and arrive with his own release. The second rule lets him save without asking each time, so the owner approves that exact policy in his own words: `deploy_mc_container_ec2.sh approve-policy "<the owner's words>"`.
+3. The owner knows that the worker stops sharing the service's folders. That is part of step 2 below.
+
+**The steps, in order**
+
+1. Make three folders, all owned by `root:root` with mode 0700. None may sit inside a folder that another container mounts, or contain one. Check with `docker inspect` before going on.
+
+| Folder | Setting that names it | What goes in it |
+| --- | --- | --- |
+| The Action Log's own | `MINIMOI_ACTION_LOG_STATE` | Nothing. The service fills it |
+| The worker's data | `MINIMOI_PARTNERSHIP_WORKER_STATE` | Nothing. The worker keeps its lock there |
+| The worker's secrets | `MINIMOI_PARTNERSHIP_WORKER_SECRETS` | Copies of four files from the service's secrets folder, each `root:root` 0600: `drainer.token`, `notices.token`, `runner-seats.json` and `db.url`. Nothing else |
+
+2. Copy `docker-compose.action-log.yml` from the release to `/opt/minimoi/`, mode 0644. From then on every release keeps it (`scripts/deploy.sh` and `scripts/operations/deploy_scoped_release.sh`). A later change to this file is copied by hand.
+3. In `/opt/minimoi/.env`, set the three folder settings, `MINIMOI_INSTALLATION` (a short lowercase name for this installation, which is written on every record and is not changed later) and `MINIMOI_ACTION_LOG_TIMEZONE` (the owner's calendar). Leave `MINIMOI_ACTION_LOG` unset.
+4. Render the release's compose files together with `config -q`. It must pass before anything restarts.
+5. Recreate `partnership-tasks` and `partnership-worker`. Check that the service is healthy and the worker is running, that only the service mounts the Action Log's folder, and that the worker mounts neither the service's data nor its secrets.
+6. Give the seats the permission: `python3 -B scripts/operations/action_log_seats.py on --bindings <the service's bindings.json> --environment prod`. Master Craftsman's and Chief of Staff's seats get `read` and `write`. The worker's seat gets `deliver`. Restart `partnership-tasks` and check that it is healthy.
+7. Switch on his policy: `docker exec minimoi-portal python3 -m minimoi_portal.guild_ui.mc_tools_wiring activate-policy`.
+8. Set `MINIMOI_ACTION_LOG` to `on` in `/opt/minimoi/.env` and recreate `cos-scheduler` and `portal`. This is the moment both partners and both pages change. `cos-agent-a` needs no restart for the setting; its tool text arrives with the release.
+
+**How to check**
+
+- `/guild/actions` opens for the owner and is empty. Chief of Staff's Actions tab shows the same list, open on his actions with her.
+- The owner says "save this for later" to each partner once. Both items are on his list. Each partner lists only its own.
+- He closes both.
+- One action due today brings one notice within two minutes, with no title in it, and closing the action takes the notice back.
+- The worker's log shows no line that says action log reminders failed.
+
+**How to go back**
+
+1. Set `MINIMOI_ACTION_LOG` to `off` and recreate `cos-scheduler` and `portal`. Chief of Staff's older list works again at once. This is enough for most problems.
+2. To take it out whole, or before going back to older code: run `action_log_seats.py off` with the same arguments and restart `partnership-tasks`. This comes first, because older code refuses records that name the permission.
+3. Move `/opt/minimoi/docker-compose.action-log.yml` away and recreate `partnership-tasks` and `partnership-worker`. The worker shares the service's folders again, as it does today.
+4. Keep the Action Log's folder. It holds what the owner saved. Actions saved there do not appear on the older list.
+
+**When a secret is replaced.** The worker has copies. A new `drainer.token`, `notices.token`, `runner-seats.json` or `db.url` is written to both folders. The binding script writes only the service's folder.
 
 ## The build order
 
 From the handoff. Each step is added to this file when it is built.
 
 1. Prove the service is independent. **Done on staging**, with the limits above.
-2. Build the Action Log in the service, in its own folder. **Built, offline.**
-3. The four questions on every action. **Built, offline.**
-4. Any agent as the other party, by id. **Built, offline.**
-5. The thread reference. **Built for an action MC saves in a conversation, offline. Not for CoS or the owner's page.**
-6. The record shape, confirmed against the standing principle. **Built; waits for Codex.**
-7. Fix the reminder leak before any private action exists. **Done for new actions, delivery included; the old reminder goes with step 8.**
-8. Prove with new actions for both partners, then move CoS's rows.
+2. Build the Action Log in the service, in its own folder. **Built. On staging.**
+3. The four questions on every action. **Built. On staging.**
+4. Any agent as the other party, by id. **Built. On staging.**
+5. The thread reference. **Built for an action MC saves in a conversation. Not for CoS or the owner's page.**
+6. The record shape, confirmed against the standing principle. **Built. The one defect Codex found in it is fixed.**
+7. Fix the reminder leak before any private action exists. **Done for every action in the Action Log.**
+8. ~~Prove with new actions for both partners, then move CoS's rows.~~ **The move is dropped by the owner, 27 December 2026.** In its place: CoS's tool and page use the Action Log. **Built, offline. Not deployed.**
+9. The production compose layer, with separate folders for the service and its worker. **Built. Not tried on a host.**
+10. Switch it on on staging with both partners, then on production on the owner's word. **Not done.**
 
 ## Acceptance
 
@@ -298,7 +370,15 @@ Codex's proofs, from its review of 25 December 2026, section "Proof before movin
 - A dated action private to the owner and MC is saved with CoS off, retried after a lost answer, and gives one id, one history entry, one pending reminder and a receipt the owner can see. The same in reverse. The owner can read, close and cancel with either partner off.
 - A second agent cannot learn a private title through search, totals, a direct id, a link or a notification.
 - Read-only access is granted, then permission to work. Two claims race, one party is removed, an old request is retried. There is one current revision, no answer to an agent without access, and no duplicate send. A third agent is exercised.
-- The move of CoS's rows is rehearsed with made-up rows. Ids, revisions, receipts, comments, closures and due dates are kept. Reminder counts are reconciled. An interrupted move recovers. A backup of the Action Log's folder is restored.
+- A backup of the Action Log's folder is restored.
+
+Added on 27 December 2026, with the owner's words "I want mc to have the same action list of follow up as cos does with me.":
+
+- The owner says "save this for later" to CoS in her chat. It is on his list, on both pages, and MC cannot see it. The same with MC, and CoS cannot see it. Shown offline with the real door and store; not yet with her model on staging.
+- While it is on, nothing new reaches CoS's older list. With it off, her tool and page are as before.
+- With the service stopped, CoS says the item is not confirmed as saved, and it is on neither list.
+
+No longer part of acceptance: the move of CoS's rows. It was rehearsed twice on staging and is dropped.
 
 ## What is reused from pull request 980
 
@@ -308,9 +388,9 @@ The Guild page and its tab, the shared table script, MC's two tools and their re
 
 1. Whether the production host can give the service a folder that nothing else mounts. Checked on staging only.
 2. Whether a helper's seat, as it exists today, can be given action permissions without widening what else it may do.
-3. How the reminder is delivered to the owner once it no longer passes through CoS's store.
+3. Settled: how the reminder is delivered to the owner. See "Reminder delivery" under "What is built".
 4. Whether the service's release should be separated from the CoS scheduler's image.
-5. When CoS's tool starts writing to the Action Log. **Decided by the owner, 25 December 2026:** at the move, not before. Until then her tool keeps writing to her existing list, so she never has two lists. The proof with new actions for both partners (step 8) is made on staging with her seat calling the service directly, not through her model. Her tool is pointed at the service in the same step that moves her rows. Codex still checks the step when it is built.
+5. Settled: when CoS's tool starts writing to the Action Log. It starts the moment `MINIMOI_ACTION_LOG` is on for the host, with no move. She never has two lists: while it is on, the older one takes nothing. Codex still checks this.
 6. Settled: how the platform sets `thread_ref`. See step 5 under "What is built". Codex's point, that a caller must not be able to name an unrelated thread, is covered by tests at the store, at the door and in MC's tool.
 
 ## Cross review
@@ -329,4 +409,5 @@ The Guild page and its tab, the shared table script, MC's two tools and their re
 | Claude Code (own check, for Codex to verify) | 25 December 2026 (26 December UTC) | Staging, with the task service, worker, portal and scheduler at `6afc3821d` and Master Craftsman's container at `29fc19643`. Case L1 of the staging tests, and one made-up action due the same day | Passed. L1 (run `20261226T003009Z-l1`): Master Craftsman saved an action in one message and named its id, the owner's list held exactly one row made by him and visible to the owner and him, he read it back in a second conversation, and the owner's page closed it. Reminder: the worker raised one notice within 30 seconds, raised none on the next pass, and withdrew it within 60 seconds of the action closing. Not shown: a work thread on a saved action (the test conversation had none), his older conversations, a save with a partner off, a restore | Two things were missing on the first two runs and are now part of switching it on: his container's allow-list names both tools (`docker/mc-agent-container/openclaw.json`), and the installed policy holds `actions_read_v1` and `actions_write_v1`, added with `scripts/staging/mc_policy_add.py` on the owner's word (the write is a standing rule) |
 | Codex | 25 December 2026 | Pull request 984 at `5a29066e7`, offline | Fixes confirmed locally: 72 tests passed. No merge or production approval. Before a live move it asks for proof on the intended folder: each partner offline in turn, save and read back, reminders without duplicates, a backup restore, and reconciliation of moved records | The proofs in the next row |
 | Claude Code (own check, for Codex to verify) | 26 December 2026 | The proofs Codex asked for, on staging, on the Action Log's own folder | Passed. Backup and restore: a backup taken under the store's lock restored with the same file hashes; the store started on the restored copy, and on a copy with every record file deleted, with the same counts and the same record files. Move rehearsal on copies of Chief of Staff's staging rows (9 rows, 1 reminder), twice, once stopped after 2 rows: the next run moved the other 7, a further run moved none, 0 differences, the same 9 ids and revisions, source copy and live folder unchanged. Each partner's agent container stopped in turn: an action was saved with each partner's seat while it was off, and read back and closed afterwards. Limits: the off window was a few seconds each; both off at once was not run for a save; staging's rows are few and all settled; no restored folder was swapped into the running service | Nothing in the code |
-| Codex | Not yet | The built feature on staging against its acceptance cases. The move of CoS's rows, rehearsed twice with an interruption, two identical comments and a rescheduled reminder. The thread reference taken from platform context only | | |
+| Claude Code (own check, for Codex to verify) | 27 December 2026 | CoS's tool and page, the production compose layer and the seat step, offline, with the real door, store and listener, and the page in a real browser | Passed offline. Not shown: any of it on a host, her model using the tool, the compose files rendered by Docker | The move is dropped on the owner's word. The production steps are written |
+| Codex | Not yet | The built feature on staging against its acceptance cases, CoS's tool and page included. The production layer and steps, before they are used. The move is no longer part of this | | |

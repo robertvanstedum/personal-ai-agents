@@ -38,6 +38,7 @@ _WITH = ("robert", "cos", "mc")
 _MESSAGES = {
     "transition_not_allowed": "That row has moved on (it is closed, or not on the table). Reload to see it as it is.",
     "command_id_reused": "This change was already sent with different words. Reload and try again.",
+    "action_log_is_on": "Actions are kept in the Action Log now. Reload this page to use it. Nothing was saved here.",
 }
 
 
