@@ -455,8 +455,8 @@ def test_an_answer_lost_after_a_stop_stays_unknown(world, seat):
 
 
 @both
-def test_a_stop_the_tutor_heard_during_the_correction_leaves_the_save_unknown(world, seat):
-    """The tutor gives a stopped turn no signed word about its save, so the host may not guess either way."""
+def test_stop_during_correction_confirms_only_the_stored_save(world, seat):
+    """A signed receipt confirms the insert, without disclosing the interrupted correction."""
     world.say(seat, world.sentence, 'Nice.')
     use, noted = world.turn(seat, ASK), threading.Event()
     send = world.stops._send
@@ -467,8 +467,7 @@ def test_a_stop_the_tutor_heard_during_the_correction_leaves_the_save_unknown(wo
         return world.provider.return_value
     world.provider.side_effect = stopped
     said = use('save', **dict(SAVE, turn_quotes=[world.sentence]))
-    assert said['status'] == 'unknown' and world.corrected not in json.dumps(said), said
-    assert use.receipt() == ('unknown',) and len(world.saved()) == 1 and WHY in world.kept(seat)
+    _stood(world, seat, use, said)
 
 
 @pytest.mark.parametrize('made', [True, False])

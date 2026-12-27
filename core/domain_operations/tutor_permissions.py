@@ -1,4 +1,6 @@
 """INIT-2026-0036. Short-lived source answers and durable Stop notes for the two tutors."""
+from concurrent.futures import ThreadPoolExecutor
+from core import platform_ids
 from hashlib import sha256
 import json
 import time
@@ -58,30 +60,52 @@ class SourceAnswers:
         self.allowed = set()
         self.until = 0
 
+    def _ask(self, seat, group):
+        ask = self.hosts.get(seat)
+        if ask is None:
+            return None
+        allowed, until = set(), None
+        started = self.clock()
+        for start in range(0, max(1, len(group)), 100):
+            if self.clock() - started >= 2:
+                return None
+            batch = group[start:start+100]
+            queries = [dict(conversation_id=r.request.origin.conversation_id,
+                            requesting_turn=r.request.requesting_turn,
+                            turns=[t.turn_id for t in r.request.turns]) for r in batch]
+            if not queries:
+                # The signed protocol requires a nonempty batch. Never leak whether
+                # this host had matches through the presence of an outage warning.
+                queries.append(dict(conversation_id=platform_ids.make("cnv"),
+                                    requesting_turn=platform_ids.make("trn"), turns=[platform_ids.make("trn")]))
+            try:
+                result = ask(self.reader, queries)
+            except Exception:
+                return None
+            if until is None:
+                until = self.clock() + 5
+            if (type(result) is not list or len(result) != len(queries)
+                    or any(type(v) is not bool for v in result)):
+                return None
+            allowed.update((r.exchange_id, r.fingerprint) for r, ok in zip(batch, result) if ok)
+        return allowed, until
+
     def refresh(self, records):
+        """Ask both hosts concurrently outside all tutor locks. Expire at the earliest answer."""
         self.down.clear()
         self.allowed.clear()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            calls = {seat: pool.submit(self._ask, seat, [r for r in records if r.request.origin.partner == seat])
+                     for seat in self.names}
+            results = {seat: call.result() for seat, call in calls.items()}
         self.until = self.clock() + 5
-        for seat in self.names:
-            group = [r for r in records if r.request.origin.partner == seat]
-            ask = self.hosts.get(seat)
-            if ask is None:
+        for seat, result in results.items():
+            if result is None:
                 self.down.add(seat)
-                continue
-            for start in range(0, len(group), 100):
-                batch = group[start:start+100]
-                queries = [dict(conversation_id=r.request.origin.conversation_id,
-                                requesting_turn=r.request.requesting_turn,
-                                turns=[t.turn_id for t in r.request.turns]) for r in batch]
-                try:
-                    result = ask(self.reader, queries)
-                except Exception:
-                    result = None
-                if (type(result) is not list or len(result) != len(batch)
-                        or any(type(v) is not bool for v in result)):
-                    self.down.add(seat)
-                    break
-                self.allowed.update((r.exchange_id, r.fingerprint) for r, ok in zip(batch, result) if ok)
+            else:
+                allowed, until = result
+                self.allowed.update(allowed)
+                self.until = min(self.until, until)
 
     def permits(self, record):
         return (self.clock() < self.until and record.request.origin.partner not in self.down

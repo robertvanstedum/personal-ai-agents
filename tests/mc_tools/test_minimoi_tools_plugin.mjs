@@ -789,4 +789,10 @@ test('INIT-0036 only opted-in MC gets tutor tools and sees the authorized answer
     assert.match(ok.content[1].text,/Synthetic practice/);
     assert.deepEqual(JSON.parse(sent[i].init.body),{arguments:proposal});
   }
+  const read = tool(create(ctx), tools[1]);
+  const word = {operation:'word',language:'german',word_quote:'Rechnung'};
+  assert.equal((await call(read, 'lookup', word)).details.status,'done');
+  assert.deepEqual(JSON.parse(sent[2].init.body),{arguments:word});
+  assert.equal((await call(read,'invalid',{...word,id:7})).details.code,'arguments_invalid');
+  assert.equal(sent.length,3);
 });

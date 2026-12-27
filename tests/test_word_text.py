@@ -66,17 +66,12 @@ def test_exact_native_match(tutor, request, monkeypatch):
 
 @pytest.mark.parametrize("seat", ["mc", "cos"])
 def test_signed_word(signed, tutor, request, monkeypatch, seat):
-    from core.domain_api.contract import RouteRule
     from unittest.mock import Mock
     lang, term, read, insert, snapshot = _seed(tutor, monkeypatch, request)
     client, _, _, profiles, app, exchange = signed
     transport = Mock(wraps=exchange)
     partner = client(seat, transport)
     route = partner.base + "/words/by-text/query"
-    # The shared 1.4 route table is a separate deliverable. Only the new
-    # declaration is simulated when testing on the earlier base.
-    table = app.extensions["receiver"].auth.routes
-    table.exact.setdefault(route, RouteRule("question", frozenset({"2"}), frozenset({"POST"}), conversation=True))
     origin = _reader(seat)
     reader = app.config["word_rows"] = Mock(side_effect=lambda owner: read())
     def ask(text):
@@ -123,25 +118,19 @@ def test_signed_word(signed, tutor, request, monkeypatch, seat):
     assert snapshot() == before
 
 
-def test_host_before_step_9(tmp_path):
-    """Run against a checkout with 1.4 choices. Neither refusal may reach the tutor."""
-    from unittest.mock import Mock
+@pytest.mark.parametrize("seat", ["cos", "mc"])
+def test_word_quote_must_be_in_this_owner_request(tmp_path, seat):
+    """The active host rejects invented wording and native IDs before sending."""
+    from core.domain_operations.owner_choice import ChoiceRefused, OwnerChoices
     from core.domain_operations.tutor_returns import Turn
-    host = pytest.importorskip("core.domain_operations.owner_choice")
-    if "word" in host._FIELDS:
-        pytest.skip("Historical pre-step-9 check requires the pre-activation host")
     turn = Turn("asking", "owner", "Ist Rechnung in meiner Liste?")
-    choices = host.OwnerChoices(tmp_path, "production", lambda *args: turn, lambda *args: ())
-    sent = Mock()
-    source = ("cos", "staging", "owner", "conv", "request")
-    # Check the real host quote guard separately while the operation is disabled.
-    with pytest.raises(host.ChoiceRefused) as denial:
-        sent(choices._quote(turn, "anderes"))
-    assert denial.value.code == "not_his_words"
-    with pytest.raises(host.ChoiceRefused) as disabled:
-        sent(choices.choose(source, "asking", "word", {"language": "german", "word_quote": "Rechnung"}))
-    assert disabled.value.code == "operation_unknown"
-    sent.assert_not_called()
+    choices = OwnerChoices(tmp_path, "production", lambda *args: turn, lambda *args: ())
+    source = (seat, "staging", "owner", "conv", "request")
+    for bad in (dict(word_quote="anderes"), dict(word_quote="Rechnung", id=1)):
+        with pytest.raises(ChoiceRefused):
+            choices.choose(source, "asking", "word", dict(language="german", **bad))
+    choice = choices.choose(source, "asking", "word", dict(language="german", word_quote="Rechnung"))
+    assert choice.query == "Rechnung" and not choices.folder.exists()
 
 
 def test_ambiguous_exposes_only_distinguishing_fields():
@@ -157,15 +146,12 @@ def test_private_http(signed, tutor, seat, request, monkeypatch, caplog):
     import os
     import threading
     from werkzeug.serving import make_server
-    from core.domain_api.contract import RouteRule
     if os.getenv("MM15_TEST_HTTP") != "1":
         pytest.skip("Set MM15_TEST_HTTP=1 for loopback")
     lang, term, read, _, snapshot = _seed(tutor, monkeypatch, request)
     client, _, _, _, app, _ = signed
     app.config["word_rows"] = lambda owner: read()
-    table = app.extensions["receiver"].auth.routes
     route = client(seat).base + "/words/by-text/query"
-    table.exact.setdefault(route, RouteRule("question", frozenset({"2"}), frozenset({"POST"}), conversation=True))
     before = snapshot()
     caplog.set_level("INFO", logger="werkzeug")
     with make_server("127.0.0.1", 0, app) as server:
@@ -186,9 +172,7 @@ def test_native_startup_and_word_right_only(tutor, request, tmp_path, monkeypatc
     from dataclasses import replace
     import time
     from flask import Flask
-    from core.domain_api import protocol
     from core.domain_api.admission import RightsStore
-    from core.domain_api.contract import RouteRule
     from core.domain_api.client import DomainClient, Endpoint
     from core.domain_api.provision import (provision_tutor_keys, provision_tutor_rights,
                                           load_caller_profile, rights_path)
@@ -205,14 +189,6 @@ def test_native_startup_and_word_right_only(tutor, request, tmp_path, monkeypatc
     scope = dict(environment=store.environment, installation=store.installation)
     provision_tutor_keys(root, principal=store.principal, numeric_user_id=71, **scope)
     provision_tutor_rights(root, expires_at=time.time() + 300, **scope)
-    original = protocol.tutor_signed_routes
-    def routes(domain):
-        table = original(domain)
-        for suffix in ("stops", "words/by-text/query"):
-            table.exact.setdefault(f"/internal/domain-api/v1/{domain}/tutor/{suffix}",
-                                   RouteRule("question", frozenset({"2"}), frozenset({"POST"}), conversation=True))
-        return table
-    monkeypatch.setattr(protocol, "tutor_signed_routes", routes)
     def allow(*args):
         return True
     settings = dict(scope, enabled=True, key_root=root, owner_id=71, router=provider, model="fixture",

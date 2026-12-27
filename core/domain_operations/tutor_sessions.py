@@ -169,6 +169,23 @@ class TutorSessions:
             if record.request.language == self.language and self._scope(record.request.origin):
                 yield path, row, record
 
+    def close_interrupted_reviews(self):
+        """Run only after acquiring the exclusive receiver lock, before accepting any requests.
+
+        A previous worker cannot return. Keep that save, terminate its correction
+        and never send its wording to a provider again.
+        """
+        with self.admission(), self._history() as (data, rows):
+            pending = [(path, row, record) for path, row, record in self._entries(rows)
+                       if record.request.review_requested and not record.review_finished]
+            for path, row, record in pending:
+                _attach(row, replace(record, review_finished=True))
+                if data is None:
+                    write_document(path, row)
+            if data is not None and pending:
+                write_document(pending[0][0], data)
+            return len(pending)
+
     def end_review(self, pending, mark):
         """Mark only the matching pending insert. Never attach words on denial."""
         with self.admission(), self._history() as (data, rows):

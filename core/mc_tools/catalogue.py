@@ -154,7 +154,7 @@ def validate(name: str, arguments) -> dict:
         # Host-held choices take only an operation. A proposal must supply
         # exactly the fields for its own operation, never a different action.
         fields = {"save": ("turn_quotes", "reason_quote", "correction_quote"),
-                  "open": ("reference",), "find": ("query_quote", "which"), "practice": ("topic",)}
+                  "open": ("reference",), "find": ("query_quote", "which"), "practice": ("topic",), "word": ("word_quote",)}
         keys = fields.get(arguments["operation"])
         if not keys or not {"language", keys[0]} <= arguments.keys() <= {"operation", "language", *keys}:
             raise ArgumentsRefused("tool_arguments_invalid")

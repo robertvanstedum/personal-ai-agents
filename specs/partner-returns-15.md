@@ -19,3 +19,21 @@ A restart may recover the reference and state only.
 Run the tutor API, runtime, packaging, retention, door and partner plugin suites with temporary
 stores, private PostgreSQL and loopback listeners. Keep Curator reads disconnected.
 Live startup, Stop delivery and source permission services belong to the 1.4 integration.
+
+## Joint contract v0.1 §8 · Codex · 27 December 2026
+
+Find and Open narrow candidates locally, then ask both source hosts concurrently outside
+the tutor locks. Each answer remains usable for at most five seconds from receipt.
+A non-matching host receives a probe with newly generated, unrelated IDs. The answer to
+a probe grants no access. An outage is reported regardless of whether that host had a match.
+
+After an insert, a signed Stop during correction returns a signed save receipt without
+feedback. The partner records it and gives no tutor content to the stopped turn.
+Before opening the routes, the exclusive tutor receiver closes unfinished corrections
+from a previous process as unavailable. A full worker pool produces the same durable result.
+Partner provider clients use a 60-second SDK timeout and no automatic retries.
+The page and chat clients retain their own defaults.
+
+The four-process test exercises both real tool catalogues over isolated loopback with a
+synthetic owner, private PostgreSQL, disposable keys and a simulated correction provider.
+It shortens the receiver startup wait. A staging run on the release images is separate.

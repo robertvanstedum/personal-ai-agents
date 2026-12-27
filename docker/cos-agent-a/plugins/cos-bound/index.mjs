@@ -185,13 +185,14 @@ const OUTPUT_SPEC = {
 // INIT-2026-0036 Language. The listener supplies the owner's turn and selected wording.
 const TUTOR_SPEC = {
   name: 'cos_tutor', label: 'German or Portuguese tutor',
-  description: "Save by turn_quotes, find by query_quote, open by returned reference or practise by topic. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request.",
+  description: "Save by turn_quotes, find by query_quote, open by returned reference, practise by topic or check vocabulary by word_quote from the owner request. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request.",
   parameters: {type: 'object', additionalProperties: false, required: ['operation','language'],
-    properties: {operation: {type: 'string', enum: ['save', 'find', 'open', 'practice']},
+    properties: {operation: {type: 'string', enum: ['save', 'find', 'open', 'practice', 'word']},
       language: {"type": "string", "enum": ["german", "portuguese"]},
       turn_quotes: {"type": "array", "minItems": 1, "maxItems": 10, "items": {"type": "string", "minLength": 3, "maxLength": 4000}},
       reason_quote: {"type": "string", "minLength": 1, "maxLength": 1000},
       correction_quote: {"type": "string", "minLength": 1, "maxLength": 1000},
+      word_quote: {type: "string", minLength: 1, maxLength: 300},
       query_quote: {"type": "string", "minLength": 1, "maxLength": 300},
       which: {"type": "string", "enum": ["all", "first", "latest"]},
       reference: {"type": "object", "additionalProperties": false, "required": ["installation", "environment", "domain", "kind", "platform_id"], "properties": {"installation": {"type": "string", "minLength": 1, "maxLength": 200}, "environment": {"type": "string", "minLength": 1, "maxLength": 200}, "domain": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "minLength": 1, "maxLength": 200}, "platform_id": {"type": "string", "minLength": 1, "maxLength": 200}}},
@@ -230,7 +231,7 @@ export function toolFactory({tutorEnabled = false, outputEnabled = false, endpoi
                                {status: 'refused', code: 'run_identity_missing'});
       if (spec === TUTOR_SPEC) {
         const fields = {save:['turn_quotes','reason_quote','correction_quote'], find:['query_quote','which'],
-          open:['reference'], practice:['topic']};
+          open:['reference'], practice:['topic'], word:['word_quote']};
         const args = opened.args;
         const valid = (rule, value) => {
           if (rule.enum) return rule.enum.includes(value);

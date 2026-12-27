@@ -21,7 +21,7 @@ from core.domain_api.protocol import VERSION_2, response_signature
 from .return_context import Conversation
 from .tutor_history import OperationConflict, Record
 from .tutor_returns import QUESTIONS, Review, Turn
-from .tutor_search import search, clean_feedback, UNAVAILABLE
+from .tutor_search import candidates as matching_records, search, clean_feedback, UNAVAILABLE
 from .tutor_permissions import SourceAnswers, StopNotes
 from .tutor_sessions import MissingSave, Selection, TutorSessions
 from .tutor_words import answer, valid_text
@@ -221,8 +221,12 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
 
         def wait_review(record, review_once):
             # Only the winning insert reaches here. Never queue another attempt.
-            if not workers.acquire(blocking=False):
+            def unavailable():
+                # The insert stands even when the worker pool cannot accept it.
+                store.end_review(record, lambda finish: guarded("review", record, lambda: finish(None)))
                 return "review unavailable"
+            if not workers.acquire(blocking=False):
+                return unavailable()
             result = Future()
             # The host may use the verified request's bound identity. The
             # request body has already been consumed and is never reread.
@@ -264,7 +268,7 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 with admission._lock:
                     stops.finish(ctx)
                 workers.release()
-                return "review unavailable"
+                return unavailable()
             done, _ = wait([result], timeout=max(0, deadline - time.monotonic()))
             return result.result() if done else "review pending"
 
@@ -303,6 +307,8 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
             if action == "read" and item is not None:
                 # Filter individual candidates under live request authority. A
                 # denied record must not suppress unrelated visible exchanges.
+                if answers is not None and not answers.permits(item):
+                    return False
                 def visible():
                     return (isinstance(item, Record) and accessible(item) and record_ok(ctx, item) is True)
                 if not guarded(permission, None, visible):
@@ -382,6 +388,8 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 if answers is not None:
                     guarded("read", None, lambda: True)
                     candidates = store.source_candidates()
+                    if querying:
+                        candidates = matching_records(candidates, body)
                     answers.refresh(candidates)
                 if querying:
                     value, disclosed = search(store, caller, body)
@@ -454,6 +462,22 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
         except OperationConflict:
             return reply({"error": "operation_conflict", "state": "not_applied"}, 409)
         except (ValueError, TypeError, KeyError, OSError):
+            # A signed Stop ends delivery but cannot undo this request's insert.
+            # Only its owner gets a receipt. Denials unrelated to Stop stay closed.
+            if inserted and writing:
+                try:
+                    with registry.admission(), admission._lock:
+                        if not stops.live(ctx):
+                            auth.revalidate(ctx, capability=capability)
+                            record, pending = inserted[0]
+                            def receipt():
+                                return reply(dict(_result(ctx, replace(pending, review="stopped")),
+                                                  cleaned=selection.cleaned))
+                            return admission.apply(profile.key_id, capability, receipt, expected=expected,
+                                                   record_ok=lambda: selection_ok(ctx, selection),
+                                                   live_turn=lambda: not stops.live(ctx))
+                except (ValueError, TypeError, KeyError, OSError):
+                    pass
             if writing:
                 return reply({"error": "outcome_unconfirmed", "state": "unknown"}, 503)
             return reply({"error": "request_refused", "state": "not_applied"}, 403)
