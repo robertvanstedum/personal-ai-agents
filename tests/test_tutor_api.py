@@ -113,6 +113,7 @@ def signed(tutor, tmp_path, request):
     app.register_blueprint(tutor_blueprint(ask_sources=app.extensions.get("hosts"),
         review_wait=settings.get("wait", 19), language=language, installation=store.installation, environment=env,
         owner_id=store.user_id, registry=registry, root=store.root, router=store.router, model=store.model,
+        vocabulary_rows=lambda owner: app.config["word_rows"](owner),
         read_word=native.visible_word, can_open=lambda p, r: app.config["allow_exchange"](p, r),
         confirmed_restart=lambda ctx: app.config.get("restart_operation") == ctx.operation_id,
         same_live_turn=lambda ctx: app.config.get("retry_operation") == ctx.operation_id,

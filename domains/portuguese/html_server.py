@@ -1824,7 +1824,9 @@ def install_partner_tutor(settings=None):
         return False
     try:
         from core.domain_operations.tutor_startup import install_tutor
+        from core.domain_operations.tutor_words import portuguese_rows
         return install_tutor(app, language="portuguese", root=_PT_DATA_DIR,
+                             vocabulary_rows=lambda owner: portuguese_rows(_db_conn, owner),
                              read_word=visible_word, settings=settings)
     except Exception:
         app.logger.warning("Partner tutor unavailable. Specialist pages remain available.")

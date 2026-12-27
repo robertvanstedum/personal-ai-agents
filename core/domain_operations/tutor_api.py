@@ -24,6 +24,7 @@ from .tutor_returns import QUESTIONS, Review, Turn
 from .tutor_search import search, clean_feedback, UNAVAILABLE
 from .tutor_permissions import SourceAnswers, StopNotes
 from .tutor_sessions import MissingSave, Selection, TutorSessions
+from .tutor_words import answer, valid_text
 
 
 def _base(language):
@@ -109,6 +110,13 @@ class TutorClient:
         require((self.language, topic) in QUESTIONS, "unknown_topic")
         return self.client.read(f"{self.base}/practice/{origin.conversation_id}/{topic}", origin=origin)
 
+    def word_by_text(self, origin, text):
+        """Ask only about the selected word. The caller must verify the owner's span first."""
+        require(valid_text(text), "invalid_word")
+        return self.client.ask(self.base + "/words/by-text/query",
+                               {"conversation_id": origin.conversation_id, "text": text},
+                               origin=origin, capability=self.language + ".tutor.word")
+
     def word(self, origin, local_id):
         """Read one visible vocabulary entry by native ID under the caller's current rights."""
         require(re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", str(local_id)), "invalid_word")
@@ -132,7 +140,7 @@ def _result(ctx, result):
                 review=review, feedback=clean_feedback(feedback))
 
 
-def tutor_blueprint(*, language, installation, owner_id, registry, root, router, model, read_word, can_open=None,
+def tutor_blueprint(*, language, installation, owner_id, registry, root, router, model, read_word, can_open=None, vocabulary_rows=None,
                     environment, receiver, admission, live_turn, request_ok, selection_ok, word_ok, record_ok, same_live_turn=None,
                     ask_sources=None, review_wait=19.0, confirmed_restart=None):
     """Build isolated dev or staging handlers. Actor, principal and user come solely from verified profiles.
@@ -156,7 +164,7 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
     require(0 < review_wait <= 19, "invalid_review_wait")
     workers = threading.BoundedSemaphore(4)
 
-    def dispatch(action, *, conversation_id=None, topic=None, word=None, recover_only=False, querying=False):
+    def dispatch(action, *, conversation_id=None, topic=None, word=None, recover_only=False, querying=False, by_text=False):
         deadline = time.monotonic() + review_wait
         capability = language + ".tutor." + action
         if action == "stop":
@@ -330,6 +338,29 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                         require(choice is not None, "scope_denied", 403)
                         return admission.apply(profile.key_id, choice, stop, expected=expected,
                                                live_turn=True, record_ok=True)
+            if by_text:
+                body = decode(raw)
+                require(type(body) is dict and set(body) == {"conversation_id", "text"}
+                        and valid_text(body["text"]) and body["conversation_id"] == ctx.origin.conversation_id,
+                        "invalid_word")
+                platform_ids.parse(body["conversation_id"], "cnv")
+                platform_ids.parse(ctx.origin.turn_id, "trn")
+                text = body["text"]
+                try:
+                    with registry.admission():
+                        guarded("word", text, lambda: True)
+                    # Never hold the rights lock over database I/O. Stop and withdrawal
+                    # must be able to win before disclosure even after a slow read.
+                    try:
+                        result = answer(language, text, vocabulary_rows(owner_id))
+                    except Exception:
+                        # The database driver and file reader may include private
+                        # data in errors. Never send or log their exception text.
+                        return reply({"error": "vocabulary_unavailable", "state": "not_applied"}, 503)
+                    with registry.admission():
+                        return guarded("word", text, lambda: reply(result))
+                except DomainError:
+                    return reply({"matches": [], "more": False})
             if action == "word":
                 require(re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", word), "invalid_word")
                 auth.revalidate(ctx, capability=capability)
@@ -450,6 +481,11 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
     def practice(conversation_id, topic):
         """Return only a topic question or silence, after rechecking the credential."""
         return dispatch("read", conversation_id=conversation_id, topic=topic)
+
+    @bp.post("/words/by-text/query")
+    def word_by_text():
+        """Ask a signed question with no vocabulary mutation or text in the route."""
+        return dispatch("word", by_text=True)
 
     @bp.get("/words/<word>")
     def vocabulary(word):

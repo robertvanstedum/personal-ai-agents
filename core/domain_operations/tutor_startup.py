@@ -9,7 +9,7 @@ from core.domain_api.receiver import SignedReceiver
 from .tutor_api import tutor_blueprint
 
 
-def install_tutor(app, *, language, root, read_word, settings):
+def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=None):
     """No fallback to page login, global data, production or an external review provider."""
     if not settings or "partner_tutor" in app.extensions:
         return False
@@ -49,6 +49,7 @@ def install_tutor(app, *, language, root, read_word, settings):
         # Do not expose saves with a version of the shared door that cannot accept Stop.
         receiver.auth.routes.rule(f"/internal/domain-api/v1/{language}/tutor/stops")
         routes = tutor_blueprint(language=language, root=root, owner_id=owner, read_word=read_word,
+                                 vocabulary_rows=vocabulary_rows,
                                  registry=registry, admission=Admission(rights), receiver=receiver,
                                  installation=installation, environment=env, model=settings["model"],
                                  ask_sources=dict(sources), same_live_turn=settings.get("same_live_turn"),

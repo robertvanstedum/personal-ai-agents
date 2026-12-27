@@ -1253,8 +1253,10 @@ def install_partner_tutor(settings=None):
         return False
     try:
         from core.domain_operations.tutor_startup import install_tutor
-        from german_domain import _SESSIONS_DIR, visible_word
+        from core.domain_operations.tutor_words import german_rows
+        from german_domain import _SESSIONS_DIR, visible_word, _PHRASEBOOK_FILE
         return install_tutor(app, language="german", root=_SESSIONS_DIR.parent,
+                             vocabulary_rows=lambda owner: german_rows(_PHRASEBOOK_FILE, owner),
                              read_word=visible_word, settings=settings)
     except Exception:
         app.logger.warning("Partner tutor unavailable. Specialist pages remain available.")
