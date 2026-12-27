@@ -16,7 +16,7 @@ import core.shared_files.host_lookup as host
 from core.shared_files import host_working, working_sync
 from core.shared_files.dropbox_adapter import CursorExpired, Folder, Gap
 from core.shared_files.host_lookup import mc
-from core.shared_files.working_replica import MARKER, content_hash, load_index, sync
+from core.shared_files.working_replica import KEEP_REPLACED, MARKER, content_hash, load_index, sync
 from core.shared_files.working_view import NotCurrent, Unavailable, WorkingView
 from tests.cos.test_cos_binding import INST, RUN, USER, NotBound, clock, store  # noqa: F401  (fixtures)
 
@@ -224,17 +224,113 @@ def test_open_returns_the_verified_text_in_pieces(world):
             v.open(bad)
 
 
-def test_a_replaced_revision_s_reference_stops_working(world):
+def found(world):
+    hit, = view(world).find("INIT-2026-0099 overnight")["hits"]
+    return hit
+
+
+def test_a_pass_between_find_and_open_gives_the_current_revision_and_says_so(world):
     s, root, now = world
     run(world)
-    v = view(world)
-    old = v.find("INIT-2026-0099 overnight")["hits"][0]["reference"]
+    v, hit = view(world), found(world)
+    assert "changed" not in v.open(hit["reference"])
+    s.put(DRAFT, "# v1.3\nnew\n")
+    now[0] += 60
+    run(world)
+    doc = v.open(hit["reference"])
+    assert doc["text"] == "# v1.3\nnew\n" and doc["path"] == DRAFT and doc["revision"] != hit["revision"]
+    assert "changed after you found it" in doc["changed"] and doc["reference"] == found(world)["reference"]
+    assert "changed" not in v.open(doc["reference"]) and "changed" not in v.open(DRAFT)
+    later = v.open(hit["reference"], offset=5)                    # a later piece is never joined to the old text
+    assert later["offset"] == 0 and later["text"] == doc["text"]
+    s.put(DRAFT, "# v1.4\n")                                      # changed twice: still the same document
+    now[0] += 60
+    run(world)
+    assert v.open(hit["reference"])["text"] == v.open(doc["reference"])["text"] == "# v1.4\n"
+
+
+def test_a_replaced_reference_stops_working_after_a_while(world):
+    s, root, now = world
+    run(world)
+    v, hit = view(world), found(world)
     s.put(DRAFT, "# v1.3\n")
     now[0] += 60
     run(world)
+    now[0] += KEEP_REPLACED
+    run(world)
     with pytest.raises(NotCurrent):
-        v.open(old)
-    assert v.open(DRAFT)["text"] == "# v1.3\n"
+        v.open(hit["reference"])
+    assert v.open(DRAFT)["text"] == "# v1.3\n" and load_index(root)["replaced"] == {}
+
+
+def test_a_long_pass_still_leaves_the_whole_window(world):
+    s, root, now = world
+    run(world)
+    hit = found(world)
+    s.put(DRAFT, "# v1.3\n")
+    fetch = s.fetch
+    s.fetch = lambda rev: (now.__setitem__(0, now[0] + KEEP_REPLACED), fetch(rev))[1]
+    run(world)
+    s.fetch = fetch
+    now[0] += 60
+    run(world)
+    assert view(world).open(hit["reference"])["text"] == "# v1.3\n"
+
+
+def test_an_old_reference_never_opens_another_document(world):
+    s, root, now = world
+    run(world)
+    v, hit = view(world), found(world)
+    s.delete(DRAFT)
+    s.put(DRAFT, "# another document at the same path\n")          # a new file: the store gives it a new identity
+    now[0] += 60
+    run(world)
+    with pytest.raises(NotCurrent):
+        v.open(hit["reference"])
+    other = found(world)["reference"]
+    s.delete(DRAFT)
+    now[0] += 60
+    run(world)
+    with pytest.raises(NotCurrent):
+        v.open(other)
+
+
+def test_a_pass_in_the_middle_of_a_call_moves_the_whole_call_to_the_new_index(world, monkeypatch):
+    s, root, now = world
+    run(world)
+    v, hit, read = view(world), found(world), WorkingView._blob
+
+    def swapped_once(self, row):
+        monkeypatch.setattr(WorkingView, "_blob", read)
+        s.put(DRAFT, "# v%d autonomous work\n" % s.n)
+        now[0] += 60
+        run(world)                                                # publishes, and removes the bytes this call was about to read
+        return read(self, row)
+    monkeypatch.setattr(WorkingView, "_blob", swapped_once)
+    doc = v.open(hit["reference"])
+    assert "changed" in doc and doc["reference"] == found(world)["reference"] and "autonomous work" in doc["text"]
+    s.delete("initiatives/INIT-2026-0099-harbor/notes.txt")        # one text file fewer to read before the changed one
+    s.delete(NAMESAKE)
+    now[0] += 60
+    run(world)
+    monkeypatch.setattr(WorkingView, "_blob", swapped_once)
+    hits = v.find("autonomous work")["hits"]
+    assert [h["reference"] for h in hits] == [found(world)["reference"]]
+
+
+def test_an_index_from_before_replaced_references_still_opens_and_refuses(world):
+    s, root, now = world
+    run(world)
+    index = load_index(root)
+    del index["replaced"]
+    (root / "index.json").write_text(json.dumps(index))
+    v, hit = view(world), found(world)
+    assert v.open(hit["reference"])["path"] == DRAFT
+    with pytest.raises(NotCurrent):
+        v.open("wf1-" + "0" * 24)
+    s.put(DRAFT, "# v1.3\n")
+    now[0] += 60
+    assert run(world)["ok"] and v.open(hit["reference"])["text"] == "# v1.3\n"
 
 
 def test_damaged_bytes_are_unavailable_not_wrong(world):

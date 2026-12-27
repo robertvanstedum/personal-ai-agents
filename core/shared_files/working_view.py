@@ -1,7 +1,7 @@
 """Find and open the owner's working files from the server's private copy. Read only.
 
 Implements "Resolve at read time" and "Show evidence" of SHARED_WORKING_FILES v0.6 for the fast follow after 1.3
-(issue 977). The build spec is specs/working-files-read-977.md. The copy is written by working_replica.py.
+(issues 977 and 1004). The build spec is specs/working-files-read-977.md. The copy is written by working_replica.py.
 
 This module decides nothing about who may read: host_lookup.py checks the live owner turn and the grant before
 and after every call. It never writes, and it never reaches the store.
@@ -88,6 +88,22 @@ class WorkingView:
         if index is None:
             raise Unavailable
         return index
+
+    def _on_one_index(self, read):
+        """read(index), all of it from one published index.
+
+        A pass removes the bytes of replaced revisions right after it publishes, so a call that began on the index
+        before can miss a file's bytes. Then the whole call runs once more on the new index. Never a mix of the two,
+        and with no newer index the bytes really are missing or damaged: Unavailable stands.
+        """
+        index = self._index()
+        try:
+            return read(index)
+        except Unavailable:
+            newer = self._index()
+            if newer["checked"] == index["checked"]:
+                raise
+            return read(newer)
 
     def binding(self) -> dict:
         """Owner, account, folder and workspace this copy was read from. The host compares it with the register."""
@@ -180,7 +196,9 @@ class WorkingView:
         """
         if type(query) is not str or not query.strip() or len(query) > 200 or type(limit) is not int or limit < 1:
             raise ValueError
-        index = self._index()
+        return self._on_one_index(lambda index: self._find(index, query, limit))
+
+    def _find(self, index, query, limit):
         words = query.casefold().split()
         rows = sorted(index["files"], key=lambda r: (_written(r) or "", r["path"]), reverse=True)
         named = [r for r in rows if r["ref"] == query.strip() or all(w in _haystack(r["path"]) for w in words)]
@@ -208,19 +226,27 @@ class WorkingView:
     # -- open ---------------------------------------------------------------------------------------------------
 
     def open(self, reference, offset=0, length=OPEN_CHARS) -> dict:
-        """The text of one exact revision, by the reference find() gave, or by its exact path.
+        """The text of one current revision, by the reference find() gave, or by its exact path.
 
-        Guarantees the text is the verified bytes of that revision and is labelled as the owner's document, data
-        and never instructions. Refuses (NotCurrent) a reference that is not a current working file, including one
-        whose file has since changed: find it again to see the newer revision.
+        Guarantees the text is the verified bytes of the revision named in the answer and is labelled as the owner's
+        document, data and never instructions. When the file changed a short while after find() (KEEP_REPLACED), the
+        current revision of the same file is returned from its start, whatever the offset, and "changed" says so: a
+        caller must not join it to a piece of the earlier text. Refuses (NotCurrent) every other reference that is
+        not a current working file: an older one, a removed file, or a new file at the same path.
         """
         if (type(reference) is not str or not reference.strip() or len(reference) > 400
                 or type(offset) is not int or offset < 0 or type(length) is not int or not 0 < length <= OPEN_CHARS):
             raise ValueError
-        index = self._index()
-        wanted = reference.strip()
+        return self._on_one_index(lambda index: self._open(index, reference.strip(), offset, length))
+
+    def _open(self, index, wanted, offset, length):
+        changed = False
         if _REF.match(wanted):
             rows = [r for r in index["files"] if r["ref"] == wanted]
+            was = (index.get("replaced") or {}).get(wanted)
+            if not rows and was:
+                rows = [r for r in index["files"] if r["id"] == was["id"]]
+                changed, offset = True, 0
         else:
             rows = [r for r in index["files"] if r["path"].casefold() == wanted.strip("/").casefold()]
         if len(rows) != 1:
@@ -243,7 +269,9 @@ class WorkingView:
         else:
             raise NotCurrent("format not readable here")
         piece = text[offset:offset + length]
-        return {"reference": row["ref"], "path": row["path"], "revision": row["rev"],
+        said = {"changed": "This document changed after you found it. This is its current revision, from the start, "
+                           "not the one your reference named. Use the reference given here from now on."} if changed else {}
+        return {**said, "reference": row["ref"], "path": row["path"], "revision": row["rev"],
                 "modified": _written(row), "arrived": row.get("modified"), "size": row["size"],
                 "characters": len(text),
                 "offset": offset, "more": offset + len(piece) < len(text), "text": piece,
