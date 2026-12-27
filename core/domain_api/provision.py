@@ -1,4 +1,7 @@
-"""Make the four staging tutor keys. Serves specs/door-first-part.md part J.
+"""Make the staging keys between partners and tutors. Serves specs/door-first-part.md part J.
+
+A partner's key lets it use a tutor. A tutor's key lets it ask one partner's
+host one question, and nothing else.
 
 Each key lives in the caller's private folder and in that one receiver's
 folder. Keys are never placed under data/. A copied key would still verify:
@@ -236,6 +239,113 @@ def load_caller_profile(root, *, actor, domain, environment):
     require(profile.actor == actor and profile.domain == domain
             and profile.environment == environment, 'key_profile_invalid')
     return profile
+
+
+def source_right(domain):
+    """The one right of a tutor's key at a partner's host."""
+    require(domain in TUTOR_DOMAINS, 'right_invalid')
+    return domain + '.source.ask'
+
+
+def source_key_id(domain, seat, environment):
+    return domain + '-asks-' + seat + '-' + environment
+
+
+def source_caller_path(root, *, domain, seat, environment):
+    """The tutor's own copy. Only that tutor mounts this folder."""
+    return Path(root) / 'source-callers' / domain / (seat + '.' + environment + '.json')
+
+
+def source_host_path(root, *, seat, domain, installation, environment):
+    """The asked host's copy. Only that partner's host mounts this folder."""
+    return Path(root) / 'source-hosts' / seat / installation / environment / (domain + '.json')
+
+
+def _require_source_scope(seat, domain, installation, environment):
+    require(seat in PARTNER_ACTORS and domain in TUTOR_DOMAINS, 'key_profile_invalid')
+    require_signed_environment(environment)
+    try:
+        names.require_installation(installation)
+    except names.UnknownName:
+        raise DomainError('key_profile_invalid') from None
+
+
+def _is_source_key(profile, *, domain, seat, installation, environment):
+    return (profile.key_id == source_key_id(domain, seat, environment) and profile.actor == domain
+            and profile.domain == domain and profile.environment == environment
+            and profile.installation == installation
+            and profile.capabilities == frozenset({source_right(domain)}))
+
+
+def provision_source_keys(root, *, environment, installation, principal, numeric_user_id,
+                          seats=PARTNER_ACTORS, domains=TUTOR_DOMAINS):
+    """Write one key for each tutor and partner's host, in folders apart from the partners' keys.
+
+    Every file is checked before the first is written. A half-written pair is
+    completed, a complete set is refused, and no existing file is changed.
+    """
+    require(type(numeric_user_id) is int and numeric_user_id > 0, 'key_profile_invalid')
+    try:
+        names.require_principal(principal)
+    except names.UnknownName:
+        raise DomainError('key_profile_invalid') from None
+    root = require_key_root(root)
+    planned = []
+    for domain in sorted(domains):
+        for seat in sorted(seats):
+            _require_source_scope(seat, domain, installation, environment)
+            # One Find can need several questions, so this key has the highest rate a key may have.
+            profile = KeyProfile(source_key_id(domain, seat, environment), principal, domain, environment, domain,
+                                 frozenset({source_right(domain)}), secrets.token_bytes(32), True, 600,
+                                 numeric_user_id, installation)
+            tutor = source_caller_path(root, domain=domain, seat=seat, environment=environment)
+            host = source_host_path(root, seat=seat, domain=domain, installation=installation,
+                                    environment=environment)
+            planned.append((profile.key_id, tutor, host, *_plan_pair(tutor, host, profile)))
+    if not any(item[4] or item[5] for item in planned):
+        raise DomainError('key_already_present')
+    rows = []
+    for key_id, tutor, host, document, write_tutor, write_host in planned:
+        if write_tutor:
+            write_private(tutor, document)
+        if write_host:
+            write_private(host, document)
+        rows.append({'key_id': key_id, 'caller': str(tutor), 'receiver': str(host)})
+    return rows
+
+
+def _load_private(path):
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        raise DomainError('key_unavailable', 403) from None
+    try:
+        value = json.loads(raw.decode('utf-8'))
+    except (UnicodeError, json.JSONDecodeError, ValueError):
+        raise DomainError('key_profile_invalid') from None
+    return decode_profile(value, path=path)
+
+
+def load_source_caller(root, *, domain, seat, installation, environment):
+    """The tutor's key for one host. A partner's key put in its place is refused."""
+    _require_source_scope(seat, domain, installation, environment)
+    profile = _load_private(source_caller_path(root, domain=domain, seat=seat, environment=environment))
+    require(_is_source_key(profile, domain=domain, seat=seat, installation=installation, environment=environment),
+            'key_profile_invalid')
+    return profile
+
+
+def load_source_host_keys(root, *, seat, installation, environment, domains=TUTOR_DOMAINS):
+    """The keys of the tutors that may ask this host. Another host's folder is never read."""
+    profiles = []
+    for domain in sorted(domains):
+        _require_source_scope(seat, domain, installation, environment)
+        profile = _load_private(source_host_path(root, seat=seat, domain=domain, installation=installation,
+                                                 environment=environment))
+        require(_is_source_key(profile, domain=domain, seat=seat, installation=installation,
+                               environment=environment), 'key_profile_invalid')
+        profiles.append(profile)
+    return KeyRegistry(profiles)
 
 
 def rights_path(root, *, domain, installation, environment):
