@@ -52,6 +52,7 @@ def test_the_partner_cannot_supply_words(host):
     refused("not_his_words", save, host, "Ich habe gestern", reason_quote="Because it is useful")
     refused("not_his_words", save, host, "Ich habe gestern", correction_quote="Please correct this")
     refused("not_his_words", save, host, "Ich habe gestern", reason_quote="  ")
+    refused("quote_too_short", save, host, "Ich habe gestern", correction_quote=" Save ")
     refused("turn_not_found", save, host, "Ich bin nie in Berlin gewesen")
     refused("pointers_invalid", save, host, "Ich habe gestern", text="Ich bin", )
     refused("not_his_words", host().choose, SOURCE, "ask", "find", dict(language="german", query_quote="all my secrets"))

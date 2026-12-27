@@ -312,4 +312,7 @@ class PartnerTutor:
             if previous not in (pending, confirmed):
                 raise ValueError("inconsistent receipt")
             write_document(path, confirmed)
-        return dict(status="done", code="ok", message="Tutor save confirmed.", data=result.body)
+        # The owner is told what was saved from this host's own selection, never from what the tutor returned.
+        saved = dict(tutor=item.language, turns=[dict(speaker=turn.speaker, text=turn.text) for turn in item.turns],
+                     reason=item.reason, correction_requested=item.review_requested)
+        return dict(status="done", code="ok", message="Tutor save confirmed.", data=dict(result.body, saved=saved))

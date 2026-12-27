@@ -21,6 +21,7 @@ MAX_SAVES = 5    # for one owner request
 MAX_TURNS = 10   # in one save
 MAX_BACK = 40    # stored turns searched for a quote
 MIN_QUOTE = 3    # characters
+MIN_CORRECTION = 5    # a shorter piece could come from any message and would send his words to a model unasked
 _FIELDS = {
     "save": ({"language", "turn_quotes"}, {"reason_quote", "correction_quote"}),
     "find": ({"language", "query_quote"}, {"which"}),
@@ -126,6 +127,8 @@ class OwnerChoices:
             reason = self._quote(request, pointers["reason_quote"])
         if pointers.get("correction_quote") is not None:
             correction = self._quote(request, pointers["correction_quote"])
+            _need(len(correction) >= MIN_CORRECTION, "quote_too_short",
+                  f"Quote {MIN_CORRECTION} characters or more of the words that ask for a correction.")
         # Which words asked for a correction is not part of the save. Quoting them differently is the same request.
         entry = dict(language=language, turns=keys, reason=reason, correction=correction is not None)
         fingerprint = _digest(entry)

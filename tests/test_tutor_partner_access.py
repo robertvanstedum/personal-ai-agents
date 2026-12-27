@@ -346,6 +346,23 @@ def test_a_call_after_a_stop_never_denies_the_save_made_before_it(world, seat, o
 
 
 @both
+@pytest.mark.parametrize('correct', [True, False])
+def test_the_reply_shows_what_was_saved_from_this_hosts_own_selection(world, seat, correct):
+    world.say(seat, world.sentence, 'Nice.')
+    use, client = world.turn(seat, ASK), world.access[seat].partner.clients[world.language].client
+    submit = client.submit
+
+    def other_words(*args, **options):
+        answer = submit(*args, **options)
+        return replace(answer, body=dict(answer.body, saved='what the tutor says', turns=['other words']))
+    client.submit = other_words
+    said = use('save', turn_quotes=[world.sentence[:9], 'Nice.'], reason_quote=WHY, **(dict(correction_quote=CORRECT) if correct else {}))
+    assert said['data']['saved'] == dict(tutor=world.language, reason=WHY, correction_requested=correct, turns=[
+        dict(speaker='owner', text=world.sentence), dict(speaker=seat, text='Nice.')])
+    assert WHY not in world.kept(seat)              # shown once, not kept
+
+
+@both
 def test_an_answer_lost_after_a_stop_stays_unknown(world, seat):
     world.say(seat, world.sentence, 'Nice.')
     use, client = world.turn(seat, ASK), world.access[seat].partner.clients[world.language].client
