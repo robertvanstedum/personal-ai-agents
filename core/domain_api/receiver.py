@@ -1,9 +1,10 @@
 """Exclusive lock for one running copy of a signed tutor receiver.
 
-Serves specs/door-first-part.md part J. Take the lock first, then wait one
-freshness window. Signed calls wait; the tutor's own pages keep working.
-A lost or replaced lock file stops signed calls. Callers must not assume a
-file lock holds on a second host or on storage that does not keep flock.
+Serves specs/door-first-part.md part J. The lock folder is separate from the
+tutor's data folder. Take the lock first, then wait one freshness window.
+Signed calls wait; the tutor's own pages keep working. A lost or replaced
+lock file stops signed calls. close() is idempotent. Callers must not assume
+a file lock holds on a second host or on storage that does not keep flock.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import time
 from pathlib import Path
 
 from core import names
-from core.domain_api.admission import caller_from_verified
+from core.domain_api.admission import caller_from_verified, tutor_right
 from core.domain_api.auth import tutor_authenticator
 from core.domain_api.contract import DomainError, require, require_signed_environment
 
@@ -31,6 +32,7 @@ class ReceiverLock:
 
     Guarantees: at most one holder of this path on this host. Refuses a second
     copy immediately. Recheck held() before a change and before private words.
+    Never changes the mode of a folder that already exists.
     """
 
     def __init__(self, path, *, fd, inode, device, wait_s, monotonic, ready_at):
@@ -57,8 +59,10 @@ class ReceiverLock:
         require(type(wait_s) in {int, float} and wait_s >= 0, 'receiver_scope_invalid')
         monotonic = time.monotonic if monotonic is None else monotonic
         folder = Path(folder)
+        created = not folder.exists()
         folder.mkdir(parents=True, exist_ok=True)
-        os.chmod(folder, 0o700)
+        if created:
+            os.chmod(folder, 0o700)
         path = folder / (domain + '.' + installation + '.' + environment + '.lock')
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         os.chmod(path, 0o600)
@@ -74,6 +78,8 @@ class ReceiverLock:
     def held(self):
         """False when the fd is gone or the path now names a different file."""
         with self._lock:
+            if self.fd is None:
+                return False
             try:
                 mine = os.fstat(self.fd)
                 named = os.stat(self.path)
@@ -91,12 +97,16 @@ class ReceiverLock:
 
     def close(self):
         with self._lock:
+            fd = self.fd
+            self.fd = None
+            if fd is None:
+                return
             try:
-                fcntl.flock(self.fd, fcntl.LOCK_UN)
+                fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError:
                 pass
             try:
-                os.close(self.fd)
+                os.close(fd)
             except OSError:
                 pass
 
@@ -117,9 +127,14 @@ class SignedReceiver:
         lock = ReceiverLock.acquire(
             folder, domain=domain, installation=installation, environment=environment,
             wait_s=wait_s, monotonic=monotonic)
+        auth_kwargs = dict(kwargs)
+        if clock is not None:
+            auth_kwargs['clock'] = clock
+        if monotonic is not None:
+            auth_kwargs['monotonic'] = monotonic
         auth = tutor_authenticator(
             lookup, domain=domain, environment=environment, installation=installation,
-            clock=clock, monotonic=monotonic, **kwargs)
+            **auth_kwargs)
         return cls(lock, auth, allowed_actors=allowed_actors)
 
     def pages_open(self):
@@ -137,29 +152,40 @@ class SignedReceiver:
         self.lock.require_signed()
         return self.auth.revalidate(request, capability=capability)
 
+    def _gate(self, request, capability):
+        def run():
+            self.lock.require_signed()
+            self.auth.revalidate(request, capability=capability)
+        return run
+
     def authorize(self, *, method, route, raw, headers, capability, admission,
-                  record_ok=True, live_turn=True):
+                  record_ok, live_turn):
         """Prove the caller, then decide, under the lock. One credential only."""
         verified = self.verify(method=method, route=route, raw=raw, headers=headers,
                                capability=capability)
-        self.revalidate(verified, capability=capability)
         expected = caller_from_verified(verified, kind='agent')
-        return admission.check(verified.profile.key_id, capability, expected=expected,
-                               record_ok=record_ok, live_turn=live_turn), verified
+        return admission.check(
+            verified.profile.key_id, capability, expected=expected,
+            record_ok=record_ok, live_turn=live_turn,
+            gate=self._gate(verified, capability)), verified
 
-    def apply(self, verified, admission, capability, change, *, record_ok=True, live_turn=True,
+    def apply(self, verified, admission, capability, change, *, record_ok, live_turn,
               already_done=None):
         """Change under the lock, or report a save already made if the caller may still read it."""
-        self.lock.require_signed()
-        self.auth.revalidate(verified, capability=capability)
         expected = caller_from_verified(verified, kind='agent')
         if already_done is not None:
-            admission.check(verified.profile.key_id, capability, expected=expected,
-                            record_ok=True, live_turn=True)
+            read = tutor_right(verified.profile.domain, 'read')
+            admission.check(
+                verified.profile.key_id, read, expected=expected,
+                record_ok=record_ok, live_turn=True,
+                gate=self._gate(verified, verified.capability))
             return already_done
+        require(type(live_turn) is bool, 'record_refused', 403)
         require(live_turn, 'record_refused', 403)
-        return admission.apply(verified.profile.key_id, capability, change, expected=expected,
-                               record_ok=record_ok, live_turn=live_turn)
+        return admission.apply(
+            verified.profile.key_id, capability, change, expected=expected,
+            record_ok=record_ok, live_turn=live_turn,
+            gate=self._gate(verified, capability))
 
     def close(self):
         self.lock.close()

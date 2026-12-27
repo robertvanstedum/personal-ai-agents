@@ -1,9 +1,11 @@
 """Part J of the door: one running copy, provisioned keys, signed partner access."""
 from __future__ import annotations
 
+import json
 import multiprocessing
 import os
 import stat
+import threading
 import time
 from pathlib import Path
 
@@ -248,11 +250,11 @@ def test_stopped_turn_does_not_apply_and_an_earlier_save_is_reported(tmp_path):
     shown = []
     with pytest.raises(DomainError, match='record_refused'):
         receiver.apply(verified, admission, SAVE_RIGHT, lambda: shown.append('saved') or 'new',
-                       live_turn=False)
+                       record_ok=True, live_turn=False)
     assert shown == []
     result = receiver.apply(
         verified, admission, SAVE_RIGHT, lambda: shown.append('again') or 'new',
-        already_done={'reference': 'ex-1'})
+        record_ok=True, live_turn=False, already_done={'reference': 'ex-1'})
     assert result == {'reference': 'ex-1'}
     assert shown == []
     receiver.close()
@@ -319,10 +321,198 @@ def test_setup_script_prints_ids_not_secrets(tmp_path):
     import sys
     script = Path(__file__).resolve().parents[1] / 'scripts' / 'domain_api' / 'provision_tutor_keys.py'
     result = subprocess.run(
-        [sys.executable, str(script), '--root', str(tmp_path / 'keys')],
+        [sys.executable, str(script), '--root', str(tmp_path / 'keys'),
+         '--principal', 'robert', '--numeric-user-id', '7'],
         check=True, capture_output=True, text=True, cwd=str(Path(__file__).resolve().parents[1]),
     )
     assert 'cos-german-staging' in result.stdout
     assert 'mc-portuguese-staging' in result.stdout
     assert 'secret' not in result.stdout.lower()
     assert 'secret_hex' not in result.stdout
+
+
+def test_public_open_uses_the_wall_clock_when_none_is_supplied(tmp_path):
+    provision(tmp_path)
+    key = load_caller_profile(tmp_path, actor='cos', domain='german', environment='staging')
+    registry = load_receiver_profiles(
+        tmp_path, domain='german', installation='production', environment='staging',
+        allowed_actors={'cos'})
+    tick = [0.0]
+    receiver = SignedReceiver.open(
+        domain='german', environment='staging', installation='production',
+        folder=tmp_path / 'locks' / 'german', lookup=registry.lookup, allowed_actors={'cos'},
+        monotonic=lambda: tick[0])
+    try:
+        tick[0] = 33.0
+        raw = query_raw()
+        headers = signed(key, route=QUERY, raw=raw, operation='', kind='question', now=time.time())
+        receiver.verify(method='POST', route=QUERY, raw=raw, headers=headers, capability=READ)
+    finally:
+        receiver.close()
+
+
+def test_already_done_needs_current_read_and_writes_nothing(tmp_path):
+    from dataclasses import replace
+
+    clock = Clock()
+    provision(tmp_path)
+    key = load_caller_profile(tmp_path, actor='cos', domain='german', environment='staging')
+    receiver = open_receiver(tmp_path, clock, wait_s=0)
+    raw = save_raw()
+    headers = signed(key, route=SAVE, raw=raw, operation=OP, kind='change',
+                     selected_message_ids=(TRN2,))
+    verified = receiver.verify(method='POST', route=SAVE, raw=raw, headers=headers,
+                               capability=SAVE_RIGHT)
+    store = RightsStore(tmp_path / 'rights')
+    save_only = replace(caller_from_verified(verified, kind='agent'),
+                        rights=frozenset({SAVE_RIGHT}))
+    store.write(save_only)
+    admission = Admission(store, clock=clock.time)
+    shown = []
+    with pytest.raises(DomainError, match='scope_denied|record_refused'):
+        receiver.apply(verified, admission, SAVE_RIGHT, lambda: shown.append('saved') or 'new',
+                       record_ok=True, live_turn=True, already_done={'reference': 'private'})
+    assert shown == []
+    store.write(replace(save_only, rights=frozenset({READ, SAVE_RIGHT})))
+    with pytest.raises(DomainError, match='record_refused'):
+        receiver.apply(verified, admission, SAVE_RIGHT, lambda: shown.append('saved') or 'new',
+                       record_ok=False, live_turn=True, already_done={'reference': 'private'})
+    assert shown == []
+    result = receiver.apply(
+        verified, admission, SAVE_RIGHT, lambda: shown.append('again') or 'new',
+        record_ok=True, live_turn=False, already_done={'reference': 'ex-1'})
+    assert result == {'reference': 'ex-1'}
+    assert shown == []
+    receiver.close()
+
+
+def test_lock_loss_during_the_admission_wait_writes_nothing(tmp_path):
+    clock = Clock()
+    provision(tmp_path)
+    key = load_caller_profile(tmp_path, actor='cos', domain='german', environment='staging')
+    receiver = open_receiver(tmp_path, clock, wait_s=0)
+    raw = save_raw()
+    headers = signed(key, route=SAVE, raw=raw, operation=OP, kind='change',
+                     selected_message_ids=(TRN2,))
+    verified = receiver.verify(method='POST', route=SAVE, raw=raw, headers=headers,
+                               capability=SAVE_RIGHT)
+    store = RightsStore(tmp_path / 'rights')
+    store.write(caller_from_verified(verified, kind='agent'))
+    admission = Admission(store, clock=clock.time)
+    started = threading.Event()
+    shown = []
+    lock_path = tmp_path / 'locks' / 'german' / 'german.production.staging.lock'
+
+    def hold():
+        with admission._lock:
+            started.set()
+            time.sleep(0.05)
+            os.unlink(lock_path)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    started.wait(1)
+    with pytest.raises(DomainError, match='receiver_lock_lost'):
+        receiver.apply(verified, admission, SAVE_RIGHT, lambda: shown.append('saved') or 'new',
+                       record_ok=True, live_turn=True)
+    holder.join()
+    assert shown == []
+    receiver.close()
+
+
+def test_close_is_idempotent_and_does_not_release_another_owner(tmp_path):
+    clock = Clock()
+    folder = tmp_path / 'locks' / 'german'
+    first = ReceiverLock.acquire(
+        folder, domain='german', installation='production', environment='staging',
+        wait_s=0, monotonic=clock.monotonic)
+    first.close()
+    first.close()
+    second = ReceiverLock.acquire(
+        folder, domain='german', installation='production', environment='staging',
+        wait_s=0, monotonic=clock.monotonic)
+    first.close()
+    with pytest.raises(DomainError, match='receiver_busy'):
+        ReceiverLock.acquire(
+            folder, domain='german', installation='production', environment='staging',
+            wait_s=0, monotonic=clock.monotonic)
+    second.close()
+
+
+def test_existing_data_folder_mode_is_left_alone(tmp_path):
+    data = tmp_path / 'data' / 'german'
+    data.mkdir(parents=True)
+    os.chmod(data, 0o755)
+    lock = ReceiverLock.acquire(
+        data, domain='german', installation='production', environment='staging', wait_s=0)
+    try:
+        assert stat.S_IMODE(data.stat().st_mode) == 0o755
+    finally:
+        lock.close()
+
+
+def test_keys_are_refused_under_data_and_profiles_are_strict(tmp_path):
+    from core.domain_api.provision import decode_profile, provision_tutor_keys
+
+    with pytest.raises(DomainError, match='key_location_invalid'):
+        provision_tutor_keys(
+            tmp_path / 'data' / 'keys', environment='staging', installation='production',
+            principal='robert', numeric_user_id=7)
+    provision(tmp_path)
+    path = caller_path(tmp_path, actor='cos', domain='german', environment='staging')
+    document = json.loads(path.read_text(encoding='utf-8'))
+    document['enabled'] = 'false'
+    path.write_text(json.dumps(document), encoding='utf-8')
+    os.chmod(path, 0o600)
+    with pytest.raises(DomainError, match='key_profile_invalid'):
+        load_caller_profile(tmp_path, actor='cos', domain='german', environment='staging')
+    document['enabled'] = False
+    document['requests_per_minute'] = '60'
+    path.write_text(json.dumps(document), encoding='utf-8')
+    os.chmod(path, 0o600)
+    with pytest.raises(DomainError, match='key_profile_invalid'):
+        load_caller_profile(tmp_path, actor='cos', domain='german', environment='staging')
+    path.write_text('{', encoding='utf-8')
+    os.chmod(path, 0o600)
+    with pytest.raises(DomainError, match='key_profile_invalid'):
+        load_caller_profile(tmp_path, actor='cos', domain='german', environment='staging')
+    with pytest.raises(DomainError, match='key_profile_invalid'):
+        decode_profile({'secret_hex': 'ab'})
+    document = json.loads(
+        caller_path(tmp_path, actor='mc', domain='german', environment='staging').read_text())
+    world = tmp_path / 'world.json'
+    world.write_text(json.dumps(document), encoding='utf-8')
+    os.chmod(world, 0o644)
+    with pytest.raises(DomainError, match='key_profile_invalid'):
+        decode_profile(json.loads(world.read_text()), path=world)
+
+
+def test_half_written_keys_can_be_finished_and_word_is_issued(tmp_path):
+    from core.domain_api.provision import encode_profile, make_tutor_profile, write_private
+
+    profile = make_tutor_profile(
+        actor='cos', domain='german', environment='staging', installation='production',
+        principal='robert', numeric_user_id=7)
+    caller = caller_path(tmp_path, actor='cos', domain='german', environment='staging')
+    write_private(caller, encode_profile(profile))
+    rows = provision_tutor_keys(
+        tmp_path, environment='staging', installation='production',
+        principal='robert', numeric_user_id=7)
+    assert any(row['key_id'] == 'cos-german-staging' for row in rows)
+    key = load_caller_profile(tmp_path, actor='cos', domain='german', environment='staging')
+    assert tutor_right('german', 'word') in key.capabilities
+    mc = load_caller_profile(tmp_path, actor='mc', domain='portuguese', environment='staging')
+    assert tutor_right('portuguese', 'word') in mc.capabilities
+
+
+def test_setup_script_requires_principal_and_owner_number(tmp_path):
+    import subprocess
+    import sys
+
+    script = Path(__file__).resolve().parents[1] / 'scripts' / 'domain_api' / 'provision_tutor_keys.py'
+    result = subprocess.run(
+        [sys.executable, str(script), '--root', str(tmp_path / 'keys')],
+        capture_output=True, text=True, cwd=str(Path(__file__).resolve().parents[1]),
+    )
+    assert result.returncode != 0
+    assert 'secret' not in result.stdout.lower()

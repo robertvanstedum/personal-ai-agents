@@ -1,15 +1,17 @@
 """Make the four staging tutor keys. Serves specs/door-first-part.md part J.
 
 Each key lives in the caller's private folder and in that one receiver's
-folder. A copied key would still verify: separate folders and a trusted host
-are part of the proof. Secrets never go in a log, an error or an address.
-Production keys are not made unless the caller names that environment.
+folder. Keys are never placed under data/. A copied key would still verify:
+separate folders and a trusted host are part of the proof. Secrets never go
+in a log, an error or an address. Production keys are not made unless the
+caller names that environment. Principal and owner number are required.
 """
 from __future__ import annotations
 
 import json
 import os
 import secrets
+import stat
 from pathlib import Path
 
 from core import names
@@ -21,6 +23,13 @@ from core.domain_api.receiver import PARTNER_ACTORS, TUTOR_DOMAINS
 
 def tutor_capabilities(domain, verbs=TUTOR_VERBS):
     return frozenset(tutor_right(domain, verb) for verb in verbs)
+
+
+def require_key_root(root):
+    """Refuse a path inside the installation data folder."""
+    resolved = Path(root).expanduser().resolve()
+    require('data' not in resolved.parts, 'key_location_invalid')
+    return resolved
 
 
 def encode_profile(profile: KeyProfile) -> dict:
@@ -40,18 +49,32 @@ def encode_profile(profile: KeyProfile) -> dict:
     }
 
 
-def decode_profile(value) -> KeyProfile:
+def _require_private_file(path):
+    try:
+        mode = stat.S_IMODE(Path(path).stat().st_mode)
+    except OSError:
+        raise DomainError('key_profile_invalid') from None
+    require(mode & 0o077 == 0, 'key_profile_invalid')
+
+
+def decode_profile(value, path=None) -> KeyProfile:
+    if path is not None:
+        _require_private_file(path)
     require(isinstance(value, dict), 'key_profile_invalid')
     secret_hex = value.get('secret_hex')
     require(isinstance(secret_hex, str) and len(secret_hex) >= 64, 'key_profile_invalid')
+    require('enabled' in value and type(value['enabled']) is bool, 'key_profile_invalid')
+    require(type(value.get('requests_per_minute')) is int, 'key_profile_invalid')
+    require(isinstance(value.get('principal'), str) and value['principal'], 'key_profile_invalid')
+    require(type(value.get('numeric_user_id')) is int, 'key_profile_invalid')
     try:
         secret = bytes.fromhex(secret_hex)
         caps = value.get('capabilities')
         require(isinstance(caps, list), 'key_profile_invalid')
         return KeyProfile(
             value['key_id'], value['principal'], value['actor'], value['environment'],
-            value['domain'], frozenset(caps), secret, bool(value.get('enabled', True)),
-            int(value.get('requests_per_minute', 60)), value.get('numeric_user_id'),
+            value['domain'], frozenset(caps), secret, value['enabled'],
+            value['requests_per_minute'], value['numeric_user_id'],
             value.get('installation'),
         )
     except (DomainError, KeyError, TypeError, ValueError):
@@ -60,8 +83,10 @@ def decode_profile(value) -> KeyProfile:
 
 def write_private(path: Path, document: dict) -> None:
     path = Path(path)
+    created = not path.parent.exists()
     path.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(path.parent, 0o700)
+    if created:
+        os.chmod(path.parent, 0o700)
     payload = json.dumps(document, sort_keys=True, separators=(',', ':')).encode('utf-8')
     tmp = path.with_name(path.name + '.tmp')
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -86,6 +111,8 @@ def make_tutor_profile(*, actor, domain, environment, installation, principal, n
                        verbs=TUTOR_VERBS, secret=None):
     require(actor in PARTNER_ACTORS and domain in TUTOR_DOMAINS, 'key_profile_invalid')
     require_signed_environment(environment)
+    require(isinstance(principal, str) and principal, 'key_profile_invalid')
+    require(type(numeric_user_id) is int and numeric_user_id > 0, 'key_profile_invalid')
     try:
         names.require_installation(installation)
         names.require_principal(principal)
@@ -98,26 +125,58 @@ def make_tutor_profile(*, actor, domain, environment, installation, principal, n
     )
 
 
+def _load_existing(path):
+    try:
+        raw = Path(path).read_bytes()
+        return decode_profile(json.loads(raw.decode('utf-8')), path=path)
+    except (DomainError, OSError, UnicodeError, json.JSONDecodeError, ValueError):
+        raise DomainError('key_already_present') from None
+
+
+def _plan_pair(caller, receiver, profile):
+    document = encode_profile(profile)
+    c_exists, r_exists = caller.exists(), receiver.exists()
+    if not c_exists and not r_exists:
+        return document, True, True
+    if c_exists and r_exists:
+        raise DomainError('key_already_present')
+    existing = _load_existing(caller if c_exists else receiver)
+    require(existing.key_id == profile.key_id and existing.actor == profile.actor
+            and existing.domain == profile.domain
+            and existing.environment == profile.environment
+            and existing.installation == profile.installation
+            and existing.principal == profile.principal
+            and existing.numeric_user_id == profile.numeric_user_id
+            and existing.capabilities == profile.capabilities, 'key_already_present')
+    return encode_profile(existing), not c_exists, not r_exists
+
+
 def provision_tutor_keys(root, *, environment, installation, principal, numeric_user_id,
                          actors=PARTNER_ACTORS, domains=TUTOR_DOMAINS):
-    """Write caller and receiver copies. Refuses an existing file. Changes no live key."""
+    """Write caller and receiver copies. Finishes a matching half pair. Changes no live key."""
     require_signed_environment(environment)
-    root = Path(root)
-    written = []
+    require(isinstance(principal, str) and principal, 'key_profile_invalid')
+    require(type(numeric_user_id) is int and numeric_user_id > 0, 'key_profile_invalid')
+    root = require_key_root(root)
+    planned = []
     for actor in sorted(actors):
         for domain in sorted(domains):
             caller = caller_path(root, actor=actor, domain=domain, environment=environment)
             receiver = receiver_path(root, actor=actor, domain=domain, installation=installation,
                                      environment=environment)
-            require(not caller.exists() and not receiver.exists(), 'key_already_present')
             profile = make_tutor_profile(
                 actor=actor, domain=domain, environment=environment, installation=installation,
                 principal=principal, numeric_user_id=numeric_user_id)
-            document = encode_profile(profile)
+            document, write_caller, write_receiver = _plan_pair(caller, receiver, profile)
+            planned.append((profile, document, caller, receiver, write_caller, write_receiver))
+    written = []
+    for profile, document, caller, receiver, write_caller, write_receiver in planned:
+        if write_caller:
             write_private(caller, document)
+        if write_receiver:
             write_private(receiver, document)
-            written.append({'actor': actor, 'domain': domain, 'key_id': profile.key_id,
-                            'caller': str(caller), 'receiver': str(receiver)})
+        written.append({'actor': profile.actor, 'domain': profile.domain, 'key_id': profile.key_id,
+                        'caller': str(caller), 'receiver': str(receiver)})
     return written
 
 
@@ -126,6 +185,7 @@ def load_receiver_profiles(root, *, domain, installation, environment, allowed_a
     require(domain in TUTOR_DOMAINS, 'key_profile_invalid')
     require(isinstance(allowed_actors, (set, frozenset)) and allowed_actors <= PARTNER_ACTORS,
             'key_profile_invalid')
+    root = Path(root)
     profiles = []
     for actor in sorted(allowed_actors):
         path = receiver_path(root, actor=actor, domain=domain, installation=installation,
@@ -134,7 +194,11 @@ def load_receiver_profiles(root, *, domain, installation, environment, allowed_a
             raw = path.read_bytes()
         except OSError:
             raise DomainError('key_unavailable', 403) from None
-        profile = decode_profile(json.loads(raw.decode('utf-8')))
+        try:
+            value = json.loads(raw.decode('utf-8'))
+        except (UnicodeError, json.JSONDecodeError, ValueError):
+            raise DomainError('key_profile_invalid') from None
+        profile = decode_profile(value, path=path)
         require(profile.actor == actor and profile.domain == domain
                 and profile.environment == environment
                 and profile.installation == installation, 'key_profile_invalid')
@@ -148,7 +212,11 @@ def load_caller_profile(root, *, actor, domain, environment):
         raw = path.read_bytes()
     except OSError:
         raise DomainError('key_unavailable', 403) from None
-    profile = decode_profile(json.loads(raw.decode('utf-8')))
+    try:
+        value = json.loads(raw.decode('utf-8'))
+    except (UnicodeError, json.JSONDecodeError, ValueError):
+        raise DomainError('key_profile_invalid') from None
+    profile = decode_profile(value, path=path)
     require(profile.actor == actor and profile.domain == domain
             and profile.environment == environment, 'key_profile_invalid')
     return profile

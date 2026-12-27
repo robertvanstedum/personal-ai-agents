@@ -140,11 +140,11 @@ The host value of `MINIMOI_MC_TOOLS_ENV` and `COS_STORE_ENVIRONMENT` is unchange
 
 ## Part J · one copy, four keys
 
-A tutor takes an exclusive lock on a file in its own data folder, named for that tutor, installation and environment (`ReceiverLock`). The lock is taken first; signed calls then wait `RECEIVER_WAIT_S` (33 seconds, the freshness window). Without the lock, or during the wait, signed calls are refused. The tutor's own pages stay available. The lock is checked again before a change and before private words are returned. If the file is replaced, signed calls stop.
+A tutor takes an exclusive lock on a file in a lock folder made for this, named for that tutor, installation and environment (`ReceiverLock`). That folder is not the tutor's data folder, and an existing folder's mode is not changed. The lock is taken first; signed calls then wait `RECEIVER_WAIT_S` (33 seconds, the freshness window). Without the lock, or during the wait, signed calls are refused. The tutor's own pages stay available. Ownership and authentication are checked again inside the admission lock immediately before a change or a private disclosure. If the file is replaced, signed calls stop. `close()` is idempotent.
 
-`scripts/domain_api/provision_tutor_keys.py` writes four staging keys (CoS and MC × German and Portuguese). Each secret is stored in the caller's folder and in that one receiver's folder, mode 0600. A copied key would still verify: the folders and the host's `allowed_actors` are part of the proof. The script prints key ids and paths, never secrets, and refuses production.
+`scripts/domain_api/provision_tutor_keys.py` writes four staging keys (CoS and MC × German and Portuguese). Each secret is stored in the caller's folder and in that one receiver's folder, mode 0600. Keys are refused under `data/`. Principal and owner number are required. A matching half pair can be finished. Key files are read strictly. A copied key would still verify: the folders and the host's `allowed_actors` are part of the proof. The script prints key ids and paths, never secrets, and refuses production.
 
-`SignedReceiver` loads only the named actors for that host. Master Craftsman's key is refused on a Chief of Staff receiver, and the reverse. Reading, saving and review stay three rights. A stopped turn starts no new save; a save already made is reported only if the caller still has the right.
+`SignedReceiver` loads only the named actors for that host. Master Craftsman's key is refused on a Chief of Staff receiver, and the reverse. Reading, saving, review and word stay four rights. A stopped turn starts no new save; a save already made is reported only if the caller may still read that record. Save without read is refused.
 
 ## What this does not do
 
