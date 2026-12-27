@@ -3,15 +3,18 @@ html_server.py — Portuguese language domain.
 
 Spec 2: shell + pages.
 Spec 3: Conversas — voice sessions, port of Mein Deutsch Gespräche.
+Keep-all practice files: specs/keep-all-tutor-sessions.md (INIT-2026-0037).
 Run: PORT=8770 venv/bin/python3 html_server.py
 """
 
 SESSIONS_PER_ROUND = 5
 
+import fcntl
 import json
 import os
 import secrets
 import sys
+import threading
 from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
@@ -23,6 +26,7 @@ BASE_DIR  = Path(__file__).parent
 REPO_ROOT = BASE_DIR.parent.parent
 
 sys.path.insert(0, str(REPO_ROOT))
+from core.durable_files import write_bytes
 from core.get_secret import get_secret
 from utils.article_selection import apply_source_cap as _apply_source_cap
 from core.identity import resolve_user_display_name, resolve_user_id
@@ -252,15 +256,39 @@ def _conversas_sessions_path(user_id) -> Path:
     return _PT_DATA_DIR / "conversas_sessions" / f"user_{key}.json"
 
 
+_JSON_APPEND_LOCK = threading.Lock()
+
+
+def _append_json_list(path: Path, key: str, item: dict) -> None:
+    """Append item under key. Refuses to replace an unreadable file. Concurrent saves wait on
+    a thread lock and a sidecar flock so both items remain (macOS flock is per process).
+    write_bytes leaves the previous file whole if the write stops (specs/keep-all-tutor-sessions.md)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(path.name + ".lock")
+    with _JSON_APPEND_LOCK:
+        with open(lock_path, "a+b") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            if path.exists():
+                try:
+                    loaded = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError, UnicodeError) as exc:
+                    raise OSError(f"{path.name} is unreadable") from exc
+                if not isinstance(loaded, dict):
+                    raise OSError(f"{path.name} is unreadable")
+                data = loaded
+            else:
+                data = {key: []}
+            bucket = data.setdefault(key, [])
+            if not isinstance(bucket, list):
+                raise OSError(f"{path.name} is unreadable")
+            bucket.append(item)
+            write_bytes(path, json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8"))
+
+
 def _pt_save_writing_entry(user_id, mode: str, text_original: str,
                             text_corrected: str = "", notes: list = None) -> dict:
+    """Keep every writing text. Refuses to replace an unreadable file."""
     path = _writing_sessions_path(user_id)
-    data = {"entries": []}
-    if path.exists():
-        try:
-            data = json.loads(path.read_text())
-        except Exception:
-            pass
     entry = {
         "id": f"pt_ws_{_dt.datetime.now().strftime('%Y%m%d_%H%M%S')}",
         "user_id": user_id,
@@ -271,10 +299,7 @@ def _pt_save_writing_entry(user_id, mode: str, text_original: str,
         "notes": notes or [],
         "timestamp": _dt.datetime.now().isoformat(),
     }
-    data.setdefault("entries", []).append(entry)
-    data["entries"] = data["entries"][-50:]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    _append_json_list(path, "entries", entry)
     _publish_activity()
     return entry
 
@@ -302,17 +327,8 @@ def _pt_get_writing_sessions(user_id, limit: int = 10) -> list:
 
 
 def _pt_save_conversas_session(user_id, session_data: dict) -> None:
-    path = _conversas_sessions_path(user_id)
-    data = {"sessions": []}
-    if path.exists():
-        try:
-            data = json.loads(path.read_text())
-        except Exception:
-            pass
-    data.setdefault("sessions", []).append(session_data)
-    data["sessions"] = data["sessions"][-100:]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    """Keep every conversation session. Refuses to replace an unreadable file."""
+    _append_json_list(_conversas_sessions_path(user_id), "sessions", session_data)
     _publish_activity()
 
 
@@ -335,8 +351,10 @@ def _pt_get_conversas_sessions(user_id, limit: int = 10) -> list:
     # Fail closed: no resolved user_id means no proven identity, so skip
     # the Postgres legacy-session merge entirely rather than surface the
     # ownerless (user_id IS NULL) bucket to an unauthenticated request.
+    # The file is no longer cut to 100; apply limit here too, newest first.
     if user_id is None:
-        return sessions
+        sessions.sort(key=lambda s: s.get("created_at") or s.get("date") or "", reverse=True)
+        return sessions[:limit]
     # Postgres historical sessions (pre-JSON migration — merge to avoid data loss)
     try:
         conn = _db_conn()
