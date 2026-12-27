@@ -15,7 +15,7 @@ import re
 import threading
 import time
 
-from .contract import MAX_REQUEST, KeyProfile, VerifiedRequest, require
+from .contract import MAX_REQUEST, KeyProfile, VerifiedRequest, require, require_signed_environment
 from . import protocol
 
 
@@ -92,7 +92,8 @@ def _headers(headers):
 class Authenticator:
     def __init__(self, lookup, *, domain, environment, clock=time.time, replay=None, monotonic=None, startup_quarantine=0):
         from .contract import DOMAINS
-        require(domain in DOMAINS and environment in {'dev', 'prod'}, 'installation_scope_invalid')
+        require(domain in DOMAINS, 'installation_scope_invalid')
+        require_signed_environment(environment, 'installation_scope_invalid')
         self.lookup, self.domain, self.environment = lookup, domain, environment
         monotonic = time.monotonic if monotonic is None else monotonic
         self.clock, self.monotonic = clock, monotonic

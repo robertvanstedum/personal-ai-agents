@@ -1,0 +1,70 @@
+```
+Initiative:   INIT-2026-0037 MiniMoi 1.4
+Serves:       TECHNICAL_PLAN_1_4_DOOR_v0.3_2026-12-27.md, parts G and H; DESIGN_WORKING_NOTES_1_4_CHASSIS_v0.7_2026-12-26.md sections 3b and 4a; HANDOFF_CLAUDE_CODE_1_4_BUILD_DOOR_G_TO_J_2026-12-27.md
+Purpose:      Record what was built for the first part of the door, and the choices the builder made
+Departs:      Nothing
+Supersedes:   None
+Status:       draft · Grok · 27 December 2026 · build on branch grok/14-door · comments follow code-comments (candidate) · no push, merge or deployment
+```
+
+# Door, first part
+
+One shared check on who is calling and what they may do, good enough for Master Craftsman and Chief of Staff to use both tutors on staging. Written out of the build of parts G and H. Comments follow the installation's comments process (`code-comments`, candidate).
+
+## Why, the goal, and how we will know
+
+The owner: "We want one set of plumbing." 1.5's tutor work has no safe way in yet.
+
+**Goal.** A tutor accepts a request only from a proven caller, for the right installation and environment, with a current right, from exactly one running copy.
+
+**It worked when** the tests named in the brief pass with made-up data, the Board works as it does today, and 1.5 can move onto this without its own workarounds. This commit is part G only: a `dev` key is refused on staging, and the reverse.
+
+## Part G · names in the signed request
+
+**Being on the list does not open a route.** Each receiver keeps its own explicit set of environments it serves. A name must be on `names.environments()` and on that receiver's set. Nothing translates `production` into `prod`, or `dev` into `staging`.
+
+| Receiver | Its served set | Where |
+|---|---|---|
+| Signed request | `dev`, `staging`, `prod` | `SIGNED_REQUEST_ENVIRONMENTS` in `core/domain_api/contract.py`, used by `KeyProfile` and `Authenticator` |
+| Master Craftsman's tools | `dev`, `staging`, `prod` | `MC_TOOLS_ENVIRONMENTS` in `core/mc_tools/binding.py`, used by `service.py` |
+| The Board | `dev`, `staging`, `prod` | `BOARD_ENVIRONMENTS` in `domains/guild/board_operations.py`, used by `board_actions.py` and `board_headless_runner.py` |
+
+The three sets are equal today. They are three objects, not one shared constant, so a later name on the list does not open these routes until the receiver names it.
+
+The Board's present routes still work with `dev` and `prod`. Staging is now a name the Board can say; no host is switched in this change.
+
+### Inventory · every place that still allows only `dev` and `prod`
+
+Listed by name. Not changed in G, except the receivers in the table above.
+
+**Settings (by name only):** `MINIMOI_BOARD_ENV`, `MINIMOI_MC_TOOLS_ENV`, `MINIMOI_MC_LESSONS_ENV`, `MINIMOI_MC_GUEST_ACTIONS_ENV`. The staging host still calls itself `dev` in some of these; G does not translate that.
+
+**Checks and data shapes left as they are:**
+
+- `core/mc_tools/handoffs.py`
+- `core/mc_lessons/ledger.py`
+- `core/minimoi_actions/{receipts,installation,grants,context,standing_control,bindings,standing}.py`
+- `core/mc_learning/{floor_source,statement_journal,corrections,statements}.py`
+- `core/supervision/store.py`
+- `core/mc_delegation_dispatcher/store.py`
+- `core/shared_files/host_lookup.py`
+- `core/mc_delegation_runner/{host,cli,envelope}.py`
+- `core/agent_publisher/contracts.py`
+- `domains/cos/{board_tool,binding}.py`
+- `minimoi_portal/guild_ui/{jobs_wiring,mc_tools_wiring,api,supervision,standing_control_routes}.py`
+- `minimoi_portal/action_waiting/settings.py`
+- `scripts/mc_host/{runtime_install,agent_worker}.py`
+- `scripts/operations/provision_team_repositories.py`
+- `services/agent_coordinator/job_start_resolver.py`
+- `services/minimoi_actions/{runtime_listener,standing_ingress}.py`
+- `services/agent_terminal_return/{startup,passive,app}.py`
+
+`core/work_registers.py` allows `dev` and `production` (the word `production`, not `prod`). `core/activity` and `domains/cos` history already name `staging`.
+
+## Part H · where a request came from
+
+Built in the next commit on this branch.
+
+## What this does not do
+
+I-1 (one description of a caller, one decision) and J (keys and the lock) wait. The owner's instruction to this builder was to stop after G and H. 1.5's files are not edited. No secret, key or private text is in a log, an error, an address or a test.

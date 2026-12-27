@@ -1,7 +1,9 @@
 """Host-owned profiles and bounded wire values for domain API v1.
 
+Serves specs/door-first-part.md part G and specs/names-and-ids.md.
 This is independent of MC grants, browser sessions, and Library intake v1.
 Keys must be provisioned separately per actor/domain/environment.
+A name on the installation list grants no route.
 """
 from __future__ import annotations
 
@@ -10,10 +12,14 @@ import json
 import re
 from uuid import UUID
 
+from core import names
+
 MAX_REQUEST = 16 * 1024
 MAX_RESPONSE = 64 * 1024
 DOMAINS = frozenset({'german', 'portuguese', 'curator', 'guild'})
 IDENTIFIER = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
+# What this receiver serves. Membership of names.environments() is not enough.
+SIGNED_REQUEST_ENVIRONMENTS = frozenset({'dev', 'staging', 'prod'})
 
 
 class DomainError(ValueError):
@@ -30,6 +36,21 @@ class TransportUnknown(DomainError):
 def require(condition, code, status=400):
     if not condition:
         raise DomainError(code, status)
+
+
+def require_signed_environment(value, code='key_profile_invalid'):
+    """Return ``value`` when it is on the names list and this receiver serves it.
+
+    Refuses an unlisted name, a name this receiver does not serve, and any
+    silent stand-in (``production`` is not ``prod``). List membership grants
+    no route.
+    """
+    try:
+        names.require_environment(value)
+    except names.UnknownName:
+        raise DomainError(code) from None
+    require(value in SIGNED_REQUEST_ENVIRONMENTS, code)
+    return value
 
 
 def operation_id(value):
@@ -90,7 +111,8 @@ class KeyProfile:
     def __post_init__(self):
         require(all(isinstance(v, str) and IDENTIFIER.fullmatch(v) for v in (self.key_id, self.principal, self.actor)),
                 'key_profile_invalid')
-        require(self.environment in {'dev', 'prod'} and self.domain in DOMAINS, 'key_profile_invalid')
+        require_signed_environment(self.environment)
+        require(self.domain in DOMAINS, 'key_profile_invalid')
         require(isinstance(self.secret, bytes) and 32 <= len(self.secret) <= 256, 'key_profile_invalid')
         require(type(self.enabled) is bool and type(self.requests_per_minute) is int
                 and 1 <= self.requests_per_minute <= 600, 'key_profile_invalid')

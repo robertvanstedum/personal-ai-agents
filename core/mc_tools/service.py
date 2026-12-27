@@ -30,7 +30,7 @@ from core.minimoi_actions.receipts import _cursor
 
 from core import job_reach as reach
 from . import binding as binding_mod, catalogue, effects, host, offers
-from .binding import NotBound
+from .binding import NotBound, served_environment
 
 # Tools the task adapter answers that aren't named minimoi_task_*.
 TASK_ADAPTER_TOOLS = frozenset({"minimoi_build_item", "minimoi_helper_ask", "minimoi_helper_result", "minimoi_helper_review", "minimoi_work_read", "minimoi_work_save", "minimoi_initiative_read", "minimoi_planning_read", "minimoi_planning_write", "minimoi_repository_read", "minimoi_repository_save"})
@@ -363,7 +363,7 @@ class ToolService:
         """``connect()`` returns a new psycopg2 connection to the guild database (autocommit off).
         ``lessons`` is a LessonLedger (or None: lessons off). ``guests_lookup(email)`` returns an existing
         guest login with that email (or None); invites are refused while it is missing."""
-        if environment not in ("dev", "prod") or not principal:
+        if not served_environment(environment) or not principal:
             raise ValueError("tool_service_config_invalid")
         self._connect, self.principal, self.environment = connect, principal, environment
         self.allowed_agents = frozenset(allowed_agents)
