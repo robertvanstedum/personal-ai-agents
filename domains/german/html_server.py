@@ -2,6 +2,7 @@
 html_server.py — German language HTML interface.
 
 Both telegram_bot.py and html_server.py import from german_domain.
+Keep-all writing save: specs/keep-all-tutor-sessions.md (INIT-2026-0037).
 Run: venv/bin/python3 html_server.py
      PORT=8767 venv/bin/python3 html_server.py
 """
@@ -490,14 +491,21 @@ def api_write_save():
     user_id = _de_numeric_user_id()
     if user_id is None:
         return _identity_required_response()
-    entry = save_writing_entry(
-        mode=body.get("mode", "tagebuch"),
-        text_original=body.get("text_original", ""),
-        text_corrected=body.get("text_corrected", ""),
-        notes=body.get("notes", []),
-        context_title=body.get("context_title", ""),
-        user_id=user_id,
-    )
+    try:
+        entry = save_writing_entry(
+            mode=body.get("mode", "tagebuch"),
+            text_original=body.get("text_original", ""),
+            text_corrected=body.get("text_corrected", ""),
+            notes=body.get("notes", []),
+            context_title=body.get("context_title", ""),
+            user_id=user_id,
+        )
+    except Exception:
+        # An unreadable file must stay as it is; say the text was not saved
+        # (specs/keep-all-tutor-sessions.md). The generic API handler would
+        # only name the exception type.
+        app.logger.exception("German writing save failed")
+        return jsonify({"ok": False, "error": "the text was not saved"}), 500
     return jsonify({"ok": True, "id": entry["id"]})
 
 
