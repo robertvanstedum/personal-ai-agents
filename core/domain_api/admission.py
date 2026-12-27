@@ -29,6 +29,7 @@ class StoreLock:
     """Exclusive flock plus a thread lock for one rights directory.
 
     Nested use in one thread keeps the same fd. Another process waits.
+    A failed open or flock releases the thread lock and any opened descriptor.
     """
 
     def __init__(self, directory):
@@ -38,15 +39,26 @@ class StoreLock:
 
     def __enter__(self):
         self._thread.acquire()
-        depth = getattr(self._local, 'depth', 0)
-        if depth == 0:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
-            os.chmod(self.path, 0o600)
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            self._local.fd = fd
-        self._local.depth = depth + 1
-        return self
+        fd = None
+        try:
+            depth = getattr(self._local, 'depth', 0)
+            if depth == 0:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+                os.chmod(self.path, 0o600)
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                self._local.fd = fd
+                fd = None
+            self._local.depth = depth + 1
+            return self
+        except BaseException:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            self._thread.release()
+            raise
 
     def __exit__(self, *exc):
         try:

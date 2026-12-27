@@ -6,7 +6,7 @@ import time
 import pytest
 
 from core.domain_api.admission import (
-    Admission, Caller, RightsStore, caller_from_verified, tutor_right,
+    Admission, Caller, RightsStore, StoreLock, caller_from_verified, tutor_right,
 )
 from core.domain_api.contract import DomainError, KeyProfile, VerifiedRequest
 
@@ -359,3 +359,43 @@ def test_other_process_withdrawal_is_after_the_change(tmp_path):
     with pytest.raises(DomainError, match='right_withdrawn'):
         Admission(RightsStore(tmp_path), clock=lambda: NOW).check(
             CID, SAVE, expected=caller(), record_ok=True, live_turn=True)
+
+
+def test_store_lock_releases_on_open_and_flock_failure(tmp_path, monkeypatch):
+    lock = StoreLock(tmp_path)
+
+    def unavailable(*args, **kwargs):
+        raise OSError('fixture')
+
+    with monkeypatch.context() as patch:
+        patch.setattr('core.domain_api.admission.os.open', unavailable)
+        with pytest.raises(OSError):
+            with lock:
+                pytest.fail('entered')
+    acquired = threading.Event()
+
+    def retry():
+        with lock:
+            acquired.set()
+
+    waiter = threading.Thread(target=retry, daemon=True)
+    waiter.start()
+    assert acquired.wait(1)
+    waiter.join(1)
+
+    def fail_flock(*args, **kwargs):
+        raise OSError('flock')
+
+    with monkeypatch.context() as patch:
+        patch.setattr('core.domain_api.admission.fcntl.flock', fail_flock)
+        with pytest.raises(OSError):
+            with lock:
+                pytest.fail('entered')
+    acquired.clear()
+    waiter = threading.Thread(target=retry, daemon=True)
+    waiter.start()
+    assert acquired.wait(1)
+    waiter.join(1)
+    with lock:
+        with lock:
+            pass
