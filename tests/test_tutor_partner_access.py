@@ -245,7 +245,7 @@ def test_case_14_invented_words_send_nothing(world, seat):
             ('not_his_words', 'save', dict(turn_quotes=[world.sentence], reason_quote='It is useful')),
             ('not_his_words', 'save', dict(turn_quotes=[world.sentence], correction_quote='Correct it')),
             ('not_his_words', 'find', dict(query_quote='my secrets')),
-            ('topic_unknown', 'practice', dict(topic='anything'))):
+            ('practice_unavailable', 'practice', dict(topic='anything'))):
         said = use(operation, **fields)
         assert (said['status'], said['code']) == ('refused', code) and said['message']
     assert not sent and not world.saved() and world.kept(seat) == ''
@@ -511,6 +511,15 @@ def test_case_16_after_a_restart_an_unconfirmed_save_stays_unknown(world, seat):
     assert said['status'] == 'done', said
     assert len(world.saved()) == 1 and WHY not in world.kept(seat)
     world.provider.assert_called_once()
+
+
+@both
+def test_practice_is_refused_here_and_nothing_is_sent(world, seat):
+    client, sent = world.access[seat].partner.clients[world.language].client, []
+    client.exchange = lambda *args: sent.append(args)
+    said = world.turn(seat, 'Let me practise delivery')('practice', topic='delivery')
+    assert (said['status'], said['code'], sent) == ('refused', 'practice_unavailable', [])
+    assert 'not available yet' in said['message']
 
 
 @both
