@@ -607,8 +607,9 @@ def test_pending_then_open_or_stop(signed, tutor, seat, stop):
             table.exact.setdefault(route, RouteRule("question", frozenset({"2"}), frozenset({"POST"}), conversation=True))
             origin = RequestOrigin(req.origin.installation, req.origin.conversation_id, req.requesting_turn)
             body = dict(conversation_id=origin.conversation_id, requesting_turn=origin.turn_id)
+            send = partner.client.tell if table.rule(route).kind == "change" else partner.client.ask
             for _ in range(2):
-                assert partner.client.ask(route, body, origin=origin, capability=req.language+".tutor.save").body == {"stopped": True}
+                assert send(route, body, origin=origin, capability=req.language+".tutor.save").body == {"stopped": True}
             assert isinstance(partner.submit(req, recover_only=True), (Unknown, NotApplied))
     finally:
         resume.set()

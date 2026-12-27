@@ -9,6 +9,7 @@ import pytest
 from test_tutor_runtime import ledger, postgres, runtime, signed, tutor
 from core.domain_api.client import NotApplied, Verified
 from core.domain_operations.partner_tutor import PartnerTutor, PendingSave
+from core.domain_operations.tutor_sessions import MissingSave
 
 
 @pytest.mark.parametrize("seat", ["cos", "mc"])
@@ -77,7 +78,8 @@ def test_owner_changed_during_review_returns_no_receipt(tutor):
 
     provider.side_effect = swap
     assert store.submit(req.origin, req) is None
-    assert store.submit(req.origin, req, recover_only=True) is None
+    with pytest.raises(MissingSave):
+        store.submit(req.origin, req, recover_only=True)
     path, = saved
     path.write_bytes(saved[path])
     restored = store.submit(req.origin, req, recover_only=True)

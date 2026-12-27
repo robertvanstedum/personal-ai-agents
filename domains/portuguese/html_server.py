@@ -1819,15 +1819,22 @@ def api_pt_persona_advance():
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def install_partner_tutor(settings=None):
-    """INIT-2026-0036. The isolated host injects its signed trial settings before serving."""
-    if not settings:
-        return False
+    """INIT-2026-0036. Use injected or private trial settings. A missing or invalid setup leaves pages alone."""
     try:
+        if settings is None:
+            folder = os.environ.get("MINIMOI_TUTOR_DIR")
+            if not folder:
+                return False
+            from core.domain_operations.tutor_settings import load_trial
+            settings = load_trial("portuguese", folder)
         from core.domain_operations.tutor_startup import install_tutor
         from core.domain_operations.tutor_words import portuguese_rows
-        return install_tutor(app, language="portuguese", root=_PT_DATA_DIR,
-                             vocabulary_rows=lambda owner: portuguese_rows(_db_conn, owner),
-                             read_word=visible_word, settings=settings)
+        installed = install_tutor(app, language="portuguese", root=_PT_DATA_DIR,
+                                  vocabulary_rows=lambda owner: portuguese_rows(_db_conn, owner),
+                                  read_word=visible_word, settings=settings)
+        if installed:
+            app.config["PARTNER_TUTOR"] = settings
+        return installed
     except Exception:
         app.logger.warning("Partner tutor unavailable. Specialist pages remain available.")
         return False
