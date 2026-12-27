@@ -122,7 +122,7 @@ The decision is yes only when that one credential still has the named right, the
 
 Rights are `domain.thing.verb`. For the tutors the three verbs are `read`, `save` and `review`. Saving without review does not need the review right and does not call the model provider. A seat that may only read cannot save or ask for a review. Both `cos` and `mc` may hold these rights.
 
-The final check and the change share one lock with withdrawal (`Admission`). A withdrawal is either before the change, and refuses it, or after it. The same check is used before private words are returned, before a review is sent, and between Find and Open. A rights file that is missing or unreadable means no; the last good copy is not used.
+The final check and the change share one lock with withdrawal (`Admission`). A withdrawal is either before the change, and refuses it, or after it. The same check is used before private words are returned, before a review is sent, and between Find and Open. A rights file that is missing or unreadable means no; the last good copy is not used. When the verified caller is supplied, the live file must still name that same credential, kind, seat, principal, installation, environment, domain, proof and owner number. Turn and record facts are read inside the lock. Two handles on one store share the lock. The write is atomic. A model wait does not belong inside `change()`.
 
 ## Part 3b · staging on the partner-to-tutor path
 
@@ -148,4 +148,4 @@ A tutor takes an exclusive lock on a file in its own data folder, named for that
 
 ## What this does not do
 
-Historical migrations stay intact. 1.5's files are not edited. No secret, key or private text is in a log, an error, an address or a test. Host configuration, live keys and the private-network check are not applied. A file lock is not claimed to hold on a second host or on storage that does not keep `flock` (part O). The I-1 review's three tightening points (bind the live caller, evaluate turn/record inside the lock, share the rights-file lock across handles) are not closed in this commit.
+Historical migrations stay intact. 1.5's files are not edited. No secret, key or private text is in a log, an error, an address or a test. Host configuration, live keys and the private-network check are not applied. A file lock is not claimed to hold on a second host or on storage that does not keep `flock` (part O).

@@ -169,3 +169,87 @@ def test_caller_from_a_verified_request_omits_the_secret():
     assert described.seat == 'cos' and described.principal == 'robert'
     assert SAVE in described.rights and 'k' * 32 not in json.dumps(described.wire())
     assert described.proved_by == 'signed_request'
+
+
+def test_a_replaced_holder_is_refused(tmp_path):
+    original = caller()
+    store = store_with(tmp_path, original)
+    admission = Admission(store, clock=lambda: NOW)
+    admission.check(CID, SAVE, expected=original)
+    store.write(caller(numeric_user_id=8))
+    with pytest.raises(DomainError, match='scope_denied'):
+        admission.check(CID, SAVE, expected=original)
+
+
+def test_turn_and_record_are_read_inside_the_lock(tmp_path):
+    live = {'turn': True}
+    admission = Admission(store_with(tmp_path, caller()), clock=lambda: NOW)
+    started, result = threading.Event(), []
+
+    def hold():
+        with admission._lock:
+            started.set()
+            time.sleep(0.05)
+            live['turn'] = False
+
+    def waiter():
+        started.wait(1)
+        try:
+            admission.check(CID, SAVE, live_turn=lambda: live['turn'])
+            result.append('yes')
+        except DomainError as error:
+            result.append(error.code)
+
+    first = threading.Thread(target=hold)
+    second = threading.Thread(target=waiter)
+    first.start()
+    second.start()
+    first.join()
+    second.join()
+    assert result == ['record_refused']
+
+
+def test_two_handles_share_the_store_lock_and_damaged_expiry_is_refused(tmp_path):
+    store_with(tmp_path, caller())
+    first = Admission(RightsStore(tmp_path), clock=lambda: NOW)
+    second = Admission(RightsStore(tmp_path), clock=lambda: NOW)
+    started, result = threading.Event(), []
+
+    def hold():
+        with first._lock:
+            started.set()
+            time.sleep(0.05)
+            first.withdraw(CID)
+
+    def waiter():
+        started.wait(1)
+        try:
+            second.check(CID, SAVE)
+            result.append('yes')
+        except DomainError as error:
+            result.append(error.code)
+
+    one = threading.Thread(target=hold)
+    two = threading.Thread(target=waiter)
+    one.start()
+    two.start()
+    one.join()
+    two.join()
+    assert result == ['right_withdrawn']
+    path = tmp_path / (CID + '.json')
+    path.write_text(json.dumps({
+        'kind': 'agent', 'seat': 'cos', 'principal': 'robert', 'installation': 'production',
+        'environment': 'staging', 'domain': 'german', 'proved_by': 'signed_request',
+        'credential_id': CID, 'rights': [SAVE], 'expires_at': 'soon', 'withdrawn': False,
+        'numeric_user_id': 7,
+    }), encoding='utf-8')
+    with pytest.raises(DomainError, match='rights_unavailable'):
+        first.check(CID, SAVE)
+    path.write_text(json.dumps({
+        'kind': 'agent', 'seat': 'cos', 'principal': 'robert', 'installation': 'production',
+        'environment': 'staging', 'domain': 'german', 'proved_by': 'signed_request',
+        'credential_id': CID, 'rights': [SAVE], 'expires_at': NOW + 30, 'withdrawn': 1,
+        'numeric_user_id': 7,
+    }), encoding='utf-8')
+    with pytest.raises(DomainError, match='rights_unavailable'):
+        first.check(CID, SAVE)

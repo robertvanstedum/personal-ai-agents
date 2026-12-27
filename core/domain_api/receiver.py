@@ -143,8 +143,8 @@ class SignedReceiver:
         verified = self.verify(method=method, route=route, raw=raw, headers=headers,
                                capability=capability)
         self.revalidate(verified, capability=capability)
-        caller_from_verified(verified, kind='agent')
-        return admission.check(verified.profile.key_id, capability,
+        expected = caller_from_verified(verified, kind='agent')
+        return admission.check(verified.profile.key_id, capability, expected=expected,
                                record_ok=record_ok, live_turn=live_turn), verified
 
     def apply(self, verified, admission, capability, change, *, record_ok=True, live_turn=True,
@@ -152,11 +152,13 @@ class SignedReceiver:
         """Change under the lock, or report a save already made if the caller may still read it."""
         self.lock.require_signed()
         self.auth.revalidate(verified, capability=capability)
+        expected = caller_from_verified(verified, kind='agent')
         if already_done is not None:
-            admission.check(verified.profile.key_id, capability, record_ok=True, live_turn=True)
+            admission.check(verified.profile.key_id, capability, expected=expected,
+                            record_ok=True, live_turn=True)
             return already_done
         require(live_turn, 'record_refused', 403)
-        return admission.apply(verified.profile.key_id, capability, change,
+        return admission.apply(verified.profile.key_id, capability, change, expected=expected,
                                record_ok=record_ok, live_turn=live_turn)
 
     def close(self):
