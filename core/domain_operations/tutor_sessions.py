@@ -181,9 +181,9 @@ class TutorSessions:
             for path, row, record in pending:
                 _attach(row, replace(record, review_finished=True))
                 if data is None:
-                    write_document(path, row)
+                    write_document(path, row, mode=None)
             if data is not None and pending:
-                write_document(pending[0][0], data)
+                write_document(pending[0][0], data, mode=None)
             return len(pending)
 
     def end_review(self, pending, mark):
@@ -195,7 +195,7 @@ class TutorSessions:
             path, row = matches[0]
             def finish(outcome):
                 _attach(row, replace(pending, review_finished=True, review_outcome=outcome))
-                write_document(path, row if data is None else data)
+                write_document(path, row if data is None else data, mode=None)
             mark(finish)
 
     def _finish(self, pending, completed):
@@ -209,7 +209,7 @@ class TutorSessions:
             path, row = matches[0]
             _attach(row, completed)
             def finish():
-                write_document(path, row if data is None else data)
+                write_document(path, row if data is None else data, mode=None)
             if self.complete_review:
                 self.complete_review(pending, finish)
             elif self.guarded:

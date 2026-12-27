@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 
 
@@ -33,11 +34,17 @@ def read_document(path: Path) -> dict:
     return data
 
 
-def write_document(path: Path, data: dict):
-    """Publish a private JSON document atomically under the caller's session lock."""
+def write_document(path: Path, data: dict, *, mode: int | None = 0o600):
+    """Publish a JSON document atomically under the caller's session lock. Private to this account by default.
+
+    ``mode=None`` rewrites an existing file and leaves its readers as they are.
+    """
+    if mode is None:
+        mode = stat.S_IMODE(path.stat().st_mode)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".session-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
+            os.fchmod(out.fileno(), mode)
             json.dump(data, out, ensure_ascii=False, indent=2, allow_nan=False)
             out.flush()
             os.fsync(out.fileno())

@@ -392,3 +392,27 @@ def test_interrupted_review_closed_once_at_receiver_start(tutor):
     assert replay.reference == saved.reference and replay.review.status == "review unavailable"
     assert store.lookup(req.origin, saved.reference).review_finished
     provider.assert_not_called()
+
+
+def test_whoever_could_read_a_session_still_can(tutor, tmp_path):
+    """Other MiniMoi services read the tutors' own files. The partners' private records stay private."""
+    import os
+    from core.domain_operations.session_files import write_document
+    store, req, _, server, _ = tutor
+    usual = {"german": 0o600, "portuguese": 0o640}[store.language]
+    old = os.umask(0o022)
+    try:
+        _page_save(store, server)
+        store.submit(req.origin, req)      # publishes the exchange, then rewrites it with its correction
+        made = list(store.root.rglob("*session*/*.json"))
+        assert made and {p.stat().st_mode & 0o777 for p in made} == {usual}
+        if store.language == "german":
+            from domains.german.session_files import append_session
+            imported = append_session(tmp_path / "imported", {"date": "2026-12-27"}, prefix="", mode=0o666)
+            assert imported.stat().st_mode & 0o777 == 0o644
+        private = tmp_path / "private.json"
+        write_document(private, {})
+        assert private.stat().st_mode & 0o777 == 0o600
+        assert not list(tmp_path.rglob(".session-*"))
+    finally:
+        os.umask(old)

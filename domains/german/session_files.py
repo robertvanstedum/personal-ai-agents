@@ -7,9 +7,9 @@ from datetime import datetime
 import fcntl
 import json
 import os
-import tempfile
 from pathlib import Path
 import re
+import secrets
 
 
 def validate_session_date(date_str: str) -> str:
@@ -61,16 +61,21 @@ def session_lock(folder: Path):
         os.close(fd)
 
 
-def append_locked(folder: Path, data: dict, *, prefix: str = "session_") -> Path:
+def append_locked(folder: Path, data: dict, *, prefix: str = "session_", mode: int = 0o600) -> Path:
     """Allocate under the caller's lock and publish a complete new file without replacing an old one."""
     stem = next_session_id(data["date"], folder)
     path = folder / f"{stem}.json"
     data["session_id"] = prefix + stem
-    with tempfile.NamedTemporaryFile(dir=folder, mode="w", encoding="utf-8") as out:
-        json.dump(data, out, ensure_ascii=False, indent=2, allow_nan=False)
-        out.flush()
-        os.fsync(out.fileno())
-        os.link(out.name, path)
+    tmp = folder / f".session-{secrets.token_hex(8)}"
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(data, out, ensure_ascii=False, indent=2, allow_nan=False)
+            out.flush()
+            os.fsync(out.fileno())
+        os.link(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
     directory = os.open(folder, os.O_RDONLY)
     try:
         os.fsync(directory)
@@ -79,8 +84,8 @@ def append_locked(folder: Path, data: dict, *, prefix: str = "session_") -> Path
     return path
 
 
-def append_session(folder: Path, data: dict, *, prefix: str = "session_") -> Path:
+def append_session(folder: Path, data: dict, *, prefix: str = "session_", mode: int = 0o600) -> Path:
     """Serialize numbering and publication with partner sessions. No provider call holds this lock."""
     validate_session_date(data["date"])
     with session_lock(folder):
-        return append_locked(folder, data, prefix=prefix)
+        return append_locked(folder, data, prefix=prefix, mode=mode)

@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import threading
 
+from core.durable_files import FILE_MODE
 from core.domain_operations.session_files import read_document, session_lock, write_document
 
 
@@ -42,7 +43,7 @@ def history(path: Path) -> dict:
 def append_locked(path: Path, data: dict, row: dict):
     """Retain every session. Only page readers may limit the displayed rows."""
     data["sessions"].append(row)
-    write_document(path, data)
+    write_document(path, data, mode=FILE_MODE)
 
 
 def append_session(path: Path, row: dict):

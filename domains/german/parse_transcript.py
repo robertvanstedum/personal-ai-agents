@@ -95,7 +95,7 @@ def parse_transcript(raw_text: str, sessions_dir: Path) -> Path:
             "next_lesson_generated": False, "drill_mode": False,
             "drill_session": 0, "drill_total": 0,
         }
-        out_path = append_session(sessions_dir, session, prefix="")
+        out_path = append_session(sessions_dir, session, prefix="", mode=0o666)  # an import keeps the ordinary mode
         print(f"✅ Session saved: {out_path}")
         print(f"   Persona: {persona} | Scenario: {scenario} | Turns: {len(turns)}")
         return out_path
@@ -214,7 +214,7 @@ def parse_transcript(raw_text: str, sessions_dir: Path) -> Path:
         "drill_total": drill_total,
     }
 
-    out_path = append_session(sessions_dir, session, prefix="")
+    out_path = append_session(sessions_dir, session, prefix="", mode=0o666)  # an import keeps the ordinary mode
     print(f"✅ Session saved: {out_path}")
     print(f"   Persona: {persona} | Scenario: {scenario} | Turns: {len(turns)}")
     return out_path

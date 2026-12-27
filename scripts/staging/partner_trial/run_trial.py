@@ -111,24 +111,26 @@ class Host:
 
 def switched_off(tag):
     """Each image's own start command, with no new setting. This is what a release with the parts off starts."""
-    plain = dict(german=8767, portuguese=8770)
+    plain = dict(german=8767, portuguese=8770, cos=8769, mc=5001)
     fine = True
     for name, port in plain.items():
+        route = 'sources' if name in ('cos', 'mc') else 'tutor/stops'
+        language = 'german' if name in ('cos', 'mc') else name
         box = PREFIX + "off"
         docker("run", "-d", "--name", box, "--network", "none", *LIMITS, "-e", "FLASK_SECRET=synthetic",
-               "-e", "MINIMOI_ROLE=standby", f"minimoi-trial/{IMAGES[name]}:{tag}")
+               "-e", "MINIMOI_ROLE=standby", "-e", "PORTAL_SECRET_KEY=" + "made-up-" * 8, f"minimoi-trial/{IMAGES[name]}:{tag}")
         try:
             probe = ("import urllib.request as u,urllib.error as e\n"
                      f"print(u.urlopen('http://127.0.0.1:{port}/health',timeout=5).status)\n"
-                     "try: print(u.urlopen(u.Request('http://127.0.0.1:%d/internal/domain-api/v1/%s/tutor/stops',"
-                     "data=b'{}',method='POST'),timeout=5).status)\nexcept e.HTTPError as x: print(x.code)" % (port, name))
+                     "try: print(u.urlopen(u.Request('http://127.0.0.1:%d/internal/domain-api/v1/%s/%s',"
+                     "data=b'{}',method='POST'),timeout=5).status)\nexcept e.HTTPError as x: print(x.code)" % (port, language, route))
             for _ in range(30):
                 time.sleep(1)
                 said = docker("exec", box, "python", "-c", probe, check=False)
                 if said.returncode == 0:
                     break
             good = said.returncode == 0 and said.stdout.split() == ["200", "404"]
-            print(f"switched off, {name}: {'healthy, no tutor route' if good else 'FAILED ' + said.stdout[-400:]}")
+            print(f"switched off, {name}: {'healthy, no tutor route' if good else 'FAILED ' + said.stdout[-400:] + docker('logs', '--tail', '15', box, check=False).stdout}")
             fine &= good
         finally:
             docker("rm", "-f", box, check=False)

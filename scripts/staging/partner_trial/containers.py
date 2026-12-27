@@ -65,6 +65,9 @@ def start(self, name, role, cfg, environ):
     values = dict(self.clean_environ(), **environ)
     values.pop("PATH")
     values["PYTHONPATH"] = "/app:/app/trial_tests:/app/domains/german:/app/domains/portuguese"
+    if name == "mc":
+        # The portal image is a production image and refuses to load without a strong key. This one is made up.
+        values["PORTAL_SECRET_KEY"] = "made-up-for-the-trial-" + "0" * 42
     root = str(self.root)
     paths = {v for v in (*values.values(), *cfg.values()) if isinstance(v, str) and v.startswith(root + "/")}
     folders = {str(self.root / Path(p).relative_to(root).parts[0]) for p in paths}
