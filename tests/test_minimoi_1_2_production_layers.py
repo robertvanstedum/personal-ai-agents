@@ -32,14 +32,15 @@ FAILOVER_TIERS = ["minimoi-gateway/minimoi-openai-strong", "minimoi-gateway/mini
                   "minimoi-gateway/minimoi-anthropic-strong", "minimoi-gateway/minimoi-anthropic-mid", "minimoi-gateway/minimoi-anthropic-low"]
 
 
-def test_cos_runs_on_grok_with_the_plan_still_configured_and_claude_as_failover():
+def test_cos_runs_on_grok_unless_the_host_says_otherwise_with_the_plan_still_configured_and_claude_as_failover():
     env = _compose(LAYERS[0])["services"]["cos-agent-a"]["environment"]
-    assert env["COS_PLAN_MODEL"] == "openai/gpt-6-astra"
-    assert env["COS_PLAN_ROUTES"] == "openai/gpt-6-sol,openai/gpt-6-luna"
+    assert env["COS_PLAN_MODEL"] == "${MINIMOI_COS_PLAN_MODEL:-openai/gpt-6-astra}"
+    assert env["COS_PLAN_ROUTES"] == "${MINIMOI_COS_PLAN_ROUTES:-openai/gpt-6-sol,openai/gpt-6-luna}"
     assert env["COS_RUNTIME_MODEL_ACCESS"] == "plan"
     # MC's twin (#567 wave 2): the deep and light aliases, reached only through cos-conversation's depth_routes.
     assert env["COS_METERED_ROUTES"] == XAI_TIERS + ",minimoi-gateway/minimoi-xai-strong-deep,minimoi-gateway/minimoi-xai-strong-light"
-    assert env["COS_PRIMARY_ROUTE"] == "minimoi-gateway/minimoi-xai-strong"
+    # `-`, not `:-`: an empty setting on the host is a choice (the plan model), not a missing one.
+    assert env["COS_PRIMARY_ROUTE"] == "${MINIMOI_COS_PRIMARY_ROUTE-minimoi-gateway/minimoi-xai-strong}"
     assert "xai" not in env["COS_FAILOVER_ROUTES"]
     assert env["COS_FAILOVER_ROUTES"].split(",") == FAILOVER_TIERS
     # CoS's capped key stays where docker-compose.prod.yml mounts it, the path the code reads by default.
@@ -68,7 +69,7 @@ def test_mc_plan_settings_are_required_and_have_no_compose_default():
     pair = template["roles"]["mc-conversation"]["depth_routes"]
     deep, light = route_of(template, pair["deep"]), route_of(template, pair["light"])
     assert env["MC_METERED_ROUTES"] == XAI_TIERS + f",{deep['provider']}/{deep['model']},{light['provider']}/{light['model']}"
-    assert env["MC_PRIMARY_ROUTE"] == "minimoi-gateway/minimoi-xai-strong"
+    assert env["MC_PRIMARY_ROUTE"] == "${MINIMOI_MC_PRIMARY_ROUTE-minimoi-gateway/minimoi-xai-strong}"
     assert "xai" not in env["MC_FAILOVER_ROUTES"]
     assert env["MC_FAILOVER_ROUTES"].split(",") == FAILOVER_TIERS
 
