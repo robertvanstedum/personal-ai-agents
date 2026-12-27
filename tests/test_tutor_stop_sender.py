@@ -208,8 +208,13 @@ def test_a_stop_ends_a_running_correction_at_the_tutor(runtime, signed, tutor, r
         http.shutdown()
         worker.join()
         http.server_close()
-    # The tutor does not say after a Stop that the save was made, so it is not known here.
-    assert said['status'] == 'unknown' and corrected not in json.dumps(said)
+    # Joint contract §8.5: keep the signed receipt, but the stopped tool
+    # receives no reference, correction or selected words.
+    assert (said["status"], said["code"], said["data"]) == ("done", "saved_turn_ended", {})
+    assert corrected not in json.dumps(said) and item.turns[-1].text not in json.dumps(said)
+    journal, = folder.glob("*.json")
+    saved = json.loads(journal.read_text())
+    assert "selection" not in saved and saved["receipt"]["reference"]["domain"] == item.language
     provider.assert_called_once()
     kept = json.dumps([json.loads(p.read_text()) for p in store.root.rglob('*.json')], ensure_ascii=False)
     assert corrected not in kept
