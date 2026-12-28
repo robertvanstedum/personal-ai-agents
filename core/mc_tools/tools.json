@@ -2990,6 +2990,36 @@
           }
         }
       }
+    },
+    {
+      "name": "minimoi_curator_save",
+      "capability": "library.link.save",
+      "label": "Save to Curator",
+      "description": "Save one link (an article, talk, video or page) into the owner's Curator Library when he asks you to save, keep, file or send something to Curator or to his library, in any wording. His request is the approval, so do not ask again. url is the full link: the one he gave, one already in this chat, or one you just found for him. Never make a link up. title is the piece's real title if you know it. reason_quote is why he wants it, copied exactly from his own messages; leave it out if he gave no reason, and never write one for him. Call it once per link, at most five in one message. Only the link, title and reason are kept; Curator does not read the article. When it is done, tell him in one sentence what was saved. This is not the Board, the Build Log or the Action Log.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 3000
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "reason_quote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        }
+      }
     }
   ]
 }

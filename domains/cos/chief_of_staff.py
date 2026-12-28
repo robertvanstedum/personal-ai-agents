@@ -1251,6 +1251,12 @@ def _telegram_send():
     return from_environ(os.environ, bindings=_bindings, history=_history)
 
 
+def _curator_save():
+    """cos_curator: a link into Curator's Library on the owner's request. None unless its layer is on the host."""
+    from domains.cos.curator_save import from_environ
+    return from_environ(os.environ, history=_history)
+
+
 def _vault_tool():
     """cos_vault (#841): the Vault on demand, when its URL and token are set. The token stays in cos-scheduler."""
     return vault_context.from_environ(os.environ, evidence=_vault_evidence, history=_history)
@@ -1347,7 +1353,7 @@ def _start_tool_listener():
                                     vault=_vault_tool(), own_action=action_changed or _catch_up().own_action,
                                     action_log=action_log,
                                     restarted=_warm_up.restarted, meeting_open=_meeting_open(),
-                                    connect_tutor=_tutor_tool),
+                                    connect_tutor=_tutor_tool, curator_save=_curator_save()),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
     print(f"   CoS tool listener: port {port} ✅")

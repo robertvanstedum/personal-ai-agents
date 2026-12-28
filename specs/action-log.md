@@ -310,7 +310,7 @@ Only on the owner's word, with a ticket. Every step is by hand on the host, as r
 **What must be true first**
 
 1. The production release holds this code and runs with `MINIMOI_ACTION_LOG` unset. Nothing changes for anyone. The service must have the new code first, because older code refuses to start on seat records that name the new permission.
-2. Master Craftsman's production policy, `services/mc_operations/policy/mc-policy.prod.json`, holds the two rules `actions_read_v1` and `actions_write_v1`. They are copied from the example policy, in revision `mc-prod-20261227-tutors-actions`, and arrive with his own release. The second rule lets him save without asking each time, so the owner approves that exact policy in his own words: `deploy_mc_container_ec2.sh approve-policy "<the owner's words>"`.
+2. Master Craftsman's production policy, `services/mc_operations/policy/mc-policy.prod.json`, holds the two rules `actions_read_v1` and `actions_write_v1`. They are copied from the example policy, in revision `mc-prod-20261228-curator`, and arrive with his own release. The second rule lets him save without asking each time, so the owner approves that exact policy in his own words: `deploy_mc_container_ec2.sh approve-policy "<the owner's words>"`.
 3. The owner knows that the worker stops sharing the service's folders. That is part of step 2 below.
 
 **The steps, in order**

@@ -40,7 +40,8 @@ class LibraryIntake:
     def capture(self, **fields):
         return self._capture(None, **fields)
 
-    def _capture(self, before_write, *,principal,on_record,operation_id,url,comment='',title=None,publisher=None,publication_date=None,sections=None,tags=None,source_claims=None,interpretation=None):
+    def _capture(self, before_write, *,principal,on_record,operation_id,url,comment='',title=None,publisher=None,publication_date=None,sections=None,tags=None,source_claims=None,interpretation=None,saved_by=None):
+        need(saved_by in (None,'cos','mc'),'library_partner_invalid')
         need(principal=='robert'and on_record is True,'library_owner_on_record_required')
         need(words(operation_id,160),'library_operation_id_required')
         need(words(comment,4000,optional=True)and words(title,200,optional=True)and words(publisher,200,optional=True)and words(publication_date,80,optional=True),'library_metadata_invalid')
@@ -49,6 +50,7 @@ class LibraryIntake:
         # Missing source metadata remains missing; URL/host are not claimed as a
         # fetched title/publisher or successful source retrieval.
         request={'url':canonical,'original_url':url,'comment':comment,'title':title,'publisher':publisher,'publication_date':publication_date,'sections':sections,'tags':tags,'source_claims':source_claims,'interpretation':interpretation}
+        if saved_by is not None:request['saved_by']=saved_by
         fingerprint=hashlib.sha256(json.dumps(request,sort_keys=True).encode()).hexdigest();key=hashlib.sha256(operation_id.encode()).hexdigest();now=datetime.now(timezone.utc).isoformat()
         with prefs.locked(self.path):
             data=prefs.load(self.path);history=data['feedback_history'];matches=[]
@@ -56,6 +58,7 @@ class LibraryIntake:
             need(type(operations)is dict and len(operations)<=4096,'library_operations_invalid')
             if key in operations:
                 prior=operations[key];need(prior['request_sha256']==fingerprint,'library_idempotency_conflict')
+                need('withdrawn_at'not in prior,'library_save_was_taken_back')
                 prefs.confirm(self.path,data.original_sha256)
                 return {**prior,'repeated':True}
             need(len(operations)<4096,'library_operation_bound')
@@ -74,7 +77,8 @@ class LibraryIntake:
             # Existing Library API already merges by URL; annotate its oldest
             # canonical preference entry instead of a new duplicate row.
             entry=matches[0]if matches else None;duplicate=entry is not None or bookmarked is not None
-            if entry is None:
+            made_entry=entry is None
+            if made_entry:
                 identity=str(bookmarked[0])if bookmarked else 'owner-'+hashlib.sha256(canonical.encode()).hexdigest()[:24]
                 entry={'article_id':identity,'url':bookmarked[1]['url']if bookmarked else canonical,'title':title or (bookmarked[1].get('title')if bookmarked else None)or canonical,'source':publisher or'Unknown publisher','category':'owner_intake','timestamp':now,'your_words':comment,'saved_from':'owner_library_intake'}
                 history.setdefault(now[:10],{'liked':[],'saved':[]}).setdefault('saved',[]).append(entry)
@@ -87,7 +91,7 @@ class LibraryIntake:
             need(len(intake['operations'])<512 and len(intake['comments'])<512 and len(intake['annotations'])<512,'library_item_history_bound')
             revision=intake['revision']+1
             if comment:intake['comments'].append({'by':principal,'at':now,'text':comment})
-            intake['annotations'].append({'submitted_by':principal,'metadata_origin':'owner_supplied_not_fetched','at':now,'title':title,'publisher':publisher,'publication_date':publication_date,'sections':sections,'tags':tags,'source_claims':source_claims,'agent_interpretation':interpretation,'source_content':'not_fetched','original_url':url})
+            intake['annotations'].append({'submitted_by':principal,'metadata_origin':'owner_supplied_not_fetched','at':now,'title':title,'publisher':publisher,'publication_date':publication_date,'sections':sections,'tags':tags,'source_claims':source_claims,'agent_interpretation':interpretation,'source_content':'not_fetched','original_url':url,**({'saved_by':saved_by,'operation':key,'made_entry':made_entry}if saved_by else{})})
             intake['revision']=revision
             receipt={'result':'already_saved_attached'if duplicate else'saved','article_id':entry.get('article_id')or entry.get('url'),'url':canonical,'revision':revision,'path':str(self.path),'library_link':'/app/curator/curator_library.html','request_sha256':fingerprint,'source_content':'not_fetched','tags_status':'descriptive_correctable','tags':tags,'sections':sections,'metadata_origin':'owner_supplied_not_fetched','repeated':False}
             intake['operations'][key]=receipt

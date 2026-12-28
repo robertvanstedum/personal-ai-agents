@@ -2,6 +2,7 @@
 All read/modify/write callers must hold locked(); write() nests safely. No models.
 """
 from contextlib import contextmanager
+from datetime import datetime,timezone
 import fcntl
 import json
 import os
@@ -32,6 +33,39 @@ def _path(path):
     need(path.parent.is_dir(),'preferences_parent_missing')
     return path
 
+def _publish(path,raw):
+    """Replace one small private file whole, and keep it durable."""
+    fd,tmp=tempfile.mkstemp(prefix='.curator-preferences-',dir=path.parent)
+    try:
+        with os.fdopen(fd,'wb')as f:f.write(raw);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,path)
+        d=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:os.fsync(d)
+        finally:os.close(d)
+    finally:
+        if os.path.lexists(tmp):os.unlink(tmp)
+
+def _adopt_restart(marker,held_by,domain,expected):
+    """Under the writer lock: a server that restarted has a new boot, and its first write makes the folder its own again.
+
+    The same rule as the work registers (core/work_registers.py). A Mac and a Linux machine sharing one folder never pass:
+    the lock does not hold between them. A boot never comes back, so one that was left behind and asks again is a second
+    machine writing here, and is refused."""
+    try:recorded=json.loads(held_by)['writer_domain']
+    except (ValueError,TypeError,KeyError):raise PreferencesRefused('preferences_writer_domain_changed')from None
+    need(isinstance(recorded,str)and recorded.startswith('Linux:')and domain.startswith('Linux:'),'preferences_writer_domain_changed')
+    past=marker.with_name('.curator-preferences-restarts.json')
+    try:
+        fd=os.open(past,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,'rb')as f:moves=json.loads(f.read(MAX_BYTES))
+        left={move['from']for move in moves}
+    except FileNotFoundError:moves,left=[],set()
+    except (OSError,ValueError,TypeError,KeyError):raise PreferencesRefused('preferences_restart_record_refused')from None
+    need(domain not in left,'preferences_writer_domain_changed')
+    moves.append({'from':recorded,'to':domain,'at':datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')})
+    _publish(past,(json.dumps(moves)+'\n').encode())       # first, so a boot that is left behind is always on record
+    _publish(marker,expected)
+
 @contextmanager
 def locked(path):
     path=_path(path);key=str(path)
@@ -61,7 +95,11 @@ def locked(path):
             actual=marker.lstat();need(stat.S_ISREG(actual.st_mode)and actual.st_uid==os.geteuid()and actual.st_nlink==1 and stat.S_IMODE(actual.st_mode)==0o600,'preferences_domain_marker_refused')
             marker_fd=os.open(marker,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
             try:
-                need(os.read(marker_fd,256)==expected,'preferences_writer_domain_changed')
+                held_by=os.read(marker_fd,256)
+                if held_by!=expected:
+                    _adopt_restart(marker,held_by,domain,expected)
+                    os.close(marker_fd);marker_fd=os.open(marker,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+                need((held_by if held_by==expected else os.read(marker_fd,256))==expected,'preferences_writer_domain_changed')
                 # Matching bytes are not proof that a previous publication was
                 # durable. Reconcile the exact retained marker before any write.
                 try:

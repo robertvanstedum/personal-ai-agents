@@ -11,7 +11,7 @@ const fetchImpl = async (url, options) => {
 };
 const context = {sessionKey: c.session, agentId: c.agent, runId: c.run, toolCallId: c.call,
   fsPolicy: {workspaceOnly: true}, workspaceDir: '/ws/' + c.agent};
-const common = {tutorEnabled: true, token: c.token, tokenFile: '/secure/token', agents: [c.agent], instance: c.instance, fetchImpl};
+const common = {tutorEnabled: true, curatorEnabled: true, token: c.token, tokenFile: '/secure/token', agents: [c.agent], instance: c.instance, fetchImpl};
 let tools, sealed;
 if (c.seat === 'cos') {
   const {toolFactory, hook, endpointUrl} = await import('../docker/cos-agent-a/plugins/cos-bound/index.mjs');

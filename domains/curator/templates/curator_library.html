@@ -728,7 +728,8 @@
 
   <div class="table-wrap">
     <div class="loading" id="loading">Loading your library</div>
-    <table id="library-table" style="display:none">
+    <a id="partner-saves-link" href="/partner-saves" hidden></a>  <!-- here, not in the script: the portal corrects links only in the page -->
+<table id="library-table" style="display:none">
       <thead>
         <tr>
           <th class="sortable" data-col="date" data-dir="desc">Date ↓</th>
@@ -903,6 +904,7 @@ function render() {
       <td class="td-title">
         <div class="article-title">${escHtml(a.title)}</div>
         ${noteHtml}
+        ${a.saved_by ? `<div class="article-note" onclick="event.stopPropagation()">Saved by ${a.saved_by === 'cos' ? 'Chief of Staff' : 'Master Craftsman'} · <a href="${escHtml(document.getElementById('partner-saves-link').getAttribute('href'))}">Partner saves</a></div>` : ''}
         ${appearancesHtml}
       </td>
       <td class="td-source"><span class="source-name">${escHtml(a.source||'')}</span></td>

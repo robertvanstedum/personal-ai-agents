@@ -13,7 +13,7 @@ A release alone switches nothing on. Everything stays off until the layer file i
 | Chief of Staff's tool | `COS_PARTNER_TUTOR`, set by the layer | the layer is not there |
 | Master Craftsman's tool | `MC_PARTNER_TUTOR=1` for his own project | not set, or 0 |
 
-Master Craftsman's rules must also allow the two tools. They are in `mc-policy.prod.json`, revision `mc-prod-20261227-tutors-actions`, and count only once the owner has approved that exact file on the host. The same file adds the Action Log's two rules, so the owner is asked once. He is told that saving at a tutor and saving an action then need no question each time. The Action Log stays off until its own steps are done ([action-log.md](action-log.md)).
+Master Craftsman's rules must also allow the two tools. They are in `mc-policy.prod.json`, revision `mc-prod-20261227-tutors-actions` (later revisions keep them), and count only once the owner has approved that exact file on the host. The same file adds the Action Log's two rules, so the owner is asked once. He is told that saving at a tutor and saving an action then need no question each time. The Action Log stays off until its own steps are done ([action-log.md](action-log.md)).
 
 Master Craftsman's flag needs an image of his that has this version of `docker/mc-agent-container/start.sh`.
 
@@ -40,7 +40,9 @@ Each step waits for the one before it. The owner's yes comes first.
 4. Set `MINIMOI_PARTNER_TUTOR_ROOT=/opt/minimoi/partner-tutors` in `/opt/minimoi/.env`, and put the layer file beside the other layers.
 5. Run the scoped release at the running version for `german`, `portuguese`, `portal`, `cos-scheduler` and `cos-agent-a`.
 6. Set `MC_PARTNER_TUTOR=1` for Master Craftsman's project and recreate his agent.
-7. Check the logs. Each service that refuses its settings says so in one line and keeps running without the tutors.
+7. Check the logs. Each service that refuses its settings says so in one line and keeps running without the tutors. Chief of Staff's scheduler and agent also say when they are on. The portal and the two tutors say nothing then.
+
+The tutors and the Action Log share the setting `MINIMOI_INSTALLATION`. It must be the name the tutor keys were made for, which is `production` unless step 3 was given another. With any other name both partners and both tutors stay off.
 
 ## Checking
 
