@@ -184,7 +184,7 @@ const OUTPUT_SPEC = {
 // INIT-2026-0036 Language. The listener supplies the owner's turn and selected wording.
 const TUTOR_SPEC = {
   name: 'cos_tutor', label: 'German or Portuguese tutor',
-  description: "Save by turn_quotes, find by query_quote, open by returned reference, practise by topic or check vocabulary by word_quote from the owner request. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request. To add a word to the tutor's word list, save with word_quote (the word exactly as written in the chat), a short English word_meaning and, if useful, one word_example in your own words; quote the owner's request as the turn when no other turn fits.",
+  description: "The owner's German and Portuguese tutors. save keeps part of this chat: quote a piece of each turn in turn_quotes. To add a word to the owner's word list use operation save, never word: turn_quotes with the owner's request, word_quote (the word exactly as written in the chat), a short English word_meaning on one line and, if useful, one word_example on one line. The meaning and example may be your own words. word only looks up whether word_quote from the owner's request is already in the list and adds nothing. find uses query_quote, open a returned reference. Quote exact passages for the host to verify. Never invent a quote. Supply correction_quote only for an explicit owner request.",
   parameters: {type: 'object', additionalProperties: false, required: ['operation','language'],
     properties: {operation: {type: 'string', enum: ['save', 'find', 'open', 'practice', 'word']},
       language: {"type": "string", "enum": ["german", "portuguese"]},
@@ -247,7 +247,11 @@ export function toolFactory({tutorEnabled = false, outputEnabled = false, endpoi
         if (!keys || !Object.hasOwn(args, keys[0]) || !Object.hasOwn(args, 'language') ||
             !Object.entries(args).every(([k,v]) => ['operation','language',...keys].includes(k) &&
               valid(spec.parameters.properties[k],v))) {
-          return text('Use only an approved tutor selection.', {status:'refused',code:'arguments_invalid'});
+          return text("Those fields do not fit this operation, so nothing was sent to the tutor and nothing was saved by this call. " +
+            (args.operation === 'word' && (Object.hasOwn(args, 'word_meaning') || Object.hasOwn(args, 'turn_quotes')) ?
+              'word only looks a word up. To add it, use operation save with the same fields.' :
+              Object.hasOwn(fields, args.operation) ? `${args.operation} takes language and ${fields[args.operation].join(', ')}.` : 'Use save, find, open or word.'),
+            {status:'refused',code:'arguments_invalid'});
         }
       }
       if (signal?.aborted) return text('CoS did not send this call, so nothing was done.', {status: 'refused', code: 'not_sent'});

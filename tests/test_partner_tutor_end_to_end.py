@@ -33,6 +33,7 @@ from test_tutor_runtime import AUTH, DIGEST, _policy, ledger
 
 ENV, INSTALL = os.environ.get('PARTNER_TUTOR_TEST_ENV', 'staging'), 'production'
 ROOT = Path(__file__).resolve().parents[1]
+NODE = shutil.which('node')
 NAMES = dict(cos="Chief of Staff", mc="Master Craftsman")
 WORDS = dict(german=("Rechnung", "invoice"), portuguese=("fatura", "invoice"))
 
@@ -263,8 +264,17 @@ class Talk:
             tool = 'cos_tutor' if self.seat == 'cos' else 'minimoi_tutor_' + ('save' if operation == 'save' else 'read')
             headers = {**AUTH, prefix + 'Session': f'agent:{agent}:openai-user:{user}', prefix + 'Agent': agent,
                        prefix + 'Run': run, prefix + 'Instance': self.on.instance, prefix + 'Tool-Call': 'call-' + uuid4().hex}
-            return _post(port, f'/internal/{self.seat}/v1/tools/{tool}',
-                         {'arguments': dict(operation=operation, language=self.language, **fields)}, headers)
+            arguments = dict(operation=operation, language=self.language, **fields)
+            if not NODE:                # the staging trial's driver has no Node, so the plugins are not part of that trial
+                return _post(port, f'/internal/{self.seat}/v1/tools/{tool}', {'arguments': arguments}, headers)
+            # Through the partner's own plugin, as a live model's call goes. A call refused there never reaches the host.
+            told = dict(seat=self.seat, port=port, token=AUTH['Authorization'].removeprefix('Bearer '), agent=agent,
+                        session=headers[prefix + 'Session'], run=run, instance=self.on.instance, tool=tool,
+                        call=headers[prefix + 'Tool-Call'], arguments=arguments)
+            done = subprocess.run([NODE, str(ROOT / 'tests/partner_tutor_plugin_call.mjs')], input=json.dumps(told),
+                                  capture_output=True, text=True, timeout=60)
+            assert done.returncode == 0, done.stderr[-2000:]
+            return json.loads(done.stdout)
         use.stop = stop
         return use
 
@@ -505,3 +515,57 @@ def test_a_word_needs_the_chat_and_a_meaning(running, language):
     assert use('save', turn_quotes=['Add'], word_quote=word)['code'] == 'word_incomplete'
     assert use('save', turn_quotes=['Add'], word_quote=word, word_meaning='two\nlines')['code'] == 'word_invalid'
     assert use('word', word_quote=word)['data']['matches'] == []
+
+
+# What live models sent on staging on 28 December, letter for letter, with the made-up chats they answered.
+ASKED = 'Can you send Praxis to store as a vocabulary word for me in German domain'
+LIVE = dict(
+    cos=([('What is a common word for practice auf Deutsch?',
+           '**Übung** means “practice” as a noun; **üben** means “to practice.”\n\n“I practice German” → **Ich übe Deutsch.**'),
+          ('when do you use Praxis versus Übung?',
+           '**Praxis** is practice as **real-world application or experience**: *In der Praxis ist es schwieriger* — '
+           '“In practice, it’s harder.”'),
+          ('Wir machen mehr Praxis als Übung.', 'Kleine Korrektur: **„Wir machen mehr Praxis“** klingt unnatürlich.')],
+         dict(turn_quotes=[ASKED], word_quote='Praxis',
+              word_meaning='practice; real-world application or practical experience (also a doctor’s office)',
+              word_example='In der Praxis ist es schwieriger.')),
+    mc=([('What is a common word for practice auf Deutsch?', '**Übung** is a common word for “practice.”'),
+         ('when do you use Praxis versus Übung?', '**Praxis** means practical, real-world experience: *In der Praxis ist es anders*.'),
+         ('Wir machen mehr Praxis als Übung.', 'Natürlicher wäre: **„Wir machen mehr praktische Arbeit als Übungen.“**')],
+        dict(turn_quotes=[ASKED], word_quote='Praxis',
+             word_meaning='practical experience; real-world application (as opposed to theory)',
+             word_example='In der Praxis ist es anders.')))
+
+
+@both
+def test_the_calls_live_models_made_add_the_word(running, seat):
+    chat, fields = LIVE[seat]
+    talk = Talk(running, seat, 'german')
+    for said, reply in chat:
+        talk.say(said, reply)
+    use = talk.ask(ASKED)
+    # Grok chose the look-up with the fields of a save. It is told which operation adds a word.
+    if seat == 'cos':
+        wrong = use('word', **fields)
+        assert wrong['status'] == 'refused' and (not NODE or 'use operation save' in wrong['message']), wrong
+    saved = use('save', **fields)
+    assert saved['status'] == 'done' and saved['data']['word'] == dict(text='Praxis', outcome='added'), saved
+    row, = use('word', word_quote='Praxis')['data']['matches']
+    assert row['english'] == fields['word_meaning']
+    import re
+    article, = [part for part in _page(running, 'german').split('</article>') if fields['word_example'] in part]
+    _page(running, 'german', form=dict(token=re.search('name="token" value="([^"]+)"', article)[1], confirm='yes'))
+    assert use('word', word_quote='Praxis')['data']['matches'] == []
+
+
+def test_every_field_a_save_may_carry_is_let_through_by_both_plugins():
+    """The host, the two tool lists and the two plugins each name the fields. One that lags refuses a correct call."""
+    from core.domain_operations.owner_choice import _FIELDS
+    from core.mc_tools.catalogue import TOOLS
+    import re
+    needed, more = _FIELDS['save']
+    fields = (needed | more) - {'language'}
+    assert set(TOOLS['minimoi_tutor_save']['parameters']['properties']) == fields | {'operation', 'language'}
+    for plugin in ('docker/cos-agent-a/plugins/cos-bound', 'services/mc_operations/plugins/minimoi-tools'):
+        listed, = re.findall(r"save:\[([^\]]+)\]", (ROOT / plugin / 'index.mjs').read_text())
+        assert set(re.findall(r"'(\w+)'", listed)) == fields, plugin

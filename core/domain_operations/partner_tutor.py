@@ -263,7 +263,8 @@ class PartnerTutor:
                 if any(previous.get(k) != v for k, v in identity.items()):
                     return _refuse("selection_changed")
                 if set(previous) == {*identity, "refused"}:
-                    return _refuse("save_refused")
+                    return dict(status="refused", code="save_refused",
+                                message="The tutor already refused this save, so nothing was saved.")
                 if "selection" in previous:
                     if previous != pending:
                         raise ValueError("damaged pending request")
@@ -318,7 +319,7 @@ class PartnerTutor:
             if result.code == "word_list_unavailable":
                 return dict(status="refused", code=result.code,
                             message="The tutor's word list could not be changed, so nothing was saved.")
-            return _refuse(result.code)
+            return dict(status="refused", code=result.code, message="The tutor refused the save, so nothing was saved.")
         if not isinstance(result, Verified):
             raise ValueError("unconfirmed")
         receipt = dict(reference=result.body["reference"], session_id=result.body["session_id"])
