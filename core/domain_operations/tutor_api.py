@@ -142,7 +142,7 @@ def _result(ctx, result):
 
 def tutor_blueprint(*, language, installation, owner_id, registry, root, router, model, read_word, can_open=None, vocabulary_rows=None,
                     environment, receiver, admission, live_turn, request_ok, selection_ok, word_ok, record_ok, same_live_turn=None,
-                    ask_sources=None, review_wait=19.0, confirmed_restart=None):
+                    ask_sources=None, review_wait=19.0, confirmed_restart=None, withdrawn=None):
     """Build isolated dev or staging handlers. Actor, principal and user come solely from verified profiles.
 
     Lock order for a write is registry, native history, current rights. The native
@@ -192,6 +192,8 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
             return stops.live(ctx) and (live_turn(ctx) is True or restarted())
 
         def accessible(record):
+            if withdrawn is not None and record.exchange_id in withdrawn:
+                return False
             if answers is not None:
                 return answers.permits(record)
             return can_open is not None and can_open(profile, record) is True
@@ -204,7 +206,7 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 if item is None:
                     return True
                 if isinstance(item, Record):
-                    return record_ok(ctx, item)
+                    return (withdrawn is None or item.exchange_id not in withdrawn) and record_ok(ctx, item)
                 if isinstance(item, Selection):
                     return selection_ok(ctx, item)
                 if permission == "word" and isinstance(item, str):
@@ -442,8 +444,9 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 # Even a question can reveal a prior topic after a source grant is withdrawn.
                 if any(not accessible(r) for r in practice_sources):
                     value = {"question": None}
-                if any(not permitted(caller, "read", r) for r in disclosed):
+                if any(not accessible(r) or not permitted(caller, "read", r) for r in disclosed):
                     value = {"message": UNAVAILABLE}
+                    disclosed = []
                 auth.revalidate(ctx, capability=capability)
                 def disclose():
                     if action == "save":

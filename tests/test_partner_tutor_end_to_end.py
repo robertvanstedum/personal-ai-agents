@@ -382,3 +382,46 @@ def test_each_process_has_only_its_own_keys(running):
     for name, log in running.logs.items():
         text = log.read_text()
         assert 'draft' not in text and TALK['german'][0] not in text and WORDS['german'][0] not in text, name
+
+
+@every
+@both
+def test_owner_takes_back_one_save(running, seat, language):
+    """A receipt belongs to the owner. Withdrawal removes just that exchange for both partners."""
+    import re
+    from urllib.parse import urlencode
+
+    subject = 'the ' + uuid4().hex[:8] + ' draft'
+    said = TALK[language][0]
+    talk = Talk(running, seat, language)
+    talk.say(said, 'Nearly.')
+    saved = talk.ask(f'Save that for {subject}.')('save', turn_quotes=[said], reason_quote=subject)
+    reference = saved['data']['reference']
+
+    def page(user, form=None, status=200):
+        with closing(http.client.HTTPConnection('127.0.0.1', running.ports[language], timeout=10)) as conn:
+            headers = {'X-Minimoi-Auth-Id': user, 'Content-Type': 'application/x-www-form-urlencoded'}
+            conn.request('POST' if form else 'GET', '/partner-saves', urlencode(form or {}), headers)
+            answer = conn.getresponse()
+            text = answer.read().decode()
+            assert answer.status == status, (answer.status, text[:250])
+            if status == 200:
+                assert 'no-store' in answer.getheader('Cache-Control')
+            return text
+
+    assert subject not in page('72', status=404)
+    article, = [part for part in page(OWNER).split('</article>') if subject in part]
+    assert NAMES[seat] in article and said in article
+    token = re.search('name="token" value="([^"]+)"', article)[1]
+    form = dict(token=token, confirm='yes')
+    page('72', form, 404)
+    page(OWNER, dict(token=token), 400)
+    page(OWNER, dict(form, token=token + 'x'), 403)
+    assert subject in page(OWNER)
+    withdrawn = page(OWNER, form)
+    assert subject not in withdrawn and 'Save withdrawn' in withdrawn
+    page(OWNER, form, 409)
+    for reader in (seat, other(seat)):
+        use = Talk(running, reader, language).ask(f'What did I save for {subject}?')
+        assert use('find', query_quote=subject)['data'] == {'message': 'Not found, or not available to you.'}
+        assert use('open', reference=reference)['data'] == {'message': 'Not found, or not available to you.'}
