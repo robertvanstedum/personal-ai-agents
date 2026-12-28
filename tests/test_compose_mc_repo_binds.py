@@ -83,7 +83,8 @@ SHARED = ("/opt/minimoi/data/", "/opt/minimoi/docs/")
 
 
 def _cos_pins(*names):
-    """Host sources CoS mounts writable at their own place under /minimoi."""
+    """Host sources CoS mounts at their own place under /minimoi. A read-only one pins its path as well (a mounted
+    path cannot be moved or replaced, whatever its mode): the tutors' data is mounted that way."""
     pins = set()
     for name in names:
         for volume in yaml.safe_load((ROOT / name).read_text())["services"].get("cos-agent-a", {}).get("volumes") or []:
@@ -93,7 +94,7 @@ def _cos_pins(*names):
             else:
                 parts = re.split(r":(?![-?])", volume)
                 source, target, read_only = parts[0], parts[1], len(parts) > 2 and "ro" in parts[2].split(",")
-            if not read_only and _expand(source) == target.replace("/minimoi", "/opt/minimoi", 1):
+            if _expand(source) == target.replace("/minimoi", "/opt/minimoi", 1):
                 pins.add(_expand(source))
     return pins
 
@@ -129,3 +130,11 @@ def test_a_pinned_file_is_never_made_by_docker():
         text = volume if isinstance(volume, str) else volume["source"]
         if re.search(r"\.jsonl?(:|$)", text.split(":/minimoi")[0]):
             assert isinstance(volume, dict) and volume["bind"] == {"create_host_path": False}, volume
+
+
+def test_the_tutors_data_is_read_only_for_chief_of_staff():
+    """She reads it; a save goes through the tutor tool, which the tutor's own service checks and records."""
+    volumes = yaml.safe_load((ROOT / "docker-compose.prod.yml").read_text())["services"]["cos-agent-a"]["volumes"]
+    for domain in ("german", "portuguese"):
+        assert [v for v in volumes if isinstance(v, str) and v.endswith(f":/minimoi/data/{domain}:ro")], domain
+        assert not [v for v in volumes if isinstance(v, str) and v.endswith(f":/minimoi/data/{domain}")], domain

@@ -83,6 +83,18 @@ def test_a_wrong_setting_is_named_and_never_shown(setup, caplog, setting, change
     assert str(setup.keys) not in line and 'secret-place' not in line
 
 
+def test_production_is_served_when_the_host_and_the_file_both_name_it(setup, caplog):
+    where, who = dict(environment='prod', installation=setup.good['installation']), dict(principal=names.principal(), numeric_user_id=setup.good['owner_id'])
+    provision_tutor_keys(setup.keys, **where, **who)
+    provision_source_keys(setup.keys, **where, **who)
+    setup.history.environment = 'prod'
+    assert setup.start(environment='prod') is None and 'environment is missing or wrong' in caplog.text      # the file says staging
+    setup.write(environment='prod')
+    assert setup.start(environment='staging') is None
+    on = setup.start(environment='prod')
+    assert on.access.partner.authorize_save.__self__.environment == 'prod' and setup.serves_sources()
+
+
 def test_each_missing_piece_is_named(setup, caplog):
     def said():
         text = caplog.records[-1].getMessage()
@@ -140,24 +152,24 @@ def cos(monkeypatch):
 
 def test_chief_of_staff_starts_the_same_without_settings(setup, monkeypatch, cos):
     bindings = SimpleNamespace(on_stop=None)
-    app = Flask('scheduler')
-    monkeypatch.setattr(cos, 'app', app)
+    app = Flask('listener')
     monkeypatch.setattr(cos, '_bindings', bindings)
     monkeypatch.setattr(cos, '_history', setup.history)
     monkeypatch.delenv(KEYS, raising=False)
     monkeypatch.delenv(STATE, raising=False)
-    assert cos._tutor_tool() is None and bindings.on_stop is None and 'partner_sources' not in app.blueprints
+    assert cos._tutor_tool(app) is None and bindings.on_stop is None and 'partner_sources' not in app.blueprints
     for name, value in setup.environ.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv('COS_STORE_ENVIRONMENT', 'dev')      # the file says staging
-    assert cos._tutor_tool() is None and bindings.on_stop is None
+    assert cos._tutor_tool(app) is None and bindings.on_stop is None
     monkeypatch.setenv('COS_STORE_ENVIRONMENT', 'staging')
-    tool = cos._tutor_tool()
+    tool = cos._tutor_tool(app)
     assert tool is not None and bindings.on_stop == tool.partner.stops.stop and 'partner_sources' in app.blueprints
 
 
 @pytest.mark.parametrize('on', [False, True])
 def test_a_fault_in_the_tutor_code_cannot_stop_chief_of_staffs_listener(setup, monkeypatch, cos, on):
+    app = Flask('listener')
     monkeypatch.setattr(cos, '_history', setup.history)
     monkeypatch.setattr(cos, '_bindings', SimpleNamespace(on_stop=None))
     for name in (KEYS, STATE):
@@ -165,7 +177,7 @@ def test_a_fault_in_the_tutor_code_cannot_stop_chief_of_staffs_listener(setup, m
     # An import of any of these now fails, as it would with a fault in the module.
     for name in ('partner_startup', 'partner_access', 'owner_choice', 'tutor_sources'):
         monkeypatch.setitem(sys.modules, 'core.domain_operations.' + name, None)
-    assert cos._tutor_tool() is None and cos._bindings.on_stop is None
+    assert cos._tutor_tool(app) is None and cos._bindings.on_stop is None
 
 
 def test_master_craftsman_starts_the_same_without_settings(setup, monkeypatch, tmp_path):

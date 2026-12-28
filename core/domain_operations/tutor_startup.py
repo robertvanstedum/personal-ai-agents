@@ -1,23 +1,23 @@
-"""INIT-2026-0036. Attach the signed tutor routes only to an explicitly configured trial app."""
+"""INIT-2026-0036. Attach the signed tutor routes only to an app whose host names them in private settings."""
 from pathlib import Path
 
 from core import names
 from core.domain_api.admission import Admission, RightsStore
-from core.domain_api.contract import require
+from core.domain_api.contract import SIGNED_REQUEST_ENVIRONMENTS, require
 from core.domain_api.provision import load_receiver_profiles, require_key_root, rights_path
 from core.domain_api.receiver import SignedReceiver
 from .tutor_api import tutor_blueprint
 from .tutor_sessions import TutorSessions
 
 
-def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=None):
-    """No fallback to page login, global data, production or an external review provider."""
+def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=None, word_list=None):
+    """No fallback to page login, global data, another environment or an external review provider."""
     if not settings or "partner_tutor" in app.extensions:
         return False
     receiver = None
     try:
         env = settings["environment"]
-        require(env in ("dev", "staging") and settings["enabled"] is True, "trial_only")
+        require(env in SIGNED_REQUEST_ENVIRONMENTS and settings["enabled"] is True, "not_enabled")
         installation = names.require_installation(settings["installation"])
         owner = settings["owner_id"]
         require(type(owner) is int and owner > 0, "invalid_owner")
@@ -49,20 +49,25 @@ def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=N
         receiver = SignedReceiver.open(folder=directory, lookup=registry.lookup, allowed_actors=seats, **scope)
         # Do not expose saves with a version of the shared door that cannot accept Stop.
         receiver.auth.routes.rule(f"/internal/domain-api/v1/{language}/tutor/stops")
+        from .tutor_receipts import owner_receipts
+        withdrawn = set()
         routes = tutor_blueprint(language=language, root=root, owner_id=owner, read_word=read_word,
-                                 vocabulary_rows=vocabulary_rows,
+                                 vocabulary_rows=vocabulary_rows, word_list=word_list,
                                  registry=registry, admission=Admission(rights), receiver=receiver,
                                  installation=installation, environment=env, model=settings["model"],
-                                 ask_sources=dict(sources), same_live_turn=settings.get("same_live_turn"),
+                                 withdrawn=withdrawn, ask_sources=dict(sources), same_live_turn=settings.get("same_live_turn"),
                                  confirmed_restart=settings.get("confirmed_restart"), **callbacks)
         # No other worker can be active under this receiver lock.
-        TutorSessions(root, language, owner, installation, env, names.principal(),
-                      lambda *_: False, None, settings["model"], registry.admission).close_interrupted_reviews()
+        store = TutorSessions(root, language, owner, installation, env, names.principal(),
+                      lambda *_: False, None, settings["model"], registry.admission, word_list=word_list)
+        store.close_interrupted_reviews()
+        receipts = owner_receipts(store, withdrawn)
+        app.register_blueprint(receipts)
         app.register_blueprint(routes)
         app.extensions["partner_tutor"] = receiver
         return True
     except Exception:
         if receiver is not None:
             receiver.close()
-        app.logger.warning("Partner tutor unavailable. Check trial configuration and receiver ownership.")
+        app.logger.warning("Partner tutor unavailable. Check its settings and receiver ownership.")
         return False

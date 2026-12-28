@@ -45,6 +45,14 @@ if [ "${COS_RUNTIME_MODEL_ACCESS:-gateway}" = gateway ] && [ -n "${COS_METERED_R
   node /opt/minimoi/cos-agent-a/plan-access.cjs "$dest" || { echo "cos-agent-a: metered route refused; refusing to start" >&2; exit 1; }
 fi
 
+# The tutors, only on a host that names them. The pinned config leaves them off, and it is applied fresh on every start.
+if [ "${COS_PARTNER_TUTOR:-0}" = 1 ]; then
+  node -e 'const fs=require("fs"),p=process.argv[1],c=JSON.parse(fs.readFileSync(p));
+  c.plugins.entries["cos-bound"].config.tutorEnabled=true;
+  fs.writeFileSync(p,JSON.stringify(c,null,2)+"\n",{mode:0o600});' "$dest"
+  echo "cos-agent-a: tutor access is on" >&2
+fi
+
 if [ "${MINIMOI_DEPTH_PROOF:-0}" = 1 ]; then
   node -e 'const fs=require("fs"),p=process.argv[1],c=JSON.parse(fs.readFileSync(p));
   c.plugins.entries["cos-bound"].hooks={...c.plugins.entries["cos-bound"].hooks,allowConversationAccess:true};

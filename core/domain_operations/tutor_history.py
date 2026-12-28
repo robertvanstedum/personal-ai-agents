@@ -8,6 +8,7 @@ from typing import Callable, Iterable, Literal
 import unicodedata
 
 from .return_context import Conversation, Reference, intent_fingerprint
+from .tutor_words import check_word
 from .tutor_returns import Exchange, Review, Turn, TutorFeedback, review_exchange, validate_selection
 
 
@@ -30,6 +31,9 @@ class Request:
     work_id: str | None = None
     review_requested: bool = False
     cleaned: bool = False
+    word: str | None = None
+    word_meaning: str | None = None
+    word_example: str | None = None
 
     def __post_init__(self):
         if not all(isinstance(v, str) and v.strip() for v in (self.item_id, self.requesting_turn)):
@@ -39,6 +43,7 @@ class Request:
         if self.topic is not None or self.target is not None:
             if not all(isinstance(v, str) and _words(v) for v in (self.topic, self.target)):
                 raise ValueError("Practice needs both a topic and a target")
+        check_word(self.word, self.word_meaning, self.word_example)
         if any(v is not None and not isinstance(v, str) for v in (self.reason, self.work_id)):
             raise ValueError("Invalid optional provenance")
         c = self.origin
@@ -63,6 +68,7 @@ class Record:
     review_finished: bool = False
     feedback: TutorFeedback | None = None
     review_outcome: Literal["stopped", "refused"] | None = None
+    word_outcome: Literal["added", "already_there"] | None = None
 
     @property
     def reference(self) -> Reference:

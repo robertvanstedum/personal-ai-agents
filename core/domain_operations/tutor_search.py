@@ -6,6 +6,9 @@ from core import platform_ids
 from .return_context import Reference
 from .partner_selection import clean
 
+# Keep Find within one permission batch per host. A partial batch cannot establish first or latest.
+MAX_SOURCE_MATCHES = 100
+NARROW = "Please narrow the search with a phrase or a date."
 UNAVAILABLE = "Not found, or not available to you."
 
 
@@ -54,7 +57,7 @@ def _opening(record):
 
 
 def candidates(records, body):
-    """Narrow the source check to possible matches. Ordering and disclosure still require access."""
+    """Return possible matches, or None if the query needs narrowing before source checks."""
     if set(body) == {"conversation_id", "reference"}:
         ref = Reference(**body["reference"])
         platform_ids.parse(ref.platform_id, "exc")
@@ -65,7 +68,13 @@ def candidates(records, body):
     needle = _normalized(body["query"])
     if not needle and body["which"] == "all":
         return []
-    return [r for r in records if _matches(r, needle)]
+    matches = []
+    for record in records:
+        if _matches(record, needle):
+            if len(matches) == MAX_SOURCE_MATCHES:
+                return None
+            matches.append(record)
+    return matches
 
 
 def search(store, caller, body):
@@ -91,7 +100,7 @@ def search(store, caller, body):
     if which != "all":
         matches = [matches[0 if which == "first" else -1]]
     if len(matches) > 10:
-        return {"message": "Please narrow the search with a phrase or a date."}, matches
+        return {"message": NARROW}, matches
     clues = [dict(reference=asdict(r.reference), partner=r.request.origin.partner,
                   saved_at=r.saved_at, cleaned=r.request.cleaned or r.request.reason != clean(r.request.reason),
                   reason=(clean(r.request.reason) or "")[:80] or None) for r in matches]

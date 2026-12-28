@@ -393,7 +393,7 @@ def test_host_separates_tutor_environments(tmp_path, signed):
     with pytest.raises(ValueError, match="wrong conversation environment"):
         TutorSource(tmp_path, profile.installation, "cos", history, Mock(), environment=env)
     with pytest.raises(ValueError, match="invalid tutor environment"):
-        TutorSource(tmp_path, profile.installation, "cos", Mock(), Mock(), environment="prod")
+        TutorSource(tmp_path, profile.installation, "cos", Mock(), Mock(), environment="production")
     source = TutorSource(tmp_path, profile.installation, "cos", Mock(), Mock(), environment=env)
     lookup = Mock()
     with pytest.raises(ValueError, match="wrong host credential"):
@@ -630,7 +630,7 @@ def test_trial_startup(tutor, tmp_path, monkeypatch):
     import time
     store, _, provider, server, _ = tutor
     assert not server.install_partner_tutor()
-    assert not server.install_partner_tutor({"enabled": True, "environment": "prod"})
+    assert not server.install_partner_tutor({"enabled": True, "environment": "production"})
     key_root = tmp_path / "private-keys"
     scope = dict(environment=store.environment, installation=store.installation)
     provision_tutor_keys(key_root, principal=store.principal, numeric_user_id=store.user_id, **scope)
@@ -746,3 +746,52 @@ def test_concurrent_outage_probe_and_freshness(tutor):
     assert not answers.permits(records[0])
     answers.refresh([])
     assert answers.down == {"cos", "mc"}
+
+
+@pytest.mark.parametrize("signed", [{"hosts": True}], indirect=True)
+def test_broad_find_does_not_send_matching_ids(signed, tutor):
+    """The same 600 saves support a broad query and a precise follow-up in each tutor."""
+    from core.domain_operations.tutor_sessions import Request, _session, tutor_record
+
+    client, select, _, _, app, _ = signed
+    store = tutor[0]
+    rows, conversations = [], set()
+    root = store.root
+    if store.language == "german":
+        (root / "sessions").mkdir(exist_ok=True)
+    for index in range(600):
+        req = replace(select("cos" if index % 2 else "mc"), review_requested=False,
+                      reason="draft for supplier" if index == 521 else "draft")
+        conversations.add(req.origin.conversation_id)
+        item = Request(**vars(req), local_id=str(uuid4()), item_id=platform_ids.make("itm"))
+        record = tutor_record(item, None, saved_at="2026-01-01T01:00:00+00:00")
+        stem = f"2026-01-01_{index+1:03d}"
+        row = _session(record, store.user_id, "fixture", "session_" + stem)
+        row["partner_order"] = index + 1
+        if store.language == "german":
+            row["session_id"] = "session_" + stem
+            (root / "sessions" / (stem + ".json")).write_text(json.dumps(row))
+        else:
+            rows.append(row)
+    if rows:
+        path = store._native.history_path(root, store.user_id)
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(dict(sessions=rows)))
+
+    hosts = app.extensions["hosts"]
+    for seat, which in (("cos", "all"), ("mc", "latest"), ("cos", "first")):
+        found = client(seat).find(_reader(seat), "draft", which).body
+        assert found == {"message": "Please narrow the search with a phrase or a date."}
+        for host in hosts.values():
+            host.assert_called_once()
+            reader, batch = host.call_args.args
+            assert reader == seat and len(batch) == 1
+            assert batch[0]["conversation_id"] not in conversations
+            host.reset_mock()
+    precise = client("mc").find(_reader("mc"), "draft for supplier").body
+    assert [row["reason"] for row in precise["matches"]] == ["draft for supplier"]
+    hosts["cos"].side_effect = lambda *_: None
+    silent = client("mc").find(_reader("mc"), "draft").body
+    assert silent == {"message": "Please narrow the search with a phrase or a date. "
+                                "Chief of Staff's saves cannot be checked right now."}
+    tutor[2].assert_not_called()

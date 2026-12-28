@@ -106,7 +106,9 @@ services:
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/curator_cache:/minimoi/data/curator_cache
       - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/curator_costs.json", target: /minimoi/data/curator_costs.json, bind: {create_host_path: false}}
       - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/curator_history.json", target: /minimoi/data/curator_history.json, bind: {create_host_path: false}}
-      - ${MINIMOI_ROOT:-/opt/minimoi}/data/german:/minimoi/data/german
+      # The tutors' own data: CoS reads it and changes nothing in it. Saving a word or a session goes through the
+      # tutor tool, which the tutor's own service checks and gives a receipt for (28 December, the owner's decision).
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/german:/minimoi/data/german:ro
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/guild:/minimoi/data/guild
       - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/guild/cos_context.json", target: /minimoi/data/guild/cos_context.json, bind: {create_host_path: false}}
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/guild/limits:/minimoi/data/guild/limits
@@ -115,7 +117,7 @@ services:
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/interests:/minimoi/data/interests
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/mc-lessons:/minimoi/data/mc-lessons
       - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/model_gateway_receipts.jsonl", target: /minimoi/data/model_gateway_receipts.jsonl, bind: {create_host_path: false}}
-      - ${MINIMOI_ROOT:-/opt/minimoi}/data/portuguese:/minimoi/data/portuguese
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/portuguese:/minimoi/data/portuguese:ro
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/research-config:/minimoi/data/research-config
       - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/research-config/config.json", target: /minimoi/data/research-config/config.json, bind: {create_host_path: false}}
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/research-intelligence:/minimoi/data/research-intelligence

@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core import names
+from core.domain_api.contract import SIGNED_REQUEST_ENVIRONMENTS
+from .return_context import without_empty_word
 from .partner_selection import ExchangeRead, NativeSelection, clean
 from core.partner_identities import by_conversation, message_digest, read_conversation
 from .tutor_returns import Turn
@@ -50,7 +52,7 @@ class CosTurns:
 
     def __call__(self, conversation, asking, local):
         meta = self.history.conversation(conversation)
-        if (not meta or self.history.environment not in ("dev", "staging")
+        if (not meta or self.history.environment not in SIGNED_REQUEST_ENVIRONMENTS
                 or meta.get("environment") != self.history.environment
                 or meta.get("conversation_id") != conversation or meta.get("data_scope") != "personal"
                 or meta.get("private") is not False or meta.get("read_only") is not False or meta.get("uat")):
@@ -113,7 +115,7 @@ class McTurns:
 
 @dataclass(frozen=True)
 class TutorSource:
-    """One non-production host's own reader and identity map. A separate current access decision is mandatory."""
+    """One host's own reader and identity map. A separate current access decision is mandatory."""
     folder: Path
     installation: str
     seat: str
@@ -122,13 +124,13 @@ class TutorSource:
     environment: str = "dev"
 
     def __post_init__(self):
-        if self.environment not in ("dev", "staging"):
+        if self.environment not in SIGNED_REQUEST_ENVIRONMENTS:
             raise ValueError("invalid tutor environment")
         if isinstance(self.reader, CosTurns) and self.reader.history.environment != self.environment:
             raise ValueError("wrong conversation environment")
 
-    def bind(self, profiles, ports, owner_id, lookup, *, staging_network=False, stops=None):
-        """Bind loopback by default. Only staging hosts can opt into fixed private tutor services.
+    def bind(self, profiles, ports, owner_id, lookup, *, service_network=False, stops=None):
+        """Bind loopback by default. A server's settings can name the fixed private tutor services instead.
 
         No tool argument can select a credential, native source, approval or destination.
         """
@@ -140,8 +142,8 @@ class TutorSource:
                 or not profiles or set(profiles) != set(ports)
                 or not set(profiles) <= {"german", "portuguese"}):
             raise ValueError("invalid host configuration")
-        # Stage uses the portal and scheduler networks, never the model's choice of host.
-        if type(staging_network) is not bool or (staging_network and self.environment != "staging"):
+        # A server uses the portal and scheduler networks, never the model's choice of host.
+        if type(service_network) is not bool or (service_network and self.environment == "dev"):
             raise ValueError("invalid tutor network")
         clients = {}
         for language, profile in profiles.items():
@@ -149,10 +151,10 @@ class TutorSource:
                     or profile.principal != names.principal() or profile.numeric_user_id != owner_id
                     or profile.domain != language or profile.installation != self.installation):
                 raise ValueError("wrong host credential")
-            if staging_network:
+            if service_network:
                 expected = {"german": 8767, "portuguese": 8770}[language]
                 if type(ports[language]) is not int or ports[language] != expected:
-                    raise ValueError("invalid staging tutor port")
+                    raise ValueError("invalid tutor port")
                 endpoint = Endpoint(language, "minimoi-" + language, expected)
             else:
                 endpoint = Endpoint(language, "127.0.0.1", ports[language])
@@ -290,7 +292,13 @@ class HostRequest:
                     text = clean(row.text)
                     cleaned |= text != row.text
                     turns.append(dict(turn_id=known['id'], speaker=row.speaker, text=text))
-                context = dict(topic=choice.topic, target=choice.target, reason=choice.reason)
+                if choice.word is not None and not any(
+                        choice.word in src.read(src.seat, src.environment, profile.principal, self.conversation,
+                                                self.asking, local).text for local in (self.asking, *choice.turns)):
+                    return False
+                context = without_empty_word(dict(
+                    topic=choice.topic, target=choice.target, reason=choice.reason, word=choice.word,
+                    word_meaning=choice.word_meaning, word_example=choice.word_example))
                 safe = {key: clean(value) for key, value in context.items()}
                 body = dict(conversation_id=origin.conversation_id, requesting_turn=origin.turn_id, turns=turns,
                             work_id=choice.work_id, review_requested=choice.review_requested,
@@ -321,6 +329,7 @@ class HostRequest:
                 and item.origin.conversation_id == ctx.origin.conversation_id
                 and item.requesting_turn == ctx.origin.turn_id and item.operation_id == ctx.operation_id
                 and item.review_requested is c.review_requested and item.work_id == c.work_id
-                and (item.topic, item.target, item.reason) == tuple(clean(x) for x in (c.topic, c.target, c.reason))
+                and (item.topic, item.target, item.reason, item.word, item.word_meaning, item.word_example) == tuple(
+                    clean(x) for x in (c.topic, c.target, c.reason, c.word, c.word_meaning, c.word_example))
                 and tuple(t.turn_id for t in item.turns) == ctx.origin.selected_message_ids
                 and self.source._current(ctx.profile, item))

@@ -3,6 +3,7 @@
 from contextlib import closing
 import fcntl
 import json
+from types import SimpleNamespace
 
 
 def matches(language, text, rows):
@@ -49,6 +50,83 @@ def portuguese_rows(connect, owner):
         )
         for word, english, status in cur:
             yield {"portuguese": word, "english": english, "status": status or "biblioteca"}
+
+
+PARTNERS = {"cos": "Chief of Staff", "mc": "Master Craftsman"}
+
+
+def portuguese_word_list(connect):
+    """Add and remove in the owner's Portuguese list. ``source`` carries the partner and the operation."""
+    def mark(partner, operation):
+        return f"partner:{partner}:{operation}"
+
+    def add(owner, word, meaning, example, partner, operation):
+        import psycopg2
+        if type(owner) is not int or owner <= 0:
+            raise ValueError("invalid_owner")
+        try:
+            db = connect()
+        except Exception:
+            raise WordListUnavailable() from None
+        with closing(db):
+            try:
+                with db.cursor() as cur:
+                    # The tutor waits here with the partner's rights held, so it never waits long.
+                    cur.execute("SET LOCAL statement_timeout = '1500ms'")
+                    # Two spellings that differ only in case are one word here and two in the table's own rule.
+                    cur.execute("SELECT pg_advisory_xact_lock(hashtext('portuguese.vocabulary'), %s)", (owner,))
+                    cur.execute("SELECT portuguese, source FROM portuguese.vocabulary "
+                                "WHERE user_id = %s AND status IS DISTINCT FROM 'oculto'", (owner,))
+                    for known, source in cur.fetchall():
+                        if known.strip().casefold() == word.casefold():
+                            return "added" if source == mark(partner, operation) else "already_there"
+                    # A word he hid keeps its row, and the table allows one row for each spelling.
+                    cur.execute(
+                        "INSERT INTO portuguese.vocabulary (user_id, portuguese, english, source, source_sentence, status) "
+                        "VALUES (%s, %s, %s, %s, %s, 'biblioteca') ON CONFLICT (user_id, portuguese) DO UPDATE SET "
+                        "english = EXCLUDED.english, source = EXCLUDED.source, source_sentence = EXCLUDED.source_sentence, "
+                        "status = 'biblioteca', added_at = NOW() WHERE portuguese.vocabulary.status = 'oculto' RETURNING id",
+                        (owner, word, meaning, mark(partner, operation), example))
+                    outcome = "added" if cur.fetchone() else "already_there"
+            except psycopg2.Error:
+                raise WordListUnavailable() from None
+            try:
+                db.commit()
+            except psycopg2.Error:
+                raise OSError("commit unconfirmed") from None
+            return outcome
+
+    def remove(owner, operation):
+        import psycopg2
+        try:
+            with closing(connect()) as db, db, db.cursor() as cur:
+                cur.execute("UPDATE portuguese.vocabulary SET status = 'oculto' WHERE user_id = %s AND source = ANY(%s)",
+                            (owner, [mark(partner, operation) for partner in PARTNERS]))
+        except psycopg2.Error:
+            raise OSError("word list unavailable") from None
+
+    return SimpleNamespace(add=add, remove=remove)
+
+
+def source_name(source):
+    """What the Portuguese page shows as an entry's source. A partner's word names the partner, not the operation."""
+    parts = (source or "").split(":")
+    return PARTNERS.get(parts[1], source) if len(parts) == 3 and parts[0] == "partner" else source
+
+
+class WordListUnavailable(Exception):
+    """The list could not be changed, and it is known that nothing was."""
+
+
+def check_word(word, meaning, example):
+    """One word or phrase, its short meaning and an optional example, each on one line."""
+    if word is None:
+        if meaning is not None or example is not None:
+            raise ValueError("a meaning needs its word")
+        return
+    if not (valid_text(word) and len(word) <= 100 and valid_text(meaning) and len(meaning) <= 200
+            and (example is None or valid_text(example)) and all(v is None or v == v.strip() for v in (word, meaning, example))):
+        raise ValueError("invalid_word")
 
 
 def valid_text(value):

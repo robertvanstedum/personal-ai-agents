@@ -101,11 +101,10 @@ def test_an_unmatched_file_stops_everything(tmp_path):
 
 def test_the_script_makes_them_without_showing_a_secret(tmp_path, capsys):
     base = ['--root', str(tmp_path / 'keys'), '--principal', 'robert', '--numeric-user-id', '7', '--source-keys']
-    with pytest.raises(SystemExit):
-        script.main([*base, '--environment', 'prod'])
-    assert not (tmp_path / 'keys').exists()
     assert script.main(base) == 0
     said = capsys.readouterr().out
     assert said.count('-asks-') == 4 and not (tmp_path / 'keys/callers').exists()
     for path in (tmp_path / 'keys').rglob('*.json'):
         assert json.loads(path.read_text())['secret_hex'] not in said
+        assert 'prod' not in path.parts and '.prod.' not in path.name        # only when it is spelled out
+    assert script.main([*base, '--environment', 'prod']) == 0

@@ -1,0 +1,57 @@
+# Chief of Staff and Master Craftsman work with the German and Portuguese tutors (specs/partners-on-production.md).
+# Opt-in: on the production host this file is put beside the other layers only when the owner has said yes to switching on.
+# Every later release then keeps it. Without it nothing here runs. It is layered on docker-compose.minimoi-1-2-production.yml.
+#
+# Taking the file away and recreating these five services switches everything off again. Saves already made stay.
+#
+# Each service receives only its own keys. Every folder is made on the host first, owned by root with mode 0700, and a
+# missing one stops the start. A tutor's folder also holds its rights and stop notes, so it is writable.
+# Master Craftsman's agent is its own project: its switch is MC_PARTNER_TUTOR in docker-compose.mc.prod.yml.
+services:
+  german:
+    environment:
+      MINIMOI_ENV: prod
+      MINIMOI_TUTOR_DIR: /run/partner-tutor
+    volumes:
+      - type: bind
+        source: ${MINIMOI_PARTNER_TUTOR_ROOT:?the partner and tutor key folders are required}/german
+        target: /run/partner-tutor
+        bind: {create_host_path: false}
+  portuguese:
+    environment:
+      MINIMOI_ENV: prod
+      MINIMOI_TUTOR_DIR: /run/partner-tutor
+    volumes:
+      - type: bind
+        source: ${MINIMOI_PARTNER_TUTOR_ROOT:?the partner and tutor key folders are required}/portuguese
+        target: /run/partner-tutor
+        bind: {create_host_path: false}
+  portal:
+    environment: &partner
+      MINIMOI_PARTNER_TUTOR_DIR: /run/partner-tutor
+      MINIMOI_PARTNER_TUTOR_STATE_DIR: /var/lib/partner-tutor
+    volumes:
+      - type: bind
+        source: ${MINIMOI_PARTNER_TUTOR_ROOT:?the partner and tutor key folders are required}/mc
+        target: /run/partner-tutor
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${MINIMOI_PARTNER_TUTOR_ROOT:?the partner and tutor key folders are required}/mc-state
+        target: /var/lib/partner-tutor
+        bind: {create_host_path: false}
+  cos-scheduler:
+    environment: *partner
+    volumes:
+      - type: bind
+        source: ${MINIMOI_PARTNER_TUTOR_ROOT:?the partner and tutor key folders are required}/cos
+        target: /run/partner-tutor
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${MINIMOI_PARTNER_TUTOR_ROOT:?the partner and tutor key folders are required}/cos-state
+        target: /var/lib/partner-tutor
+        bind: {create_host_path: false}
+  cos-agent-a:
+    environment:
+      COS_PARTNER_TUTOR: "1"

@@ -87,10 +87,9 @@ def test_a_missing_key_writes_no_rights(root):
     assert not (root / 'rights').exists()
 
 
-def test_the_script_grants_withdraws_and_refuses_production(root, capsys):
+def test_the_script_grants_and_withdraws(root, capsys):
     base = ['--root', str(root)]
-    for bad in (['grant', *base], ['grant', *base, '--days', '91'], ['grant', *base, '--days', '5', '--environment', 'prod'],
-                ['withdraw', *base, '--environment', 'prod']):
+    for bad in (['grant', *base], ['grant', *base, '--days', '91']):
         with pytest.raises(SystemExit) as stopped:
             tutor_rights.main(bad)
         assert isinstance(stopped.value.code, str)

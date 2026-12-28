@@ -53,6 +53,8 @@ services:
       - MC_SEARCH_KEY=${MC_SEARCH_KEY:-}
       - MC_TOOLS_DOOR=mc-tools-door
       - MC_ARTIFACT_ROOT=/opt/minimoi/mc/artifacts
+      # The tutors: 1 only once the owner has said yes (specs/partners-on-production.md).
+      - MC_PARTNER_TUTOR=${MC_PARTNER_TUTOR:-0}
     volumes:
       - mc-state:/home/node/.openclaw
       - mc-auth:/home/node/.config/openclaw

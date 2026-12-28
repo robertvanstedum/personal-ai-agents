@@ -153,6 +153,13 @@ if [[ -f "$ACTION_LOG_LAYER" ]]; then
   COMPOSE+=(-f "$ACTION_LOG_LAYER")
 fi
 
+# The partners' access to the tutors (specs/partners-on-production.md): the same rule. On the host only once the owner has
+# said yes; dropping it would switch the partners off the tutors.
+PARTNER_TUTORS_LAYER=/opt/minimoi/docker-compose.partner-tutors.yml
+if [[ -f "$PARTNER_TUTORS_LAYER" ]]; then
+  COMPOSE+=(-f "$PARTNER_TUTORS_LAYER")
+fi
+
 # MINIMOI_PARTNERSHIP_CARD_REF for this release; an exported value beats .env. EXACT=1: this release recreates the portal, so
 # the commit must be this tag's. EXACT=0: the portal isn't recreated, so any good commit lets the layer render; with none,
 # nothing is exported and the render below stops the release. Reads no other setting from the portal.

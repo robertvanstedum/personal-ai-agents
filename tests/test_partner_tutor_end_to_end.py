@@ -31,8 +31,9 @@ from partner_tutor_processes import OWNER, TALK
 from test_tutor_api import postgres
 from test_tutor_runtime import AUTH, DIGEST, _policy, ledger
 
-ENV, INSTALL = 'staging', 'production'
+ENV, INSTALL = os.environ.get('PARTNER_TUTOR_TEST_ENV', 'staging'), 'production'
 ROOT = Path(__file__).resolve().parents[1]
+NODE = shutil.which('node')
 NAMES = dict(cos="Chief of Staff", mc="Master Craftsman")
 WORDS = dict(german=("Rechnung", "invoice"), portuguese=("fatura", "invoice"))
 
@@ -111,7 +112,7 @@ class Installation:
             folder = self.folder(language + '-keys')
             give(folder.name, 'receivers/' + language, 'rights/' + language, 'source-callers/' + language)
             write_private(folder / 'tutor.json', dict(where, language=language, owner_id=71, model='claude', hosts={
-                seat: ['127.0.0.1', self.ports[seat]] for seat in ('cos', 'mc')}))
+                'cos': ['127.0.0.1', self.ports['cos-tools']], 'mc': ['127.0.0.1', self.ports['mc']]}))
         for seat in ('cos', 'mc'):
             folder = self.folder(seat + '-keys')
             give(folder.name, 'callers/' + seat, 'source-hosts/' + seat)
@@ -263,8 +264,17 @@ class Talk:
             tool = 'cos_tutor' if self.seat == 'cos' else 'minimoi_tutor_' + ('save' if operation == 'save' else 'read')
             headers = {**AUTH, prefix + 'Session': f'agent:{agent}:openai-user:{user}', prefix + 'Agent': agent,
                        prefix + 'Run': run, prefix + 'Instance': self.on.instance, prefix + 'Tool-Call': 'call-' + uuid4().hex}
-            return _post(port, f'/internal/{self.seat}/v1/tools/{tool}',
-                         {'arguments': dict(operation=operation, language=self.language, **fields)}, headers)
+            arguments = dict(operation=operation, language=self.language, **fields)
+            if not NODE:                # the staging trial's driver has no Node, so the plugins are not part of that trial
+                return _post(port, f'/internal/{self.seat}/v1/tools/{tool}', {'arguments': arguments}, headers)
+            # Through the partner's own plugin, as a live model's call goes. A call refused there never reaches the host.
+            told = dict(seat=self.seat, port=port, token=AUTH['Authorization'].removeprefix('Bearer '), agent=agent,
+                        session=headers[prefix + 'Session'], run=run, instance=self.on.instance, tool=tool,
+                        call=headers[prefix + 'Tool-Call'], arguments=arguments)
+            done = subprocess.run([NODE, str(ROOT / 'tests/partner_tutor_plugin_call.mjs')], input=json.dumps(told),
+                                  capture_output=True, text=True, timeout=60)
+            assert done.returncode == 0, done.stderr[-2000:]
+            return json.loads(done.stdout)
         use.stop = stop
         return use
 
@@ -297,6 +307,24 @@ def test_save_find_and_open(running, seat, language):
         opened = use('open', reference=saved['data']['reference'])['data']['exchange']
         assert [turn['text'] for turn in opened['turns']] == [said, 'Nearly.']
         assert opened['feedback']['corrections'][0]['correction'] == better
+
+
+@every
+def test_chief_of_staff_finds_and_opens_while_her_own_server_is_held_by_a_spoken_turn(running, language):
+    said, _ = TALK[language]
+    subject = 'the ' + uuid4().hex[:8] + ' draft'
+    saved = Talk(running, 'cos', language).ask(f'Save this for {subject}: {said}')('save', turn_quotes=[said], reason_quote=subject)
+    assert saved['status'] == 'done', saved
+    held = threading.Thread(target=lambda: _post(running.ports['cos'], '/internal/test/spoken/3', {}))
+    held.start()
+    try:
+        time.sleep(0.3)
+        use = Talk(running, 'cos', language).ask(f'What did I save for {subject}?')
+        match, = use('find', query_quote=subject)['data']['matches']
+        opened = use('open', reference=match['reference'])['data']['exchange']
+        assert said in opened['turns'][0]['text'] and held.is_alive()
+    finally:
+        held.join()
 
 
 @every
@@ -382,3 +410,162 @@ def test_each_process_has_only_its_own_keys(running):
     for name, log in running.logs.items():
         text = log.read_text()
         assert 'draft' not in text and TALK['german'][0] not in text and WORDS['german'][0] not in text, name
+
+
+@every
+@both
+def test_owner_takes_back_one_save(running, seat, language):
+    """A receipt belongs to the owner. Withdrawal removes just that exchange for both partners."""
+    import re
+    from urllib.parse import urlencode
+
+    subject = 'the ' + uuid4().hex[:8] + ' draft'
+    said = TALK[language][0]
+    talk = Talk(running, seat, language)
+    talk.say(said, 'Nearly.')
+    saved = talk.ask(f'Save that for {subject}.')('save', turn_quotes=[said], reason_quote=subject)
+    reference = saved['data']['reference']
+
+    def page(user, form=None, status=200):
+        with closing(http.client.HTTPConnection('127.0.0.1', running.ports[language], timeout=10)) as conn:
+            headers = {'X-Minimoi-Auth-Id': user, 'Content-Type': 'application/x-www-form-urlencoded'}
+            conn.request('POST' if form else 'GET', '/partner-saves', urlencode(form or {}), headers)
+            answer = conn.getresponse()
+            text = answer.read().decode()
+            assert answer.status == status, (answer.status, text[:250])
+            if status == 200:
+                assert 'no-store' in answer.getheader('Cache-Control')
+            return text
+
+    assert subject not in page('72', status=404)
+    article, = [part for part in page(OWNER).split('</article>') if subject in part]
+    assert NAMES[seat] in article and said in article
+    token = re.search('name="token" value="([^"]+)"', article)[1]
+    form = dict(token=token, confirm='yes')
+    page('72', form, 404)
+    page(OWNER, dict(token=token), 400)
+    page(OWNER, dict(form, token=token + 'x'), 403)
+    assert subject in page(OWNER)
+    withdrawn = page(OWNER, form)
+    assert subject not in withdrawn and 'Save withdrawn' in withdrawn
+    page(OWNER, form, 409)
+    for reader in (seat, other(seat)):
+        use = Talk(running, reader, language).ask(f'What did I save for {subject}?')
+        assert use('find', query_quote=subject)['data'] == {'message': 'Not found, or not available to you.'}
+        assert use('open', reference=reference)['data'] == {'message': 'Not found, or not available to you.'}
+
+
+NEW_WORDS = dict(german=("Praxis", "practice, real use; a doctor's office", "In der Praxis ist das anders."),
+                 portuguese=("prática", "practice, real use", "Na prática é diferente."))
+
+
+def _page(running, language, path='/partner-saves', form=None):
+    from urllib.parse import urlencode
+    with closing(http.client.HTTPConnection('127.0.0.1', running.ports[language], timeout=10)) as conn:
+        conn.request('POST' if form else 'GET', path, urlencode(form or {}),
+                     {'X-Minimoi-Auth-Id': OWNER, 'Content-Type': 'application/x-www-form-urlencoded'})
+        answer = conn.getresponse()
+        text = answer.read().decode()
+        assert answer.status == 200, (answer.status, text[:250])
+        return text
+
+
+@every
+@both
+def test_the_owner_has_a_word_added_and_takes_it_back(running, seat, language):
+    """The owner's own case: "Can you send Praxis to store as a vocabulary word for me in German domain"."""
+    import re
+    word, meaning, example = NEW_WORDS[language]
+    talk = Talk(running, seat, language)
+    talk.say('What is the difference between a drill and real use?', f'Real use is {word}. A drill is an exercise.')
+    asked = f'Can you send {word} to store as a vocabulary word for me in {language.capitalize()} domain'
+    use = talk.ask(asked)
+    assert use('word', word_quote=word)['data']['matches'] == []
+    fields = dict(turn_quotes=[asked], word_quote=word, word_meaning=meaning, word_example=example)
+    saved = use('save', **fields)
+    assert saved['status'] == 'done' and saved['data']['word'] == dict(text=word, outcome='added'), saved
+    assert 'Partner saves page' in saved['message'] and saved['data']['saved']['word_meaning'] == meaning
+    again = use('save', **fields)
+    assert again['data']['reference'] == saved['data']['reference'] and again['data']['word']['outcome'] == 'added'
+    found = use('word', word_quote=word)['data']['matches']
+    assert [(row[language], row['english']) for row in found] == [(word, meaning)]
+    shown = _page(running, language, '/woerter' if language == 'german' else '/palavras')
+    assert word in shown and example in shown and NAMES[seat] in shown and 'partner:' not in shown
+
+    # The other partner finds it there, changes nothing and has nothing to take back.
+    second = Talk(running, other(seat), language).ask(f'Please add {word.upper()} to my words')(
+        'save', turn_quotes=['Please add'], word_quote=word.upper(), word_meaning='something else')
+    assert second['status'] == 'done' and second['data']['word']['outcome'] == 'already_there' and 'left as it was' in second['message'], second
+
+    def undo(phrase):
+        article, = [part for part in _page(running, language).split('</article>') if phrase in part]
+        return _page(running, language, form=dict(token=re.search('name="token" value="([^"]+)"', article)[1], confirm='yes'))
+    undo(f'Please add {word.upper()} to')
+    use = talk.ask(f'Is {word} still there?')           # a partner has five tutor calls for one message
+    assert len(use('word', word_quote=word)['data']['matches']) == 1
+    undo('Can you send')
+    assert use('word', word_quote=word)['data']['matches'] == []
+
+
+@every
+def test_a_word_needs_the_chat_and_a_meaning(running, language):
+    word = NEW_WORDS[language][0]
+    use = Talk(running, 'cos', language).ask(f'Add {word} please')
+    assert use('save', turn_quotes=['Add'], word_quote='Haus', word_meaning='house')['code'] == 'word_not_found'
+    assert use('save', turn_quotes=['Add'], word_quote=word)['code'] == 'word_incomplete'
+    assert use('save', turn_quotes=['Add'], word_quote=word, word_meaning='two\nlines')['code'] == 'word_invalid'
+    assert use('word', word_quote=word)['data']['matches'] == []
+
+
+# What live models sent on staging on 28 December, letter for letter, with the made-up chats they answered.
+ASKED = 'Can you send Praxis to store as a vocabulary word for me in German domain'
+LIVE = dict(
+    cos=([('What is a common word for practice auf Deutsch?',
+           '**Übung** means “practice” as a noun; **üben** means “to practice.”\n\n“I practice German” → **Ich übe Deutsch.**'),
+          ('when do you use Praxis versus Übung?',
+           '**Praxis** is practice as **real-world application or experience**: *In der Praxis ist es schwieriger* — '
+           '“In practice, it’s harder.”'),
+          ('Wir machen mehr Praxis als Übung.', 'Kleine Korrektur: **„Wir machen mehr Praxis“** klingt unnatürlich.')],
+         dict(turn_quotes=[ASKED], word_quote='Praxis',
+              word_meaning='practice; real-world application or practical experience (also a doctor’s office)',
+              word_example='In der Praxis ist es schwieriger.')),
+    mc=([('What is a common word for practice auf Deutsch?', '**Übung** is a common word for “practice.”'),
+         ('when do you use Praxis versus Übung?', '**Praxis** means practical, real-world experience: *In der Praxis ist es anders*.'),
+         ('Wir machen mehr Praxis als Übung.', 'Natürlicher wäre: **„Wir machen mehr praktische Arbeit als Übungen.“**')],
+        dict(turn_quotes=[ASKED], word_quote='Praxis',
+             word_meaning='practical experience; real-world application (as opposed to theory)',
+             word_example='In der Praxis ist es anders.')))
+
+
+@both
+def test_the_calls_live_models_made_add_the_word(running, seat):
+    chat, fields = LIVE[seat]
+    talk = Talk(running, seat, 'german')
+    for said, reply in chat:
+        talk.say(said, reply)
+    use = talk.ask(ASKED)
+    # Grok chose the look-up with the fields of a save. It is told which operation adds a word.
+    if seat == 'cos':
+        wrong = use('word', **fields)
+        assert wrong['status'] == 'refused' and (not NODE or 'use operation save' in wrong['message']), wrong
+    saved = use('save', **fields)
+    assert saved['status'] == 'done' and saved['data']['word'] == dict(text='Praxis', outcome='added'), saved
+    row, = use('word', word_quote='Praxis')['data']['matches']
+    assert row['english'] == fields['word_meaning']
+    import re
+    article, = [part for part in _page(running, 'german').split('</article>') if fields['word_example'] in part]
+    _page(running, 'german', form=dict(token=re.search('name="token" value="([^"]+)"', article)[1], confirm='yes'))
+    assert use('word', word_quote='Praxis')['data']['matches'] == []
+
+
+def test_every_field_a_save_may_carry_is_let_through_by_both_plugins():
+    """The host, the two tool lists and the two plugins each name the fields. One that lags refuses a correct call."""
+    from core.domain_operations.owner_choice import _FIELDS
+    from core.mc_tools.catalogue import TOOLS
+    import re
+    needed, more = _FIELDS['save']
+    fields = (needed | more) - {'language'}
+    assert set(TOOLS['minimoi_tutor_save']['parameters']['properties']) == fields | {'operation', 'language'}
+    for plugin in ('docker/cos-agent-a/plugins/cos-bound', 'services/mc_operations/plugins/minimoi-tools'):
+        listed, = re.findall(r"save:\[([^\]]+)\]", (ROOT / plugin / 'index.mjs').read_text())
+        assert set(re.findall(r"'(\w+)'", listed)) == fields, plugin

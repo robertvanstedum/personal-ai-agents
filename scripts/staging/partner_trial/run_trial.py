@@ -128,12 +128,16 @@ def switched_off(tag):
                      f"print(u.urlopen('http://127.0.0.1:{port}/health',timeout=5).status)\n"
                      "try: print(u.urlopen(u.Request('http://127.0.0.1:%d/internal/domain-api/v1/%s/%s',"
                      "data=b'{}',method='POST'),timeout=5).status)\nexcept e.HTTPError as x: print(x.code)" % (port, language, route))
+            if name in ("german", "portuguese"):
+                probe += ("\ntry: print(u.urlopen('http://127.0.0.1:%d/partner-saves',timeout=5).status)"
+                          "\nexcept e.HTTPError as x: print(x.code)" % port)
             for _ in range(30):
                 time.sleep(1)
                 said = docker("exec", box, "python", "-c", probe, check=False)
                 if said.returncode == 0:
                     break
-            good = said.returncode == 0 and said.stdout.split() in (["200", "404"], ["200", "405"])
+            expected = [["200", "404", "404"]] if name in ("german", "portuguese") else [["200", "404"], ["200", "405"]]
+            good = said.returncode == 0 and said.stdout.split() in expected
             print(f"switched off, {name}: {'healthy, no tutor route' if good else 'FAILED ' + said.stdout[-400:] + docker('logs', '--tail', '15', box, check=False).stdout}")
             fine &= good
         finally:
@@ -149,6 +153,7 @@ def main():
     parser.add_argument("--build", action="store_true")
     parser.add_argument("--lock", default=LOCK)
     parser.add_argument("-k", default="")
+    parser.add_argument("--environment", default="staging", choices=("staging", "prod"), help="what the made-up services are told they are")
     args = parser.parse_args()
     source, work = Path(args.source).resolve(), Path(args.work).resolve()
     with open(args.lock, "a") as lock:
@@ -176,7 +181,7 @@ def main():
                 "-v", f"{work}:/trial", "-v", f"{work}/tmp:/tmp", "-v", f"{tests}:/app/tests:ro",
                 "-v", f"{kit}:/kit:ro", "-e", "PYTHONPATH=/app:/kit", "-e", "MM15_TEST_POSTGRES=1",
                 "-e", "MM15_TEST_HTTP=1", "-e", "DISABLE_TELEGRAM_POLL=1", "-e", "MINIMOI_ROLE=standby",
-                "-e", "PYTHONDONTWRITEBYTECODE=1", f"minimoi-trial/driver:{args.tag}",
+                "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "PARTNER_TUTOR_TEST_ENV=" + args.environment, f"minimoi-trial/driver:{args.tag}",
                 "python", "-m", "pytest", "-p", "containers", "-p", "no:cacheprovider", "--basetemp=/trial/run/pytest",
                 "-q", "-rA", "--tb=short", "tests/test_partner_tutor_end_to_end.py", *(["-k", args.k] if args.k else []),
                 check=False)

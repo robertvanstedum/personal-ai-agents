@@ -58,6 +58,7 @@ OWNER_WORDS = {
     "work_requests_off": "Work requests are switched off here, so an agent can only answer, and nothing was sent.",
     "work_request_unsuitable": "A reply to an agent's question and a paired check can't be a work request, so nothing was sent.",
     "agent_unavailable": "An agent it named can't be asked here, so nothing was sent.",
+    "host_not_found": "Nothing exists at that path on the host; the read was not refused for any other reason.",
     "not_found": "What was asked for was not found.",
     "rate_limited": "The service's request limit is reached.",
     "unreachable": "The service could not be reached.",
@@ -102,6 +103,13 @@ def owner_line(code, name=None, arguments=None):
     return f"One of Master Craftsman's requests did not go through{which}. {words} (reference: {code})"
 
 
+def again_line(code, name=None):
+    label = catalogue.tool_label(name)
+    which = f" ({label})" if label else ""
+    return (f"Master Craftsman sent that request{which} again in this reply and it was refused again for the same "
+            f"reason. Further repeats are not listed. (reference: {code})")
+
+
 def reason_words(code):
     from .service import REFUSED_WORDS
     return SAVE_WORDS.get(code) or REFUSED_WORDS.get(code, OTHER_WORDS)
@@ -136,6 +144,18 @@ def record(service, name, answer, **context):
                         (service.principal, service.environment, run, call, code))
                     row = cur.fetchone()
                 refusal_id = str(row[0])
+                first = refusal_id
+                if live is not None:
+                    # One line for the owner per tool and reason in a reply, however often the model repeats the call
+                    # (issue 1019: nine identical lines). The lock makes calls sent at once agree on which was first.
+                    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
+                                (f"mc-tool-refusal:{live.ledger_id}:{live.generation}:{tool}:{code}",))
+                    cur.execute("""SELECT refusal_id FROM guild.mc_tool_refusals
+                        WHERE principal=%s AND environment=%s AND ledger_id=%s AND claim_generation=%s AND tool=%s
+                          AND code=%s ORDER BY recorded_at, refusal_id LIMIT 1""",
+                        (service.principal, service.environment, live.ledger_id, live.generation, tool, code))
+                    found = cur.fetchone()
+                    first = str(found[0]) if found else refusal_id
     except Exception:
         # A diagnostic failure cannot turn a safe refusal into an unknown action outcome.
         _log.warning("mc tools: pre-admission refusal not recorded")
@@ -144,9 +164,13 @@ def record(service, name, answer, **context):
     answer["data"] = {**answer.get("data", {}), "refusal_recorded": True, "refusal_id": refusal_id}
     if live is not None and service.show is not None:
         try:
-            service._show(live.conversation_id, "tool-refusal-" + refusal_id,
-                          owner_line(code, tool, (answer.get("data") or {}).get("arguments")),
-                          owner_turn=live.note_request_id)
+            if first == refusal_id:
+                service._show(live.conversation_id, "tool-refusal-" + refusal_id,
+                              owner_line(code, tool, (answer.get("data") or {}).get("arguments")),
+                              owner_turn=live.note_request_id)
+            else:                                  # the same note key each time: the platform keeps one note
+                service._show(live.conversation_id, "tool-refusal-again-" + first, again_line(code, tool),
+                              owner_turn=live.note_request_id)
         except Exception:
             _log.warning("mc tools: recorded refusal could not be shown")
 
