@@ -74,12 +74,22 @@ def _wait(redirect_uri: str, timeout=300):
     return _Catch.result
 
 
+# Issue 977, the workstation publisher's upload route: list the store's files and their content hashes
+# (files.metadata.read), upload and remove files (files.content.write). Nothing else: it reads no file content, no
+# account details and no sharing settings. Kept here, not in core/, because only this workstation script uses it and
+# core/ is copied into the services' images: a constant there would make its change a release of those services.
+PUBLISH_SCOPES = "files.metadata.read files.content.write"
+
+
 def main():
     try:
         # --read-only (issue 977): consent without any write scope, for the working-files copy that only reads.
         if "--read-only" in sys.argv[1:]:
             from core.shared_files.dropbox_oauth import READ_SCOPES
             session = begin(scopes=READ_SCOPES)
+        elif "--publish" in sys.argv[1:]:
+            # --publish (issue 977): the workstation publisher's consent; it may list and write, nothing else.
+            session = begin(scopes=PUBLISH_SCOPES)
         else:
             session = begin()
     except SecretRefused as exc:
