@@ -40,7 +40,9 @@ Each step waits for the one before it. The owner's yes comes first.
 4. Set `MINIMOI_PARTNER_TUTOR_ROOT=/opt/minimoi/partner-tutors` in `/opt/minimoi/.env`, and put the layer file beside the other layers.
 5. Run the scoped release at the running version for `german`, `portuguese`, `portal`, `cos-scheduler` and `cos-agent-a`.
 6. Set `MC_PARTNER_TUTOR=1` for Master Craftsman's project and recreate his agent.
-7. Check the logs. Each service that refuses its settings says so in one line and keeps running without the tutors.
+7. Check the logs. Each service that refuses its settings says so in one line and keeps running without the tutors. Chief of Staff's scheduler and agent also say when they are on. The portal and the two tutors say nothing then.
+
+The tutors and the Action Log share the setting `MINIMOI_INSTALLATION`. It must be the name the tutor keys were made for, which is `production` unless step 3 was given another. With any other name both partners and both tutors stay off.
 
 ## Checking
 
