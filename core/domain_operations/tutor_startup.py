@@ -49,15 +49,20 @@ def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=N
         receiver = SignedReceiver.open(folder=directory, lookup=registry.lookup, allowed_actors=seats, **scope)
         # Do not expose saves with a version of the shared door that cannot accept Stop.
         receiver.auth.routes.rule(f"/internal/domain-api/v1/{language}/tutor/stops")
+        from .tutor_receipts import owner_receipts
+        withdrawn = set()
         routes = tutor_blueprint(language=language, root=root, owner_id=owner, read_word=read_word,
                                  vocabulary_rows=vocabulary_rows,
                                  registry=registry, admission=Admission(rights), receiver=receiver,
                                  installation=installation, environment=env, model=settings["model"],
-                                 ask_sources=dict(sources), same_live_turn=settings.get("same_live_turn"),
+                                 withdrawn=withdrawn, ask_sources=dict(sources), same_live_turn=settings.get("same_live_turn"),
                                  confirmed_restart=settings.get("confirmed_restart"), **callbacks)
         # No other worker can be active under this receiver lock.
-        TutorSessions(root, language, owner, installation, env, names.principal(),
-                      lambda *_: False, None, settings["model"], registry.admission).close_interrupted_reviews()
+        store = TutorSessions(root, language, owner, installation, env, names.principal(),
+                      lambda *_: False, None, settings["model"], registry.admission)
+        store.close_interrupted_reviews()
+        receipts = owner_receipts(store, withdrawn)
+        app.register_blueprint(receipts)
         app.register_blueprint(routes)
         app.extensions["partner_tutor"] = receiver
         return True

@@ -29,7 +29,7 @@ Each step waits for the one before it. The owner's yes comes first.
    ```
 
    His database changes up to `025` must be applied before this.
-2. Copy both tutors' history folders to a dated folder outside the data folder, and compare the file count and checksums. There is no undo for a wrong save, so this copy is the way back.
+2. Copy both tutors' history folders to a dated folder outside the data folder, and compare the file count and checksums. The owner can take back one save himself (see below). This copy is the way back for anything else.
 3. Make the key folders with the portal's own image. The target must be new or empty, and the services run as root, so the folders are root's.
 
    ```bash
@@ -45,6 +45,10 @@ Each step waits for the one before it. The owner's yes comes first.
 ## Checking
 
 Look first: ask each partner to find something that is not there. The answer is that nothing was found, not that the tool is unavailable. The first real save is the owner's own.
+
+## Taking back one save
+
+Each tutor has a page, **Partner saves**, that only the owner sees. It lists what both partners saved there and takes back one save at a time. Nobody can reverse that. The original chat stays as it was. How it works is in [partner-returns-15.md](partner-returns-15.md).
 
 ## Renewing
 
@@ -62,4 +66,4 @@ Fully: take the layer file away, set `MC_PARTNER_TUTOR=0`, and recreate the same
 
 ## What a search does with many matches
 
-A tutor asks the partners' hosts whether each match may be shown, and they have two seconds. So it asks about at most 100. If more fit and the owner wants all of them, the partner is told to ask for a narrower search. For the first or the latest, the tutor asks about the 100 from that end.
+A tutor asks the partners' hosts whether each match may be shown, and they have two seconds. So it asks about at most 100. If more fit, the partner is told to ask for a narrower search.

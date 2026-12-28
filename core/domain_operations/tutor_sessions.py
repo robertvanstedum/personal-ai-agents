@@ -231,6 +231,9 @@ class TutorSessions:
             return None
         with self.admission(), self._history() as (data, rows):
             op = selection.operation_id
+            if any(m["partner"] == caller.partner and m["operation_id"] == op
+                   for m in self._withdrawals(data, rows)):
+                raise ValueError("Exchange withdrawn")
             expired = data.get("expired_partner_operations", []) if data else []
             # Legacy markers lack the partner and must still block recreation.
             if op in expired or {"partner": caller.partner, "operation_id": op} in expired:
@@ -303,12 +306,44 @@ class TutorSessions:
             return None
         return Return(record.reference, session_id, review, record.saved_at, prior is not None)
 
+    def _withdrawals(self, data, rows):
+        markers = (data.get("partner_withdrawals", []) if data is not None else
+                   [row["partner_withdrawal"] for _, row in rows if "partner_withdrawal" in row])
+        for marker in markers:
+            if not isinstance(marker, dict):
+                raise ValueError("Invalid withdrawal")
+            if marker["scope"] == [self.user_id, self.installation, self.environment, self.principal, self.language]:
+                yield marker
+
+    def receipts(self):
+        """Owner page only. Return this tutor's saves and content-free withdrawal receipts."""
+        with self.admission(), self._history() as (data, rows):
+            return ([record for _, _, record in self._entries(rows)], list(self._withdrawals(data, rows)))
+
+    def withdraw(self, exchange_id):
+        """Owner page only. Replace exactly one save and block replay in the same native transaction."""
+        with self.admission(), self._history() as (data, rows):
+            matches = [(p, row, record) for p, row, record in self._entries(rows)
+                       if record.exchange_id == exchange_id]
+            if len(matches) != 1:
+                return False
+            path, row, record = matches[0]
+            marker = dict(scope=[self.user_id, self.installation, self.environment, self.principal, self.language],
+                          partner=record.request.origin.partner, operation_id=record.request.operation_id,
+                          saved_at=record.saved_at, withdrawn_at=datetime.now(timezone.utc).isoformat())
+            if data is None:
+                # Keep the filename reserved for German numbering, with no visible practice session.
+                write_document(path, {"partner_withdrawal": marker, "reviewer_output": {}}, mode=None)
+            else:
+                data["sessions"].remove(row)
+                data.setdefault("partner_withdrawals", []).append(marker)
+                write_document(path, data, mode=None)
+            return True
+
     def source_candidates(self):
-        """Snapshot in save order before calling a host. The host receives only its own source IDs."""
+        """Snapshot before calling a host. The host receives only its own source IDs."""
         with self.admission(), self._history() as (_, rows):
-            found = [(row.get("partner_order"), record) for _, row, record in self._entries(rows)]
-        # visible_history refuses an order it cannot trust. Here it only decides what is asked first.
-        return [record for _, record in sorted(found, key=lambda r: r[0] if type(r[0]) is int else 0)]
+            return [record for _, _, record in self._entries(rows)]
 
     def visible_history(self, caller):
         """Filter before matching. Refuse an uncertain order instead of guessing first or latest."""

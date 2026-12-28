@@ -128,12 +128,16 @@ def switched_off(tag):
                      f"print(u.urlopen('http://127.0.0.1:{port}/health',timeout=5).status)\n"
                      "try: print(u.urlopen(u.Request('http://127.0.0.1:%d/internal/domain-api/v1/%s/%s',"
                      "data=b'{}',method='POST'),timeout=5).status)\nexcept e.HTTPError as x: print(x.code)" % (port, language, route))
+            if name in ("german", "portuguese"):
+                probe += ("\ntry: print(u.urlopen('http://127.0.0.1:%d/partner-saves',timeout=5).status)"
+                          "\nexcept e.HTTPError as x: print(x.code)" % port)
             for _ in range(30):
                 time.sleep(1)
                 said = docker("exec", box, "python", "-c", probe, check=False)
                 if said.returncode == 0:
                     break
-            good = said.returncode == 0 and said.stdout.split() in (["200", "404"], ["200", "405"])
+            expected = [["200", "404", "404"]] if name in ("german", "portuguese") else [["200", "404"], ["200", "405"]]
+            good = said.returncode == 0 and said.stdout.split() in expected
             print(f"switched off, {name}: {'healthy, no tutor route' if good else 'FAILED ' + said.stdout[-400:] + docker('logs', '--tail', '15', box, check=False).stdout}")
             fine &= good
         finally:

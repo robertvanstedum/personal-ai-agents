@@ -6,9 +6,10 @@ from core import platform_ids
 from .return_context import Reference
 from .partner_selection import clean
 
-UNAVAILABLE = "Not found, or not available to you."
+# Keep Find within one permission batch per host. A partial batch cannot establish first or latest.
+MAX_SOURCE_MATCHES = 100
 NARROW = "Please narrow the search with a phrase or a date."
-ASK_AT_MOST = 100    # saves one search may ask the partners' hosts about; they must answer within two seconds
+UNAVAILABLE = "Not found, or not available to you."
 
 
 def _normalized(text):
@@ -56,7 +57,7 @@ def _opening(record):
 
 
 def candidates(records, body):
-    """Narrow the source check to possible matches. Ordering and disclosure still require access."""
+    """Return possible matches, or None if the query needs narrowing before source checks."""
     if set(body) == {"conversation_id", "reference"}:
         ref = Reference(**body["reference"])
         platform_ids.parse(ref.platform_id, "exc")
@@ -67,21 +68,13 @@ def candidates(records, body):
     needle = _normalized(body["query"])
     if not needle and body["which"] == "all":
         return []
-    return [r for r in records if _matches(r, needle)]
-
-
-def within_reach(matches, body):
-    """The matches the hosts are asked about, and whether some were left out.
-
-    ``matches`` is in save order. A first or latest request asks from that end.
-    A search for all that is too broad asks about none and is answered NARROW.
-    """
-    if len(matches) <= ASK_AT_MOST or "reference" in body:
-        return matches, False
-    which = body["which"]
-    if which == "all":
-        return [], True
-    return (matches[:ASK_AT_MOST] if which == "first" else matches[-ASK_AT_MOST:]), True
+    matches = []
+    for record in records:
+        if _matches(record, needle):
+            if len(matches) == MAX_SOURCE_MATCHES:
+                return None
+            matches.append(record)
+    return matches
 
 
 def search(store, caller, body):

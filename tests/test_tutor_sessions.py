@@ -416,3 +416,41 @@ def test_whoever_could_read_a_session_still_can(tutor, tmp_path):
         assert not list(tmp_path.rglob(".session-*"))
     finally:
         os.umask(old)
+
+
+def test_withdrawal_survives_restart_and_preserves_other_saves(tutor):
+    """Same words, different exchange. Keep the page and the second save through a restart."""
+    store, req, provider, server, _ = tutor
+    _page_save(store, server)
+    one = store.submit(req.origin, req)
+    other = replace(req, operation_id=str(uuid4()), reason="Another reason", review_requested=False)
+    two = store.submit(other.origin, other)
+    assert store.withdraw(one.reference.platform_id)
+    restored = replace(store)
+    assert not restored.withdraw(one.reference.platform_id)
+    assert restored.lookup(req.origin, one.reference) is None
+    assert restored.lookup(req.origin, two.reference).request.reason == other.reason
+    active, past = restored.receipts()
+    assert len(active) == len(past) == 1 and req.reason not in str(past)
+    with restored._history() as (_, rows):
+        assert any(row.get("source") == "html" for _, row in rows)
+    for recovery in (True, False):
+        with pytest.raises(ValueError, match="withdrawn"):
+            restored.submit(req.origin, req, recover_only=recovery)
+    provider.assert_called_once()
+
+
+def test_withdrawal_during_correction(tutor):
+    """A late correction cannot restore a withdrawn exchange or return its words."""
+    store, req, provider, _, _ = tutor
+
+    def undo(*args, **kwargs):
+        record, = store.source_candidates()
+        assert store.withdraw(record.exchange_id)
+        return provider.return_value
+
+    provider.side_effect = undo
+    assert store.submit(req.origin, req) is None
+    assert not store.source_candidates()
+    assert store.invite(_caller("mc"), req.topic) is None
+    provider.assert_called_once()

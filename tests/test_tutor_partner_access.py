@@ -236,25 +236,17 @@ def test_a_search_with_too_many_matches_asks_him_to_narrow(world, seat, monkeypa
             'save', turn_quotes=[f'budget number {number}: {world.sentence}'], reason_quote=f'the budget number {number}')
         assert said['status'] == 'done', said
         refs.append(said['data']['reference'])
-    monkeypatch.setattr(tutor_search, 'ASK_AT_MOST', 2)
+    monkeypatch.setattr(tutor_search, 'MAX_SOURCE_MATCHES', 2)
     asked = []
     for host in world.app.extensions['hosts'].values():
         answer = host.side_effect
         host.side_effect = lambda reader, batch, answer=answer: asked.append(len(batch)) or answer(reader, batch)
     look = lambda **fields: world.turn(seat, 'Look for the budget, number 1.')('find', **fields)
-    broad = look(query_quote='budget')
-    assert broad['message'] == tutor_search.NARROW and not broad['data'].get('matches'), broad
+    for which in ('all', 'first', 'latest'):
+        broad = look(query_quote='budget', which=which)
+        assert broad['message'] == tutor_search.NARROW and not broad['data'].get('matches'), broad
     assert set(asked) == {1}                    # only the question that is always asked, about nothing he has
-    for which, ref in (('first', refs[0]), ('latest', refs[-1])):
-        found = look(query_quote='budget', which=which)
-        assert [row['reference'] for row in found['data']['matches']] == [ref], found
-    assert max(asked) == 2
     assert [row['reference'] for row in look(query_quote='number 1')['data']['matches']] == [refs[1]]
-    # None of the asked ones may be read: that says nothing about the others.
-    for host in world.app.extensions['hosts'].values():
-        host.side_effect = lambda reader, batch: [False] * len(batch)
-    assert look(query_quote='budget', which='latest')['message'] == tutor_search.NARROW
-    assert look(query_quote='number 1')['message'] == tutor_search.UNAVAILABLE
 
 
 @both

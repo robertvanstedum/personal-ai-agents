@@ -13,6 +13,6 @@ def test_save_find_and_open_on_production_settings(tmp_path):
     if os.environ.get('MM15_TEST_POSTGRES') != '1' and not os.environ.get('CI'):
         pytest.skip('needs the disposable database of the other test')
     done = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', f'--basetemp={tmp_path / "run"}',
-                           str(HERE), '-k', 'test_save_find_and_open or held_by_a_spoken_turn'], cwd=HERE.parents[1], capture_output=True,
+                           str(HERE), '-k', 'test_save_find_and_open or held_by_a_spoken_turn or takes_back_one_save'], cwd=HERE.parents[1], capture_output=True,
                           text=True, timeout=180, env={**os.environ, 'PARTNER_TUTOR_TEST_ENV': 'prod'})
-    assert done.returncode == 0 and '6 passed' in done.stdout, done.stdout[-3000:]
+    assert done.returncode == 0 and '10 passed' in done.stdout, done.stdout[-3000:]

@@ -21,7 +21,7 @@ from core.domain_api.protocol import VERSION_2, response_signature
 from .return_context import Conversation
 from .tutor_history import OperationConflict, Record
 from .tutor_returns import QUESTIONS, Review, Turn
-from .tutor_search import candidates as matching_records, search, clean_feedback, within_reach, NARROW, UNAVAILABLE
+from .tutor_search import candidates as matching_records, search, clean_feedback, UNAVAILABLE, NARROW
 from .tutor_permissions import SourceAnswers, StopNotes
 from .tutor_sessions import MissingSave, Selection, TutorSessions
 from .tutor_words import answer, valid_text
@@ -142,7 +142,7 @@ def _result(ctx, result):
 
 def tutor_blueprint(*, language, installation, owner_id, registry, root, router, model, read_word, can_open=None, vocabulary_rows=None,
                     environment, receiver, admission, live_turn, request_ok, selection_ok, word_ok, record_ok, same_live_turn=None,
-                    ask_sources=None, review_wait=19.0, confirmed_restart=None):
+                    ask_sources=None, review_wait=19.0, confirmed_restart=None, withdrawn=None):
     """Build one environment's isolated handlers. Actor, principal and user come solely from verified profiles.
 
     Lock order for a write is registry, native history, current rights. The native
@@ -192,6 +192,8 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
             return stops.live(ctx) and (live_turn(ctx) is True or restarted())
 
         def accessible(record):
+            if withdrawn is not None and record.exchange_id in withdrawn:
+                return False
             if answers is not None:
                 return answers.permits(record)
             return can_open is not None and can_open(profile, record) is True
@@ -204,7 +206,7 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 if item is None:
                     return True
                 if isinstance(item, Record):
-                    return record_ok(ctx, item)
+                    return (withdrawn is None or item.exchange_id not in withdrawn) and record_ok(ctx, item)
                 if isinstance(item, Selection):
                     return selection_ok(ctx, item)
                 if permission == "word" and isinstance(item, str):
@@ -322,6 +324,7 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
             return True
 
         writing = False
+        narrow = False
         disclosed = []
         practice_sources = []
         saved_record = []
@@ -385,19 +388,20 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 store = TutorSessions(root, language, owner_id, installation, environment, profile.principal,
                                       permitted, router, model, registry.admission, profile.key_id, guarded, complete_review,
                                       lambda record, receipt: inserted.append((record, receipt)), wait_review)
-                left_out = False
-                def find():
-                    value, found = search(store, caller, body)
-                    # Nothing permitted among the saves asked about says nothing about the rest.
-                    return ({"message": NARROW}, []) if left_out and not found else (value, found)
                 if answers is not None:
                     guarded("read", None, lambda: True)
                     candidates = store.source_candidates()
                     if querying:
-                        candidates, left_out = within_reach(matching_records(candidates, body), body)
+                        candidates = matching_records(candidates, body)
+                        if candidates is None:
+                            # Keep both availability probes, without sending any matching IDs.
+                            narrow = True
+                            candidates = []
                     answers.refresh(candidates)
-                if querying:
-                    value, disclosed = find()
+                if narrow:
+                    value = {"message": NARROW}
+                elif querying:
+                    value, disclosed = search(store, caller, body)
                 elif action == "save":
                     selection = _selection(caller, language, ctx.operation_id, body)
                     require(permitted(caller, "read") and
@@ -431,17 +435,18 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
             if answers is not None and answers.clock() >= answers.until:
                 answers.refresh(candidates)
                 practice_sources.clear()
-                if querying:
-                    value, disclosed = find()
-                else:
+                if querying and not narrow:
+                    value, disclosed = search(store, caller, body)
+                elif not querying:
                     value = {"question": store.invite(caller, topic)}
             with registry.admission():
                 auth.revalidate(ctx, capability=capability)
                 # Even a question can reveal a prior topic after a source grant is withdrawn.
                 if any(not accessible(r) for r in practice_sources):
                     value = {"question": None}
-                if any(not permitted(caller, "read", r) for r in disclosed):
+                if any(not accessible(r) or not permitted(caller, "read", r) for r in disclosed):
                     value = {"message": UNAVAILABLE}
+                    disclosed = []
                 auth.revalidate(ctx, capability=capability)
                 def disclose():
                     if action == "save":
