@@ -3,6 +3,34 @@
   "revision": "mc-example-20261210-readings",
   "rules": [
     {
+      "capability": "tutor.save",
+      "version": 1,
+      "actors": ["mc"],
+      "origins": ["owner_turn"],
+      "tier": 2,
+      "approval": "standing",
+      "source_requirement": "current_owner_turn",
+      "handler": "tutor_save_v1",
+      "verify": "tutor_receipt_v1",
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
+    },
+    {
+      "capability": "tutor.read",
+      "version": 1,
+      "actors": ["mc"],
+      "origins": ["owner_turn"],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "tutor_read_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
+    },
+    {
       "capability": "host.health",
       "version": 1,
       "actors": [

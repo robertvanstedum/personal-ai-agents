@@ -30,7 +30,9 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(w.settings(ON)["agents"], ("mc-chat",))
         for missing in ("MINIMOI_MC_TOOLS", "MINIMOI_MC_TOOLS_ENV", "MINIMOI_MC_TOOLS_PRINCIPAL", "MINIMOI_MC_TURN_LEDGER"):
             self.assertIsNone(w.settings({k: v for k, v in ON.items() if k != missing}), missing)
-        self.assertIsNone(w.settings(dict(ON, MINIMOI_MC_TOOLS_ENV="staging")))
+        self.assertIsNotNone(w.settings(dict(ON, MINIMOI_MC_TOOLS_ENV="staging")))
+        self.assertIsNone(w.settings(dict(ON, MINIMOI_MC_TOOLS_ENV="lab")))
+        self.assertIsNone(w.settings(dict(ON, MINIMOI_MC_TOOLS_ENV="production")))
 
     def test_standard_changes_parse_strictly(self):
         self.assertEqual(w._standard_changes("guest_reject=SC-3@371, access_invite=SC-4@372"),

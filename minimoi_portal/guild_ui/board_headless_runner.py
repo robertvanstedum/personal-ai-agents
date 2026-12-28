@@ -19,6 +19,7 @@ from contextlib import contextmanager
 
 from core.domain_api.auth import KeyRegistry
 from core.domain_api.contract import KeyProfile, require
+from domains.guild.board_operations import board_environment
 from .board_headless import create_app
 from .stores import FloorStores
 
@@ -113,7 +114,7 @@ def main():
     import psycopg2
     from werkzeug.serving import make_server
     env, owner = os.environ["MINIMOI_BOARD_ENV"], os.environ["BOARD_API_OWNER"]
-    require(env in {"dev", "prod"}, "environment_invalid")
+    require(board_environment(env), "environment_invalid")
     floor = os.environ.get("BOARD_API_FLOOR", "guild")
     require(floor in {"guild", "cos-board"}, "board_floor_invalid")
     bind = listener(floor, os.environ.get("BOARD_API_BIND", "127.0.0.1"))

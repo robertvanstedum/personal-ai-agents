@@ -37,7 +37,10 @@ class LibraryIntake:
         self.history_path=history_path # trusted existing curator_server.HISTORY_PATH
         self.path=preferences_path # trusted configured Curator _DATA_DIR, not model args
 
-    def capture(self,*,principal,on_record,operation_id,url,comment='',title=None,publisher=None,publication_date=None,sections=None,tags=None,source_claims=None,interpretation=None):
+    def capture(self, **fields):
+        return self._capture(None, **fields)
+
+    def _capture(self, before_write, *,principal,on_record,operation_id,url,comment='',title=None,publisher=None,publication_date=None,sections=None,tags=None,source_claims=None,interpretation=None):
         need(principal=='robert'and on_record is True,'library_owner_on_record_required')
         need(words(operation_id,160),'library_operation_id_required')
         need(words(comment,4000,optional=True)and words(title,200,optional=True)and words(publisher,200,optional=True)and words(publication_date,80,optional=True),'library_metadata_invalid')
@@ -89,6 +92,8 @@ class LibraryIntake:
             receipt={'result':'already_saved_attached'if duplicate else'saved','article_id':entry.get('article_id')or entry.get('url'),'url':canonical,'revision':revision,'path':str(self.path),'library_link':'/app/curator/curator_library.html','request_sha256':fingerprint,'source_content':'not_fetched','tags_status':'descriptive_correctable','tags':tags,'sections':sections,'metadata_origin':'owner_supplied_not_fetched','repeated':False}
             intake['operations'][key]=receipt
             operations[key]=receipt
+            if before_write is not None:
+                before_write(data, entry, now)
             prefs.write(self.path,data)
             return receipt
 

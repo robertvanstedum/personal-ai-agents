@@ -43,7 +43,10 @@ def snapshot(service, policy_tools, offered_tools):
     The plugin list describes its own offer to OpenClaw, not successful execution
     or permission to act. Every real call still crosses the full admission path.
     """
+    tutors = getattr(service, "environment", None) in ("dev", "staging") and getattr(service, "tutor_tool", None) is not None
     gates = {
+        "minimoi_tutor_save": [(tutors, "tutor_unavailable")],
+        "minimoi_tutor_read": [(tutors, "tutor_unavailable")],
         "minimoi_recall": [(getattr(service,"recall_source",None) is not None,"recall_unavailable")],
         "minimoi_conversation_export": [(getattr(service,"export_conversation",None) is not None,"conversation_export_unavailable")],
         "minimoi_guest_request_reject": [(service.guest_rejects, "guest_actions_off")],

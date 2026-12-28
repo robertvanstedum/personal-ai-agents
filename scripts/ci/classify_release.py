@@ -327,7 +327,8 @@ LOCAL_TOOL_FILES = frozenset({"scripts/mc/morning.py", "scripts/mc/regression.py
 
 # Workshop readers/writers remain portal-owned, with laptop-only callers.
 # The two exact scrub modules also serve the CoS Vault context renderer below;
-# changing them must rebuild all three production consumers. Import guards keep
+# and the tutors' partner routes (core/domain_operations/partner_selection.py), so
+# changing them must rebuild every production consumer. Import guards keep
 # expected laptop homes separate from any newly introduced production consumer.
 # Portal files the cos-scheduler image copies and loads by path (docker/Dockerfile.cos-scheduler): the upload reader for
 # Confer attachments (domains/cos/files.py). A change to it rebuilds both images.
@@ -679,7 +680,7 @@ def classify(paths: list[str],
         elif path.startswith("core/telegram/"):
             services.update(("curator", "system-bot", "cos-bot"))
         elif path in SHARED_SCRUB_FILES:
-            services.update(("portal", "cos-bot", "cos-scheduler"))
+            services.update(("portal", "german", "portuguese", "cos-bot", "cos-scheduler"))
         elif path in REGRESSION_REPORT_FILES:
             services.add("portal")
         elif path in VAULT_COS_FILES:

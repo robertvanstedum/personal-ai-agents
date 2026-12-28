@@ -15,6 +15,7 @@ from uuid import UUID, uuid5, NAMESPACE_URL
 from .stores import Author, WriteResult, FloorStoreUnavailable, utc_now, _POSTIT_COLS, _postit
 from domains.guild.board_wire import payload as wire_payload, digest as wire_digest
 from domains.guild.board_contract import BoardContext, BoardRefused, LABELS
+from domains.guild.board_operations import board_environment
 from domains.guild.board_text import clean, TextRefused
 
 
@@ -46,7 +47,7 @@ def _snapshot(note):
 
 class BoardActions:
     def __init__(self, store, *, owner, environment, cursor_key, item_allowed=None, transaction_guard=None):
-        if not owner or environment not in {"dev", "prod"} or not isinstance(cursor_key, bytes) or len(cursor_key) < 32:
+        if not owner or not board_environment(environment) or not isinstance(cursor_key, bytes) or len(cursor_key) < 32:
             raise BoardRefused("board_configuration_invalid")
         self.store, self.owner, self.environment = store, owner, environment
         self._cursor_key = cursor_key

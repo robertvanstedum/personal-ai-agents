@@ -30,7 +30,7 @@ from core.minimoi_actions.receipts import _cursor
 
 from core import job_reach as reach
 from . import binding as binding_mod, catalogue, effects, host, offers
-from .binding import NotBound
+from .binding import NotBound, served_environment
 
 # Tools the task adapter answers that aren't named minimoi_task_*.
 TASK_ADAPTER_TOOLS = frozenset({"minimoi_build_item", "minimoi_helper_ask", "minimoi_helper_result", "minimoi_helper_review", "minimoi_work_read", "minimoi_work_save", "minimoi_initiative_read", "minimoi_planning_read", "minimoi_planning_write", "minimoi_repository_read", "minimoi_repository_save"})
@@ -330,6 +330,9 @@ def result(status, code, message, data=None) -> dict:
     return {"status": status, "code": code, "message": message, "data": data or {}}
 
 
+# Why a turn can no longer act. A tutor call refused for one of these may follow a save that was made.
+ENDED_TURN = frozenset({"tool_turn_not_live", "tool_turn_stopped", "tool_turn_changed", "tool_runtime_replaced",
+                        "tool_portal_restarted", "tool_policy_changed", "tool_run_not_bound"})
 CARD_MAX = 4000                   # guild.floor_messages keeps no longer platform note
 # The card's words for a kind that only a yes naming its code approves (proposals.NAMED_ONLY_KINDS): what that yes
 # does, and why a plain yes is not offered.
@@ -359,11 +362,12 @@ class ToolService:
                  isolated_runtime: bool = False, worker: str = "mc-tools", guests_lookup=None, people=None,
                  standard_changes=None, display_tz: str = offers.DISPLAY_TZ, policy=None, read_owner_note=None,
                  domain_health=None, registers=None, board=None, tasks=None, export_conversation=None, artifact_root=None, agent_contact=None, recall_source=None,
-                 agent_ask=None, activity_update=None, actions=None, build_log=None, build_jobs=True, issue_repo=None, web_fetch=None):
+                 agent_ask=None, activity_update=None, actions=None, build_log=None, build_jobs=True, issue_repo=None, web_fetch=None,
+                 tutor_tool=None):
         """``connect()`` returns a new psycopg2 connection to the guild database (autocommit off).
         ``lessons`` is a LessonLedger (or None: lessons off). ``guests_lookup(email)`` returns an existing
         guest login with that email (or None); invites are refused while it is missing."""
-        if environment not in ("dev", "prod") or not principal:
+        if not served_environment(environment) or not principal:
             raise ValueError("tool_service_config_invalid")
         self._connect, self.principal, self.environment = connect, principal, environment
         self.allowed_agents = frozenset(allowed_agents)
@@ -376,6 +380,7 @@ class ToolService:
         self.issue_repo = issue_repo if isinstance(issue_repo, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", issue_repo) else None
         self.github = github                          # core.mc_tools.github.GitHubIssues, or None: GitHub reads off
         self.github_api = github_api                  # core.mc_tools.github_api.GitHubRepoReader, or None (#543)
+        self.tutor_tool = tutor_tool
         self.web_fetch = web_fetch                    # core.mc_tools.web_fetch.WebFetcher, or None: web fetch off (#584)
         self.vault_search = vault_search              # core.mc_tools.vault_search.VaultSearch, or None (#594)
         # show(conversation_id, note_key, text) -> bool: the platform posts a proposal verbatim in the conversation;
@@ -583,6 +588,8 @@ class ToolService:
             self._record_outcome(answer)
             return answer
         except NotBound as exc:
+            if name in ("minimoi_tutor_save", "minimoi_tutor_read") and str(exc) in ENDED_TURN:
+                return self._tutor_turn_ended(str(exc))
             return refused(str(exc))
         except ActionContractError as exc:
             code = str(exc)
@@ -597,6 +604,129 @@ class ToolService:
                                              catalogue.shape_words(name)) if w)
                 answer = {**answer, "message": words, **({"data": {"arguments": found}} if found else {})}
             return answer
+
+    def _tutor_read(self, args, caller, observation):
+        if self.environment not in ("dev", "staging") or self.tutor_tool is None:
+            return refused("tool_unavailable")
+        if args["operation"] not in ("practice", "word", "find", "open"):
+            return refused("invalid_arguments")
+        return self._call_tutor(args, caller)
+
+    def _tutor_save(self, args, caller, observation):
+        """INIT-2026-0036 Language. Require a current MC admission even for recovery."""
+        if args["operation"] != "save":
+            return refused("invalid_arguments")
+        if self.environment not in ("dev", "staging") or self.tutor_tool is None:
+            return refused("tool_unavailable")
+        return self._call_tutor(args, caller)
+
+    def _check_tutor_turn(self, conn, caller, bound):
+        current = self._bind_again(conn, caller, bound)
+        if dataclasses.replace(current, lease_until=bound.lease_until) != bound:
+            raise NotBound("tool_turn_changed")
+        return current
+
+    def _call_tutor(self, args, caller):
+        # Release the ledger and turn locks while the tutor runs. A Stop must
+        # still win at delivery even if a remote save has already committed.
+        from core.domain_operations.partner_tutor import after_turn
+        with self._tx() as conn:
+            bound = self._bind(conn, caller)
+
+        def dispatch(identity, send):
+            if args["operation"] == "save":
+                return self._dispatch_tutor_save(caller, bound, identity, send)
+            with self._tx() as conn:
+                self._check_tutor_turn(conn, caller, bound)
+            return send(False)
+
+        pointers = {key: value for key, value in args.items() if key != "operation"}
+        answer = self.tutor_tool.serve("mc", bound, args["operation"], pointers, dispatch=dispatch)
+        ended = after_turn(args["operation"], answer)
+        compiled, _, refusal = self._admitting_policy(caller.tool)
+        if refusal is not None or compiled.version != caller.policy_version:
+            if ended is None:
+                return self._tutor_turn_ended("tool_policy_changed")
+        else:
+            try:
+                with self._tx() as conn:
+                    self._check_tutor_turn(conn, caller, bound)
+                    return answer
+            except NotBound:
+                if ended is None:
+                    raise
+        if ended["status"] == "done":
+            self._show_ended_save(bound, answer["data"])
+        return ended
+
+    @staticmethod
+    def _tutor_turn_ended(code):
+        from core.domain_operations.partner_tutor import TURN_ENDED
+        return result("refused", code, TURN_ENDED)
+
+    def _show_ended_save(self, bound, saved):
+        """The host's own note to the owner about a save that stands. No words and no correction in it."""
+        ref = saved["reference"]
+        text = (f"Platform: the save with the {ref['domain'].capitalize()} tutor was already made when this turn "
+                f"ended. It stays. Reference: {ref['platform_id']}.")
+        try:
+            if self.show is None or not self._show(bound.conversation_id, "tutor-save-" + ref["platform_id"], text,
+                                                   owner_turn=bound.note_request_id):
+                _log.warning("mc tools: a tutor save made before its turn ended is recorded but not shown")
+        except Exception:
+            _log.warning("mc tools: a tutor save made before its turn ended is recorded but not shown")
+
+    def _dispatch_tutor_save(self, caller, bound, identity, send):
+        """Commit the MC grant before dispatch. An existing receipt allows read-back only.
+
+        A receipt on record as never sent is the exception: the save may then be sent once more, under a receipt
+        of its own, because a finished receipt is never reopened.
+        """
+        from core.domain_api.client import NotApplied, NotSent, Verified
+        op = identity["operation_id"]
+        effect = lease = None
+        with self._tx() as conn:
+            bound = self._check_tutor_turn(conn, caller, bound)
+            while effects.never_sent(conn, bound.principal, bound.environment, op):
+                op = str(uuid.uuid5(uuid.UUID(op), "next attempt"))
+            prior = effects.receipt_exists(conn, bound.principal, bound.environment, op)
+            if prior:
+                lease = effects.reconcile_effect(conn, principal=bound.principal, environment=bound.environment,
+                                                 operation_id=op, worker=self.worker)
+            else:
+                req = effects.request("tutor.save", identity)
+                effect = effects.begin_standing_effect(conn, bound, req, operation_id=op, worker=self.worker)
+        reply = send(prior)
+        verified = isinstance(reply, Verified)
+        # A denied or unsent read-back says nothing about an earlier attempt. For a first attempt both are final.
+        known = verified or (effect is not None and isinstance(reply, (NotApplied, NotSent)))
+        evidence = ({"reference": reply.body["reference"]} if verified else
+                    effects.NEVER_SENT if isinstance(reply, NotSent) else {"code": getattr(reply, "code", None)})
+        if known and effect:
+            try:
+                with self._tx() as conn:
+                    effect.finish(conn, "tutor_exchange", evidence, verified=verified)
+                return reply
+            except ActionContractError:
+                # The grant allowed the sending. If it ended meanwhile the tutor's answer still stands, so
+                # finish the receipt the way a read-back does, with no new permission to act.
+                with self._tx() as conn:
+                    try:
+                        effects.RECEIPTS.finish(conn, effect.lease, "unknown")
+                    except ActionContractError:
+                        pass            # the lease has run out, which also frees the receipt
+                    lease = effects.reconcile_effect(conn, principal=bound.principal, environment=bound.environment,
+                                                     operation_id=op, worker=self.worker)
+        with self._tx() as conn:
+            if known:
+                if lease:
+                    ref = effects.record_evidence(conn, bound.context(), op, "tutor_exchange", evidence)
+                    effects.RECEIPTS.finish(conn, lease, "verified" if verified else "failed", evidence_refs=(ref,))
+                if verified and effects.RECEIPTS.read(conn, bound.principal, bound.environment, op)["state"] != "verified":
+                    raise ValueError("unconfirmed MC receipt")
+            elif effect or lease:
+                effects.RECEIPTS.finish(conn, effect.lease if effect else lease, "unknown")
+        return reply
 
     # ── read-only ───────────────────────────────────────────────────────────
     def _recall(self, args, caller, observation):

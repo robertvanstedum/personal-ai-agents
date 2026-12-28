@@ -52,6 +52,9 @@ class Handler:
 # Code-owned. A capability that decides about a guest, changes access, writes publicly or starts paid/delegated work
 # is tier 3 only: an exact owner approval for each effect (spec §8.1 floors, §8.2 placement).
 HANDLERS = {
+    # INIT-2026-0036 Language. No installed rule. Development injection only.
+    "tutor_read_v1": Handler("minimoi_tutor_read", "tutor.read", frozenset({1}), None, "none"),
+    "tutor_save_v1": Handler("minimoi_tutor_save", "tutor.save", frozenset({2}), "tutor_receipt_v1", "none"),
     "work_read_v1": Handler("minimoi_work_read", "work.artifact.read", frozenset({1}), None, "none"),
     "repository_read_v1": Handler("minimoi_repository_read", "team.repository.read", frozenset({1}), None, "none"),
     "repository_save_v1": Handler("minimoi_repository_save", "team.repository.save", frozenset({2}), "repository_readback_v1", "none"),

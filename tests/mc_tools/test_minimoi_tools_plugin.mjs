@@ -839,3 +839,29 @@ test('repository save sends long content and exposes a recovery route after oute
     assert.match(unknown.content[0].text,/no receipt_id/);
   }
 });
+
+test('INIT-0036 only opted-in MC gets tutor tools and sees the authorized answer', async () => {
+  const tools = ['minimoi_tutor_save', 'minimoi_tutor_read'];
+  const ctx = {agentId:'mc-chat', sessionKey:SESSION};
+  for (const tutorEnabled of [false,'true',1]) assert.deepEqual(setup(undefined,{tools,tutorEnabled}).create(ctx),[]);
+  const {create, call, sent} = setup(() => json(200,{status:'done',code:'ok',message:'ok',data:{question:'Synthetic practice'}}),
+    {tools,tutorEnabled:true,agents:['mc-chat','mc-agent']});
+  assert.deepEqual(create({...ctx,agentId:'mc-agent',sessionKey:SESSION.replace('mc-chat','mc-agent')}),[]);
+  for (const [i,name] of tools.entries()) {
+    const t = tool(create(ctx), name);
+    const operation = i ? 'practice' : 'save';
+    const bad = await call(t, 'bad'+i, {operation, text:'extra'});
+    assert.equal(bad.details.code,'arguments_invalid');
+    const proposal = i ? {operation:'find',language:'german',query_quote:'greeting'} :
+      {operation,language:'portuguese',turn_quotes:['Bom dia'],correction_quote:'please correct'};
+    const ok = await call(t, 'ok'+i, proposal);
+    assert.match(ok.content[1].text,/Synthetic practice/);
+    assert.deepEqual(JSON.parse(sent[i].init.body),{arguments:proposal});
+  }
+  const read = tool(create(ctx), tools[1]);
+  const word = {operation:'word',language:'german',word_quote:'Rechnung'};
+  assert.equal((await call(read, 'lookup', word)).details.status,'done');
+  assert.deepEqual(JSON.parse(sent[2].init.body),{arguments:word});
+  assert.equal((await call(read,'invalid',{...word,id:7})).details.code,'arguments_invalid');
+  assert.equal(sent.length,3);
+});
