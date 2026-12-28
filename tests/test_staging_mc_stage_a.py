@@ -238,7 +238,10 @@ P1A_BLOCKS = (("# Host runtime P1-a's production layer", "\nfi\n"),
               ("# MINIMOI_PARTNERSHIP_CARD_REF for this release", "\n}\n"),
               ("# MiniMoi 1.2's images and profile", "\nfi\n"),
               ("# MiniMoi 1.2's companions follow", "\nfi\n"),
-              ("# MiniMoi 1.2's companions are checked", "\nfi\n"))
+              ("# MiniMoi 1.2's companions are checked", "\nfi\n"),
+              # Working files' layer (issue 977): included only when its file is on the host
+              # (tests/test_working_files_production_layer.py).
+              ("# Working files for the partners (issue 977", "\nfi\n"))
 
 
 def _without_p1a_blocks(text):

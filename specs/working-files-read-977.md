@@ -344,3 +344,39 @@ that long ago, and saying "a check is running" needs a sign of life from the wor
 Tests in `tests/shared_files/test_working_files.py`: the index swapped between find and open, changed twice, a later
 piece, after the window, a long pass, a new file at the same path, a removed file, a swap in the middle of either call,
 and an index without the list.
+
+## 21. Production's compose layer (built, not switched on)
+
+Section 13 left production with the code in its images and nothing to switch: `docker-compose.prod.yml` had no mount
+of the copy or the register and none of the settings. Staging's were put on by hand. Asked for production on
+28 December 2026, this adds the missing piece and changes nothing until an operator acts.
+
+- `docker-compose.working-files.yml`: an opt-in layer for the portal and the CoS scheduler, the two tool services.
+  Each gets the copy and the register read-only (`create_host_path: false`), `MINIMOI_WORKING_VIEW` from the host's
+  `.env` (default 0), the copy's and the register's paths, and a journal path inside a folder it already writes.
+  The scheduler also gets `MINIMOI_WORKING_VIEW_PRINCIPAL` from `MINIMOI_WORKING_VIEW_COS_PRINCIPAL` (empty: the
+  register's name). `MINIMOI_PLANNING_LOOKUP` is not set. No agent container, and neither service, sees the consent.
+- `scripts/deploy.sh` and `scripts/operations/deploy_scoped_release.sh` include the layer when it is on the host, as
+  for the Action Log's layer, so a later release keeps it.
+- `config/scheduled_jobs.json`: `working-files-sync` for the production host, with no `active_from`, so it is not
+  judged before it is installed.
+- `docs/runbooks/working_files.md`: section "Production: the compose layer".
+- `tests/test_working_files_production_layer.py`: seven cases (who receives what, read-only, nothing created, the
+  consent reaches no service, the switch defaults off, the journals' folders, the deploy scripts, the job entry).
+
+- Brought up to main at `04705b6c8` (28 December): the deploy scripts include three opt-in layers in this order:
+  the Action Log's, the partners' tutors', working files'. The tutors' layer and this one name no setting or mount
+  in common. `tests/test_staging_mc_stage_a.py` lists the working files block among the scoped deploy's guarded
+  blocks, so the reviewed digest of that script is unchanged.
+
+- Brought up to main at `683f17cf5`: four opt-in layers, in this order: the Action Log's, the partners' tutors',
+  the partners' Curator saves', working files'. The Curator layer and this one name no setting or mount in common.
+- `config/host_scripts.json` lists `working_files_worker.sh` (ship, `/opt/minimoi/scripts/`, 0755), so a release
+  puts the worker script on the production host; before, it reached a host only by hand. The release installs the
+  file and nothing else: no timer runs until `install ec2`.
+
+DEPARTURE from the Action Log's layer: the switch is a setting as well as the file, so the lookup can be turned off
+without a change of layers.
+
+Not checked: rendering on the production host; the production host role's right to read the consent parameter; the
+name Chief of Staff's turns carry for the owner on production. Not reviewed by Codex when written.

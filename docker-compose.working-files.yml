@@ -1,0 +1,58 @@
+# Working files for the partners (issue 977; docs/runbooks/working_files.md, "Production"). Opt-in: on the production
+# host this file is put beside the other layers only when working files is switched on, and every later release then
+# keeps it. Without it the two tool services run as before and the lookup answers "not connected here" for find and
+# open. It is layered on docker-compose.prod.yml.
+#
+# Only the two tool services receive the copy: the portal (Master Craftsman's tools) and the CoS scheduler (Chief of
+# Staff's). Never mount the copy, the register, or the folder that holds the store's consent into an agent container.
+# The consent itself is in neither service: only the worker's own throwaway container sees it.
+#
+# The copy and the register are made on the host first (the runbook's steps 1 to 3). A missing one stops the start;
+# none is made by Docker. The register is a single-file mount: change it in place, or recreate both services after
+# replacing it, or the services keep reading the old file.
+#
+# MINIMOI_WORKING_VIEW in the host's .env is the switch: 1 is on. Anything else, or unset, leaves the mounts in place
+# and the lookup off, which is the quick way back.
+services:
+  portal:
+    environment:
+      MINIMOI_WORKING_VIEW: ${MINIMOI_WORKING_VIEW:-0}
+      MINIMOI_WORKING_VIEW_ROOT: /app/runtime/working-files
+      MINIMOI_DROPBOX_REGISTRY: /run/secrets/working-files/registry.json
+      # Each tool call is answered once. A folder of its own inside the guild mount, which the portal already writes.
+      MINIMOI_PLANNING_JOURNAL: /app/runtime/guild/working-files-journal/calls.sqlite
+    volumes:
+      - type: bind
+        source: ${MINIMOI_ROOT:-/opt/minimoi}/working-files/replica
+        target: /app/runtime/working-files
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MINIMOI_ROOT:-/opt/minimoi}/working-files/secrets/registry.json
+        target: /run/secrets/working-files/registry.json
+        read_only: true
+        bind:
+          create_host_path: false
+  cos-scheduler:
+    environment:
+      MINIMOI_WORKING_VIEW: ${MINIMOI_WORKING_VIEW:-0}
+      MINIMOI_WORKING_VIEW_ROOT: /app/runtime/working-files
+      MINIMOI_DROPBOX_REGISTRY: /run/secrets/working-files/registry.json
+      # Inside the reminders mount, which the scheduler already writes and the daily backup covers.
+      MINIMOI_PLANNING_JOURNAL: /app/data/cos_reminders/working-files-journal/calls.sqlite
+      # Only where Chief of Staff's turns carry another name for the owner than the register does. Empty: the register's.
+      MINIMOI_WORKING_VIEW_PRINCIPAL: ${MINIMOI_WORKING_VIEW_COS_PRINCIPAL:-}
+    volumes:
+      - type: bind
+        source: ${MINIMOI_ROOT:-/opt/minimoi}/working-files/replica
+        target: /app/runtime/working-files
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MINIMOI_ROOT:-/opt/minimoi}/working-files/secrets/registry.json
+        target: /run/secrets/working-files/registry.json
+        read_only: true
+        bind:
+          create_host_path: false
