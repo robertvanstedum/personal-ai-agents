@@ -67,12 +67,37 @@ Production needs the owner's explicit word and the ticket first. Staging is cove
    bash scripts/operations/working_files_worker.sh install dev
    ```
 4. Mount `<base>/working-files/replica` read-only into the portal and the CoS scheduler, mount `registry.json`
-   read-only into both, and set the settings in the table above. Recreate those two services.
+   read-only into both, and set the settings in the table above. Recreate those two services. On production this
+   is the compose layer described under "Production" below; on staging it was done by hand.
 5. Check:
    ```bash
    bash <base>/scripts/working_files_worker.sh status
    ```
    A healthy pass prints `"ok": true`. The line under it is the filed view's state.
+
+## Production: the compose layer
+
+Production's own compose file names nothing of working files. The mounts and settings are in an opt-in layer,
+`docker-compose.working-files.yml`. Both deploy scripts include `/opt/minimoi/docker-compose.working-files.yml` when
+that file is on the host, on every later release. Needs the owner's explicit word and the ticket.
+
+1. Do the host setup above with `ec2`: the secrets folder with the register and the app key, the consent, the timer.
+   Wait for a pass with `"ok": true`. Until step 3 no partner can read the copy.
+2. The register's `owner` is the name production's tool services carry for the owner. Where Chief of Staff's turns
+   carry another name (staging's did), set `MINIMOI_WORKING_VIEW_COS_PRINCIPAL` in `/opt/minimoi/.env` to that name.
+   The register file must be readable by the two services' users.
+3. Copy `docker-compose.working-files.yml` from the release to `/opt/minimoi/`, set `MINIMOI_WORKING_VIEW=1` in
+   `/opt/minimoi/.env`, and release the portal and the CoS scheduler. A missing copy folder or register stops the
+   start of those two services; nothing is made by Docker.
+4. Check in each of the two containers: the copy is listed and read-only, the register is there. Then ask each
+   partner for a document under `initiatives/`; the answer carries its text and the three facts below.
+
+The journal of answered calls is a folder each service already writes: `data/guild/working-files-journal` for the
+portal, `cos_reminders/working-files-journal` for the scheduler. The register is a single-file mount: change it in
+place, or recreate both services after replacing it.
+
+The quick way back: `MINIMOI_WORKING_VIEW=0` in `/opt/minimoi/.env` and recreate the two services. The full way
+back: also remove the layer file and release the two services, then `working_files_worker.sh remove ec2`.
 
 ## Workstation setup
 

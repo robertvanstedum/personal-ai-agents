@@ -153,6 +153,13 @@ if [[ -f "$ACTION_LOG_LAYER" ]]; then
   COMPOSE+=(-f "$ACTION_LOG_LAYER")
 fi
 
+# Working files for the partners (issue 977; docs/runbooks/working_files.md): the same rule. On the host only once switched
+# on; dropping it would take the copy and the register away from the portal and the CoS scheduler.
+WORKING_FILES_LAYER=/opt/minimoi/docker-compose.working-files.yml
+if [[ -f "$WORKING_FILES_LAYER" ]]; then
+  COMPOSE+=(-f "$WORKING_FILES_LAYER")
+fi
+
 # MINIMOI_PARTNERSHIP_CARD_REF for this release; an exported value beats .env. EXACT=1: this release recreates the portal, so
 # the commit must be this tag's. EXACT=0: the portal isn't recreated, so any good commit lets the layer render; with none,
 # nothing is exported and the render below stops the release. Reads no other setting from the portal.
