@@ -18,13 +18,13 @@ from core.domain_api.receiver import SignedReceiver
 from core.domain_api.contract import SIGNED_REQUEST_ENVIRONMENTS, DomainError, RequestOrigin, decode, packed, require
 from core.domain_api.flask_adapter import verify_request
 from core.domain_api.protocol import VERSION_2, response_signature
-from .return_context import Conversation
+from .return_context import WORD_FIELDS, Conversation, without_empty_word
 from .tutor_history import OperationConflict, Record
 from .tutor_returns import QUESTIONS, Review, Turn
 from .tutor_search import candidates as matching_records, search, clean_feedback, UNAVAILABLE, NARROW
 from .tutor_permissions import SourceAnswers, StopNotes
 from .tutor_sessions import MissingSave, Selection, TutorSessions
-from .tutor_words import answer, valid_text
+from .tutor_words import WordListUnavailable, answer, valid_text
 
 
 def _base(language):
@@ -34,7 +34,7 @@ def _base(language):
 
 def _selection(caller, language, op, body):
     required = {"conversation_id", "requesting_turn", "turns", "review_requested"}
-    require(required <= body.keys() <= required | {"topic", "target", "reason", "work_id", "cleaned"},
+    require(required <= body.keys() <= required | {"topic", "target", "reason", "work_id", "cleaned", *WORD_FIELDS},
             "invalid_selection")
     require(type(body.get("cleaned", False)) is bool, "invalid_cleaning_flag")
     require(type(body["review_requested"]) is bool and isinstance(body["turns"], list)
@@ -51,7 +51,8 @@ def _selection(caller, language, op, body):
         platform_ids.parse(body["work_id"], "thr")
     return Selection(caller, language, op, body["requesting_turn"], tuple(turns),
                      body.get("topic"), body.get("target"), body.get("reason"),
-                     body.get("work_id"), body["review_requested"], body.get("cleaned", False))
+                     body.get("work_id"), body["review_requested"], body.get("cleaned", False),
+                     **{key: body.get(key) for key in WORD_FIELDS})
 
 
 class TutorClient:
@@ -70,7 +71,7 @@ class TutorClient:
         require((origin.partner, origin.environment, origin.principal, selection.language)
                 == (profile.actor, profile.environment, profile.principal, profile.domain), "scope_denied")
         names.require_installation(origin.installation)
-        body = asdict(selection)
+        body = without_empty_word(asdict(selection))
         for key in ("origin", "language", "operation_id"):
             del body[key]
         body["conversation_id"] = origin.conversation_id
@@ -136,13 +137,16 @@ def _result(ctx, result):
                    target_revision=1, replayed=result.replayed, result="saved",
                    target_ref=f"{ref.domain}:{ref.kind}:{ref.platform_id}",
                    recorded_at=result.recorded_at, content_state="stored", undo={"available": False})
-    return dict(receipt=receipt, reference=asdict(ref), session_id=result.session_id,
-                review=review, feedback=clean_feedback(feedback))
+    answer = dict(receipt=receipt, reference=asdict(ref), session_id=result.session_id,
+                  review=review, feedback=clean_feedback(feedback))
+    if result.word is not None:
+        answer["word"] = dict(text=result.word, outcome=result.word_outcome)
+    return answer
 
 
 def tutor_blueprint(*, language, installation, owner_id, registry, root, router, model, read_word, can_open=None, vocabulary_rows=None,
                     environment, receiver, admission, live_turn, request_ok, selection_ok, word_ok, record_ok, same_live_turn=None,
-                    ask_sources=None, review_wait=19.0, confirmed_restart=None, withdrawn=None):
+                    ask_sources=None, review_wait=19.0, confirmed_restart=None, withdrawn=None, word_list=None):
     """Build one environment's isolated handlers. Actor, principal and user come solely from verified profiles.
 
     Lock order for a write is registry, native history, current rights. The native
@@ -387,7 +391,7 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 caller = Conversation(installation, environment, profile.principal, profile.actor, cid)
                 store = TutorSessions(root, language, owner_id, installation, environment, profile.principal,
                                       permitted, router, model, registry.admission, profile.key_id, guarded, complete_review,
-                                      lambda record, receipt: inserted.append((record, receipt)), wait_review)
+                                      lambda record, receipt: inserted.append((record, receipt)), wait_review, word_list)
                 if answers is not None:
                     guarded("read", None, lambda: True)
                     candidates = store.source_candidates()
@@ -406,6 +410,9 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                     selection = _selection(caller, language, ctx.operation_id, body)
                     require(permitted(caller, "read") and
                             (not selection.review_requested or permitted(caller, "review")), "scope_denied", 403)
+                    if selection.word is not None:
+                        # The answer tells whether the word was there, which is the word right's to tell.
+                        require(word_list is not None and permitted(caller, "word"), "scope_denied", 403)
                     writing = True
                     try:
                         result = store.submit(caller, selection, recover_only=recover_only)
@@ -469,6 +476,8 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 if action == "word":
                     return guarded("word", word, disclose)
                 return guarded("read", None, disclose)
+        except WordListUnavailable:
+            return reply({"error": "word_list_unavailable", "state": "not_applied"}, 503)
         except OperationConflict:
             return reply({"error": "operation_conflict", "state": "not_applied"}, 409)
         except (ValueError, TypeError, KeyError, OSError):

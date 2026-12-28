@@ -1,6 +1,6 @@
 # The partners and the tutors on production
 
-Chief of Staff and Master Craftsman can save, find and open practice exchanges with the German and Portuguese tutors, and look up words. This page says how that is switched on, checked, renewed and switched off on a production host. What the tools do is in [partner-tutor-settings.md](partner-tutor-settings.md).
+Chief of Staff and Master Craftsman can save, find and open practice exchanges with the German and Portuguese tutors, look up words, and add a word to a tutor's list when the owner asks. This page says how that is switched on, checked, renewed and switched off on a production host. What the tools do is in [partner-tutor-settings.md](partner-tutor-settings.md).
 
 A release alone switches nothing on. Everything stays off until the layer file is on the host, the key folders exist, and each agent has its flag.
 
@@ -29,7 +29,7 @@ Each step waits for the one before it. The owner's yes comes first.
    ```
 
    His database changes up to `025` must be applied before this.
-2. Copy both tutors' history folders to a dated folder outside the data folder, and compare the file count and checksums. The owner can take back one save himself (see below). This copy is the way back for anything else.
+2. Copy both tutors' history folders, the German `config` folder with the phrasebook, and an export of the table `portuguese.vocabulary` to a dated folder outside the data folder. Compare the file count, the checksums and the number of rows. The owner can take back one save himself (see below). This copy is the way back for anything else.
 3. Make the key folders with the portal's own image. The target must be new or empty, and the services run as root, so the folders are root's.
 
    ```bash
@@ -46,9 +46,20 @@ Each step waits for the one before it. The owner's yes comes first.
 
 Look first: ask each partner to find something that is not there. The answer is that nothing was found, not that the tool is unavailable. The first real save is the owner's own.
 
+## Adding a word
+
+The owner asks a partner to keep a word: "store Praxis as a vocabulary word". The partner saves the message that asks, quotes the word from the chat, and gives a short meaning and, if useful, an example. The word goes into the list the tutor's own page shows: the phrasebook for German, the vocabulary table for Portuguese. There is no second list.
+
+- The word must stand in the owner's message or in a turn that is saved with it. The meaning and the example are the partner's own wording, so the entry names the partner as its source.
+- A word that is already in the list stays as it was, whatever its case, and the partner says so.
+- It runs under the right to save, `tutor.save`, and needs the right to look words up. There is no new rule for Master Craftsman.
+- If the list cannot be changed, nothing is saved.
+
+Code: `core/domain_operations/tutor_words.py`, `add_partner_word` in `domains/german/german_domain.py`. Tests: `tests/test_partner_added_word.py` and `tests/test_partner_tutor_end_to_end.py`.
+
 ## Taking back one save
 
-Each tutor has a page, **Partner saves**, that only the owner sees. It lists what both partners saved there and takes back one save at a time. Nobody can reverse that. The original chat stays as it was. How it works is in [partner-returns-15.md](partner-returns-15.md).
+Each tutor has a page, **Partner saves**, that only the owner sees. It lists what both partners saved there and takes back one save at a time. A word that the save added leaves the list with it. Nobody can reverse that. The original chat stays as it was. How it works is in [partner-returns-15.md](partner-returns-15.md).
 
 ## Renewing
 

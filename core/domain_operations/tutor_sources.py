@@ -4,6 +4,7 @@ from pathlib import Path
 
 from core import names
 from core.domain_api.contract import SIGNED_REQUEST_ENVIRONMENTS
+from .return_context import without_empty_word
 from .partner_selection import ExchangeRead, NativeSelection, clean
 from core.partner_identities import by_conversation, message_digest, read_conversation
 from .tutor_returns import Turn
@@ -291,7 +292,13 @@ class HostRequest:
                     text = clean(row.text)
                     cleaned |= text != row.text
                     turns.append(dict(turn_id=known['id'], speaker=row.speaker, text=text))
-                context = dict(topic=choice.topic, target=choice.target, reason=choice.reason)
+                if choice.word is not None and not any(
+                        choice.word in src.read(src.seat, src.environment, profile.principal, self.conversation,
+                                                self.asking, local).text for local in (self.asking, *choice.turns)):
+                    return False
+                context = without_empty_word(dict(
+                    topic=choice.topic, target=choice.target, reason=choice.reason, word=choice.word,
+                    word_meaning=choice.word_meaning, word_example=choice.word_example))
                 safe = {key: clean(value) for key, value in context.items()}
                 body = dict(conversation_id=origin.conversation_id, requesting_turn=origin.turn_id, turns=turns,
                             work_id=choice.work_id, review_requested=choice.review_requested,
@@ -322,6 +329,7 @@ class HostRequest:
                 and item.origin.conversation_id == ctx.origin.conversation_id
                 and item.requesting_turn == ctx.origin.turn_id and item.operation_id == ctx.operation_id
                 and item.review_requested is c.review_requested and item.work_id == c.work_id
-                and (item.topic, item.target, item.reason) == tuple(clean(x) for x in (c.topic, c.target, c.reason))
+                and (item.topic, item.target, item.reason, item.word, item.word_meaning, item.word_example) == tuple(
+                    clean(x) for x in (c.topic, c.target, c.reason, c.word, c.word_meaning, c.word_example))
                 and tuple(t.turn_id for t in item.turns) == ctx.origin.selected_message_ids
                 and self.source._current(ctx.profile, item))

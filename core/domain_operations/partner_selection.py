@@ -6,6 +6,7 @@ from utils import credential_scrub, payment_scrub
 from .return_context import Conversation, Reference
 from .tutor_returns import Turn
 from .tutor_sessions import Selection
+from .tutor_words import check_word
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,9 @@ class NativeSelection:
     target: str | None = None
     work_id: str | None = None
     slot: int = 0
+    word: str | None = None
+    word_meaning: str | None = None
+    word_example: str | None = None
     operation = "save"
 
 
@@ -69,6 +73,9 @@ def identify(folder, source, asking, selected, read_turn):
             raise ValueError("invalid save position")
         if selected.reason is not None and (not selected.reason.strip() or selected.reason not in turns[asking].text):
             raise ValueError("reason must come from the owner request")
+        check_word(selected.word, selected.word_meaning, selected.word_example)
+        if selected.word is not None and not any(selected.word in t.text for t in turns.values()):
+            raise ValueError("word must come from the conversation")
     original = turns
     turns = {k: replace(t, text=clean(t.text)) for k, t in original.items()}
 
@@ -78,8 +85,9 @@ def identify(folder, source, asking, selected, read_turn):
     if isinstance(selected, ExchangeRead):
         return origin, known[asking]["id"]
     attributed = tuple(replace(turns[k], turn_id=known[k]["id"]) for k in keys)
-    context = (selected.topic, selected.target, selected.reason)
+    context = (selected.topic, selected.target, selected.reason,
+               selected.word, selected.word_meaning, selected.word_example)
     safe = tuple(clean(text) for text in context)
     cleaned = context != safe or any(original[k] != turns[k] for k in keys)
     return Selection(origin, selected.language, "", known[asking]["id"], attributed,
-                     *safe, selected.work_id, selected.review_requested, cleaned)
+                     *safe[:3], selected.work_id, selected.review_requested, cleaned, *safe[3:])
