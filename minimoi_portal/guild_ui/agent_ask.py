@@ -303,7 +303,10 @@ _OWNER_NEGATIVE = re.compile(r"\b(?:not|never|without|don't|do not|do\s+not)\b",
 _OWNER_CONDITION = re.compile(r"\b(?:if|when|unless|once|after|before|should|might|maybe|would|could)\b", re.I)
 _OWNER_FILE = re.compile(r"\b(?:files?|attachments?|diffs?|patch(?:es)?|screenshots?|images?|documents?)\b", re.I)
 # What may stand before the instruction: politeness and "try to". Nothing that makes it a report, a condition or a question about the past.
-_OWNER_LEAD = re.compile(r"(?:(?:please|just|(?:can|could|would|will) you|try (?:to|and)|go ahead and|i (?:want|need) you to|i(?:'|’)?d like you to)\s*)*"
+# In MC's own chat he may speak to MC by name first: "MC - send this to Claude Code" (28 Dec: refused as unclear). Only the name
+# and a comma, colon or dash, at the very start of the clause; "MC said ..." and "MC, Grok said to ..." stay refused.
+_OWNER_LEAD = re.compile(r"(?:(?:mc|master\s+craftsman)\s*(?:[,:]|(?<=\s)[-\u2013\u2014])\s*)?"
+                         r"(?:(?:please|just|(?:can|could|would|will) you|try (?:to|and)|go ahead and|i (?:want|need) you to|i(?:'|’)?d like you to)\s*)*"
                          r"(?:for this (?:check|test|task|request),?\s*)?", re.I)
 # "Contact Codex and send a message": a second verb for the same agent, not a second recipient.
 _OWNER_AND_THEN = re.compile(r"\s+and\s+(?:then\s+)?(?:tell|send|say|let|give|pass|explain|report|show|share|ask|have|see|check|get|find|write|mention)\b", re.I)
