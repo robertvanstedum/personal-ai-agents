@@ -40,7 +40,8 @@ EXACT_CAPABILITIES = ("lessons.adopt", "guest.reject_request", "issue.comment", 
                       "guild.build_log.set_status")              # GitHub issue 950: cancelled, superseded or deferred only
 # Tier 2 (spec §8.2): ordinary private actions with read-back and undo, done at once under the owner-approved
 # installation policy for the current owner request; no exact approval, zero spend.
-STANDING_CAPABILITIES = ("planning.initiative.write", "team.repository.save", "work.artifact.save", "host.career.synthetic", "agent.contact.existing", "agent.watch", "agent.ask.owner_note", "agent.ask.own_words", "owner.escalate", "host.artifacts.create", "host.conversation.export", "lessons.keep_preference", "lessons.revoke_preference", "work.record_gap", "work.withdraw_gap",
+# INIT-2026-0036 Language. Only an injected dev tutor can dispatch this capability.
+STANDING_CAPABILITIES = ("tutor.save", "planning.initiative.write", "team.repository.save", "work.artifact.save", "host.career.synthetic", "agent.contact.existing", "agent.watch", "agent.ask.owner_note", "agent.ask.own_words", "owner.escalate", "host.artifacts.create", "host.conversation.export", "lessons.keep_preference", "lessons.revoke_preference", "work.record_gap", "work.withdraw_gap",
                          "owner.telegram.send",          # #789: one Telegram to Robert's own chat, on his request
                          "guild.build.publish_update", "action_log.write", "guild.build_log.add", "guild.build_log.add_to", "agent.request.typed", "agent.request.withdraw",
                          "guild.board.note.create", "guild.board.note.update", "guild.board.operation.undo",
@@ -137,6 +138,19 @@ def receipt_exists(conn, principal, environment, operation_id) -> bool:
         return True
     except ActionContractError:
         return False
+
+
+NEVER_SENT = {"never_sent": True}
+
+
+def never_sent(conn, principal, environment, operation_id) -> bool:
+    """Whether this operation's receipt is finished with proof that nothing left this host."""
+    with _cursor(conn) as cur:
+        cur.execute("""SELECT 1 FROM guild.mc_action_receipts r JOIN guild.mc_tool_evidence e
+                ON e.principal_id=r.principal_id AND e.environment=r.environment AND e.operation_id=r.operation_id
+            WHERE r.principal_id=%s AND r.environment=%s AND r.operation_id=%s AND r.state='failed' AND e.outcome=%s::jsonb""",
+            (principal, environment, operation_id, json.dumps(NEVER_SENT)))
+        return cur.fetchone() is not None
 
 
 def reconcile_effect(conn, *, principal, environment, operation_id, worker) -> EffectLease | None:

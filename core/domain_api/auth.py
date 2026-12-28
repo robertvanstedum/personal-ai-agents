@@ -1,9 +1,11 @@
 """Live key-scope checks and bounded replay/quota admission.
 
-lookup must read the installed current profile, not a startup snapshot. Call
-revalidate immediately before committing a mutation. Nonces are process-local
-transport replay defense; domain operation receipts must provide durable effect
-deduplication across processes and restarts.
+Serves specs/door-first-part.md parts G and H. lookup must read the installed
+current profile, not a startup snapshot. Call revalidate immediately before
+committing a mutation. Nonces are process-local transport replay defense;
+domain operation receipts must provide durable effect deduplication across
+processes and restarts. A tutor receiver is version 2 only; mixed versions
+cannot be constructed.
 """
 from __future__ import annotations
 
@@ -15,7 +17,8 @@ import re
 import threading
 import time
 
-from .contract import MAX_REQUEST, KeyProfile, VerifiedRequest, require
+from .contract import DomainError, MAX_REQUEST, KeyProfile, VerifiedRequest, require, require_signed_environment
+from core import names
 from . import protocol
 
 
@@ -90,10 +93,31 @@ def _headers(headers):
 
 
 class Authenticator:
-    def __init__(self, lookup, *, domain, environment, clock=time.time, replay=None, monotonic=None, startup_quarantine=0):
+    def __init__(self, lookup, *, domain, environment, clock=time.time, replay=None, monotonic=None,
+                 startup_quarantine=0, versions=None, installation=None, routes=None):
         from .contract import DOMAINS
-        require(domain in DOMAINS and environment in {'dev', 'prod'}, 'installation_scope_invalid')
+        require(domain in DOMAINS, 'installation_scope_invalid')
+        require_signed_environment(environment, 'installation_scope_invalid')
         self.lookup, self.domain, self.environment = lookup, domain, environment
+        self.versions = frozenset({'1'} if versions is None else versions)
+        # One version per receiver. German and Portuguese cannot be version 1, even
+        # when the caller skips tutor_authenticator. Mixed mode would admit a
+        # version-1 request on a version-2 route with no origin.
+        require(self.versions in (frozenset({'1'}), frozenset({'2'})), 'installation_scope_invalid')
+        if domain in {'german', 'portuguese'}:
+            require(self.versions == frozenset({'2'}), 'installation_scope_invalid')
+        if self.versions == frozenset({'1'}):
+            require(installation is None and routes is None, 'installation_scope_invalid')
+            self.installation, self.routes = None, None
+        else:
+            try:
+                names.require_installation(installation)
+            except (names.UnknownName, TypeError):
+                raise DomainError('installation_scope_invalid') from None
+            require(routes is not None, 'installation_scope_invalid')
+            require(all(rule.versions == frozenset({'2'}) for rule in routes.rules()),
+                    'installation_scope_invalid')
+            self.installation, self.routes = installation, routes
         monotonic = time.monotonic if monotonic is None else monotonic
         self.clock, self.monotonic = clock, monotonic
         self._clock_lock = threading.Lock()
@@ -131,18 +155,35 @@ class Authenticator:
         values = _headers(headers)
         version, key_id, audience, environment, timestamp, nonce, operation, signature = (
             values.get(name.lower(), '') for name in protocol.HEADER_NAMES)
-        require(version == protocol.VERSION and re.fullmatch(r'[0-9]{1,12}', timestamp)
+        require(version in self.versions and re.fullmatch(r'[0-9]{1,12}', timestamp)
                 and protocol.NONCE.fullmatch(nonce) and protocol.SIGNATURE.fullmatch(signature),
                 'authentication_required', 401)
         profile = self.lookup(key_id)
         require(isinstance(profile, KeyProfile) and profile.key_id == key_id, 'authentication_required', 401)
         require(isinstance(raw, bytes) and len(raw) <= MAX_REQUEST, 'authentication_required', 401)
-        expected = protocol.request_signature(profile, method=method, route=route, raw=raw,
-                                              timestamp=timestamp, nonce=nonce, operation=operation)
+        origin, kind = None, None
+        if version == protocol.VERSION_2:
+            kind = values.get('x-minimoi-request-kind', '')
+            origin = protocol.parse_origin(values.get('x-minimoi-origin', ''))
+            require(values.get('x-minimoi-installation', '') == origin.installation, 'origin_invalid')
+            expected = protocol.request_signature(profile, method=method, route=route, raw=raw,
+                                                  timestamp=timestamp, nonce=nonce, operation=operation,
+                                                  version=version, origin=origin, kind=kind)
+        else:
+            expected = protocol.request_signature(profile, method=method, route=route, raw=raw,
+                                                  timestamp=timestamp, nonce=nonce, operation=operation)
         require(hmac.compare_digest(signature, expected), 'authentication_required', 401)
         require((audience, environment) == (profile.domain, profile.environment) == (self.domain, self.environment),
                 'scope_denied', 403)
-        protocol.checked_body(method, route, raw, profile, operation)
+        if version == protocol.VERSION_2:
+            rule = self.routes.rule(route)
+            require(method in rule.methods, 'method_invalid')
+            require(version in rule.versions and kind == rule.kind, 'request_kind_invalid')
+            protocol.checked_origin(origin, rule=rule, profile=profile, installation=self.installation)
+            protocol.checked_body(method, route, raw, profile, operation, version=version, kind=kind)
+            protocol.refuse_origin_disagreement(raw, origin)
+        else:
+            protocol.checked_body(method, route, raw, profile, operation)
         require(not values.get('content-encoding'), 'compression_refused', 400)
         if method in {'POST', 'PATCH'}:
             require(values.get('content-type', '').lower() in {'application/json', 'application/json; charset=utf-8'},
@@ -152,7 +193,7 @@ class Authenticator:
         require(profile.enabled and capability in profile.capabilities, 'scope_denied', 403)
         self.replay.claim(profile, nonce)
         return VerifiedRequest(profile, method, route, nonce, operation, hashlib.sha256(raw).hexdigest(),
-                               capability, int(timestamp) + 30)
+                               capability, int(timestamp) + 30, version, kind or 'change', origin)
 
     def revalidate(self, request, *, capability):
         """Fence a revoked key, changed identity/mapping or changed permission before mutation."""
@@ -162,9 +203,35 @@ class Authenticator:
         require(isinstance(current, KeyProfile) and current.enabled, 'scope_denied', 403)
         old = request.profile
         require((current.key_id, current.principal, current.actor, current.domain, current.environment,
-                 current.numeric_user_id, current.capabilities) ==
-                (old.key_id, old.principal, old.actor, old.domain, old.environment, old.numeric_user_id, old.capabilities)
+                 current.numeric_user_id, current.installation, current.capabilities) ==
+                (old.key_id, old.principal, old.actor, old.domain, old.environment, old.numeric_user_id,
+                 old.installation, old.capabilities)
                 and (current.domain, current.environment) == (self.domain, self.environment)
+                and current.installation == self.installation
                 and hmac.compare_digest(current.secret, old.secret)
                 and capability in current.capabilities, 'scope_denied', 403)
         return current
+
+
+def tutor_authenticator(lookup, *, domain, environment, installation, **kwargs):
+    """A tutor receiver is version 2 only. Mixed versions cannot be constructed.
+
+    German and Portuguese also refuse version 1 on the generic constructor. The
+    Board stays on Authenticator without routes (version 1). Callers must not
+    assume a tutor admits a version-1 request.
+    """
+    return Authenticator(lookup, domain=domain, environment=environment, installation=installation,
+                         versions=frozenset({protocol.VERSION_2}),
+                         routes=protocol.tutor_signed_routes(domain), **kwargs)
+
+
+def source_authenticator(lookup, *, domain, environment, installation, **kwargs):
+    """For a partner's host answering one tutor. It serves the source question and no other route.
+
+    There is no quiet period after a restart. A request sent again changes
+    nothing and gets only the current answer, so waiting would only make the
+    tutor report that this host cannot be reached.
+    """
+    return Authenticator(lookup, domain=domain, environment=environment, installation=installation,
+                         versions=frozenset({protocol.VERSION_2}),
+                         routes=protocol.source_signed_routes(domain), **kwargs)

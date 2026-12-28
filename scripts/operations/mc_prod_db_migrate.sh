@@ -80,6 +80,9 @@ MIGRATIONS=(
   core/mc_tools/sql/022_pre_admission_refusals.sql
   # GitHub issue 950: one more proposal kind (build_log_status). After 020, whose list it widens.
   core/mc_tools/sql/024_build_log_status.sql
+  # MiniMoi 1.4 door 3b: name staging on the tutor-path membership checks.
+  core/mc_tools/sql/025_staging_environment.sql
+  core/minimoi_actions/sql/013_staging_environment.sql
   core/mc_delegation_dispatcher/sql/001_delegations.sql
   core/supervision/sql/001_supervision.sql
   core/supervision/sql/002_grok_and_exchanges.sql

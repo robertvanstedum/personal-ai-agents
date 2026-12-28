@@ -12,17 +12,17 @@ from core.domain_api.client import DomainClient, Endpoint, Verified, NotApplied,
 from core.domain_api.contract import KeyProfile, MAX_RESPONSE, TransportUnknown, packed
 from core.domain_api.protocol import response_signature
 
-ROUTE = '/internal/domain-api/v1/german/woerter/phrases'
+ROUTE = '/internal/domain-api/v1/guild/board/notes'
 OP = '12345678-1234-4234-8234-123456789abc'
 
-CAP = 'german.phrases.create'
-DIGEST = hashlib.sha256(packed({'german': 'Hallo'})).hexdigest()
+CAP = 'guild.board.note.create'
+DIGEST = hashlib.sha256(packed({'text': 'Hallo'})).hexdigest()
 
 
 def receipt(operation=OP, **changes):
     value = dict(schema='minimoi.domain-operation/1', operation_id=operation,
-                 domain='german', capability='phrases.create', state='verified',
-                 result='created', target_ref='german:phrase:ph_001', target_revision=1,
+                 domain='guild', capability='board.note.create', state='verified',
+                 result='created', target_ref='guild:note:n_001', target_revision=1,
                  request_digest=DIGEST, actor='cos', recorded_at='2026-10-22T00:00:00Z',
                  content_state='stored', replayed=False,
                  undo={'available': True, 'operation_ref': operation})
@@ -33,16 +33,16 @@ def receipt(operation=OP, **changes):
 
 @pytest.fixture
 def server():
-    profile = KeyProfile('cos-german-dev', 'robert', 'cos', 'dev', 'german',
-                         frozenset({'german.phrases.create', 'german.phrases.read'}), b's' * 32)
-    auth = Authenticator(KeyRegistry([profile]).lookup, domain='german', environment='dev')
+    profile = KeyProfile('board-test-dev', 'robert', 'cos', 'dev', 'guild',
+                         frozenset({'guild.board.note.create', 'guild.board.notes.read'}), b's' * 32)
+    auth = Authenticator(KeyRegistry([profile]).lookup, domain='guild', environment='dev')
     state = {'mode': 'ok', 'requests': []}
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            self.receive('german.phrases.create')
+            self.receive('guild.board.note.create')
 
         def do_GET(self):
-            self.receive('german.phrases.read')
+            self.receive('guild.board.notes.read')
 
         def receive(self, capability):
             raw = self.rfile.read(int(self.headers.get('Content-Length') or 0))
@@ -67,7 +67,7 @@ def server():
                 return
             status = 409 if mode == 'refused' else 302 if mode == 'redirect' else 201 if self.command == 'POST' else 200
             body = packed({'error': 'idempotency_mismatch', 'state': 'not_applied'} if mode == 'refused'
-                          else {'item': {'german': 'Hallo'}, 'receipt': receipt(context.operation_id)})
+                          else {'item': {'text': 'Hallo'}, 'receipt': receipt(context.operation_id)})
             if mode == 'unknown':
                 status, body = 503, packed({'error': 'persistence_unconfirmed', 'state': 'unknown'})
             if mode == 'duplicate_json':
@@ -95,7 +95,7 @@ def server():
     http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     worker = threading.Thread(target=http.serve_forever, daemon=True)
     worker.start()
-    client = DomainClient(profile, Endpoint('german', '127.0.0.1', http.server_port))
+    client = DomainClient(profile, Endpoint('guild', '127.0.0.1', http.server_port))
     try:
         yield state, client
     finally:
@@ -110,7 +110,7 @@ def test_signed_http_round_trip_ignores_proxy_environment(server, monkeypatch):
     monkeypatch.setenv('HTTPS_PROXY', 'http://127.0.0.1:1')
     monkeypatch.setenv('ALL_PROXY', 'http://127.0.0.1:1')
     monkeypatch.setenv('NO_PROXY', '')
-    response = client.submit(ROUTE, {'german': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST)
+    response = client.submit(ROUTE, {'text': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST)
     assert isinstance(response, Verified) and response.receipt['operation_id'] == OP
     response = client.read(ROUTE)
     assert response.status == 200 and state['requests'][-1]['raw'] == b''
@@ -120,7 +120,7 @@ def test_signed_http_round_trip_ignores_proxy_environment(server, monkeypatch):
 def test_signed_refusal_is_distinct_from_unknown(server):
     state, client = server
     state['mode'] = 'refused'
-    reply = client.submit(ROUTE, {'german': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST)
+    reply = client.submit(ROUTE, {'text': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST)
     assert reply == NotApplied(OP, 'idempotency_mismatch')
 
 
@@ -128,7 +128,7 @@ def test_signed_refusal_is_distinct_from_unknown(server):
 def test_invalid_or_incomplete_http_result_is_unknown_without_retry(server, mode):
     state, client = server
     state['mode'] = mode
-    assert client.submit(ROUTE, {'german': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST) == Unknown(OP)
+    assert client.submit(ROUTE, {'text': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST) == Unknown(OP)
     assert len(state['requests']) == 1
 
 
@@ -136,7 +136,7 @@ def test_slow_headers_cannot_extend_the_total_response_deadline(server):
     state, client = server
     state['mode'] = 'slow_headers'
     started = time.monotonic()
-    assert client.submit(ROUTE, {'german': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST) == Unknown(OP)
+    assert client.submit(ROUTE, {'text': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST) == Unknown(OP)
     elapsed = time.monotonic() - started
     assert 4.5 <= elapsed < 7.5
     assert len(state['requests']) == 1

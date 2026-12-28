@@ -12,17 +12,17 @@ from core.domain_api.client import DomainClient, Endpoint, Verified, NotApplied,
 from core.domain_api.contract import DomainError, KeyProfile, TransportUnknown, decode, packed
 from core.domain_api.protocol import request_headers, response_signature, verify_response
 
-ROUTE = '/internal/domain-api/v1/german/woerter/phrases'
+ROUTE = '/internal/domain-api/v1/guild/board/notes'
 OP = '12345678-1234-4234-8234-123456789abc'
 
-CAP = 'german.phrases.create'
-DIGEST = hashlib.sha256(packed({'german': 'Hallo'})).hexdigest()
+CAP = 'guild.board.note.create'
+DIGEST = hashlib.sha256(packed({'text': 'Hallo'})).hexdigest()
 
 
 def receipt(operation=OP, **changes):
     value = dict(schema='minimoi.domain-operation/1', operation_id=operation,
-                 domain='german', capability='phrases.create', state='verified',
-                 result='created', target_ref='german:phrase:ph_001', target_revision=1,
+                 domain='guild', capability='board.note.create', state='verified',
+                 result='created', target_ref='guild:note:n_001', target_revision=1,
                  request_digest=DIGEST, actor='cos', recorded_at='2026-10-22T00:00:00Z',
                  content_state='stored', replayed=False,
                  undo={'available': True, 'operation_ref': operation})
@@ -30,14 +30,14 @@ def receipt(operation=OP, **changes):
     return value
 
 NOW = 1800000000
-RAW = packed({'german': 'Grüß dich!'})
-CAP = 'german.phrases.create'
+RAW = packed({'text': 'Grüß dich!'})
+CAP = 'guild.board.note.create'
 
 
 @pytest.fixture
 def profile():
-    return KeyProfile('cos-german-dev', 'robert', 'cos', 'dev', 'german',
-                      frozenset({CAP, 'german.phrases.read'}), b'k' * 32, numeric_user_id=7)
+    return KeyProfile('board-test-dev', 'robert', 'cos', 'dev', 'guild',
+                      frozenset({CAP, 'guild.board.notes.read'}), b'k' * 32, numeric_user_id=7)
 
 
 def signed(profile, **kwargs):
@@ -54,8 +54,8 @@ def verify(auth, profile, *, headers=None, **kwargs):
 
 
 def test_identity_is_bound_to_the_key_not_the_body(profile):
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: NOW)
-    raw = packed({'principal': 'someone_else', 'actor': 'mc', 'german': 'Hallo'})
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: NOW)
+    raw = packed({'principal': 'someone_else', 'actor': 'mc', 'text': 'Hallo'})
     context = verify(auth, profile, raw=raw, headers=signed(profile, raw=raw))
     assert context.profile.principal == 'robert' and context.profile.actor == 'cos'
     assert context.profile.numeric_user_id == 7
@@ -70,13 +70,13 @@ def test_identity_is_bound_to_the_key_not_the_body(profile):
 def test_every_header_identity_is_signed(profile, field, value):
     headers = signed(profile)
     headers[field] = value
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: NOW)
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: NOW)
     with pytest.raises(DomainError):
         verify(auth, profile, headers=headers)
 
 
 def test_body_route_and_method_tampering_refuse(profile):
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: NOW)
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: NOW)
     headers = signed(profile)
     for kwargs in ({'raw': RAW + b' '}, {'route': ROUTE + '/another'}, {'method': 'GET'}):
         with pytest.raises(DomainError):
@@ -85,7 +85,7 @@ def test_body_route_and_method_tampering_refuse(profile):
 
 @pytest.mark.parametrize('age,allowed', [(30, True), (30.01, False), (-2, True), (-2.01, False)])
 def test_exact_freshness_window(profile, age, allowed):
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: NOW + age)
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: NOW + age)
     if allowed:
         verify(auth, profile)
     else:
@@ -95,7 +95,7 @@ def test_exact_freshness_window(profile, age, allowed):
 
 def test_nonce_replay_and_capacity_refuse_without_evicting_active_nonces(profile):
     replay = ReplayWindow(capacity=1)
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: NOW, replay=replay)
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: NOW, replay=replay)
     headers = signed(profile)
     verify(auth, profile, headers=headers)
     with pytest.raises(DomainError, match='nonce_replayed'):
@@ -108,7 +108,7 @@ def test_nonce_replay_and_capacity_refuse_without_evicting_active_nonces(profile
 
 
 def test_nonce_claim_is_atomic_across_concurrent_requests(profile):
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: NOW)
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: NOW)
     headers = signed(profile)
     def attempt(_):
         try:
@@ -123,7 +123,7 @@ def test_nonce_claim_is_atomic_across_concurrent_requests(profile):
 def test_rate_limit_is_per_key_and_bounded(profile):
     profile = replace(profile, requests_per_minute=2)
     clock = [NOW]
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: clock[0],
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: clock[0],
                          replay=ReplayWindow(clock=lambda: clock[0]))
     verify(auth, profile)
     verify(auth, profile)
@@ -135,10 +135,10 @@ def test_rate_limit_is_per_key_and_bounded(profile):
 
 @pytest.mark.parametrize('change', [dict(enabled=False), dict(actor='mc'), dict(principal='other'),
     dict(environment='prod'), dict(numeric_user_id=8), dict(secret=b'x' * 32),
-    dict(capabilities=frozenset({'german.phrases.read'}))])
+    dict(capabilities=frozenset({'guild.board.notes.read'}))])
 def test_live_revocation_and_scope_changes_fence_admitted_mutations(profile, change):
     current = [profile]
-    auth = Authenticator(lambda _: current[0], domain='german', environment='dev', clock=lambda: NOW)
+    auth = Authenticator(lambda _: current[0], domain='guild', environment='dev', clock=lambda: NOW)
     context = verify(auth, profile)
     assert auth.revalidate(context, capability=CAP) == profile
     current[0] = replace(profile, **change)
@@ -150,7 +150,7 @@ def test_live_revocation_and_scope_changes_fence_admitted_mutations(profile, cha
 def test_old_wire_request_cannot_be_reinterpreted_under_reassigned_key(profile, change):
     headers = signed(profile)
     current = replace(profile, **change)
-    auth = Authenticator(lambda _: current, domain='german', environment='dev', clock=lambda: NOW)
+    auth = Authenticator(lambda _: current, domain='guild', environment='dev', clock=lambda: NOW)
     with pytest.raises(DomainError, match='authentication_required'):
         verify(auth, profile, headers=headers)
 
@@ -158,11 +158,11 @@ def test_old_wire_request_cannot_be_reinterpreted_under_reassigned_key(profile, 
 def test_registry_provisions_separate_keys_and_revokes_live(profile):
     registry = KeyRegistry([profile])
     with pytest.raises(DomainError, match='key_not_independent'):
-        registry.replace([profile, replace(profile, key_id='mc-german-dev', actor='mc')])
+        registry.replace([profile, replace(profile, key_id='mc-board-dev', actor='mc')])
     assert registry.lookup(profile.key_id) == profile  # failed replacement is atomic
-    other = replace(profile, key_id='mc-german-dev', actor='mc', secret=b'm' * 32)
+    other = replace(profile, key_id='mc-board-dev', actor='mc', secret=b'm' * 32)
     registry.replace([profile, other])
-    auth = Authenticator(registry.lookup, domain='german', environment='dev', clock=lambda: NOW)
+    auth = Authenticator(registry.lookup, domain='guild', environment='dev', clock=lambda: NOW)
     context = verify(auth, profile)
     registry.replace([replace(profile, enabled=False), other])
     with pytest.raises(DomainError, match='scope_denied'):
@@ -171,10 +171,10 @@ def test_registry_provisions_separate_keys_and_revokes_live(profile):
 
 def test_retained_auth_context_expires_and_cannot_switch_capability(profile):
     clock = [NOW]
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: clock[0])
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: clock[0])
     context = verify(auth, profile)
     with pytest.raises(DomainError):
-        auth.revalidate(context, capability='german.phrases.read')
+        auth.revalidate(context, capability='guild.board.notes.read')
     clock[0] += 31
     with pytest.raises(DomainError):
         auth.revalidate(context, capability=CAP)
@@ -189,13 +189,13 @@ def test_no_query_normalization_or_path_escape(profile, suffix):
 def test_get_body_operation_and_compression_rejected(profile):
     with pytest.raises(DomainError):
         signed(profile, method='GET')
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: NOW)
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: NOW)
     headers = signed(profile)
     headers['Content-Encoding'] = 'gzip'
     with pytest.raises(DomainError, match='compression_refused'):
         verify(auth, profile, headers=headers)
     headers = signed(profile, method='GET', raw=b'', operation='')
-    context = verify(auth, profile, headers=headers, method='GET', raw=b'', capability='german.phrases.read')
+    context = verify(auth, profile, headers=headers, method='GET', raw=b'', capability='guild.board.notes.read')
     assert context.operation_id == ''
 
 
@@ -207,8 +207,8 @@ def test_json_is_strict(raw):
 
 
 def test_raw_unicode_signature_is_exact(profile):
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: NOW)
-    ascii_raw = json.dumps({'german': 'Grüß dich!'}).encode()
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: NOW)
+    ascii_raw = json.dumps({'text': 'Grüß dich!'}).encode()
     with pytest.raises(DomainError):
         verify(auth, profile, raw=ascii_raw, headers=signed(profile))
 
@@ -237,9 +237,9 @@ def test_client_never_retries_and_preserves_operation_for_reconciliation(profile
     def timeout(endpoint, method, route, raw, headers):
         attempts.append(headers)
         raise TimeoutError('private provider detail must not escape')
-    client = DomainClient(profile, Endpoint('german', '127.0.0.1', 8767), clock=lambda: NOW, exchange=timeout)
+    client = DomainClient(profile, Endpoint('guild', '127.0.0.1', 8767), clock=lambda: NOW, exchange=timeout)
     for _ in range(2):
-        result = client.submit(ROUTE, {'german': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST)
+        result = client.submit(ROUTE, {'text': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST)
         assert result == Unknown(OP) and 'private' not in repr(result)
     assert len(attempts) == 2  # two explicit caller attempts, no automatic retries
     assert all(h['Idempotency-Key'] == OP for h in attempts)
@@ -257,18 +257,18 @@ def test_client_only_believes_signed_replies_and_does_not_follow_redirects(profi
         if mode[0] == 'tampered':
             body += b' '
         return status, body, signature
-    client = DomainClient(profile, Endpoint('german', 'german', 8767), clock=lambda: NOW, exchange=exchange)
-    assert isinstance(client.submit(ROUTE, {'german': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST), Verified)
+    client = DomainClient(profile, Endpoint('guild', 'guild', 8767), clock=lambda: NOW, exchange=exchange)
+    assert isinstance(client.submit(ROUTE, {'text': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST), Verified)
     for value in ['redirect', 'tampered']:
         mode[0] = value
-        assert client.submit(ROUTE, {'german': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST) == Unknown(OP)
+        assert client.submit(ROUTE, {'text': 'Hallo'}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST) == Unknown(OP)
     assert len(sent) == 3
 
 
 def test_oversized_or_noncanonical_request_never_sends(profile):
-    client = DomainClient(profile, Endpoint('german', 'german', 8767), exchange=lambda *args: pytest.fail('sent'))
+    client = DomainClient(profile, Endpoint('guild', 'guild', 8767), exchange=lambda *args: pytest.fail('sent'))
     with pytest.raises(DomainError, match='body_bound'):
-        client.submit(ROUTE, {'german': 'x' * 17000}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST)
+        client.submit(ROUTE, {'text': 'x' * 17000}, operation_id=OP, capability=CAP, expected_request_digest=DIGEST)
     with pytest.raises(DomainError, match='operation_id_invalid'):
         client.submit(ROUTE, {}, operation_id=OP.upper(), capability=CAP, expected_request_digest=DIGEST)
 
@@ -307,7 +307,7 @@ def test_unauthenticated_key_probes_have_uniform_errors(profile, known, change):
     headers = signed(profile)
     headers.update(change)
     headers['X-MiniMoi-Signature'] = '0' * 64
-    auth = Authenticator(lambda _: profile if known else None, domain='german', environment='dev')
+    auth = Authenticator(lambda _: profile if known else None, domain='guild', environment='dev')
     with pytest.raises(DomainError) as caught:
         verify(auth, profile, headers=headers, raw=b'')
     assert (caught.value.status, caught.value.code) == (401, 'authentication_required')
@@ -320,8 +320,8 @@ def test_signed_mismatched_receipt_never_confirms_a_save(profile, change):
     def exchange(endpoint, method, route, raw, headers):
         body = packed({'receipt': receipt(**change)})
         return 201, body, response_signature(profile, nonce=headers['X-MiniMoi-Nonce'], status=201, raw=body)
-    client = DomainClient(profile, Endpoint('german', 'german', 8767), exchange=exchange)
-    assert client.submit(ROUTE, {'german': 'Hallo'}, operation_id=OP,
+    client = DomainClient(profile, Endpoint('guild', 'guild', 8767), exchange=exchange)
+    assert client.submit(ROUTE, {'text': 'Hallo'}, operation_id=OP,
                          capability=CAP, expected_request_digest=DIGEST) == Unknown(OP)
 
 
@@ -331,8 +331,8 @@ def test_missing_receipt_and_signed_unknown_use_same_outcome(profile, body, stat
     def exchange(endpoint, method, route, raw, headers):
         encoded = packed(body)
         return status, encoded, response_signature(profile, nonce=headers['X-MiniMoi-Nonce'], status=status, raw=encoded)
-    client = DomainClient(profile, Endpoint('german', 'german', 8767), exchange=exchange)
-    assert client.submit(ROUTE, {'german': 'Hallo'}, operation_id=OP,
+    client = DomainClient(profile, Endpoint('guild', 'guild', 8767), exchange=exchange)
+    assert client.submit(ROUTE, {'text': 'Hallo'}, operation_id=OP,
                          capability=CAP, expected_request_digest=DIGEST) == Unknown(OP)
     if status == 503:
         with pytest.raises(TransportUnknown):
@@ -344,8 +344,8 @@ def test_receipt_digest_uses_trusted_normalized_expectation_not_raw_wire(profile
         assert hashlib.sha256(raw).hexdigest() != DIGEST  # whitespace normalized by domain adapter
         body = packed({'receipt': receipt()})
         return 201, body, response_signature(profile, nonce=headers['X-MiniMoi-Nonce'], status=201, raw=body)
-    client = DomainClient(profile, Endpoint('german', 'german', 8767), exchange=exchange)
-    assert isinstance(client.submit(ROUTE, {'german': ' Hallo '}, operation_id=OP,
+    client = DomainClient(profile, Endpoint('guild', 'guild', 8767), exchange=exchange)
+    assert isinstance(client.submit(ROUTE, {'text': ' Hallo '}, operation_id=OP,
                                     capability=CAP, expected_request_digest=DIGEST), Verified)
 
 
@@ -364,7 +364,7 @@ def test_nonce_retention_is_monotonic_and_capacity_is_per_key(profile):
 
 def test_clock_rollback_does_not_resurrect_expired_signed_requests(profile):
     wall, ticks = [NOW], [0]
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: wall[0],
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: wall[0],
                          replay=ReplayWindow(clock=lambda: ticks[0]))
     headers = signed(profile)
     verify(auth, profile, headers=headers)
@@ -380,7 +380,7 @@ def test_frozen_wall_clock_does_not_extend_signature_lifetime(profile, monkeypat
     import core.domain_api.auth as module
     ticks = [0]
     monkeypatch.setattr(module.time, 'monotonic', lambda: ticks[0])
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: NOW,
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: NOW,
                          replay=ReplayWindow(clock=lambda: ticks[0]))
     headers = signed(profile)
     verify(auth, profile, headers=headers)
@@ -391,7 +391,7 @@ def test_frozen_wall_clock_does_not_extend_signature_lifetime(profile, monkeypat
 
 def test_forward_clock_correction_recovers_after_stable_full_window(profile):
     ticks, wall = [0.0], [NOW]
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: wall[0],
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: wall[0],
                          monotonic=lambda: ticks[0], replay=ReplayWindow(clock=lambda: ticks[0]))
     verify(auth, profile)
     ticks[0] = 1; wall[0] = NOW + 3600
@@ -410,7 +410,7 @@ def test_forward_clock_correction_recovers_after_stable_full_window(profile):
 
 def test_listener_startup_quarantine_expires_old_nonce_window(profile):
     ticks = [0.0]
-    auth = Authenticator(lambda _: profile, domain='german', environment='dev', clock=lambda: NOW + ticks[0],
+    auth = Authenticator(lambda _: profile, domain='guild', environment='dev', clock=lambda: NOW + ticks[0],
                          monotonic=lambda: ticks[0], startup_quarantine=33)
     old = signed(profile)
     with pytest.raises(DomainError, match='startup_quarantine'):

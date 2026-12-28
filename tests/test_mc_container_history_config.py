@@ -93,7 +93,10 @@ def test_the_conversation_lane_runs_cos_s_minimal_pattern_with_every_minimoi_too
     # 75: +actions_read (read-only, tier 1), +actions_write (specs/action-log.md): a write, tier 2, to the owner's Action
     # Log through the task service, with a receipt; refused there unless his seat holds the permission.
     assert {"minimoi_actions_read", "minimoi_actions_write"} <= set(minimoi)
-    assert len(minimoi) == 75
+    # The two tutor entries require a separate opt-in and an admitted owner turn.
+    assert {"minimoi_tutor_read", "minimoi_tutor_save"} <= set(minimoi)
+    assert CONFIG["plugins"]["entries"]["minimoi-tools"]["config"].get("tutorEnabled", False) is False
+    assert len(minimoi) == 77
     assert not set(BUILT_INS_DROPPED) & set(chat["alsoAllow"])
     # The cards, the persona and the handbook name no dropped tool.
     texts = [p.read_text() for p in (REPO / "services/mc_operations/personas/mc-chat/releases" / PIN).rglob("*.md")]

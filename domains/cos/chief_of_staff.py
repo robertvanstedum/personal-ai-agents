@@ -1270,6 +1270,32 @@ def _start_background_copies():
     print(f"   Background copies: Board {'on' if _board_copy else 'off'}, waiting list {'on' if _waiting_copy else 'off'}")
 
 
+def _tutor_tool():
+    """The tutors, for the tool listener. None, and nothing changes, unless both private folders are named."""
+    # The names of partner_startup.KEYS and STATE, written out so that nothing of the tutors is loaded while they are off.
+    if not os.environ.get("MINIMOI_PARTNER_TUTOR_DIR") and not os.environ.get("MINIMOI_PARTNER_TUTOR_STATE_DIR"):
+        return None
+    if _history is None:
+        log.warning("tutor access for cos stays off: COS_CONVERSATIONS_DIR is missing or wrong")
+        return None
+    try:
+        from domains.cos.history import backend_session
+        from core.domain_operations.owner_choice import cos_recent
+        from core.domain_operations.partner_access import cos_turn
+        from core.domain_operations.partner_startup import start_partner
+        from core.domain_operations.tutor_sources import CosTurns
+        connected = start_partner("cos", app, os.environ, environment=os.environ.get("COS_STORE_ENVIRONMENT", "dev"),
+                                  reader=CosTurns(_history), recent=cos_recent(_history),
+                                  turn=lambda owners: cos_turn(owners, backend_session))
+    except Exception as exc:                # the listener and its other tools never depend on the tutors
+        log.warning("tutor access for cos stays off (%s)", type(exc).__name__)
+        return None
+    if connected is None:
+        return None
+    _bindings.on_stop = connected.stops.stop
+    return connected.access
+
+
 def _start_tool_listener():
     """F2 step 2: the bound tool listener on its own port (COS_TOOL_LISTENER_PORT), published on the agent network
     only. Needs the binding store, the CoS store writer and COS_TOOL_LISTENER_TOKEN_SHA256. Otherwise not started,
@@ -1289,7 +1315,8 @@ def _start_tool_listener():
                                     task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send(),
                                     telegram_send=_telegram_send(), due_reminders=_due_reminders(),
                                     vault=_vault_tool(), own_action=_catch_up().own_action,
-                                    restarted=_warm_up.restarted, meeting_open=_meeting_open()),
+                                    restarted=_warm_up.restarted, meeting_open=_meeting_open(),
+                                    tutor_tool=_tutor_tool()),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
     print(f"   CoS tool listener: port {port} ✅")

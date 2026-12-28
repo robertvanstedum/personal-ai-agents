@@ -191,11 +191,17 @@ def test_the_workshop_backend_deploys_the_portal_only():
     assert classify(["scripts/other_tool.py"]) == ("full", ALL_SERVICES)
 
 
-def test_only_the_exact_scrub_files_reach_portal_and_cos_consumers():
+def test_only_the_exact_scrub_files_reach_portal_tutor_and_cos_consumers():
     for path in ("utils/credential_scrub.py", "utils/payment_scrub.py"):
-        assert classify([path]) == ("domain", ("portal", "cos-bot", "cos-scheduler"))
+        assert classify([path]) == ("domain", ("portal", "german", "portuguese", "cos-bot", "cos-scheduler"))
     assert classify(["utils/credential_scrub.py.bak"]) == classify(["utils/other_helper.py"])     # neighbours keep the shared rule
     assert classify(["utils/credential_scrub.pyc"])[1] == classify(["utils/other_helper.py"])[1]
+    # Both tutor images take the whole repository, and nothing keeps these files out of them.
+    root = Path(__file__).resolve().parent.parent
+    ignored = [line.strip() for line in (root / ".dockerignore").read_text().splitlines()]
+    assert not [line for line in ignored if line.lstrip("/").startswith(("utils", "**/utils", "*.py")) and line not in ("*.pyc", "*.pyo", "*.pyd")]
+    for tutor in ("german", "portuguese"):
+        assert "\nCOPY . .\n" in (root / f"docker/Dockerfile.{tutor}").read_text()
 
 
 # --- the ownership guard -------------------------------------------------------------------------------------------------
@@ -215,6 +221,9 @@ BACKEND_IMPORT_EXPECTED = {
     # Dev Vault's feed and ask (04481770): read job status only, and they run on the Dev host, not in a release image.
     # The public-history leak scan (#612, PR 613): borrows the shared secret patterns; runs on the Mac, no running service imports it.
     "core/leak_scan.py": ("utils.credential_scrub",),
+    # The owner's words are scrubbed before they pass between a partner and a tutor. Loaded by the portal, cos-scheduler,
+    # German and Portuguese, all of which a change to either file rebuilds.
+    "core/domain_operations/partner_selection.py": ("utils.credential_scrub", "utils.payment_scrub"),
     "scripts/memory/dev_ask.py": ("core.jobs.status",),
     "scripts/memory/dev_feed.py": ("core.jobs",),
     "scripts/staging/backup_staging.py": ("core.jobs",),     # the daily staging backup reports to the Dev watchdog
@@ -1156,6 +1165,46 @@ def test_ops_only_scripts_are_release_only():
     for path in ("scripts/credentialsx/tool.sh", "scripts/operations/deploy_mc_container_ec2_extra.sh",
                  "scripts/operations/other.sh"):
         assert classify([path]) == ("full", ALL_SERVICES), path
+
+
+def test_the_working_files_workstation_scripts_release_nothing_and_no_service_runs_them():
+    """Issue 977: the Mac's publisher, its installer and the consent script. The day a service imports, copies by
+    name or starts one, it must be classified as that service."""
+    from scripts.ci.classify_release import WORKSTATION_ONLY_FILES
+    assert WORKSTATION_ONLY_FILES == {"scripts/operations/working_files_publish.py",
+                                      "scripts/operations/working_files_publish_install.sh",
+                                      "scripts/dropbox_oauth_authorize.py"}
+    for path in sorted(WORKSTATION_ONLY_FILES):
+        assert classify([path]) == ("documents", ()), path
+    assert classify(sorted(WORKSTATION_ONLY_FILES) + ["specs/working-files-read-977.md",
+                                                      "tests/test_working_files_publish_upload.py"]) == ("documents", ())
+    # The host's side and neighbours keep the full fallback; core/ still releases its services.
+    for path in ("scripts/operations/working_files_worker.sh", "scripts/operations/working_files_consent_put.sh",
+                 "scripts/operations/working_files_publish_extra.py", "scripts/dropbox_oauth_authorize_extra.py"):
+        assert classify([path]) == ("full", ALL_SERVICES), path
+    assert classify(["core/shared_files/dropbox_oauth.py"])[0] != "documents"
+    root = Path(__file__).resolve().parent.parent
+    markers = ("working_files_publish", "dropbox_oauth_authorize")
+
+    def code(path):
+        return "\n".join(line for line in path.read_text(errors="ignore").splitlines() if not line.lstrip().startswith("#"))
+    production = [root / "docker-compose.prod.yml", root / "scripts/operations/deploy_scoped_release.sh",
+                  root / "scripts/operations/working_files_worker.sh"]
+    production.extend(p for p in (root / "docker").rglob("*") if p.is_file())
+    production.extend(p for p in (root / ".github/workflows").glob("*.yml"))
+    assert [(str(p.relative_to(root)), m) for p in production for m in markers if m in code(p)] == []
+    importers = []
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root).as_posix()
+        if SKIPPED_DIRS.intersection(rel.split("/")) or rel.startswith("tests/") or rel in WORKSTATION_ONLY_FILES:
+            continue
+        try:
+            names = _imported_names(path.read_text(errors="ignore"))
+        except SyntaxError:
+            continue
+        if any(name.endswith(markers) for name in names):
+            importers.append(rel)
+    assert importers == []
 
 
 def test_no_service_image_runs_the_ops_only_scripts():

@@ -259,6 +259,7 @@ def test_partial_failure_merges_safe_candidates_without_advancing_marker(monkeyp
     assert result["added"] == 1
     assert result["retry"] is True
     assert saved["last_fetched"] is None
+    assert saved["last_refreshed"] == result["attempted_at"]   # it still counts as the week's scheduled refresh
     assert len(saved["articles"]) == 1
 
 
@@ -553,3 +554,16 @@ def test_refresh_api_blocks_missing_tier_header(monkeypatch, german_client):
     headerless = german_client.post("/api/lesen-refresh")
     assert headerless.status_code == 403
     assert calls == []
+
+
+def test_a_refresh_with_a_source_down_still_counts_for_the_week(monkeypatch, tmp_path):
+    # Production, 27 Dec 2026: two of eight feeds answered 404, no refresh was ever complete, and the job ran every hour.
+    _configure_store(monkeypatch, tmp_path, articles={
+        "articles": [], "last_fetched": None, "last_refreshed": "2026-07-19T06:05:00-05:00"})   # Sunday of that week
+    calls = []
+    exit_code, result = lesen_refresh_cli.run_scheduled_refresh(
+        now=datetime(2026, 7, 20, 8, 0, tzinfo=CHICAGO), refresh_func=lambda **kwargs: calls.append(kwargs))
+    assert (exit_code, result["status"], calls) == (0, "already_succeeded", [])
+    exit_code, result = lesen_refresh_cli.run_scheduled_refresh(                    # the next Sunday it runs again
+        now=datetime(2026, 7, 26, 8, 0, tzinfo=CHICAGO), refresh_func=lambda **kwargs: {"ok": True, "status": "success"})
+    assert (exit_code, result["status"]) == (0, "ran")

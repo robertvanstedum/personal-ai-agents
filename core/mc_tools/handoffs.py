@@ -58,7 +58,7 @@ def canonical(body) -> tuple[dict, str]:
             or not _ID.fullmatch(ok["note_id"]) or not 1 <= len(ok["text"]) <= 500 or not 1 <= len(ok["at"]) <= 40
             or not _aware_time(ok["at"])):                       # a timezone-aware ISO time (Codex H3)
         raise HandoffRefused("handoff_approval_invalid")
-    if not isinstance(body["summary"], str) or len(body["summary"]) > 200 or body["environment"] not in ("dev", "prod") \
+    if not isinstance(body["summary"], str) or len(body["summary"]) > 200 or body["environment"] not in ("dev", "staging", "prod") \
             or not isinstance(body["principal"], str) or not body["principal"]:
         raise HandoffRefused("handoff_invalid")
     doc = {**body, "transfer_id": tid}

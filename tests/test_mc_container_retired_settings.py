@@ -621,6 +621,30 @@ def test_an_agent_without_its_own_list_of_skills_is_refused_by_name(agent):
     assert state(good).startswith(f"refused: agents.entries.{agent}.skills is not a list")
 
 
+@pytest.mark.parametrize("change, place", [
+    (lambda p: p.update(enabled=False), "plugins.enabled"), (lambda p: p.update(deny=["minimoi-tools"]), "plugins.deny"),
+    (lambda p: p["allow"].remove("minimoi-tools"), "plugins.allow"), (lambda p: p["entries"]["minimoi-tools"].update(enabled=False), "plugins.entries.minimoi-tools.enabled"),
+], ids=["all-plugins-off", "denied", "not-allowed", "disabled"])
+def test_propose_mode_is_refused_without_the_plugin_that_holds_its_reviews(change, place):
+    """Issue 997: with depth proof off, only that plugin refuses the program of an unwatched review."""
+    js = "try{console.log(require(process.argv[1]).workshopState(JSON.parse(process.argv[2])))}catch(e){console.log('refused: '+e.message)}"
+    state = lambda c: subprocess.run(["node", "-e", js, str(ACCESS), json.dumps(c)], capture_output=True, text=True, check=True, timeout=20).stdout
+    c = {**copy.deepcopy(SEED), "meta": {"migrations": {"skillWorkshopPlugin": True, "skillLibraryToolSplit": True}}}
+    change(c["plugins"])
+    assert state(c).startswith("refused: ") and state(c).endswith(f"minimoi-tools: see {place}\n")
+    c["plugins"]["deny"] = [*c["plugins"].get("deny", []), "skill-workshop"]
+    assert state(c) == "denied on this host (plugins.deny); no drafts\n"
+
+
+def test_a_host_that_denies_that_plugin_does_not_start_in_propose_mode(start):
+    c = copy.deepcopy(SEED)
+    c["meta"] = {"migrations": {"skillWorkshopPlugin": True, "skillLibraryToolSplit": True}}
+    c["plugins"]["deny"] = ["minimoi-tools"]                                # the start keeps a host's deny, so it must judge it
+    write(start.live, c)
+    r, _ = start()
+    assert r.returncode == 78 and "minimoi-tools: see plugins.deny\n" in r.stderr
+
+
 # ── Code mode runs on the isolated engine only (section 20) ──
 
 ENGINE = {"enabled": "auto", "executor": "quickjs"}
