@@ -37,3 +37,19 @@ The page and chat clients retain their own defaults.
 The four-process test exercises both real tool catalogues over isolated loopback with a
 synthetic owner, private PostgreSQL, disposable keys and a simulated correction provider.
 It shortens the receiver startup wait. A staging run on the release images is separate.
+
+## Broad Find · Codex · 27 December 2026
+
+Independent review 2, item 2. With source checks enabled, Find asks for a phrase
+or date on the 101st possible match. This bounds the check to one batch per host
+even if all candidates belong to one partner. First and latest follow the same
+rule because choosing from a partial list could give the wrong answer. Open by
+reference is unchanged.
+
+The prompt is based on possible matches before source permissions are checked.
+It gives no count or record details. Both hosts still get their ordinary
+availability probe with no matching IDs, so outages remain visible. The tutor
+rechecks the caller's rights before replying.
+
+Run tests/test_tutor_api.py with -k broad_find. The signed synthetic test uses
+600 saves per tutor, both partners, a precise follow-up and a silent host.

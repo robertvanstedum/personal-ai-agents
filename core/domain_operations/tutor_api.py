@@ -21,7 +21,7 @@ from core.domain_api.protocol import VERSION_2, response_signature
 from .return_context import Conversation
 from .tutor_history import OperationConflict, Record
 from .tutor_returns import QUESTIONS, Review, Turn
-from .tutor_search import candidates as matching_records, search, clean_feedback, UNAVAILABLE
+from .tutor_search import candidates as matching_records, search, clean_feedback, UNAVAILABLE, NARROW
 from .tutor_permissions import SourceAnswers, StopNotes
 from .tutor_sessions import MissingSave, Selection, TutorSessions
 from .tutor_words import answer, valid_text
@@ -322,6 +322,7 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
             return True
 
         writing = False
+        narrow = False
         disclosed = []
         practice_sources = []
         saved_record = []
@@ -390,8 +391,14 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                     candidates = store.source_candidates()
                     if querying:
                         candidates = matching_records(candidates, body)
+                        if candidates is None:
+                            # Keep both availability probes, without sending any matching IDs.
+                            narrow = True
+                            candidates = []
                     answers.refresh(candidates)
-                if querying:
+                if narrow:
+                    value = {"message": NARROW}
+                elif querying:
                     value, disclosed = search(store, caller, body)
                 elif action == "save":
                     selection = _selection(caller, language, ctx.operation_id, body)
@@ -426,9 +433,9 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
             if answers is not None and answers.clock() >= answers.until:
                 answers.refresh(candidates)
                 practice_sources.clear()
-                if querying:
+                if querying and not narrow:
                     value, disclosed = search(store, caller, body)
-                else:
+                elif not querying:
                     value = {"question": store.invite(caller, topic)}
             with registry.admission():
                 auth.revalidate(ctx, capability=capability)
