@@ -5,7 +5,7 @@
       "name": "minimoi_tutor_save",
       "capability": "tutor.save",
       "label": "Save tutor exchange",
-      "description": "Save approved German or Portuguese turns in conversation order. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request.",
+      "description": "Save approved German or Portuguese turns in conversation order. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request. To add a word to the tutor's word list, save with word_quote (the word exactly as written in the chat), a short English word_meaning and, if useful, one word_example in your own words; quote the owner's request as the turn when no other turn fits.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -45,7 +45,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1000
-          }
+          },
+          "word_quote": {"type": "string", "minLength": 1, "maxLength": 300},
+          "word_meaning": {"type": "string", "minLength": 1, "maxLength": 200},
+          "word_example": {"type": "string", "minLength": 1, "maxLength": 300}
         }
       }
     },

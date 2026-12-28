@@ -19,6 +19,9 @@ _PAGE = """
 <h2>{{ partners[record.request.origin.partner] }}</h2>
 <time>{{ record.saved_at[:19]|replace('T',' ') }} UTC</time>
 {% if record.request.reason %}<p>Saved for {{ record.request.reason }}</p>{% endif %}
+{% if record.request.word %}<p>{{ 'Word added to your list' if record.word_outcome == 'added' else 'Word already in your list, left as it was' }}
+· <strong>{{ record.request.word }}</strong> · {{ record.request.word_meaning }}{% if record.request.word_example %}
+· {{ record.request.word_example }}{% endif %} (meaning written by {{ partners[record.request.origin.partner] }})</p>{% endif %}
 {% for turn in record.request.turns %}
 <p style="white-space:pre-wrap"><strong>{{ partners[turn.speaker] }}</strong> · {{ turn.text }}</p>
 {% endfor %}
@@ -29,7 +32,7 @@ _PAGE = """
 {% else %}Saved without correction{% endif %}</p>
 <details><summary>Undo this save</summary>
 <p>Remove this copy and its feedback from the tutor. Both partners lose access to this save.
-Your original chat, earlier replies and other saves stay unchanged. This cannot be reversed.</p>
+{% if record.word_outcome == 'added' %}The word it added leaves your list too. {% endif %}Your original chat, earlier replies and other saves stay unchanged. This cannot be reversed.</p>
 <form method="post">
 <input type="hidden" name="token" value="{{ token }}">
 <label><input type="checkbox" name="confirm" value="yes" required> Remove this save</label>

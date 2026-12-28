@@ -564,7 +564,7 @@ export function announcer({url, token, instance = INSTANCE, fetchImpl = fetch, s
 // The listener also serves host-held selections. The model must always
 // identify the exact owner passages and never supply a vocabulary row ID.
 function tutorArguments(args) {
-  const fields = {save:['turn_quotes','reason_quote','correction_quote'], find:['query_quote','which'],
+  const fields = {save:['turn_quotes','reason_quote','correction_quote','word_quote','word_meaning','word_example'], find:['query_quote','which'],
     open:['reference'], practice:['topic'], word:['word_quote']};
   const keys = Object.hasOwn(fields, args.operation) && fields[args.operation];
   return keys && Object.hasOwn(args,'language') && Object.hasOwn(args,keys[0]) &&

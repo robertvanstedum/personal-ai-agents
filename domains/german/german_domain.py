@@ -359,6 +359,63 @@ def _save_phrasebook(data: dict) -> None:
     safe_write_json(_PHRASEBOOK_FILE, data)
 
 
+@contextmanager
+def _phrasebook_change():
+    """One read, change and write at a time, across threads and processes. Never nest it."""
+    path = _PHRASEBOOK_FILE.with_name(".phrasebook.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        yield
+
+
+def add_partner_word(owner, word, meaning, example, partner, operation) -> str:
+    """A word the owner asked a partner to keep (INIT-2026-0036). An entry that is already there is left as it is.
+
+    The operation marks the entry, so a repeated request finds its own and an undo removes no other.
+    """
+    from core.domain_operations.tutor_words import PARTNERS, WordListUnavailable
+    owner = str(_require_numeric_user_id(owner))
+    try:
+        with _phrasebook_change():
+            # Read strictly. The page's forgiving loader turns a damaged list into an empty one.
+            try:
+                data = json.loads(_PHRASEBOOK_FILE.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                data = {"phrases": []}
+            rows = data["phrases"]
+            if not all(isinstance(row, dict) for row in rows):
+                raise ValueError("invalid phrasebook")
+            for row in rows:
+                if (row.get("user") == owner and not row.get("hidden")
+                        and str(row.get("german", "")).strip().casefold() == word.casefold()):
+                    return "added" if row.get("partner_operation") == operation else "already_there"
+            today = datetime.date.today().isoformat()
+            rows.append({
+                "id": _phrase_next_id(rows, today), "user": owner, "german": word, "english": meaning,
+                "scene": PARTNERS[partner], "added": today, "status": "library", "verb_hint": "",
+                "practice_count": 0, "last_practiced": None, "source_sentence": example or "",
+                "source_article": "", "partner_operation": operation,
+            })
+            _save_phrasebook(data)          # one atomic replace: an error here changed nothing
+            return "added"
+    except (OSError, ValueError, KeyError, TypeError):
+        raise WordListUnavailable() from None
+
+
+def remove_partner_word(owner, operation) -> None:
+    """Hide the entry this operation added, as the page's own remove does. Safe to repeat."""
+    owner = str(_require_numeric_user_id(owner))
+    with _phrasebook_change():
+        data = json.loads(_PHRASEBOOK_FILE.read_text(encoding="utf-8"))
+        found = [row for row in data["phrases"] if row.get("user") == owner
+                 and row.get("partner_operation") == operation and not row.get("hidden")]
+        if found:
+            for row in found:
+                row["hidden"] = True
+            _save_phrasebook(data)
+
+
 def _write_drill_anki(state: dict) -> int:
     """Append friction items from completed drill to vienna_deck.csv. Returns card count written."""
     import csv as _csv
@@ -1212,6 +1269,7 @@ def translate_phrase(phrase: str) -> tuple[str, bool, dict]:
     return (result.strip() if result else ""), False, {"total_ms": total_ms, "deepl_ms": 0, "llm_ms": llm_ms}
 
 
+@_phrasebook_change()
 def save_lesen_phrase(german: str, english: str, context_sentence: str, article_title: str,
                       scene: str = "lesen", user_id=None) -> dict:
     """Save a captured phrase to phrasebook."""
@@ -1549,6 +1607,7 @@ def get_drill_pool(user: str = DEFAULT_USER, user_id=None) -> list:
     return get_phrasebook_entries(status="practice", user=user, user_id=user_id)
 
 
+@_phrasebook_change()
 def save_drill_result(phrase_id: str, result: str, user: str = DEFAULT_USER, user_id=None) -> dict:
     """
     Records drill result. result = "correct" | "wrong" | "skip"
@@ -1575,6 +1634,7 @@ def save_drill_result(phrase_id: str, result: str, user: str = DEFAULT_USER, use
 _TRANSLATION_MAX = 500
 
 
+@_phrasebook_change()
 def update_phrase_translation(phrase_id: str, english: str,
                               user: str = DEFAULT_USER, user_id=None) -> dict:
     """Replace the English text on one of this user's phrases. Returns the entry, or {}."""
@@ -1592,6 +1652,7 @@ def update_phrase_translation(phrase_id: str, english: str,
     return {}
 
 
+@_phrasebook_change()
 def hide_phrase(phrase_id: str, user: str = DEFAULT_USER, user_id=None) -> bool:
     """Soft-hide a phrase. The row stays in the phrasebook with hidden set."""
     user_id = _require_numeric_user_id(user_id)
@@ -1607,6 +1668,7 @@ def hide_phrase(phrase_id: str, user: str = DEFAULT_USER, user_id=None) -> bool:
     return False
 
 
+@_phrasebook_change()
 def update_phrase_status(phrase_id: str, new_status: str,
                          user: str = DEFAULT_USER, user_id=None) -> bool:
     """

@@ -131,7 +131,8 @@ class PartnerTutor:
                     return dict(status="unknown", code="identity_restore_required",
                                 message="Restore the original conversation identities before recovery.")
                 # Never retransmit a previously allowed secret after a stricter privacy rule.
-                words = [restored.reason, restored.topic, restored.target, *(t.text for t in restored.turns)]
+                words = [restored.reason, restored.topic, restored.target, restored.word, restored.word_meaning,
+                         restored.word_example, *(t.text for t in restored.turns)]
                 if any(clean(word) != word for word in words):
                     return dict(status="unknown", code="privacy_changed",
                                 message="The previous save is unconfirmed. Its wording needs a new privacy check.")
@@ -314,6 +315,9 @@ class PartnerTutor:
                 with session_lock(self.folder, key):
                     if read_document(path) == pending:
                         write_document(path, dict(identity, refused=True))
+            if result.code == "word_list_unavailable":
+                return dict(status="refused", code=result.code,
+                            message="The tutor's word list could not be changed, so nothing was saved.")
             return _refuse(result.code)
         if not isinstance(result, Verified):
             raise ValueError("unconfirmed")
@@ -327,4 +331,10 @@ class PartnerTutor:
         # The owner is told what was saved from this host's own selection, never from what the tutor returned.
         saved = dict(tutor=item.language, turns=[dict(speaker=turn.speaker, text=turn.text) for turn in item.turns],
                      reason=item.reason, correction_requested=item.review_requested)
-        return dict(status="done", code="ok", message="Tutor save confirmed.", data=dict(result.body, saved=saved))
+        message = "Tutor save confirmed."
+        if item.word is not None:
+            saved.update(word=item.word, word_meaning=item.word_meaning, word_example=item.word_example)
+            message += (f" The word is now in the {item.language.capitalize()} word list. The owner can undo it on that tutor's "
+                        "Partner saves page." if (result.body.get("word") or {}).get("outcome") == "added" else
+                        f" The word was already in the {item.language.capitalize()} word list and was left as it was.")
+        return dict(status="done", code="ok", message=message, data=dict(result.body, saved=saved))

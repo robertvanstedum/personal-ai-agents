@@ -443,3 +443,65 @@ def test_owner_takes_back_one_save(running, seat, language):
         use = Talk(running, reader, language).ask(f'What did I save for {subject}?')
         assert use('find', query_quote=subject)['data'] == {'message': 'Not found, or not available to you.'}
         assert use('open', reference=reference)['data'] == {'message': 'Not found, or not available to you.'}
+
+
+NEW_WORDS = dict(german=("Praxis", "practice, real use; a doctor's office", "In der Praxis ist das anders."),
+                 portuguese=("prática", "practice, real use", "Na prática é diferente."))
+
+
+def _page(running, language, path='/partner-saves', form=None):
+    from urllib.parse import urlencode
+    with closing(http.client.HTTPConnection('127.0.0.1', running.ports[language], timeout=10)) as conn:
+        conn.request('POST' if form else 'GET', path, urlencode(form or {}),
+                     {'X-Minimoi-Auth-Id': OWNER, 'Content-Type': 'application/x-www-form-urlencoded'})
+        answer = conn.getresponse()
+        text = answer.read().decode()
+        assert answer.status == 200, (answer.status, text[:250])
+        return text
+
+
+@every
+@both
+def test_the_owner_has_a_word_added_and_takes_it_back(running, seat, language):
+    """The owner's own case: "Can you send Praxis to store as a vocabulary word for me in German domain"."""
+    import re
+    word, meaning, example = NEW_WORDS[language]
+    talk = Talk(running, seat, language)
+    talk.say('What is the difference between a drill and real use?', f'Real use is {word}. A drill is an exercise.')
+    asked = f'Can you send {word} to store as a vocabulary word for me in {language.capitalize()} domain'
+    use = talk.ask(asked)
+    assert use('word', word_quote=word)['data']['matches'] == []
+    fields = dict(turn_quotes=[asked], word_quote=word, word_meaning=meaning, word_example=example)
+    saved = use('save', **fields)
+    assert saved['status'] == 'done' and saved['data']['word'] == dict(text=word, outcome='added'), saved
+    assert 'Partner saves page' in saved['message'] and saved['data']['saved']['word_meaning'] == meaning
+    again = use('save', **fields)
+    assert again['data']['reference'] == saved['data']['reference'] and again['data']['word']['outcome'] == 'added'
+    found = use('word', word_quote=word)['data']['matches']
+    assert [(row[language], row['english']) for row in found] == [(word, meaning)]
+    shown = _page(running, language, '/woerter' if language == 'german' else '/palavras')
+    assert word in shown and example in shown and NAMES[seat] in shown and 'partner:' not in shown
+
+    # The other partner finds it there, changes nothing and has nothing to take back.
+    second = Talk(running, other(seat), language).ask(f'Please add {word.upper()} to my words')(
+        'save', turn_quotes=['Please add'], word_quote=word.upper(), word_meaning='something else')
+    assert second['status'] == 'done' and second['data']['word']['outcome'] == 'already_there' and 'left as it was' in second['message'], second
+
+    def undo(phrase):
+        article, = [part for part in _page(running, language).split('</article>') if phrase in part]
+        return _page(running, language, form=dict(token=re.search('name="token" value="([^"]+)"', article)[1], confirm='yes'))
+    undo(f'Please add {word.upper()} to')
+    use = talk.ask(f'Is {word} still there?')           # a partner has five tutor calls for one message
+    assert len(use('word', word_quote=word)['data']['matches']) == 1
+    undo('Can you send')
+    assert use('word', word_quote=word)['data']['matches'] == []
+
+
+@every
+def test_a_word_needs_the_chat_and_a_meaning(running, language):
+    word = NEW_WORDS[language][0]
+    use = Talk(running, 'cos', language).ask(f'Add {word} please')
+    assert use('save', turn_quotes=['Add'], word_quote='Haus', word_meaning='house')['code'] == 'word_not_found'
+    assert use('save', turn_quotes=['Add'], word_quote=word)['code'] == 'word_incomplete'
+    assert use('save', turn_quotes=['Add'], word_quote=word, word_meaning='two\nlines')['code'] == 'word_invalid'
+    assert use('word', word_quote=word)['data']['matches'] == []

@@ -10,7 +10,7 @@ from .tutor_api import tutor_blueprint
 from .tutor_sessions import TutorSessions
 
 
-def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=None):
+def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=None, word_list=None):
     """No fallback to page login, global data, another environment or an external review provider."""
     if not settings or "partner_tutor" in app.extensions:
         return False
@@ -52,14 +52,14 @@ def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=N
         from .tutor_receipts import owner_receipts
         withdrawn = set()
         routes = tutor_blueprint(language=language, root=root, owner_id=owner, read_word=read_word,
-                                 vocabulary_rows=vocabulary_rows,
+                                 vocabulary_rows=vocabulary_rows, word_list=word_list,
                                  registry=registry, admission=Admission(rights), receiver=receiver,
                                  installation=installation, environment=env, model=settings["model"],
                                  withdrawn=withdrawn, ask_sources=dict(sources), same_live_turn=settings.get("same_live_turn"),
                                  confirmed_restart=settings.get("confirmed_restart"), **callbacks)
         # No other worker can be active under this receiver lock.
         store = TutorSessions(root, language, owner, installation, env, names.principal(),
-                      lambda *_: False, None, settings["model"], registry.admission)
+                      lambda *_: False, None, settings["model"], registry.admission, word_list=word_list)
         store.close_interrupted_reviews()
         receipts = owner_receipts(store, withdrawn)
         app.register_blueprint(receipts)

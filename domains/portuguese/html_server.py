@@ -28,6 +28,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from core.durable_files import write_bytes
 from core.get_secret import get_secret
 from domains.portuguese.session_files import append_session, history_path
+from core.domain_operations.tutor_words import source_name
 from utils.article_selection import apply_source_cap as _apply_source_cap
 from core.identity import resolve_user_display_name, resolve_user_id
 from core.photo_store import install_photo_route
@@ -716,7 +717,7 @@ def _get_vocabulary(user_id, source=None, status=None, limit=100, *, word_id=Non
         return [
             {
                 "id": r[0], "portuguese": r[1], "english": r[2],
-                "source": r[3], "source_sentence": r[4],
+                "source": source_name(r[3]), "source_sentence": r[4],
                 "status": r[5] or "biblioteca",
                 "added": str(r[6])[:10] if r[6] else "",
             }
@@ -1828,9 +1829,10 @@ def install_partner_tutor(settings=None):
             from core.domain_operations.tutor_settings import load_trial
             settings = load_trial("portuguese", folder)
         from core.domain_operations.tutor_startup import install_tutor
-        from core.domain_operations.tutor_words import portuguese_rows
+        from core.domain_operations.tutor_words import portuguese_rows, portuguese_word_list
         installed = install_tutor(app, language="portuguese", root=_PT_DATA_DIR,
                                   vocabulary_rows=lambda owner: portuguese_rows(_db_conn, owner),
+                                  word_list=portuguese_word_list(_db_conn),
                                   read_word=visible_word, settings=settings)
         if installed:
             app.config["PARTNER_TUTOR"] = settings

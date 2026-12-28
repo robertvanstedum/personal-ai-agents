@@ -184,7 +184,7 @@ const OUTPUT_SPEC = {
 // INIT-2026-0036 Language. The listener supplies the owner's turn and selected wording.
 const TUTOR_SPEC = {
   name: 'cos_tutor', label: 'German or Portuguese tutor',
-  description: "Save by turn_quotes, find by query_quote, open by returned reference, practise by topic or check vocabulary by word_quote from the owner request. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request.",
+  description: "Save by turn_quotes, find by query_quote, open by returned reference, practise by topic or check vocabulary by word_quote from the owner request. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request. To add a word to the tutor's word list, save with word_quote (the word exactly as written in the chat), a short English word_meaning and, if useful, one word_example in your own words; quote the owner's request as the turn when no other turn fits.",
   parameters: {type: 'object', additionalProperties: false, required: ['operation','language'],
     properties: {operation: {type: 'string', enum: ['save', 'find', 'open', 'practice', 'word']},
       language: {"type": "string", "enum": ["german", "portuguese"]},
@@ -192,6 +192,8 @@ const TUTOR_SPEC = {
       reason_quote: {"type": "string", "minLength": 1, "maxLength": 1000},
       correction_quote: {"type": "string", "minLength": 1, "maxLength": 1000},
       word_quote: {type: "string", minLength: 1, maxLength: 300},
+      word_meaning: {type: "string", minLength: 1, maxLength: 200},
+      word_example: {type: "string", minLength: 1, maxLength: 300},
       query_quote: {"type": "string", "minLength": 1, "maxLength": 300},
       which: {"type": "string", "enum": ["all", "first", "latest"]},
       reference: {"type": "object", "additionalProperties": false, "required": ["installation", "environment", "domain", "kind", "platform_id"], "properties": {"installation": {"type": "string", "minLength": 1, "maxLength": 200}, "environment": {"type": "string", "minLength": 1, "maxLength": 200}, "domain": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "minLength": 1, "maxLength": 200}, "platform_id": {"type": "string", "minLength": 1, "maxLength": 200}}},

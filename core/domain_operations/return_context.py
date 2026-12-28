@@ -28,7 +28,17 @@ class Reference:
     platform_id: str
 
 
+WORD_FIELDS = ("word", "word_meaning", "word_example")
+
+
+def without_empty_word(fields):
+    """Leave the word fields out of a save that names no word. Saves made before them keep their digest."""
+    if fields.get("word") is not None:
+        return fields
+    return {key: value for key, value in fields.items() if key not in WORD_FIELDS}
+
+
 def intent_fingerprint(request):
     """Compare full immutable requests on retry. This digest is never an ID or a permission."""
-    encoded = json.dumps(asdict(request), sort_keys=True, separators=(",", ":"), allow_nan=False)
+    encoded = json.dumps(without_empty_word(asdict(request)), sort_keys=True, separators=(",", ":"), allow_nan=False)
     return sha256(encoded.encode()).hexdigest()
