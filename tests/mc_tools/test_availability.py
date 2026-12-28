@@ -36,7 +36,19 @@ class AvailabilityTests(unittest.TestCase):
             self.assertEqual(next(c["state"] for c in d["capabilities"] if c["id"] == "host.health"), state)
         d = house.describe_domain("german", enabled_tools=catalogue.TOOLS, availability=a,
                                   health_for=lambda _: {"state": "ok"})
-        self.assertTrue(all(c["state"] == "not_implemented" for c in d["capabilities"]))
+        self.assertEqual({c["id"]: c["state"] for c in d["capabilities"]},
+                         {"phrases.create": "disabled", "phrases.read": "not_implemented"})
+
+    def test_saving_a_word_is_available_only_once_the_tutors_are_connected(self):
+        for connected, state in ((None, "disabled"), (object(), "available")):
+            s = self.service()
+            s.tutor_tool = connected
+            a = A.snapshot(s, catalogue.TOOLS, frozenset(catalogue.TOOLS))
+            for tutor in ("german", "portuguese"):
+                d = house.describe_domain(tutor, enabled_tools=catalogue.TOOLS, availability=a,
+                                          health_for=lambda _: {"state": "ok"})
+                save = next(c for c in d["capabilities"] if c["id"] == "phrases.create")
+                self.assertEqual((save["state"], save["tool"]), (state, "minimoi_tutor_save"))
 
     def test_portal_dependencies_are_not_replaced_by_policy_or_plugin_membership(self):
         s = self.service()
