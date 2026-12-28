@@ -538,6 +538,13 @@ class ToolService:
                    tool_call_id=tool_call_id, instance_id=instance_id)
         return answer
 
+    @staticmethod
+    def _refused_before_admission(name, check):
+        """A call refused by one of the host's own checks on what came with it, not on the model's arguments. The check
+        is logged by name, because the refusal record keeps only the code (issue 1019)."""
+        _log.warning("mc tool %s refused: tool_arguments_invalid; host check: %s", name, check)
+        return refused("tool_arguments_invalid")
+
     def _call(self, name, arguments, *, session_key, agent_id, run_id=None, tool_call_id=None, instance_id=None,
              observation=None, offered_tools=None, host_completion=None, artifact_request=None) -> dict:
         """One tool call. Session, agent, run, call and instance ids are host context from the plugin's headers (the
@@ -549,11 +556,11 @@ class ToolService:
             from .host_artifacts import TOOLS as ARTIFACT_TOOLS
             from .agent_contact import TOOLS as AGENT_TOOLS
             if offered_tools is not None and name not in DESCRIBING_TOOLS | HOST_TOOLS | ARTIFACT_TOOLS | AGENT_TOOLS | {'minimoi_recall'}:
-                return refused("tool_arguments_invalid")
+                return self._refused_before_admission(name, "offered_tools_given_for_this_tool")
             try:
                 offered = offered_list(offered_tools)
             except ValueError:
-                return refused("tool_arguments_invalid")
+                return self._refused_before_admission(name, "offered_tools_list_invalid")
             compiled, rule, refusal = self._admitting_policy(name)
             if refusal is not None:
                 return refusal
@@ -561,12 +568,12 @@ class ToolService:
                             frozenset(compiled.tools), offered)
             self._admitted.turn = None
             if (observation is not None) != (name == "minimoi_host_health"):
-                return refused("tool_arguments_invalid")
+                return self._refused_before_admission(name, "observation_mismatch")
             from .board_adapter import OPS as board_ops
             if host_completion is not None and name not in HOST_TOOLS:
-                return refused("tool_arguments_invalid")
+                return self._refused_before_admission(name, "host_completion_for_other_tool")
             if artifact_request is not None and name not in ARTIFACT_TOOLS:
-                return refused("tool_arguments_invalid")
+                return self._refused_before_admission(name, "artifact_request_for_other_tool")
             if name in AGENT_TOOLS:
                 answer = self.agent_contact.call(self,args,caller) if self.agent_contact else refused("tool_unavailable")
             elif name in ARTIFACT_TOOLS:
@@ -593,7 +600,9 @@ class ToolService:
             return refused(str(exc))
         except ActionContractError as exc:
             code = str(exc)
-            _log.info("mc tool %s refused: %s", name, code)
+            # Names and kinds only, never a value: what was at fault is otherwise lost (issue 1019).
+            _log.warning("mc tool %s refused: %s; arguments were %s; at fault: %s", name, code,
+                         type(arguments).__name__, catalogue.argument_words(getattr(exc, "problems", None)) or "not named")
             # A code without words of its own is kept, so the refusal record names it (chain break 72).
             from .refusals import CODE
             answer = refused(code if code in REFUSED_WORDS or CODE.fullmatch(code) else "tool_refused")
