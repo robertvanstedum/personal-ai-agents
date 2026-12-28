@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from uuid import uuid4
 
 from flask import Flask
 import pytest
@@ -87,10 +88,10 @@ class Rig:
         if reply is not None:
             self.history.answer(self.cid, turn["turn_id"], reply)
             return None
-        self.live = "turn-%d" % self.n
+        self.live = "turn-" + uuid4().hex               # as real ones: a draft mark on a turn id lasts as long as the process
         self.bindings.record(self.live, principal="71", origin="owner", scope="owner", audience="o", agent_entry="cos-agent-a",
                              session_user=USER, lifetime_s=600, source_ref={"conversation_id": self.cid, "turn_id": turn["turn_id"]})
-        self.run = "chatcmpl_00000000-0000-0000-0000-%012d" % self.n
+        self.run = "chatcmpl_" + str(uuid4())
         assert self.bindings.attach_run(self.live, self.run)
         return turn
 
