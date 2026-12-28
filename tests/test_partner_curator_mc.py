@@ -227,3 +227,23 @@ def test_his_agent_gets_the_tool_only_when_named_and_loses_it_again(value, live,
                                      env={**env, **({"MC_PARTNER_CURATOR": value} if value else {})}).stdout)
     assert made["plugins"]["entries"]["minimoi-tools"]["config"].pop("curatorEnabled", None) is on and made == image
     assert "MC_PARTNER_CURATOR=${MC_PARTNER_CURATOR:-0}" in (ROOT / "docker-compose.mc.prod.yml").read_text()
+
+
+def test_staging_can_be_given_the_same_rules_and_nothing_wider(tmp_path):
+    """Staging has its own policy file. The script adds the very rows production has, and only with the owner's approval named."""
+    from scripts.staging import mc_policy_add as script
+    new = ["tutor_read_v1", "tutor_save_v1", "curator_save_v1"]
+    old = dict(PROD, revision="mc-staging-test", rules=[r for r in PROD["rules"] if r["handler"] not in new])
+    paths = [tmp_path / "policy.json", tmp_path / "authority.json"]
+    for path, doc in zip(paths, (old, dict(digest=script.digest_of(old)))):
+        path.write_text(json.dumps(doc))
+    example = ROOT / "services/mc_operations/policy/mc-policy.example.json"
+    with pytest.raises(SystemExit, match="owner-approved-change"):
+        script.add(*paths, example, new, "mc-staging-test-2", "his words")
+    assert json.loads(paths[0].read_text()) == old
+    assert script.add(*paths, example, new, "mc-staging-test-2", "his words", owner_approved_change=True)["added"] == new
+    made = json.loads(paths[0].read_text())
+    assert made["rules"][:-3] == old["rules"]
+    assert {r["handler"]: r for r in made["rules"]} == {r["handler"]: r for r in PROD["rules"]}
+    compiled = policy.compile_policy(paths[0].read_bytes(), paths[1].read_bytes())
+    assert (compiled.rule_for(TOOL).tier, compiled.rule_for(TOOL).egress) == (2, "none")
