@@ -1424,16 +1424,81 @@ def test_ask_again_after_a_pause_sends_the_refused_message(rig):
 
 @pytest.mark.parametrize("outcome", ["sent", "unknown", "mc_unreachable"])
 def test_only_a_refusal_for_a_busy_mc_is_ever_posted_again(rig, outcome):
-    """Whatever may have reached MC is never posted under that id again: "Ask MC again" is then a new message of his."""
+    """Whatever may have reached MC is never posted again, and "Ask MC again" is no message of its own either."""
     if outcome == "unknown":
         rig.tool.post = mock.Mock(side_effect=requests.ReadTimeout("late"))
     elif outcome == "mc_unreachable":
         rig.tool.post = mock.Mock(side_effect=requests.ConnectTimeout("no route"))
     rig.send(SECOND, tid="2")
-    rig.tool.post, before = rig._post, _ids(rig)
-    old = rig.bindings.last_delivery(rig.cid)["delivery_id"]
-    rig.send(AGAIN, tid="3")
-    assert old not in _ids(rig)[len(before):] and json.loads(rig.posts[-1])["words"] == AGAIN
+    rig.tool.post, before, old = rig._post, _ids(rig), rig.bindings.last_delivery(rig.cid)
+    out = rig.send(AGAIN, tid="3")
+    assert out["status"] == 409 and out["body"]["error"] == "nothing_waiting" and _ids(rig) == before
+    assert {"sent": "was delivered to MC.", "unknown": "not confirmed", "mc_unreachable": "did not go to MC"}[outcome] in out["body"]["message"]
+    assert rig.bindings.last_delivery(rig.cid) == old
+
+
+def _retried(rig):
+    """A hand-over MC was too busy for, then sent by "Ask MC again"."""
+    rig.ledger.busy = True
+    rig.send(SECOND, tid="2")
+    rig.ledger.busy = False
+    assert rig.send(AGAIN, tid="3")["body"]["state"] == "sent" and len(rig.posts) == 2
+
+
+@pytest.mark.parametrize("answer, says", [
+    (None, "was delivered to MC."), ("answered", "delivered to MC and he answered it"), ("not_answered", "says it was not answered")])
+def test_a_second_ask_again_after_the_retry_went_sends_nothing_and_says_so(rig, answer, says):
+    _retried(rig)
+    if answer:
+        assert rig.tool.reply({"delivery_id": _ids(rig)[0], "outcome": answer, "text": "On it."})[0] == 200
+    for tid in ("4", "5"):
+        out = rig.send(AGAIN, tid=tid)
+        assert out["status"] == 409 and out["body"]["error"] == "nothing_waiting"
+        assert "nothing waiting to send to MC again" in out["body"]["message"] and says in out["body"]["message"]
+    assert len(rig.posts) == 2 and len(rig.ran) == 1
+
+
+@pytest.mark.parametrize("text", ["Ask MC again.", "Can you ask Master Craftsman again please?", "send it to MC again", "Yes, ask MC again",
+                                  "CoS, ask MC again", "just try MC again", "!cos ask MC again"])
+def test_every_way_of_saying_only_again_is_the_retry_and_never_a_message(rig, text):
+    rig.ledger.busy = True
+    rig.send(SECOND, tid="2")
+    rig.ledger.busy = False
+    assert rig.send(text, tid="3")["body"]["state"] == "sent" and json.loads(rig.posts[-1])["words"] == SECOND
+    assert rig.send(text, tid="4")["body"]["error"] == "nothing_waiting" and len(rig.posts) == 2
+
+
+def test_ask_again_in_a_chat_that_sent_nothing_to_mc(rig):
+    rig.turn("Which kiln?", tid="1", reply="The big one.")
+    out = rig.send(AGAIN, tid="2")["body"]
+    assert out["error"] == "nothing_waiting" and "No message from this chat" in out["message"] and not rig.posts
+
+
+def test_a_refused_message_too_far_back_or_replaced_by_a_newer_one_is_not_sent(rig):
+    rig.ledger.busy = True
+    rig.send(SECOND, tid="2")
+    rig.ledger.busy = False
+    for tid in "3456789"[:mc_send.LOOK_BACK]:
+        rig.turn("Something else", tid=tid, reply="Yes.")
+    out = rig.send(AGAIN, tid="a")["body"]
+    assert out["error"] == "nothing_waiting" and "no longer among the recent messages" in out["message"] and len(rig.posts) == 1
+    assert rig.send("Ask MC to check the glaze", tid="b")["body"]["state"] == "sent"
+    out = rig.send(AGAIN, tid="c")["body"]
+    assert out["error"] == "nothing_waiting" and "was delivered to MC" in out["message"] and len(rig.posts) == 2
+
+
+def test_yes_ask_mc_again_to_an_offer_still_sends_his_question(rig):
+    rig.turn("Did the deploy finish?", tid="1", reply="That sits with Master Craftsman. Want me to ask him again?")
+    assert rig.send("Yes, ask MC again", tid="2")["body"]["state"] == "sent"
+    assert json.loads(rig.posts[0])["words"] == "Did the deploy finish?"
+    rig.turn(AGAIN, tid="3", reply="Nothing is waiting for Master Craftsman. Want me to ask him something else?")
+    assert rig.send("Yes, ask MC again", tid="4")["body"]["error"] == "nothing_waiting" and len(rig.posts) == 1
+
+
+def test_again_with_a_real_request_is_a_new_message_after_a_retry_too(rig):
+    _retried(rig)
+    text = "Ask MC again whether the kiln is cold"
+    assert rig.send(text, tid="4")["body"]["state"] == "sent" and json.loads(rig.posts[-1])["words"] == text
 
 
 @pytest.mark.parametrize("text", ["Ask MC again about the kiln", "Don't ask MC again", "Send it again", "Tell Codex again"])
@@ -1454,13 +1519,12 @@ def test_two_tries_of_the_same_message_at_once_post_it_once(rig):
 
     def during(url, **kw):                                      # the second try comes while the first is on its way
         rig.tool.post = inner
-        seen.append(rig.tool.serve(two, "send", {})["body"]["state"])
+        seen.append(rig.tool.serve(two, "send", {})["body"]["error"])
         return inner(url, **kw)
     first = rig.bindings.last_delivery(rig.cid)
     rig.tool.post = during
     assert rig.tool.serve(one, "send", {})["body"]["state"] == "sent"
-    # The second found no refused message to send again; what it did send is his own new message, and MC was free for it.
-    assert _ids(rig).count(first["delivery_id"]) == 2 and len(seen) == 1             # refused once, sent once
+    assert _ids(rig) == [first["delivery_id"]] * 2 and seen == ["nothing_waiting"]    # refused once, sent once, and nothing else went
     assert rig.bindings.reopen_delivery(first["delivery_id"], first["receipt"]) is False
 
 
