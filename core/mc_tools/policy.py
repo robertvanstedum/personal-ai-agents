@@ -55,6 +55,7 @@ HANDLERS = {
     # INIT-2026-0036 Language. No installed rule. Development injection only.
     "tutor_read_v1": Handler("minimoi_tutor_read", "tutor.read", frozenset({1}), None, "none"),
     "tutor_save_v1": Handler("minimoi_tutor_save", "tutor.save", frozenset({2}), "tutor_receipt_v1", "none"),
+    "curator_save_v1": Handler("minimoi_curator_save", "library.link.save", frozenset({2}), "library_receipt_v1", "none"),
     "work_read_v1": Handler("minimoi_work_read", "work.artifact.read", frozenset({1}), None, "none"),
     "repository_read_v1": Handler("minimoi_repository_read", "team.repository.read", frozenset({1}), None, "none"),
     "repository_save_v1": Handler("minimoi_repository_save", "team.repository.save", frozenset({2}), "repository_readback_v1", "none"),

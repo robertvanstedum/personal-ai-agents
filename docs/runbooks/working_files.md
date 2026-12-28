@@ -81,7 +81,8 @@ Production's own compose file names nothing of working files. The mounts and set
 `docker-compose.working-files.yml`. Both deploy scripts include `/opt/minimoi/docker-compose.working-files.yml` when
 that file is on the host, on every later release. Needs the owner's explicit word and the ticket.
 
-1. Do the host setup above with `ec2`: the secrets folder with the register and the app key, the consent, the timer.
+1. The release puts the worker script at `/opt/minimoi/scripts/working_files_worker.sh`; it installs no timer.
+   Do the host setup above with `ec2`: the secrets folder with the register and the app key, the consent, the timer.
    Wait for a pass with `"ok": true`. Until step 3 no partner can read the copy.
 2. The register's `owner` is the name production's tool services carry for the owner. Where Chief of Staff's turns
    carry another name (staging's did), set `MINIMOI_WORKING_VIEW_COS_PRINCIPAL` in `/opt/minimoi/.env` to that name.

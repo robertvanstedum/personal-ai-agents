@@ -1,6 +1,6 @@
 {
   "schema": "mc-policy/1",
-  "revision": "mc-prod-20261227-tutors-actions",
+  "revision": "mc-prod-20261228-curator",
   "rules": [
     {
       "capability": "host.health",
@@ -1225,6 +1225,24 @@
       "undo": null,
       "egress": "none",
       "max_operations_per_turn": 10
+    },
+    {
+      "capability": "library.link.save",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 2,
+      "approval": "standing",
+      "source_requirement": "current_owner_turn",
+      "handler": "curator_save_v1",
+      "verify": "library_receipt_v1",
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
     }
   ]
 }

@@ -381,6 +381,7 @@ class ToolService:
         self.github = github                          # core.mc_tools.github.GitHubIssues, or None: GitHub reads off
         self.github_api = github_api                  # core.mc_tools.github_api.GitHubRepoReader, or None (#543)
         self.tutor_tool = tutor_tool
+        self.curator_tool = None                      # guild_ui.mc_curator.McCuratorSave, or None: saving to Curator off
         self.web_fetch = web_fetch                    # core.mc_tools.web_fetch.WebFetcher, or None: web fetch off (#584)
         self.vault_search = vault_search              # core.mc_tools.vault_search.VaultSearch, or None (#594)
         # show(conversation_id, note_key, text) -> bool: the platform posts a proposal verbatim in the conversation;
@@ -1610,6 +1611,58 @@ class ToolService:
     def _actions_write(self, args, caller, observation):
         from . import actions
         return actions.write(self, args, caller)
+
+    # ── tier 2: one link into Curator's Library, on the owner's request (specs/partner-saves-to-curator.md) ───────
+    def _curator_save(self, args, caller, observation):
+        """Chief of Staff's twin is cos_curator. The receipt is written before the call and finished from Curator's signed
+        answer. The same call for the same note is one operation here and at Curator, so sending it again only reads back."""
+        from core import partner_library_save as saving
+        if self.curator_tool is None or not self._tier2(caller):
+            return refused("tool_unavailable")
+        with self._tx() as conn:
+            b = self._bind(conn, caller)
+        try:
+            value, shown = self.curator_tool.request(b.conversation_id, b.note_request_id, args)
+        except saving.Refused as refusal:
+            return result("refused", refusal.code, refusal.message)
+        canonical = {"library_operation": value["operation_id"]}
+        op = self._operation_id(b, "library.link.save", canonical)
+        effect = lease = None
+        with self._tx() as conn:
+            b = self._bind_again(conn, caller, b)
+            if effects.receipt_exists(conn, self.principal, self.environment, op):
+                lease = effects.reconcile_effect(conn, principal=self.principal, environment=self.environment,
+                                                 operation_id=op, worker=self.worker)
+            else:
+                effect = effects.begin_standing_effect(conn, b, effects.request("library.link.save", canonical),
+                                                       operation_id=op, worker=self.worker)
+        receipt = self.curator_tool.deliver(value)
+        evidence = None if receipt is None else {k: receipt.get(k) for k in ("result", "article_id")}
+        if effect and evidence:
+            try:
+                with self._tx() as conn:
+                    effect.finish(conn, "library_receipt", evidence, verified=True)
+            except ActionContractError:
+                # The turn ended while Curator answered. The save stands, so finish the receipt as a read-back does.
+                with self._tx() as conn:
+                    try:
+                        effects.RECEIPTS.finish(conn, effect.lease, "unknown")
+                    except ActionContractError:
+                        pass                # the lease has run out, which also frees the receipt
+                    lease = effects.reconcile_effect(conn, principal=self.principal, environment=self.environment,
+                                                     operation_id=op, worker=self.worker)
+        elif effect:
+            with self._tx() as conn:
+                effect.unknown(conn)
+        if lease:
+            with self._tx() as conn:
+                if evidence:
+                    ref = effects.record_evidence(conn, b.context(), op, "library_receipt", evidence)
+                    effects.RECEIPTS.finish(conn, lease, "verified", evidence_refs=(ref,))
+                else:
+                    effects.RECEIPTS.finish(conn, lease, "unknown")
+        said = saving.answer(value, shown, receipt)
+        return result(said["status"], said["code"], said["message"], said.get("data"))
 
     # ── tier 2: one Telegram to Robert himself, on his request in this note (#789; Chief of Staff's twin) ────────
     def _owner_telegram(self, args, caller, observation):

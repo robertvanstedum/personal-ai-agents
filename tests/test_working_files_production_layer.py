@@ -87,3 +87,11 @@ def test_operations_lists_the_production_copy_job():
     assert prod["host"] == "ec2" and prod["evidence"]["path"] == "/opt/minimoi/working-files/replica/status.json"
     for key in ("schedule", "expected_every_s", "missed_after_s", "stuck_after_s", "defined_in", "runbook"):
         assert prod[key] == dev[key], key
+
+
+def test_a_release_puts_the_worker_script_on_the_production_host():
+    entries = {e["repo"]: e for e in json.loads((ROOT / "config/host_scripts.json").read_text())["entries"]}
+    worker = entries["scripts/operations/working_files_worker.sh"]
+    assert worker["ship"] is True and worker["mode"] == "0755"
+    assert worker["host"] == "/opt/minimoi/scripts/working_files_worker.sh"        # where `install ec2` also puts it
+    assert "scripts/operations/working_files_consent_put.sh" not in entries       # the owner's, on the workstation

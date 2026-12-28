@@ -83,7 +83,8 @@
       "minimoi_agent_notes",
       "minimoi_work_threads",
       "minimoi_actions_read",
-      "minimoi_actions_write"
+      "minimoi_actions_write",
+      "minimoi_curator_save"
     ]
   },
   "configSchema": {
@@ -91,6 +92,7 @@
     "additionalProperties": false,
     "properties": {
       "tutorEnabled": {"type": "boolean", "default": false},
+      "curatorEnabled": {"type": "boolean", "default": false},
       "enabled": {
         "type": "boolean",
         "default": false
@@ -110,7 +112,7 @@
       },
       "tools": {
         "type": "array",
-        "maxItems": 80,
+        "maxItems": 81,
         "items": {
           "type": "string"
         }

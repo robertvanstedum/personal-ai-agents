@@ -41,7 +41,7 @@ EXACT_CAPABILITIES = ("lessons.adopt", "guest.reject_request", "issue.comment", 
 # Tier 2 (spec §8.2): ordinary private actions with read-back and undo, done at once under the owner-approved
 # installation policy for the current owner request; no exact approval, zero spend.
 # INIT-2026-0036 Language. Only an injected dev tutor can dispatch this capability.
-STANDING_CAPABILITIES = ("tutor.save", "planning.initiative.write", "team.repository.save", "work.artifact.save", "host.career.synthetic", "agent.contact.existing", "agent.watch", "agent.ask.owner_note", "agent.ask.own_words", "owner.escalate", "host.artifacts.create", "host.conversation.export", "lessons.keep_preference", "lessons.revoke_preference", "work.record_gap", "work.withdraw_gap",
+STANDING_CAPABILITIES = ("tutor.save", "library.link.save", "planning.initiative.write", "team.repository.save", "work.artifact.save", "host.career.synthetic", "agent.contact.existing", "agent.watch", "agent.ask.owner_note", "agent.ask.own_words", "owner.escalate", "host.artifacts.create", "host.conversation.export", "lessons.keep_preference", "lessons.revoke_preference", "work.record_gap", "work.withdraw_gap",
                          "owner.telegram.send",          # #789: one Telegram to Robert's own chat, on his request
                          "guild.build.publish_update", "action_log.write", "guild.build_log.add", "guild.build_log.add_to", "agent.request.typed", "agent.request.withdraw",
                          "guild.board.note.create", "guild.board.note.update", "guild.board.operation.undo",

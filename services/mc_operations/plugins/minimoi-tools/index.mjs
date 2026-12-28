@@ -572,7 +572,8 @@ function tutorArguments(args) {
 }
 
 const TUTOR_TOOLS = new Set(['minimoi_tutor_save', 'minimoi_tutor_read']);
-export function toolFactory({tutorEnabled = false, endpoint, token, tokenFile, agents, tools, diskPaths, docker, fetchImpl = fetch,
+const CURATOR_TOOL = 'minimoi_curator_save';          // needs its own switch, as the tutors do
+export function toolFactory({tutorEnabled = false, curatorEnabled = false, endpoint, token, tokenFile, agents, tools, diskPaths, docker, fetchImpl = fetch,
                              allowTokenReadableByAgent = false, configuredWorkspaceOnly = [], sealer, instance = INSTANCE, hostPython, hostHelper, hostDeniedPaths = [], hostArtifactHelper, hostArtifactRoot, hostCareerHelper, hostCareerKit}) {
   // Trusted operator configuration, never tool parameters.
   const url = endpointUrl(endpoint);
@@ -612,7 +613,7 @@ export function toolFactory({tutorEnabled = false, endpoint, token, tokenFile, a
     }
 
     const careerForContext = careerConfigured && typeof ctx.workspaceDir === 'string' && workspaceOnly && ![hostCareerHelper,hostCareerKit].some(p => p.startsWith(ctx.workspaceDir.replace(/\/+$/, '') + '/'));
-    const actualEnabled = enabled.filter(t => (!TUTOR_TOOLS.has(t.name) || (tutorEnabled === true && agentId === 'mc-chat')) && (t.name !== 'minimoi_career_trial' || careerForContext) && ( !(HOST_TOOLS.includes(t.name) || ARTIFACT_TOOLS.includes(t.name)) ||
+    const actualEnabled = enabled.filter(t => (!TUTOR_TOOLS.has(t.name) || (tutorEnabled === true && agentId === 'mc-chat')) && (t.name !== CURATOR_TOOL || (curatorEnabled === true && agentId === 'mc-chat')) && (t.name !== 'minimoi_career_trial' || careerForContext) && ( !(HOST_TOOLS.includes(t.name) || ARTIFACT_TOOLS.includes(t.name)) ||
       (workspaceOnly && typeof ctx.workspaceDir === 'string' && ![hostPython, HOST_TOOLS.includes(t.name) ? hostHelper : hostArtifactHelper].some(p =>
         p.startsWith(ctx.workspaceDir.replace(/\/+$/, '') + '/')))));
     return actualEnabled.map(spec => ({
@@ -760,10 +761,10 @@ export default {id: 'minimoi-tools', name: 'MiniMoi tools', register(api) {
   const state = process.env.OPENCLAW_STATE_DIR;
   const sealer = PROCESS_SEALER;                   // shared by every registration; its key never leaves this process
   try {
-    tools = (config.tools || []).filter(name => !TUTOR_TOOLS.has(name) || config.tutorEnabled === true); // descriptive additions never expand an operator allowlist
+    tools = (config.tools || []).filter(name => (!TUTOR_TOOLS.has(name) || config.tutorEnabled === true) && (name !== CURATOR_TOOL || config.curatorEnabled === true)); // descriptive additions never expand an operator allowlist
     agents = config.agents || ['mc-chat'];
     const token = tokenFromFile(config.tokenFile);
-    factory = toolFactory({tutorEnabled: config.tutorEnabled === true, endpoint: config.endpoint, token, tokenFile: config.tokenFile,
+    factory = toolFactory({tutorEnabled: config.tutorEnabled === true, curatorEnabled: config.curatorEnabled === true, endpoint: config.endpoint, token, tokenFile: config.tokenFile,
                            agents, tools, diskPaths: config.diskPaths, docker: config.docker, sealer,
                            hostPython: config.hostPython, hostHelper: config.hostHelper, hostDeniedPaths: config.hostDeniedPaths,
                            hostArtifactHelper: config.hostArtifactHelper, hostArtifactRoot: config.hostArtifactRoot,

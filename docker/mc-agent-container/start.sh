@@ -106,6 +106,11 @@ const tutors=process.env.MC_PARTNER_TUTOR === "1", had=(((L.plugins||{}).entries
 if (tutors || had.tutorEnabled !== undefined) {
   I.plugins.entries["minimoi-tools"].config = {...I.plugins.entries["minimoi-tools"].config, tutorEnabled: tutors};
 }
+// Saving a link to Curator, the same way.
+const curator=process.env.MC_PARTNER_CURATOR === "1";
+if (curator || had.curatorEnabled !== undefined) {
+  I.plugins.entries["minimoi-tools"].config = {...I.plugins.entries["minimoi-tools"].config, curatorEnabled: curator};
+}
 policy.refuseUnrecordedWorkshop(L);
 const retired=policy.retire(L,process.env);
 const out=merge(I,L);

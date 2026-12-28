@@ -1173,6 +1173,8 @@ def attach(app, blueprint_name, services):
         service.tutor_tool = _tutor_tool(app, environ, services, cfg)
     except Exception as exc:                               # MC's other tools never depend on the tutors
         _log.warning("mc tools: tutor access stays off (%s)", type(exc).__name__)
+    from .mc_curator import from_environ as curator_save
+    service.curator_tool = curator_save(environ, services, cfg["principal"])
     listener = create_app(service, token_sha256=cfg["token_sha256"], handoff=receiver,
                           handoff_token_sha256=handoff_sha if receiver else None,
                           agent_worker_token_sha256=agent_worker_sha or None)

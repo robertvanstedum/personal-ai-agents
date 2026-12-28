@@ -96,7 +96,10 @@ def test_the_conversation_lane_runs_cos_s_minimal_pattern_with_every_minimoi_too
     # The two tutor entries require a separate opt-in and an admitted owner turn.
     assert {"minimoi_tutor_read", "minimoi_tutor_save"} <= set(minimoi)
     assert CONFIG["plugins"]["entries"]["minimoi-tools"]["config"].get("tutorEnabled", False) is False
-    assert len(minimoi) == 77
+    # 78: +curator_save (specs/partner-saves-to-curator.md): a write, tier 2, with its own switch, off here.
+    assert "minimoi_curator_save" in minimoi
+    assert CONFIG["plugins"]["entries"]["minimoi-tools"]["config"].get("curatorEnabled", False) is False
+    assert len(minimoi) == 78
     assert not set(BUILT_INS_DROPPED) & set(chat["alsoAllow"])
     # The cards, the persona and the handbook name no dropped tool.
     texts = [p.read_text() for p in (REPO / "services/mc_operations/personas/mc-chat/releases" / PIN).rglob("*.md")]

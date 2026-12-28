@@ -53,6 +53,14 @@ if [ "${COS_PARTNER_TUTOR:-0}" = 1 ]; then
   echo "cos-agent-a: tutor access is on" >&2
 fi
 
+# Saving a link to Curator, the same way.
+if [ "${COS_PARTNER_CURATOR:-0}" = 1 ]; then
+  node -e 'const fs=require("fs"),p=process.argv[1],c=JSON.parse(fs.readFileSync(p));
+  c.plugins.entries["cos-bound"].config.curatorEnabled=true;
+  fs.writeFileSync(p,JSON.stringify(c,null,2)+"\n",{mode:0o600});' "$dest"
+  echo "cos-agent-a: saving to Curator is on" >&2
+fi
+
 if [ "${MINIMOI_DEPTH_PROOF:-0}" = 1 ]; then
   node -e 'const fs=require("fs"),p=process.argv[1],c=JSON.parse(fs.readFileSync(p));
   c.plugins.entries["cos-bound"].hooks={...c.plugins.entries["cos-bound"].hooks,allowConversationAccess:true};

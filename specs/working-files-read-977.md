@@ -369,6 +369,12 @@ of the copy or the register and none of the settings. Staging's were put on by h
   in common. `tests/test_staging_mc_stage_a.py` lists the working files block among the scoped deploy's guarded
   blocks, so the reviewed digest of that script is unchanged.
 
+- Brought up to main at `683f17cf5`: four opt-in layers, in this order: the Action Log's, the partners' tutors',
+  the partners' Curator saves', working files'. The Curator layer and this one name no setting or mount in common.
+- `config/host_scripts.json` lists `working_files_worker.sh` (ship, `/opt/minimoi/scripts/`, 0755), so a release
+  puts the worker script on the production host; before, it reached a host only by hand. The release installs the
+  file and nothing else: no timer runs until `install ec2`.
+
 DEPARTURE from the Action Log's layer: the switch is a setting as well as the file, so the lookup can be turned off
 without a change of layers.
 

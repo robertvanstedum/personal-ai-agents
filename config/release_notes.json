@@ -64,8 +64,9 @@
     },
     {
       "id": "minimoi-1-4-1-5-off",
-      "summary": "MiniMoi 1.4 and 1.5, the partners working with the German and Portuguese tutors, are in the code and stay off until the owner switches them on. A partner can add a word when he asks. He can take back one save.",
+      "summary": "MiniMoi 1.4 and 1.5: the partners work with the German and Portuguese tutors and can add a word, and both can save a link to Curator. The owner can take each save back. In the code, off until he switches them on.",
       "services": [
+        "curator",
         "portal",
         "german",
         "portuguese",

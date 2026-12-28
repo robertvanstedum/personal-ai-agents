@@ -46,8 +46,14 @@ CORS(app)
 
 # Default-off internal owner intake; its signed scope is separate from public routes.
 from domains.curator.library_intake_http import install_configured as _install_library_intake
-_install_library_intake(app, environ=os.environ,
-    preferences_path=_DATA_DIR / 'curator_preferences.json', history_path=HISTORY_PATH)
+try:
+    _install_library_intake(app, environ=os.environ,
+        preferences_path=_DATA_DIR / 'curator_preferences.json', history_path=HISTORY_PATH)
+except ValueError as _exc:      # a wrong key or name leaves the receiver off, never Curator itself
+    print(f'⚠️ Library intake stays off: {_exc}')
+# What the partners filed there, and the owner's undo. For the owner only; empty while nothing was filed.
+from domains.curator.partner_saves import partner_saves as _partner_saves
+app.register_blueprint(_partner_saves(_DATA_DIR / 'curator_preferences.json'))
 
 
 def _init_sentry():
@@ -262,6 +268,8 @@ def api_library():
                         'note':        note,
                         'appearances': [],
                         'deep_dive_path': None,
+                        'saved_by':    next((n['saved_by'] for n in (item.get('owner_intake') or {}).get('annotations', [])
+                                             if n.get('saved_by')), None),
                     }
 
     # ── 2. Load bookmarked from curator_history.json + enrich existing ────────
