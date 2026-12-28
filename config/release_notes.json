@@ -21,7 +21,7 @@
     },
     {
       "id": "partners-on-plan-model",
-      "summary": "MC and CoS answer on the plan model GPT-6 Sol by default, also on turns that carry no route: jobs, Telegram and meetings.",
+      "summary": "MC's chats, and turns that carry no route (jobs, Telegram, meetings), answer on the plan model GPT-6 Sol by default. CoS's chats follow the Voice the owner picked for her.",
       "services": [
         "cos-agent-a",
         "portal"
