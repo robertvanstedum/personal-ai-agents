@@ -287,3 +287,35 @@ def test_curators_key_file_fits_the_portals_secret_and_shows_no_value(tmp_path, 
     assert main([str(out)], {"PORTAL_SECRET_KEY": SECRET}) == 0 and main([str(out)], {"PORTAL_SECRET_KEY": "x" * 40}) == 1
     said = capsys.readouterr().out
     assert value not in said and SECRET not in said
+
+
+def test_the_undo_works_through_the_portal(tmp_path, monkeypatch):
+    """The owner opens Curator inside the portal, which rewrites links and says who he is, whatever the browser claims."""
+    from domains.curator.library_intake import LibraryIntake
+    from minimoi_portal import proxy
+    rig = Rig(tmp_path, monkeypatch)
+    LibraryIntake(rig.path, history_path=rig.path.parent / "curator_history.json").capture(
+        principal="robert", on_record=True, operation_id="one", url=LINK, saved_by="cos")
+    backend = Flask("curator-behind")
+    backend.register_blueprint(partner_saves(rig.path))
+    backend.add_url_rule("/library", "library", lambda: (ROOT / "domains/curator/templates/curator_library.html").read_text())
+    server = make_server("127.0.0.1", 0, backend, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    who = dict(username="robert", tier="owner", auth_id=71)
+    portal = Flask("portal")
+    portal.add_url_rule("/app/curator/<path:path>", "curator", methods=["GET", "POST"], view_func=lambda path:
+                        proxy.proxy_to(f"http://127.0.0.1:{server.server_port}", path, "/app/curator", user=who))
+    browser = portal.test_client()
+    page = browser.get("/app/curator/partner-saves").text
+    assert 'href="/app/curator/curator_library.html"' in page and "Saved by Chief of Staff" in page
+    token = re.search('name="token"[^>]* value="([^"]+)"', page)[1]
+    who.update(username="someone", tier="guest")
+    claimed = {"X-Minimoi-Username": "robert", "X-Minimoi-User-Tier": "owner"}
+    assert browser.post("/app/curator/partner-saves", data=dict(token=token, confirm="yes"), headers=claimed).status_code == 404
+    who.update(username="robert", tier="owner")
+    assert "Taken back" in browser.post("/app/curator/partner-saves", data=dict(token=token, confirm="yes")).text
+    assert rig.library() == []
+    listed = browser.get("/app/curator/library").text
+    assert re.search('href="/app/curator/partner-saves"[^>]*id="partner-saves-link"', listed) and 'href="/partner-saves"' not in listed
+    server.shutdown()
+    rig.server.shutdown()
