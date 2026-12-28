@@ -59,7 +59,8 @@ def run_scheduled_refresh(
         return 1, {"ok": False, "status": "invalid_store", "error": str(exc)}
     # One complete refresh a week (the owner, 27 Dec 2026: each new article costs a model call). The cron still checks hourly,
     # so a week whose first try failed is retried the same day or the next; a check that skips calls no model.
-    succeeded = _successful_local_date(data.get("last_fetched"))
+    # A refresh with some sources down counts too (last_refreshed): only one where every source failed is tried again.
+    succeeded = _successful_local_date(data.get("last_refreshed") or data.get("last_fetched"))
     if succeeded is not None and _week_start(succeeded) == _week_start(current.date()):
         return 0, {
             "ok": True,

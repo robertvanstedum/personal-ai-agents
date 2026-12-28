@@ -191,11 +191,17 @@ def test_the_workshop_backend_deploys_the_portal_only():
     assert classify(["scripts/other_tool.py"]) == ("full", ALL_SERVICES)
 
 
-def test_only_the_exact_scrub_files_reach_portal_and_cos_consumers():
+def test_only_the_exact_scrub_files_reach_portal_tutor_and_cos_consumers():
     for path in ("utils/credential_scrub.py", "utils/payment_scrub.py"):
-        assert classify([path]) == ("domain", ("portal", "cos-bot", "cos-scheduler"))
+        assert classify([path]) == ("domain", ("portal", "german", "portuguese", "cos-bot", "cos-scheduler"))
     assert classify(["utils/credential_scrub.py.bak"]) == classify(["utils/other_helper.py"])     # neighbours keep the shared rule
     assert classify(["utils/credential_scrub.pyc"])[1] == classify(["utils/other_helper.py"])[1]
+    # Both tutor images take the whole repository, and nothing keeps these files out of them.
+    root = Path(__file__).resolve().parent.parent
+    ignored = [line.strip() for line in (root / ".dockerignore").read_text().splitlines()]
+    assert not [line for line in ignored if line.lstrip("/").startswith(("utils", "**/utils", "*.py")) and line not in ("*.pyc", "*.pyo", "*.pyd")]
+    for tutor in ("german", "portuguese"):
+        assert "\nCOPY . .\n" in (root / f"docker/Dockerfile.{tutor}").read_text()
 
 
 # --- the ownership guard -------------------------------------------------------------------------------------------------
@@ -215,6 +221,9 @@ BACKEND_IMPORT_EXPECTED = {
     # Dev Vault's feed and ask (04481770): read job status only, and they run on the Dev host, not in a release image.
     # The public-history leak scan (#612, PR 613): borrows the shared secret patterns; runs on the Mac, no running service imports it.
     "core/leak_scan.py": ("utils.credential_scrub",),
+    # The owner's words are scrubbed before they pass between a partner and a tutor. Loaded by the portal, cos-scheduler,
+    # German and Portuguese, all of which a change to either file rebuilds.
+    "core/domain_operations/partner_selection.py": ("utils.credential_scrub", "utils.payment_scrub"),
     "scripts/memory/dev_ask.py": ("core.jobs.status",),
     "scripts/memory/dev_feed.py": ("core.jobs",),
     "scripts/staging/backup_staging.py": ("core.jobs",),     # the daily staging backup reports to the Dev watchdog

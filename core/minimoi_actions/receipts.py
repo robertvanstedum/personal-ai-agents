@@ -21,7 +21,7 @@ import re
 import secrets
 from uuid import UUID, uuid4
 
-from .context import ActionContext, ActionContractError, _identifier
+from .context import ActionContext, ActionContractError, _identifier, served_action_environment
 from .requests import ToolRequest
 
 _MAX_INT = 2**63 - 1
@@ -95,7 +95,7 @@ class EffectLease:
 
 def _scope(principal, environment, operation_id):
     if (not _identifier(principal) or type(environment) is not str
-            or environment not in ('dev', 'prod') or not _uuid(operation_id)):
+            or not served_action_environment(environment) or not _uuid(operation_id)):
         raise ActionContractError('receipt_scope_invalid')
     return principal, environment, operation_id
 

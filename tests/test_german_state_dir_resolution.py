@@ -15,9 +15,35 @@ with code) split as the web app, and that state writes never land inside
 the release checkout.
 """
 import importlib
+from pathlib import Path
 import sys
 
 import pytest
+
+
+_RELOADED = {"german_domain", "status", "reviewer", "parse_transcript", "get_german_session", "import_cards",
+             "watch_transcripts"}
+
+
+@pytest.fixture(autouse=True)
+def _private_copies():
+    """Every test here imports and reloads its own copies of the German modules, and the originals come back afterwards.
+
+    importlib.reload re-runs a module in place. A page module imported earlier keeps the old functions and classes while
+    the functions' globals now hold new ones, so later tests saw a page that no longer caught its own domain's errors, or
+    that saved into the checkout's data folder. So the copies other tests hold are taken out first and put back after,
+    and this repository's modules first imported during the test are dropped: they hold this test's copies.
+    """
+    before = set(sys.modules)
+    held = {name: sys.modules.pop(name) for name in list(sys.modules)
+            if name.split(".")[-1] in _RELOADED or name == "core.telegram.telegram_bot"}
+    yield
+    root = str(Path(__file__).resolve().parents[1])
+    for name, module in list(sys.modules.items()):
+        fresh = name not in before and str(getattr(module, "__file__", None) or "").startswith(root)
+        if name in held or fresh or name.split(".")[-1] in _RELOADED or name == "core.telegram.telegram_bot":
+            del sys.modules[name]
+    sys.modules.update(held)
 
 
 @pytest.fixture

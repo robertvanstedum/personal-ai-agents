@@ -1,7 +1,8 @@
 """
-html_server.py — German language HTML interface.
+html_server.py — German language HTML interface. INIT-2026-0036 Language keeps partner metadata private.
 
 Both telegram_bot.py and html_server.py import from german_domain.
+Keep-all writing save: specs/keep-all-tutor-sessions.md (INIT-2026-0037).
 Run: venv/bin/python3 html_server.py
      PORT=8767 venv/bin/python3 html_server.py
 """
@@ -490,14 +491,21 @@ def api_write_save():
     user_id = _de_numeric_user_id()
     if user_id is None:
         return _identity_required_response()
-    entry = save_writing_entry(
-        mode=body.get("mode", "tagebuch"),
-        text_original=body.get("text_original", ""),
-        text_corrected=body.get("text_corrected", ""),
-        notes=body.get("notes", []),
-        context_title=body.get("context_title", ""),
-        user_id=user_id,
-    )
+    try:
+        entry = save_writing_entry(
+            mode=body.get("mode", "tagebuch"),
+            text_original=body.get("text_original", ""),
+            text_corrected=body.get("text_corrected", ""),
+            notes=body.get("notes", []),
+            context_title=body.get("context_title", ""),
+            user_id=user_id,
+        )
+    except Exception:
+        # An unreadable file must stay as it is; say the text was not saved
+        # (specs/keep-all-tutor-sessions.md). The generic API handler would
+        # only name the exception type.
+        app.logger.exception("German writing save failed")
+        return jsonify({"ok": False, "error": "the text was not saved"}), 500
     return jsonify({"ok": True, "id": entry["id"]})
 
 
@@ -879,6 +887,7 @@ def api_gesprache_sessions():
 
 @app.route("/api/gesprache-session/<stem>")
 def api_gesprache_session_detail(stem):
+    """Return the owner's session without internal partner metadata. Hide missing or foreign records."""
     from german_domain import _SESSIONS_DIR
     path = _SESSIONS_DIR / f"{stem}.json"
     if not path.exists():
@@ -888,6 +897,10 @@ def api_gesprache_session_detail(stem):
     user_id = _de_numeric_user_id()
     if user_id is None or data.get("user_id") != user_id:
         return jsonify({"ok": False, "error": "not found"}), 404
+    data.pop("partner_record", None)
+    data.pop("partner_order", None)
+    data.pop("partner_credential", None)
+    data.pop("partner_version", None)
     return jsonify({"ok": True, "session": data})
 
 
@@ -1234,7 +1247,31 @@ def api_personas():
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
+def install_partner_tutor(settings=None):
+    """INIT-2026-0036. Use injected or private trial settings. A missing or invalid setup leaves pages alone."""
+    try:
+        if settings is None:
+            folder = os.environ.get("MINIMOI_TUTOR_DIR")
+            if not folder:
+                return False
+            from core.domain_operations.tutor_settings import load_trial
+            settings = load_trial("german", folder)
+        from core.domain_operations.tutor_startup import install_tutor
+        from core.domain_operations.tutor_words import german_rows
+        from german_domain import _SESSIONS_DIR, visible_word, _PHRASEBOOK_FILE
+        installed = install_tutor(app, language="german", root=_SESSIONS_DIR.parent,
+                                  vocabulary_rows=lambda owner: german_rows(_PHRASEBOOK_FILE, owner),
+                                  read_word=visible_word, settings=settings)
+        if installed:
+            app.config["PARTNER_TUTOR"] = settings
+        return installed
+    except Exception:
+        app.logger.warning("Partner tutor unavailable. Specialist pages remain available.")
+        return False
+
+
 def main():
+    install_partner_tutor(app.config.get("PARTNER_TUTOR"))
     port = int(os.environ.get("PORT", 8767))
     app.run(host="0.0.0.0", port=port, debug=False)
 

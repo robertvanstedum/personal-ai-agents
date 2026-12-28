@@ -2,6 +2,142 @@
   "version": 1,
   "tools": [
     {
+      "name": "minimoi_tutor_save",
+      "capability": "tutor.save",
+      "label": "Save tutor exchange",
+      "description": "Save approved German or Portuguese turns in conversation order. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operation"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "save"
+            ]
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "german",
+              "portuguese"
+            ]
+          },
+          "turn_quotes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 4000
+            }
+          },
+          "reason_quote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "correction_quote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        }
+      }
+    },
+    {
+      "name": "minimoi_tutor_read",
+      "capability": "tutor.read",
+      "label": "Read tutor exchanges",
+      "description": "Find by query_quote, open by returned reference, invite practice by topic or check vocabulary by word_quote from the owner request. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operation"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "practice",
+              "word",
+              "find",
+              "open"
+            ]
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "german",
+              "portuguese"
+            ]
+          },
+          "word_quote": {"type": "string", "minLength": 1, "maxLength": 300},
+          "query_quote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "which": {
+            "type": "string",
+            "enum": [
+              "all",
+              "first",
+              "latest"
+            ]
+          },
+          "reference": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "installation",
+              "environment",
+              "domain",
+              "kind",
+              "platform_id"
+            ],
+            "properties": {
+              "installation": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "environment": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "domain": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "platform_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            }
+          },
+          "topic": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        }
+      }
+    },
+    {
       "name": "minimoi_host_health",
       "capability": "host.health",
       "label": "MiniMoi host health",

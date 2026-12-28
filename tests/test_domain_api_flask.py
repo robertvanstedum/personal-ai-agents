@@ -11,20 +11,20 @@ from core.domain_api.flask_adapter import verify_request
 from core.domain_api.protocol import request_headers
 from minimoi_portal.proxy import proxy_to
 
-ROUTE = '/internal/domain-api/v1/german/woerter/phrases'
+ROUTE = '/internal/domain-api/v1/guild/board/notes'
 
 
 @pytest.fixture
 def ingress():
-    profile = KeyProfile('test-key', 'robert', 'cos', 'dev', 'german',
-                         frozenset({'german.phrases.read'}), b't' * 32)
-    auth = Authenticator(KeyRegistry([profile]).lookup, domain='german', environment='dev', clock=lambda: 1800000000)
+    profile = KeyProfile('test-key', 'robert', 'cos', 'dev', 'guild',
+                         frozenset({'guild.board.notes.read'}), b't' * 32)
+    auth = Authenticator(KeyRegistry([profile]).lookup, domain='guild', environment='dev', clock=lambda: 1800000000)
     app = Flask(__name__)
     admitted = []
     @app.route(ROUTE, methods=['GET', 'POST'])
     def read():
         try:
-            context, raw = verify_request(auth, request, capability='german.phrases.read')
+            context, raw = verify_request(auth, request, capability='guild.board.notes.read')
         except DomainError as exc:
             return {'error': exc.code}, exc.status
         admitted.append((context, raw))

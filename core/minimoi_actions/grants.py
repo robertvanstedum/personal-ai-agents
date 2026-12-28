@@ -30,7 +30,7 @@ import json
 import re
 from types import MappingProxyType
 
-from .context import ActionContext, ActionContractError, _aware, _identifier
+from .context import ActionContext, ActionContractError, _aware, _identifier, served_action_environment
 from .receipts import EffectIntent, ReceiptStore, _cursor, _uuid
 
 _DIGEST = re.compile('[0-9a-f]{64}')
@@ -75,7 +75,7 @@ class GrantDefinition:
     def __post_init__(self):
         if (not _uuid(self.grant_id) or not all(_identifier(x) for x in
                 (self.principal_id, self.conversation_id, self.policy_version))
-                or type(self.environment) is not str or self.environment not in ('dev', 'prod')
+                or not served_action_environment(self.environment)
                 or type(self.capability) is not str or len(self.capability) > 128
                 or not _CAPABILITY.fullmatch(self.capability)
                 or type(self.capability_version) is not int or not 1 <= self.capability_version < 2**63
@@ -175,7 +175,7 @@ class GrantStore:
     @staticmethod
     def _locked(cur, grant_id, principal, environment):
         if (not _uuid(grant_id) or not _identifier(principal)
-                or type(environment) is not str or environment not in ('dev', 'prod')):
+                or not served_action_environment(environment)):
             raise ActionContractError('grant_scope_invalid')
         cur.execute('''SELECT * FROM guild.mc_action_grants WHERE grant_id=%s
             AND principal_id=%s AND environment=%s FOR UPDATE''', (grant_id, principal, environment))

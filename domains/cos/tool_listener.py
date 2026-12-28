@@ -54,7 +54,7 @@ _SERVED_FIELD = re.compile(r"[A-Za-z0-9._:/-]{1,80}")
 # cos_tasks was 5 until #692: starting an initiative in one turn is find, list, file, sources, brief, status page and
 # state, about nine calls, and the sixth was refused on its first live run (Dev, 27 Nov 2026).
 # cos_send_telegram (#789): one send per message is kept by its delivery record; the limit only caps retries after a refusal.
-LIMITS = {"cos_actions": 20, "cos_tasks": 12, "cos_board": 20, "cos_send_to_mc": 3, "cos_send_telegram": 3,
+LIMITS = {"cos_tutor": 5, "cos_actions": 20, "cos_tasks": 12, "cos_board": 20, "cos_send_to_mc": 3, "cos_send_telegram": 3,
           "cos_vault": 2, "cos_output": 5, "cos_shared_lookup": 5}
 NATIVE_TOOLS = frozenset({"write", "edit", "exec", "apply_patch", "process"})
 # What a spoken lookup's turn may do (Robert, 8 Nov: reads need no yes, writes still do): read only. Anything else on
@@ -127,7 +127,7 @@ def _actions_done(body: dict) -> str:
 def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agent-a", "cos-meeting"),
                wait_s: float | None = None, task_tools=None, board_tool=None, mc_send=None,
                telegram_send=None, due_reminders=None, vault=None, own_action=None, restarted=None,
-               meeting_open=None, output_sink=None, action_log=None) -> Flask:
+               meeting_open=None, output_sink=None, action_log=None, tutor_tool=None) -> Flask:
     """``task_tools`` (``domains.cos.task_tools.CosTaskTools``) serves ``cos_tasks`` and ``board_tool``
     (``domains.cos.board_tool.CosBoardTool``) serves ``cos_board``; ``mc_send`` (``domains.cos.mc_send.CosMcSend``) serves
     ``cos_send_to_mc``; ``telegram_send`` (``domains.cos.telegram_send.CosTelegramSend``) serves ``cos_send_telegram``
@@ -278,6 +278,8 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return jsonify(error="tool_request_invalid"), 400
         if name not in LIMITS:
             return _answer("refused", "tool_unknown", "That tool is not served here, so nothing was done.")
+        if name == "cos_tutor" and (tutor_tool is None or bindings.environment not in ("dev", "staging")):
+            return _answer("refused", "tool_unavailable", "Tutor access is unavailable.")
         if name == "cos_output" and (output_sink is None or bindings.environment != "dev"):
             return _answer("refused", "tool_unavailable", "File delivery is unavailable.")
         if name == "cos_tasks" and task_tools is None:
@@ -316,7 +318,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             from core.pending_actions.draft import REFUSAL as draft_refusal
             from core.pending_actions.draft import refused as draft_refused
             from core.pending_actions.draft import turn_marked, run_blocked
-            if name == "cos_output" and (turn_marked(binding.turn_id) or run_blocked(ids["run_id"])):
+            if name in ("cos_output", "cos_tutor") and (turn_marked(binding.turn_id) or run_blocked(ids["run_id"])):
                 return _answer("refused", "draft", draft_refusal)
             if draft_refused(name, op, turn_id=binding.turn_id, run_id=ids["run_id"]):
                 _log.info("cos tool %s refused: draft (%s)", name, op[:24])
@@ -326,6 +328,9 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                                             instance_id=ids["instance_id"], session_user=user, limit=LIMITS[name])
         except NotBound as exc:
             _log.info("cos tool %s refused: %s", name, exc.code)
+            if name == "cos_tutor" and exc.code != "quota_exceeded":
+                from core.domain_operations.partner_tutor import TURN_ENDED
+                return _answer("refused", exc.code, TURN_ENDED)
             return _answer("refused", exc.code, "This call does not belong to a live CoS turn, so nothing was done.")
         if name == "cos_shared_lookup":
             from core.shared_files.host_inject import adapter as planning_adapter, journal as planning_journal, kwargs as planning_kwargs
@@ -397,6 +402,31 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             except Exception:
                 return _answer("unknown", "output_unknown", "File status unknown. Do not repeat.")
             return _answer("done", "output_staged", "File staged. Delivery is pending.")
+        # INIT-2026-0036 Language. Never hold the binding database across a tutor call.
+        if name == "cos_tutor":
+            from core.domain_operations.partner_tutor import TURN_ENDED, after_turn
+            out = None
+            try:
+                def live():
+                    return bindings.hold_live(binding, tool_call_id=ids["tool_call_id"],
+                                              instance_id=ids["instance_id"], session_user=user)
+
+                def dispatch(_identity, send):
+                    with live():
+                        pass
+                    return send(False)
+
+                out = tutor_tool.serve("cos", binding, op, args, dispatch=dispatch)
+                # Before the turn is checked again: a made save is recorded even when the owner has stopped the turn.
+                if op == "save" and out["status"] == "done":
+                    receipt = out["data"]["receipt"]
+                    bindings.record_receipt(binding, ids["tool_call_id"], command_id=receipt["operation_id"],
+                                            receipt_id=receipt["target_ref"])
+                with live():
+                    return _answer(**out)
+            except NotBound as exc:
+                ended = out and after_turn(op, out)
+                return _answer(**ended) if ended else _answer("refused", exc.code, TURN_ENDED)
         if name == "cos_tasks":
             try:
                 if op in ("repository_save", "work_save", "planning_create", "planning_update"):
