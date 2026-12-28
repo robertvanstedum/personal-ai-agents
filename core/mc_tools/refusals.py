@@ -58,6 +58,7 @@ OWNER_WORDS = {
     "work_requests_off": "Work requests are switched off here, so an agent can only answer, and nothing was sent.",
     "work_request_unsuitable": "A reply to an agent's question and a paired check can't be a work request, so nothing was sent.",
     "agent_unavailable": "An agent it named can't be asked here, so nothing was sent.",
+    "host_not_found": "Nothing exists at that path on the host; the read was not refused for any other reason.",
     "not_found": "What was asked for was not found.",
     "rate_limited": "The service's request limit is reached.",
     "unreachable": "The service could not be reached.",
