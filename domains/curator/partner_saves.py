@@ -3,19 +3,23 @@
 A partner has no way to take a save back: this page is the only one, and the portal says who is looking.
 """
 from datetime import datetime, timezone
+import logging
 from secrets import token_bytes
 
 from flask import Blueprint, abort, make_response, render_template_string, request
 from itsdangerous import BadData, URLSafeTimedSerializer
 
 from . import preferences_store as prefs
+from .library_intake_http import reason as why
 
+_log = logging.getLogger("curator")
 PARTNERS = {"cos": "Chief of Staff", "mc": "Master Craftsman"}
 _PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Partner saves</title><style>body{max-width:44rem;margin:2rem auto;padding:0 1rem;font:16px/1.5 Georgia,serif;
 color:#2c2416;background:#faf6ee;overflow-wrap:anywhere}article{border-bottom:1px solid #cbbfa6;padding:1rem 0}
 h2{font-size:1.1rem;margin:0}a{color:#7a4a1c}button{font:inherit;padding:.5rem 1rem}label{display:block;margin:.5rem 0}</style></head><body>
 <p><a href="/curator_library.html">Library</a></p><h1>Partner saves</h1>
+{% if unread %}<p role="alert">Curator could not open its Library just now, so this page cannot show or take back saves. Look again later.</p></body></html>{% else %}
 {% if done %}<p role="status">Taken back. The chat it came from is unchanged.</p>{% endif %}
 {% for s in saves %}<article>
 <h2>{{ s.title }}</h2><p><a href="{{ s.url }}" rel="noopener noreferrer" target="_blank">{{ s.url }}</a></p>
@@ -25,7 +29,7 @@ h2{font-size:1.1rem;margin:0}a{color:#7a4a1c}button{font:inherit;padding:.5rem 1
 <p>{{ 'The link leaves the Library.' if s.only else 'The link stays, because it was also saved another way. This save and its reason are removed.' }} This cannot be reversed.</p>
 <form method="post"><input type="hidden" name="token" value="{{ s.token }}">
 <label><input type="checkbox" name="confirm" value="yes" required> Take back this save</label><button type="submit">Confirm</button></form>
-</details></article>{% else %}<p>No partner has saved a link.</p>{% endfor %}</body></html>"""
+</details></article>{% else %}<p>No partner has saved a link.</p>{% endfor %}</body></html>{% endif %}"""
 
 
 def _rows(data):
@@ -100,9 +104,11 @@ def partner_saves(path, *, owner="robert"):
             rows = [dict(s, token=signer.dumps(s["key"])) for s in saves(path)]
         except BadData:
             abort(403)
-        except (OSError, ValueError, KeyError, TypeError):
-            abort(503)
-        answer = make_response(render_template_string(_PAGE, saves=rows, partners=PARTNERS, done=done))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            _log.warning("partner saves page not served (%s)", why(error))
+            rows = None
+        answer = make_response(render_template_string(_PAGE, saves=rows, partners=PARTNERS, done=done, unread=rows is None),
+                               503 if rows is None else 200)
         answer.headers.update({"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"})
         return answer
     return page

@@ -21,6 +21,10 @@ def main(argv, environ=os.environ):
     if len(argv) != 1:
         sys.exit("Name the file to write.")
     secret = environ.get("PORTAL_SECRET_KEY", "")
+    if len(secret) > 1 and secret[0] == secret[-1] and secret[0] in "'\"":
+        secret = secret[1:-1]                # docker --env-file keeps the quotes that Compose takes off for the portal
+        if "\\" in secret or "$" in secret:
+            sys.exit("PORTAL_SECRET_KEY is quoted and holds a sign Compose may read differently. Nothing was written.")
     if not 32 <= len(secret) <= 4096:
         sys.exit("PORTAL_SECRET_KEY is missing or too short. Nothing was written.")
     line = f"{NAME}={hmac.digest(secret.encode(), PURPOSE, 'sha256').hex()}\n"

@@ -319,3 +319,68 @@ def test_the_undo_works_through_the_portal(tmp_path, monkeypatch):
     assert re.search('href="/app/curator/partner-saves"[^>]*id="partner-saves-link"', listed) and 'href="/partner-saves"' not in listed
     server.shutdown()
     rig.server.shutdown()
+
+
+# ── after a restart ──
+def _boot(monkeypatch, name):
+    monkeypatch.setattr(preferences_store, "writer_domain", lambda: name)
+
+
+def test_a_restarted_server_saves_and_shows_the_page_again(tmp_path, monkeypatch, caplog):
+    rig = Rig(tmp_path, monkeypatch)
+    rig.server.shutdown()
+    value = lambda n: transport.payload(transport.configured(ENV), "cos/c", f"n{n}", f"{LINK}&n={n}", "", partner="cos")  # noqa: E731
+    first, second, third = ("Linux:%s" % (str(n) * 8 + "-1111-1111-1111-111111111111") for n in (2, 3, 4))
+    for n, boot in enumerate((first, second, third)):
+        _boot(monkeypatch, boot)
+        assert rig.send(transport.configured(ENV), value(n))["result"] == "saved" and rig.page().status_code == 200
+    moves = json.loads((rig.path.parent / ".curator-preferences-restarts.json").read_text())
+    assert [(m["from"], m["to"]) for m in moves] == [(first, second), (second, third)] and len(rig.library()) == 3
+    before = rig.path.read_bytes()
+    for boot in (first, "Darwin:22222222-1111-1111-1111-111111111111"):    # a boot left behind, and a Mac on the same folder
+        _boot(monkeypatch, boot)
+        with pytest.raises(transport.IntakeTransportUnconfirmed):
+            rig.send(transport.configured(ENV), value(9))
+        page = rig.page()
+        assert page.status_code == 503 and "could not open its Library" in page.text and "No partner has saved" not in page.text
+    assert rig.path.read_bytes() == before and "library intake not confirmed (preferences_writer_domain_changed)" in caplog.text
+
+
+def test_a_restart_cut_short_is_finished_and_a_damaged_marker_is_refused(tmp_path, monkeypatch):
+    path = tmp_path / "curator_preferences.json"
+    marker, one, two = path.with_name(".curator-preferences-writer.json"), "Linux:1-a", "Linux:2-b"
+    _boot(monkeypatch, one)
+    with preferences_store.locked(path):
+        pass
+    _boot(monkeypatch, two)
+    publish = preferences_store._publish
+
+    def cut(target, raw):
+        if target == marker:
+            raise OSError("cut")
+        publish(target, raw)
+    monkeypatch.setattr(preferences_store, "_publish", cut)
+    with pytest.raises(OSError):
+        with preferences_store.locked(path):
+            pass
+    assert json.loads(marker.read_text()) == {"writer_domain": one}
+    monkeypatch.setattr(preferences_store, "_publish", publish)
+    with preferences_store.locked(path):
+        pass
+    assert json.loads(marker.read_text()) == {"writer_domain": two} and marker.stat().st_mode & 0o777 == 0o600
+    for held in (b"{}", b"nothing", b'{"writer_domain": 7}'):
+        marker.write_bytes(held)
+        with pytest.raises(preferences_store.PreferencesRefused):
+            with preferences_store.locked(path):
+                pass
+
+
+@pytest.mark.parametrize("mark", ["'", '"'])
+def test_a_quoted_secret_gives_the_key_the_portal_uses(tmp_path, mark):
+    from scripts.operations.curator_library_key import main
+    for name, secret in (("plain", SECRET), ("quoted", mark + SECRET + mark)):
+        assert main([str(tmp_path / name)], {"PORTAL_SECRET_KEY": secret}) == 0
+    assert (tmp_path / "plain").read_text() == (tmp_path / "quoted").read_text()
+    with pytest.raises(SystemExit):
+        main([str(tmp_path / "odd")], {"PORTAL_SECRET_KEY": mark + SECRET + "$x" + mark})
+    assert not (tmp_path / "odd").exists()

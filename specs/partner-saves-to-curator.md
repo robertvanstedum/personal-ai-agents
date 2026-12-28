@@ -29,7 +29,7 @@ The owner's yes comes first. Each step waits for the one before it.
 
    This release brings his new policy file. Until its exact digest is approved on the host, all his tools are refused. So approve it in the same step, the way `partners-on-production.md` shows, and only on the owner's word for this one rule.
 2. Copy `curator_preferences.json` from Curator's data folder to a dated folder outside the data folder.
-3. If `/opt/minimoi/curator-library-intake.env` does not exist, make it. It holds one key, derived from the portal's own secret. The command never prints it, and never overwrites a file that is there.
+3. If `/opt/minimoi/curator-library-intake.env` does not exist, make it. It holds one key, derived from the portal's own secret. The command never prints it, and never overwrites a file that is there. Quotes around the secret in `.env` do not matter: the command takes them off, as Compose does for the portal.
 
    ```bash
    docker run --rm --network none --env-file /opt/minimoi/.env -v /opt/minimoi:/out <the running portal image> python scripts/operations/curator_library_key.py /out/curator-library-intake.env
@@ -46,6 +46,8 @@ On staging, also set `MINIMOI_PARTNER_CURATOR_ENV=dev`. Staging has its own poli
 ## Checking
 
 Open Curator's Partner saves page as the owner: it opens and is empty. The first real save on production is the owner's own.
+
+After the server restarts, Curator's first write takes over its Library file again by itself and records the move in `.curator-preferences-restarts.json` beside it. When Curator cannot use the file, the Partner saves page says so, and Curator's log names the reason.
 
 ## Switching off
 
