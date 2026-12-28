@@ -15,8 +15,10 @@
 #      records, and restarts the service to read them. The records as they were are kept beside the deploy record;
 #      a service that does not come back healthy gets them back;
 #   4. saves, reads and closes one made-up action through the service as MC, and checks CoS cannot read it;
-#   5. switches the portal's page and MC's tools on (MINIMOI_ACTION_LOG), unless the promotion already did
-#      (PORTAL_SET=MINIMOI_ACTION_LOG=on saves a second portal restart);
+#   5. switches on the portal (the owner's pages and MC's tools) and the scheduler (CoS's tool and her Actions tab) with
+#      MINIMOI_ACTION_LOG, unless the promotion already did (PORTAL_SET and SCHEDULER_SET=MINIMOI_ACTION_LOG=on save a
+#      second restart of each). Both start on an empty list: nothing is moved from CoS's older list, which takes no
+#      new actions while this is on and can be read again after a rollback;
 #   6. writes operators/<release>/action-log.json.
 # The older service refuses seat records that name the permission, so "rollback" restores the records first.
 # The Action Log's folder is never removed here. Production is never touched: every name here is staging's.
@@ -45,6 +47,7 @@ wait_healthy() { for _ in $(seq 1 40); do [ "$(docker inspect -f '{{.State.Healt
 
 if [ "$MODE" = rollback ]; then
   test -f "$OPS/seat-records.before.json" || { echo "no kept seat records for $RELEASE: nothing done"; exit 2; }
+  "${CLONE[@]}" $S "$(docker inspect -f '{{.Image}}' $S)" http://127.0.0.1:8769/health --set MINIMOI_ACTION_LOG=off
   "${CLONE[@]}" $P "$(docker inspect -f '{{.Image}}' $P)" http://127.0.0.1:5001/health --set MINIMOI_ACTION_LOG=off
   cat "$OPS/seat-records.before.json" > "$RECORDS"; echo "seat records restored"
   for c in $T $W; do
@@ -128,9 +131,11 @@ echo "CoS, the real id then a made-up one: $HIDDEN"
 echo "closed as MC: $(docker exec $P python -c "$CHECK" PARTNERSHIP_MC_TOKEN_FILE close "$ID" "$REV")"
 echo "files in the folder: $(find "$AL" -type f | wc -l); worker errors about reminders: $(docker logs --since 5m $W 2>&1 | grep -c 'action log reminders failed' || true)"
 
-echo "==== 5. the portal's page and MC's tools ===="
+echo "==== 5. the portal, then the scheduler ===="
 if [ "$(env_of $P MINIMOI_ACTION_LOG)" = on ]; then echo "already on (promoted with PORTAL_SET=MINIMOI_ACTION_LOG=on): the portal is not restarted"
 else "${CLONE[@]}" $P "$(docker inspect -f '{{.Image}}' $P)" http://127.0.0.1:5001/health --set MINIMOI_ACTION_LOG=on; fi
+if [ "$(env_of $S MINIMOI_ACTION_LOG)" = on ]; then echo "already on (promoted with SCHEDULER_SET=MINIMOI_ACTION_LOG=on): the scheduler is not restarted"
+else "${CLONE[@]}" $S "$(docker inspect -f '{{.Image}}' $S)" http://127.0.0.1:8769/health --set MINIMOI_ACTION_LOG=on; fi
 echo "page without a sign-in answers $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5001/guild/actions) (404 would mean off)"
 
 echo "==== 6. record ===="
@@ -141,5 +146,5 @@ json.dump({"commit": commit, "release": release, "folder": folder, "installation
            "recorded_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, open(path, "w"), indent=1)
 print("record", path)
 PY
-for c in $T $W $P; do docker inspect "$c" --format '{{.Name}} {{.State.Status}} {{index .Config.Labels "org.opencontainers.image.revision"}}' | cut -c1-60; done
+for c in $T $W $P $S; do docker inspect "$c" --format '{{.Name}} {{.State.Status}} {{index .Config.Labels "org.opencontainers.image.revision"}}' | cut -c1-60; done
 echo "ACTION_LOG_ON $(date -u)"

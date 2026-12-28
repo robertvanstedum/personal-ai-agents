@@ -339,7 +339,8 @@ def test_the_compose_add_on_gives_the_folder_to_the_task_service_only():
     import yaml
     from pathlib import Path
     overlay = yaml.safe_load((Path(__file__).resolve().parents[2] / "docker-compose.action-log.yml").read_text())
-    assert list(overlay["services"]) == ["partnership-tasks"]
+    assert list(overlay["services"]) == ["partnership-tasks", "partnership-worker"]
+    assert "/action-log" not in str(overlay["services"]["partnership-worker"])
     (mount,) = overlay["services"]["partnership-tasks"]["volumes"]
     assert mount["target"] == "/action-log" and "MINIMOI_ACTION_LOG_STATE:?" in mount["source"]
     assert overlay["services"]["partnership-tasks"]["environment"]["PARTNERSHIP_ACTION_LOG_ROOT"] == "/action-log"

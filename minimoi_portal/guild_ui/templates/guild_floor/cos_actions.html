@@ -1,0 +1,14 @@
+<!doctype html>
+{# The Action Log inside Chief of Staff's Actions tab (guild_ui/cos_actions.py). #}
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Actions · CoS</title><link rel="icon" href="data:,">
+{% for file in ['tokens.css', 'components.css', 'css/action_log.css'] %}
+<link rel="stylesheet" href="{{ url_for('.asset', filename=file) }}">{% endfor %}
+</head><body class="gu" data-page="actions" data-page-open="true">
+<main class="gu-main"><p class="gu-notice" data-notice role="status" hidden></p>
+<span class="visually-hidden" data-mc-announcer aria-live="polite"></span>
+{% with al_agent = 'cos', al_agent_name = 'CoS' %}{% include 'guild_floor/_action_log_view.html' %}{% endwith %}
+</main>
+<script type="application/json" id="guild-page">{{ page_json|tojson }}</script>
+<script type="module" src="{{ url_for('.asset', filename='js/cos_actions.js') }}"></script>
+</body></html>

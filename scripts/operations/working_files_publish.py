@@ -14,6 +14,11 @@ public and the folder names are not):
     {"source": "/abs/planning folder", "destination": "/abs/store folder/MiniMoi/planning-studio",
      "folders": ["initiatives/INIT-..."], "exclude": ["*.zip"]}
 
+Second route, for a workstation where macOS does not let a background job change files in the store's folder:
+give "upload" in place of "destination" and the publisher sends the files to the store over its API:
+    "upload": {"consent": "/abs/0600 consent file that may write", "app_key_file": "/abs/0600 file",
+               "path": "/MiniMoi/planning-studio"}
+
 Output is counts only: no file name is printed or logged. Standard library only, so the system Python runs it.
 """
 from __future__ import annotations
@@ -24,8 +29,11 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
+import stat
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -48,7 +56,12 @@ def load_manifest(path: Path) -> dict:
         data = json.loads(path.read_text())
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise Refused("manifest missing or unreadable") from exc
-    source, dest = Path(str(data.get("source", ""))), Path(str(data.get("destination", "")))
+    upload = data.get("upload")
+    if upload is not None:
+        upload = _upload_settings(upload)
+        if "destination" in data:
+            raise Refused("manifest invalid: give a destination folder or an upload, not both")
+    source, dest = Path(str(data.get("source", ""))), Path(str(data.get("destination", "") or "/"))
     folders, exclude = data.get("folders"), data.get("exclude", [])
     # "include": optional name patterns such as "*.md". When given, only matching file names are published
     # (the owner's "documents only" choice, 25 December); the never-publish rules still apply on top.
@@ -59,12 +72,12 @@ def load_manifest(path: Path) -> dict:
             or not all(isinstance(f, str) and f for f in folders)
             or not isinstance(exclude, list) or not all(isinstance(e, str) for e in exclude)):
         raise Refused("manifest invalid")
-    source, dest = source.resolve(), dest.resolve()
-    if not source.is_dir() or not dest.is_dir():
+    source, dest = source.resolve(), (None if upload else dest.resolve())
+    if not source.is_dir() or (dest is not None and not dest.is_dir()):
         raise Refused("source or destination folder is missing")
-    if source == dest or source in dest.parents or dest in source.parents:
+    if dest is not None and (source == dest or source in dest.parents or dest in source.parents):
         raise Refused("source and destination overlap")
-    probe = dest
+    probe = dest if dest is not None else Path("/")
     while probe != probe.parent:                      # a git checkout must stay outside the synced store
         if (probe / ".git").exists():
             raise Refused("destination is inside a git checkout")
@@ -85,7 +98,18 @@ def load_manifest(path: Path) -> dict:
             raise Refused("an approved folder is missing or lies outside the source")
         roots.append(root)
     return {"source": source, "destination": dest, "roots": roots, "exclude": tuple(exclude),
-            "include": tuple(i.lower() for i in include)}
+            "include": tuple(i.lower() for i in include), "upload": upload}
+
+
+def _upload_settings(value) -> dict:
+    """The manifest's "upload" block, checked: where the consent and the app key are kept, and the store path."""
+    if not isinstance(value, dict) or set(value) != {"consent", "app_key_file", "path"}:
+        raise Refused("manifest invalid: upload needs consent, app_key_file and path")
+    consent, key, path = Path(str(value["consent"])), Path(str(value["app_key_file"])), value["path"]
+    if (not consent.is_absolute() or not key.is_absolute() or not isinstance(path, str)
+            or not path.startswith("/") or path.endswith("/") or "//" in path or ".." in path.split("/")):
+        raise Refused("manifest invalid: upload needs consent, app_key_file and path")
+    return {"consent": consent, "app_key_file": key, "path": path}
 
 
 def skipped(name: str, exclude) -> bool:
@@ -338,6 +362,306 @@ def _publish(manifest, at, *, prune, dry_run, clock, home) -> dict:
             "store_listed": listed, "store_copies_unreadable": len(unread)}
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Upload route (manifest "upload"): the publisher sends files to the store over the store's own API and never
+# touches the store's folder on the workstation. For a workstation where macOS does not let a background job
+# change files in that folder. Needs a consent that may write, kept in its own 0600 file.
+# ---------------------------------------------------------------------------------------------------------------
+STORE_API, STORE_CONTENT = "https://api.dropboxapi.com/2/", "https://content.dropboxapi.com/2/"
+STORE_TOKEN = "https://api.dropboxapi.com/oauth2/token"
+STORE_HOSTS = ("https://api.dropboxapi.com/", "https://content.dropboxapi.com/")
+BLOCK = 4 * 1024 * 1024
+# The only words a failure may carry from the store's answer. Anything else the store says is reported as "other",
+# because its error text can quote a path.
+STORE_REASONS = ("not_found", "conflict", "insufficient_space", "no_write_permission", "disallowed_name",
+                 "malformed_path", "too_many_write_operations", "too_many_requests", "expired_access_token",
+                 "invalid_access_token", "missing_scope", "payload_too_large", "restricted_content")
+
+
+CONTENT_HASH = re.compile(r"[0-9a-f]{64}")
+
+
+def store_hash(data: bytes) -> str:
+    """The store's content hash of these bytes (see both_ids)."""
+    blocks = hashlib.sha256()
+    for start in range(0, len(data), BLOCK):
+        blocks.update(hashlib.sha256(data[start:start + BLOCK]).digest())
+    return blocks.hexdigest()
+
+
+class StoreError(OSError):
+    """A refused or failed call to the store. Carries a fixed step name and a fixed reason, never a path."""
+
+    def __init__(self, step, why):
+        super().__init__(why)
+        self.step, self.why = step, why
+
+
+def both_ids(path: Path):
+    """(sha256, the store's own content hash) of a file, in one read.
+
+    The store's hash is the sha256 of the concatenated sha256 digests of the file's 4 MiB blocks; the store
+    returns it for every file it lists, so equal content is known without downloading anything.
+    """
+    whole, blocks = hashlib.sha256(), hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(BLOCK), b""):
+            whole.update(chunk)
+            blocks.update(hashlib.sha256(chunk).digest())
+    return whole.hexdigest(), blocks.hexdigest()
+
+
+def _opener():
+    """An opener that follows no redirect: a redirect is a failure, and no second request is made."""
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *_args, **_kwargs):
+            raise StoreError("reach the store", "redirect refused")
+    return urllib.request.build_opener(NoRedirect)
+
+
+def _send(url, headers, body, *, hosts=STORE_HOSTS):
+    """(status, body bytes, Retry-After). The request goes to one of the store's two API hosts or is not made,
+    and a redirect is refused, so no other host is ever asked."""
+    import urllib.error
+    import urllib.request
+    if not url.startswith(hosts):
+        raise StoreError("reach the store", "host refused")
+    request = urllib.request.Request(url, data=body, method="POST", headers=headers)
+    try:
+        with _opener().open(request, timeout=60) as response:
+            return response.status, response.read(), None
+    except StoreError:
+        raise
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()[:2000], exc.headers.get("Retry-After")
+    except (urllib.error.URLError, OSError) as exc:
+        raise StoreError("reach the store", "unreachable") from exc
+
+
+def _private_file(path: Path) -> str:
+    """The text of a file that is a regular file, not a link, with mode exactly 0600. Anything else is refused."""
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
+            raise Refused("the consent or app key file must be a regular file with mode 0600")
+        return path.read_text()
+    except (OSError, UnicodeError) as exc:
+        raise Refused("the consent or app key file must be a regular file with mode 0600") from exc
+
+
+def _write_private(path: Path, text: str):
+    """Replace a 0600 file by a new one made beside it: created exclusively, private from its first byte."""
+    handle, name = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
+    try:
+        os.fchmod(handle, 0o600)
+        with os.fdopen(handle, "w") as out:
+            out.write(text)
+        if stat.S_IMODE(os.lstat(name).st_mode) != 0o600:
+            raise Refused("the renewed consent could not be kept private")
+        os.replace(name, path)
+    except BaseException:
+        try:
+            os.remove(name)
+        except OSError:
+            pass
+        raise
+
+
+class Store:
+    def __init__(self, settings, *, send=None, clock=time.time, sleep=time.sleep):
+        self.settings, self.send, self.clock, self.sleep = settings, send or _send, clock, sleep
+        self.base, self.token = settings["path"], None
+
+    def ready(self):
+        """Both private files are checked and the consent renewed if due, before the first request to the store.
+
+        A dry run comes through here too, so a dry run may renew the consent file on the workstation.
+        """
+        try:
+            record = json.loads(_private_file(self.settings["consent"]))
+            refresh, expires = record["refresh_token"], int(record.get("expires_at") or 0)
+            if not isinstance(refresh, str) or not refresh:
+                raise ValueError
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise Refused("the consent file is not usable") from exc
+        key = _private_file(self.settings["app_key_file"]).strip()
+        if not key or "\n" in key:
+            raise Refused("the app key file is not usable")
+        if expires <= self.clock() + 120:
+            from urllib.parse import urlencode
+            status, body, _ = self.send(STORE_TOKEN, {"Content-Type": "application/x-www-form-urlencoded"},
+                                        urlencode({"grant_type": "refresh_token", "refresh_token": refresh,
+                                                   "client_id": key}).encode())
+            if status != 200:
+                raise StoreError("renew the consent", "HTTP %d" % status)
+            # Checked in full before the consent file is touched: a text token and a lifetime worth using. An
+            # answer that fails this leaves the file's bytes as they were and no request is made to the store.
+            try:
+                fresh = json.loads(body)
+                token, lifetime = fresh["access_token"], fresh["expires_in"]
+                usable = (isinstance(token, str) and token.strip() == token and token != ""
+                          and type(lifetime) is int and lifetime >= 60)
+            except (ValueError, KeyError, TypeError, UnicodeError) as exc:
+                raise StoreError("renew the consent", "malformed answer") from exc
+            if not usable:
+                raise StoreError("renew the consent", "malformed answer")
+            record = dict(record, access_token=token, expires_at=int(self.clock()) + lifetime)
+            _write_private(self.settings["consent"], json.dumps(record))
+        if not isinstance(record.get("access_token"), str) or not record["access_token"]:
+            raise Refused("the consent file is not usable")
+        self.token = record["access_token"]
+
+    def _call(self, step, url, headers, body, *, missing_ok=False):
+        if self.token is None:
+            self.ready()
+        headers = dict(headers, Authorization="Bearer " + self.token)
+        for attempt in (1, 2, 3):
+            status, answer, wait = self.send(url, headers, body)
+            if status == 429 and attempt < 3:                      # the store asks for a pause
+                try:
+                    pause = float(wait or 2)
+                except (TypeError, ValueError):
+                    pause = 2.0
+                self.sleep(min(max(pause, 0.0), 30))
+                continue
+            break
+        if status == 200:
+            try:
+                data = json.loads(answer or b"{}")
+            except (ValueError, UnicodeError) as exc:
+                raise StoreError(step, "malformed answer") from exc
+            if not isinstance(data, dict):
+                raise StoreError(step, "malformed answer")
+            return data
+        reason, problem = "other", None
+        try:
+            problem = json.loads(answer)
+            parts = str(problem.get("error_summary", "")).split("/")
+            reason = next((known for known in STORE_REASONS if known in parts), "other")
+        except (ValueError, UnicodeError, AttributeError):
+            problem = None
+        # The decision "the store path does not exist yet" is taken from the store's structured error and from
+        # nothing else, and only when it says exactly that. `reason` above is a label for the log: it is never
+        # used to decide anything, because a summary can hold several words.
+        if (missing_ok and status == 409 and isinstance(problem, dict)
+                and problem.get("error") == {".tag": "path", "path": {".tag": "not_found"}}):
+            return None
+        raise StoreError(step, "HTTP %d %s" % (status, reason))
+
+    def listing(self) -> dict:
+        """{relative path, lower case: (relative path as stored, store content hash)} for every file there.
+
+        Complete or it raises: every page is read and checked here, before the caller changes anything, and a page
+        or a file entry that is not in the expected shape (a content hash that is not 64 hex digits included)
+        stops the run.
+        """
+        found, step, json_head = {}, "list the store", {"Content-Type": "application/json"}
+        page = self._call(step, STORE_API + "files/list_folder", json_head, json.dumps(
+            {"path": self.base, "recursive": True, "include_deleted": False, "limit": 2000}).encode(), missing_ok=True)
+        while page is not None:
+            entries, more = page.get("entries"), page.get("has_more")
+            if not isinstance(entries, list) or not isinstance(more, bool):
+                raise StoreError(step, "incomplete listing")
+            for entry in entries:
+                if not isinstance(entry, dict) or entry.get(".tag") not in ("file", "folder", "deleted"):
+                    raise StoreError(step, "incomplete listing")
+                if entry[".tag"] != "file":
+                    continue
+                shown, content = entry.get("path_display"), entry.get("content_hash")
+                if (not isinstance(shown, str) or not isinstance(content, str)
+                        or not CONTENT_HASH.fullmatch(content)
+                        or not shown.lower().startswith(self.base.lower() + "/")):
+                    raise StoreError(step, "incomplete listing")
+                rel = shown[len(self.base) + 1:]
+                found[rel.lower()] = (rel, content)
+            if not more:
+                break
+            cursor = page.get("cursor")
+            if not isinstance(cursor, str) or not cursor:
+                raise StoreError(step, "incomplete listing")
+            page = self._call(step, STORE_API + "files/list_folder/continue", json_head,
+                              json.dumps({"cursor": cursor}).encode())
+        return found
+
+    def put(self, rel: str, data: bytes, modified: float, step="upload a file"):
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(modified))
+        arg = {"path": self.base + "/" + rel, "mode": "overwrite", "mute": True, "client_modified": stamp}
+        answer = self._call(step, STORE_CONTENT + "files/upload",
+                            {"Content-Type": "application/octet-stream",
+                             "Dropbox-API-Arg": json.dumps(arg, ensure_ascii=True)}, data)
+        # Every upload, the marker included, counts only when the store answers with the hash of these bytes.
+        if answer.get("content_hash") != store_hash(data):
+            raise StoreError(step, "the store did not confirm the content")
+        return answer
+
+    def remove(self, rel: str):
+        self._call("remove a store file the source no longer has", STORE_API + "files/delete_v2",
+                   {"Content-Type": "application/json"}, json.dumps({"path": self.base + "/" + rel}).encode())
+
+
+def _approved(manifest):
+    """The approved folders as lower-case store paths ending in "/", so "harbor" never covers "harbor-2"."""
+    return tuple(root.relative_to(manifest["source"]).as_posix().lower() + "/" for root in manifest["roots"])
+
+
+def publish_upload(manifest, *, prune=False, dry_run=False, clock=time.time, store=None) -> dict:
+    """The same guarantees as publish(), over the store's API.
+
+    The whole source is scanned and every file's content identified first, the two private files are checked, then
+    the store is listed; if any of that fails nothing is changed. A file is uploaded only when the store's content
+    hash differs from the source's, so no record on the workstation is needed. Removal only with prune, and only
+    of files inside an approved folder: what the store holds elsewhere under the same path is never compared and
+    never removed. The marker goes last and signals a complete run, and the run reports success only when the
+    store has confirmed the marker's content; files uploaded before a later failure stay.
+    """
+    files, left_out = walk(manifest)
+    plan = {}
+    for rel, src in files.items():
+        try:
+            sha, block_hash = both_ids(src)
+            info = src.stat()
+        except OSError as exc:
+            raise Refused("a file could not be read; nothing was changed") from exc
+        plan[rel] = (src, sha, block_hash, info.st_size, info.st_mtime)
+    ours = {rel.lower() for rel in plan}
+    if len(ours) != len(plan):
+        raise Refused("two files differ only by upper and lower case; the store cannot hold both")
+    store = store or Store(manifest["upload"], clock=clock)
+    store.ready()
+    there = store.listing()
+    inside = _approved(manifest)
+    extra = [shown for low, (shown, _hash) in there.items()
+             if low not in ours and low.startswith(inside) and not shown.rsplit("/", 1)[-1].startswith(".")]
+    copied = 0
+    for rel, (src, sha, block_hash, size, mtime) in plan.items():
+        if there.get(rel.lower(), (None, None))[1] == block_hash:
+            continue
+        copied += 1
+        if dry_run:
+            continue
+        try:
+            data = src.read_bytes()
+        except OSError as exc:
+            raise Refused("a file could not be read while publishing; the next run takes it") from exc
+        if hashlib.sha256(data).hexdigest() != sha:                 # the owner saved again in between
+            raise Refused("a file changed while it was being published; the next run takes it")
+        store.put(rel, data, mtime)
+    removed = 0
+    if prune and not dry_run:
+        for rel in extra:
+            store.remove(rel)
+            removed += 1
+    listing = "\n".join("%s\0%d\0%s" % (rel, plan[rel][3], plan[rel][1]) for rel in sorted(plan))
+    marker = {"published": clock(), "files": len(files), "digest": hashlib.sha256(listing.encode()).hexdigest()}
+    if not dry_run:
+        store.put(MARKER, (json.dumps(marker) + "\n").encode(), clock(), step="upload the marker")
+    return {"files": len(files), "copied": copied, "left_out": left_out,
+            "no_longer_in_source": len(extra) - removed, "removed": removed, "dry_run": dry_run,
+            "store_listed": True, "store_copies_unreadable": 0, "route": "upload"}
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--manifest", default=str(HOME / "manifest.json"))
@@ -349,10 +673,13 @@ def main(argv=None) -> int:
     started = time.time()
     try:
         allow_store_folders()
-        out = publish(load_manifest(Path(args.manifest)), prune=args.prune, dry_run=args.dry_run)
+        manifest = load_manifest(Path(args.manifest))
+        out = (publish_upload if manifest["upload"] else publish)(manifest, prune=args.prune, dry_run=args.dry_run)
         record = dict(out, ok=True, reason=None)
     except Refused as exc:
         record = {"ok": False, "reason": str(exc)}
+    except StoreError as exc:
+        record = {"ok": False, "reason": "upload failed at step '%s': %s" % (exc.step, exc.why)}
     except OSError as exc:
         # The error's name and code only: a path could carry a private file name into a status file or a log.
         code = errno.errorcode.get(exc.errno, str(exc.errno)) if exc.errno else "no code"

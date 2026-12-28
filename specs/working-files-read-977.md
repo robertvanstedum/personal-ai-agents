@@ -54,7 +54,8 @@ Store client additions: `DropboxLive.pages` and `DropboxLive.fetch` (full metada
    changed access state leaves the previous copy in place and records a reason code. A failed scan can never read
    as a deletion.
 6. **References name one exact revision.** When a file changes, its old reference stops working and the partner is
-   told to find it again, so a partner never quotes an old revision as current.
+   told to find it again, so a partner never quotes an old revision as current. Section 16 changes this for the first
+   minutes after a change.
 7. **Staleness is data in every answer**, with a plain sentence for each view. After five minutes without a good
    pass the working view is marked stale and offered only as the last confirmed copy. The filed view's gap comes
    from the mirror, which until now reported "ok" while standing still.
@@ -228,3 +229,118 @@ source no longer has; write the new marker beside the old one; replace the marke
 "copy failed at step '<step>': <error name> (<code>)". Still no path. A successful run also counts
 `store_copies_unreadable`: store copies it had to compare by content and could not read.
 Tests: a refused operation is named by its step and never by a path; unreadable store copies are counted.
+
+## 16. Upload route for the publisher (built and tested against a fake store; not switched on)
+
+The scheduled job cannot change files in the store's desktop folder on the owner's workstation (section 15's log
+line; step checks under the job's identity: it cannot list, read, replace or remove existing files there, with all
+files downloaded too; the cause is not confirmed by a log). One answer is a macOS permission the owner would grant
+to the system Python, which covers every script that Python runs. The other is this route: the manifest names
+`upload` in place of `destination`, and the publisher lists the store and sends changed files over the store's API.
+
+Same guarantees as section 13: complete scan or nothing; changes by content (the store's content hash, computed
+locally, against the store's listing); removal only with prune and only after both sides are fully seen; marker
+last; counts and fixed step names only, no path. New needs: a consent that may write, on the workstation only, in
+its own 0600 file, and the app key in a 0600 file. The host's consent stays read-only. The store's app is limited
+to its app folder.
+
+Tests: `tests/test_working_files_publish_upload.py` (8), with a fake store and the network call replaced so a test
+cannot reach out. Not done: a run against the real store, which waits for the owner's choice and the new consent;
+Codex's review of this section.
+
+## 17. Corrections to the upload route after Codex's review of pull request 1002
+
+Codex held the pull request before any write consent (REVIEW_CODEX_PR_1002, 26 December). Corrected:
+
+| Finding | Correction | Tests in `tests/test_working_files_publish_upload.py` |
+|---|---|---|
+| 1. Prune removed a file outside the approved folders | Comparison and removal are limited to the approved folders, matched with a closing "/" so a similar name is not covered | sibling, similar prefix, top-level file and other case kept while a real removal inside the folder goes; a folder taken off the manifest is kept |
+| 2. A renewed consent could be left readable by others; the app key was checked only on renewal | Both files must be regular, not links, mode exactly 0600, checked before the first request on every run; the renewed consent is written to a new exclusively created private file beside it and renamed, removed on failure | four modes for each file on a dry run with no request made; a link; an old readable temporary file beside it; a failed renewal |
+| 3. The two-host rule did not cover redirects | Redirects are refused, no second request | a local server that redirects: one request seen, fixed failure; three addresses outside the two hosts never asked |
+| 4. The store's error text reached the status reason | The reason is one of a fixed list or "other"; malformed answers and listing pages not in the expected shape are fixed failures before any write | four store answers that quote a path, status file and console checked; eight broken listing pages; a malformed renewal answer |
+
+Also: a `--publish` consent that asks only for `files.metadata.read` and `files.content.write` (section 16 had
+pointed at the default, wider set). Kept from Codex's own checks as tests: a pause asked by the store followed by a
+two-page listing; the content hash of empty and block-boundary files; an edit between identification and sending.
+
+Known and unchanged: the marker signals a complete run; files uploaded before a later failure are not rolled back.
+The app-folder limit depends on the store's app setting and cannot be shown with a fake store; the runbook has the
+owner confirm it before the first write. A dry run may renew the consent file on the workstation.
+
+## 18. Second round of corrections to the upload route (Codex's additional checks at 311b78882)
+
+The section 17 corrections were confirmed. Four further cases, all simulated with the fake store, showed the promise
+"a malformed answer stops the run" was not kept:
+
+| Case | Correction | Tests in `tests/test_working_files_publish_upload.py` |
+|---|---|---|
+| 1. A 409 on the listing whose summary contained "not_found" among other words was read as an empty store, and uploads ran | "Empty" is decided only from the store's structured error, exactly `path` / `not_found`; the log label is no longer used for any decision | five ambiguous or unstructured answers, with and without prune: no write; the plain case still publishes |
+| 2. A file entry with an empty content hash let prune delete and the marker go out | Every entry's content hash must be 64 lower-case hex digits; all pages are checked before anything changes | eight bad values on the first and on a later page, with prune: no write |
+| 3. A renewal answering 200 with an empty or null token replaced the consent file | Token (text, not empty) and lifetime (whole number, at least 60 seconds) are checked before the file is touched | twelve answers, real and dry run: file bytes unchanged, fixed failure, no request to the store, no temporary file left |
+| 4. An unchanged run whose marker upload answered `{}` reported success | Every upload, marker included, is checked against the store's hash of the bytes sent | missing, empty, null and wrong hash on the marker (status and console); a file upload not confirmed stops before the marker |
+
+Limits, unchanged: all of this is against simulated answers, not observed store behaviour; files uploaded before a
+later failure are not rolled back; the app-folder limit rests on the store's app setting; no run against the real
+store has been made.
+
+## 19. Merging the upload route releases no service
+
+A merge to `main` starts a production release, and the release classifier treated the workstation's publisher and
+the consent script as unknown paths: a full nine-service release for files no service runs. Section 17 had also put
+the publisher's consent permissions in `core/shared_files/dropbox_oauth.py`, which is copied into seven services'
+images. Changed before merging, with no change to behaviour:
+
+- `PUBLISH_SCOPES` lives in `scripts/dropbox_oauth_authorize.py`, the only place that uses it; `core/` is as on main.
+- `scripts/ci/classify_release.py` lists three workstation-only files (`WORKSTATION_ONLY_FILES`): the publisher, its
+  launchd installer and the consent script. The host's worker and consent transfer scripts are not listed.
+- `tests/test_release_classifier.py` guards it: the three classify as documents; the host's scripts, neighbours and
+  `core/` keep their class; no production compose file, Dockerfile, deploy script, workflow or the host worker names
+  them, and no Python file outside tests imports them.
+
+The pull request as a whole now classifies as documents: a merge restarts nothing.
+
+## 20. A folder that may not be entered is refused on every Python
+
+The pull request's test check failed on `test_an_unreadable_nested_folder_changes_nothing[False]`: the folder walk
+asked whether a folder holds a `.git` entry, and before Python 3.12 that question raises `PermissionError` for a
+folder that may not be entered, in place of answering no. CI runs Python 3.11 and the workstation's job 3.9. The run
+still stopped before any change, but with a raw error and not the publisher's refusal. Why the same test passed in
+earlier CI runs is not explained.
+
+- `walk` catches the error at that question and raises `Refused("a folder could not be read; nothing was changed")`.
+  On Python 3.12 and later nothing changes: the question answers no and `os.walk` refuses the folder as before.
+- `tests/test_working_files_publish.py` adds a case that forces the older behaviour on any Python.
+- A folder left out by name is still never looked into, so one that may not be entered is skipped as before
+  (second case in the same file).
+- The pull request also carries the one-line correction to `tests/pending_actions/test_slice1.py` from pull request
+  1007 (a test on main that expected outdated comment text), so its checks can pass.
+
+Checked on the workstation's Python 3.9 with a real folder of mode 0: refused with the sentence above.
+
+## 21. A pass between find and open (issue 1004, added 27 December)
+
+Seen on staging: find gave a reference, the worker's pass replaced the copy, and open refused that reference as "not a
+current working file". A partner could then tell the owner that an existing file is not available.
+
+Find and open are two calls, and each already reads one index. So one consistent index for each call does not close the
+gap, and neither does reading the index again: the reference is a one-way name of a revision that the new index no
+longer lists. The worker now writes into each index which references it replaced in the last 15 minutes and the store's
+identity of each file. Open uses this to find the same file in the current index and returns its current revision, with
+a `changed` line that says it is not the one that was found. It starts from the beginning, also when a later piece was
+asked for, so pieces of two revisions are never joined. The old revision is never served. A removed file, or a new file
+at the same path under another identity, is still refused, and so is a reference replaced longer ago.
+
+The pass also removes the bytes of replaced revisions right after it publishes. A find or open that began just before
+could miss them and answer "could not check". Such a call now runs once more, whole, on the new index. Damaged bytes are
+still refused.
+
+The first pass of the new worker writes the list. Worker and tool services can be released in either order: without the
+list, open refuses as before. The match needs the store to keep a file's identity when the publisher replaces it. The
+tests assume that; it is to be confirmed on staging.
+
+Not changed: during a pass longer than five minutes the view still reports stale. The copy really was last confirmed
+that long ago, and saying "a check is running" needs a sign of life from the worker during a pass.
+
+Tests in `tests/shared_files/test_working_files.py`: the index swapped between find and open, changed twice, a later
+piece, after the window, a long pass, a new file at the same path, a removed file, a swap in the middle of either call,
+and an index without the list.

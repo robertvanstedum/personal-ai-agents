@@ -736,6 +736,7 @@ _vault_evidence = vault_context.TurnEvidence()
 # in this process, and a turn then says that source is not loaded.
 _board_copy = None
 _waiting_copy = None
+_actions_copy = None                    # CoS's own actions on the Action Log, while it is on (specs/action-log.md)
 
 from domains.cos.warm_up import WarmUp as _WarmUp
 _warm_up = _WarmUp(lambda: _backend)     # the first reply after a restart or a quiet spell (#851)
@@ -846,8 +847,10 @@ def _catch_up():
     global _catch_up_one
     if _catch_up_one is None:
         from domains.cos.catch_up import CatchUp
+        from core.action_log_flag import action_log_on
         bindings_file = os.environ.get("COS_TOOL_BINDINGS_FILE", "").strip()
         _catch_up_one = CatchUp(writer=lambda: _cos_store_writer, board=lambda: _board_copy,
+                                actions=(lambda: _actions_copy) if action_log_on(os.environ) else None,
                                 path=Path(bindings_file).parent / "catch-up.json" if bindings_file else None)
     return _catch_up_one
 
@@ -1212,6 +1215,29 @@ def _mc_send():
     return from_environ(os.environ, bindings=_bindings, history=_history)
 
 
+def _action_log():
+    """CoS's seat client for the Action Log (specs/action-log.md) with its background copy, as (get client, changed), or
+    (None, None) while MINIMOI_ACTION_LOG is off. On without her seat's settings: the client is None, cos_actions says it
+    is unavailable, and nothing goes to the older list instead."""
+    global _actions_copy
+    from core.action_log_flag import action_log_on
+    from services.partnership_tasks.client import action_log_client
+    if not action_log_on(os.environ):
+        return None, None
+    client = action_log_client(os.environ, "COS_TASKS_COS_TOKEN_FILE")
+    if client is None:
+        print("   ⚠️  Action Log is on but CoS's seat is not configured: cos_actions is unavailable")
+        return (lambda: None), _catch_up().own_action
+    from domains.cos.action_log_tool import table_reader
+    from domains.cos.background_copy import BackgroundCopy
+    copy = _actions_copy = BackgroundCopy("Action Log", table_reader(client))
+
+    def changed(op, args, row):
+        copy.discard()
+        _catch_up().own_action(op, args, row)
+    return (lambda: client), changed
+
+
 def _due_reminders():
     """#664: a dated Actions item keeps one reminder in this scheduler's reminder store, delivered by Loop R."""
     from domains.cos import follow_up_due
@@ -1264,10 +1290,11 @@ def _start_background_copies():
     global _waiting_copy
     from domains.cos.owner_waiting_client import portal_copy
     _waiting_copy = portal_copy(os.environ)
-    for copy in (_board_copy, _waiting_copy):
+    for copy in (_board_copy, _waiting_copy, _actions_copy):
         if copy is not None:
             copy.start()
-    print(f"   Background copies: Board {'on' if _board_copy else 'off'}, waiting list {'on' if _waiting_copy else 'off'}")
+    print(f"   Background copies: Board {'on' if _board_copy else 'off'}, waiting list {'on' if _waiting_copy else 'off'}, "
+          f"Action Log {'on' if _actions_copy else 'off'}")
 
 
 def _tutor_tool():
@@ -1310,11 +1337,13 @@ def _start_tool_listener():
         return None
     from domains.cos.tool_listener import create_app as _tools_app
     from werkzeug.serving import make_server
+    action_log, action_changed = _action_log()
     server = make_server(os.environ.get("COS_TOOL_LISTENER_HOST", "0.0.0.0"), int(port),
                          _tools_app(output_sink=_turn_output_sink, bindings=_bindings, writer=_cos_store_writer, token_sha256=digest,
                                     task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send(),
                                     telegram_send=_telegram_send(), due_reminders=_due_reminders(),
-                                    vault=_vault_tool(), own_action=_catch_up().own_action,
+                                    vault=_vault_tool(), own_action=action_changed or _catch_up().own_action,
+                                    action_log=action_log,
                                     restarted=_warm_up.restarted, meeting_open=_meeting_open(),
                                     tutor_tool=_tutor_tool()),
                          threaded=True)
@@ -2031,7 +2060,8 @@ def ui():
 def ui_tab(tab):
     if tab not in _VALID_TABS:
         return redirect("/ui")
-    return render_template("cos_ui.html", initial_tab=tab, send_now_enabled=send_now.enabled(), managed_realtime_ready=_cos_managed_realtime_ready,
+    from core.action_log_flag import action_log_on
+    return render_template("cos_ui.html", initial_tab=tab, action_log=action_log_on(os.environ), send_now_enabled=send_now.enabled(), managed_realtime_ready=_cos_managed_realtime_ready,
                            native_review_thread=os.environ.get("MINIMOI_NATIVE_REVIEW_COS_THREAD")
                            if _cos_native_review and tab == "confer" else None)
 

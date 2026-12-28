@@ -118,6 +118,17 @@ function validate(config, env) {
 const WORKSHOP = 'skill-workshop';
 const WORKSHOP_MODE = 'propose';
 const denied = config => Array.isArray(config.plugins?.deny) && config.plugins.deny.includes(WORKSHOP);
+const GATE_PLUGIN = 'cos-bound';
+/** Throws unless the plugin that refuses an unwatched review's program will load: propose mode without it has no such rule on a
+ *  host without depth proof (specs/mm13-path2.md section 23). It judges the file, not whether the plugin starts. */
+function reviewGate(plugins) {
+  const off = [
+    [plugins?.enabled === false, 'plugins.enabled'], [Array.isArray(plugins?.deny) && plugins.deny.includes(GATE_PLUGIN), 'plugins.deny'],
+    [!Array.isArray(plugins?.allow) || !plugins.allow.includes(GATE_PLUGIN), 'plugins.allow'],
+    [plugins?.entries?.[GATE_PLUGIN]?.enabled !== true, `plugins.entries.${GATE_PLUGIN}.enabled`],
+  ].filter(([wrong]) => wrong).map(([, name]) => name);
+  if (off.length) throw Error(`Skill Workshop would run without the plugin that holds its reviews, ${GATE_PLUGIN}: see ${off.join(', ')}`);
+}
 
 /** What the Skill Workshop will do on this config, for the log. Throws, with names and never values, unless it can only propose or
  *  is off. It judges the file; it can't see what a running gateway changes later.
@@ -136,6 +147,7 @@ function workshopState(config) {
   if (entry?.enabled === false) return 'disabled; no drafts';
   if (entry?.config?.autonomous?.mode !== WORKSHOP_MODE)
     throw Error('Skill Workshop could change skills on its own: plugins.entries.skill-workshop.config.autonomous.mode must be ' + WORKSHOP_MODE);
+  reviewGate(config.plugins);
   return 'mode ' + WORKSHOP_MODE;
 }
 

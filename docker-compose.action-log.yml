@@ -1,10 +1,16 @@
-# The Action Log (specs/action-log.md). Opt-in: apply with the environment's existing compose stack, after
-# making the folder on the host. Without this file the task service runs as before and answers
-# action_log_disabled.
+# The Action Log (specs/action-log.md, "Switching it on on production"). Opt-in: on the production host this file is put
+# beside the other layers only when the Action Log is switched on, and every later release then keeps it. Without it the
+# task service runs as before and answers action_log_disabled. It is layered on docker-compose.minimoi-1-2-production.yml.
 #
-# The folder is the Action Log's own. Only partnership-tasks receives it: never mount it, or a folder that
-# contains it, into the portal, a worker, a helper or an agent. The service refuses to start if the folder
-# sits inside or beside its task store.
+# The folder is the Action Log's own. Only partnership-tasks receives it: never mount it, or a folder that contains it,
+# into the portal, a worker, a helper or an agent. The service refuses to start if the folder sits inside or beside its
+# task store.
+#
+# The worker delivers reminders and may learn ids and dates only. So with this file it no longer shares the service's
+# folders: it gets a data folder and a secrets folder of its own, in place of the shared ones (same paths inside the
+# container). Its secrets folder holds copies of only the files it reads; a rotated value is replaced in both folders.
+#
+# Every folder is made on the host first. A missing setting or folder stops the start; none is made by Docker.
 services:
   partnership-tasks:
     environment:
@@ -16,5 +22,18 @@ services:
       - type: bind
         source: ${MINIMOI_ACTION_LOG_STATE:?the Action Log's own folder is required}
         target: /action-log
+        bind:
+          create_host_path: false
+  partnership-worker:
+    volumes:
+      - type: bind
+        source: ${MINIMOI_PARTNERSHIP_WORKER_STATE:?the worker's own data folder is required}
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MINIMOI_PARTNERSHIP_WORKER_SECRETS:?the worker's own secrets folder is required}
+        target: /run/secrets/partnership
+        read_only: true
         bind:
           create_host_path: false

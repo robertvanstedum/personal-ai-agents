@@ -5,16 +5,15 @@
  * to the live turn's binding and refuses otherwise; who, why, where and when come from that binding, never the model.
  *
  * Native write, edit and exec calls (Robert, Q1): not blocked, but for one case since 25 December: a file written into a skills
- * folder (workshopGate; specs/mm13-path2.md section 21). The hook reports each one it lets run to the listener's native
+ * folder (workshopGate; specs/mm13-path2.md section 21), and never let through from a background review (reviewFirst). The hook reports each one it lets run to the listener's native
  * log, fire-and-forget, with the same sealed identity; a failed report never changes what the agent may do.
  *
  * Credential exposure: cos-meeting must be workspace-only with the credential outside its workspace, or no tools are
  * offered. cos-agent-a keeps native exec in owner turns (Q1), so its exec can read the credential: the recorded
  * residual. Its tools are offered only when the operator lists it in acceptCredentialReadableBy.
  */
-import {runBoundSealer, refusalLog, writesSkillFolder, backendCallId, tokenFromFile, boundedJson, RUN_ID, CALL_ID} from './shared.mjs';
+import {runBoundSealer, refusalLog, proofRules, reviewFirst, writesSkillFolder, backendCallId, tokenFromFile, boundedJson, RUN_ID, CALL_ID} from './shared.mjs';
 import {randomBytes} from 'node:crypto';
-import {createRequire} from 'node:module';
 
 export const ENDPOINT_PATH = '/internal/cos/v1';
 export const NATIVE = new Set(['write', 'edit', 'exec', 'apply_patch', 'process']);
@@ -37,7 +36,7 @@ const str = {type: 'string'};
 
 export const ACTIONS_SPEC = {
   name: 'cos_actions', label: 'CoS Actions',
-  description: 'Use Robert’s Actions workspace to keep agreed work and archive briefings. Types and priorities are independent of status. This records work; it does not perform external actions. For what is open, or how many, list with open_only true: one call gives the count, who has them and the items in the Actions page’s order. List/get before changing an existing item; pass its current revision. Use open for a new record (default assigned to CoS): title is a short summary (up to 200 characters) and detail holds the rest (up to 4000), kept as its first comment in the same call. When Robert names a time ("next week", "Friday"), set due to that day (YYYY-MM-DD, his time zone); the host then keeps one reminder for that morning. Set guildhall true when he wants the three of you (Robert, CoS, MC) to discuss it; nothing is sent to MC. Use comment for further details or briefing content (up to 4000 characters; split longer content into ordered comments), update for progress, close with done or dropped for completed or cancelled. Only say saved when the status is done. On failure or timeout, do not recreate or blindly retry: list/get to reconcile first. Never claim an action was performed just because it was recorded. In a meeting you can read but not change records.',
+  description: 'Use Robert’s Actions workspace to keep agreed work and archive briefings. Types and priorities are independent of status. This records work; it does not perform external actions. For what is open, or how many, list with open_only true: one call gives the count, who has them and the items in the Actions page’s order. List/get before changing an existing item; pass its current revision. When he says save this for later, or follow up on this, call open once and ask him nothing; it is then on his list. Use open for a new record (default assigned to CoS): title is a short summary (up to 200 characters) and detail holds the rest (up to 4000), kept as its first comment in the same call. When Robert names a time ("next week", "Friday"), set due to that day (YYYY-MM-DD, his time zone); the host then keeps one reminder for that morning. Set guildhall true when he wants the three of you (Robert, CoS, MC) to discuss it; nothing is sent to MC. Use comment for further details or briefing content (up to 4000 characters; split longer content into ordered comments), update for progress, close with done or dropped for completed or cancelled. Only say saved when the status is done. On failure or timeout, tell him it is not confirmed as saved, and do not recreate or blindly retry: list/get to reconcile first. Never claim an action was performed just because it was recorded. In a meeting you can read but not change records.',
   parameters: {type: 'object', additionalProperties: false, required: ['operation'], properties: {
     operation: {type: 'string', enum: ['list', 'get', 'open', 'update', 'comment', 'close']},
     item_id: str, revision: {type: 'integer', minimum: 1}, offset: {type: 'integer', minimum: 0}, open_only: {type: 'boolean'},
@@ -138,7 +137,7 @@ const ANNOUNCERS = new Map();
 
 export function announcer({url, token, instance = INSTANCE, fetchImpl = fetch, schedule = setTimeout}) {
   const publicKey = process.env.MINIMOI_DEPTH_PROOF === '1'
-    ? createRequire(import.meta.url)(process.env.MINIMOI_RUNTIME_PROOF_MODULE || '../../../../core/model_routes/runtime_proof.cjs').identity(instance).publicKey : null;
+    ? proofRules().identity(instance).publicKey : null;
   const target = `${url.href}/instance`;
   const key = `${target}\0${token.length}:${instance}`;
   if (ANNOUNCERS.has(key)) return ANNOUNCERS.get(key);
@@ -324,7 +323,10 @@ export function hook({sealer = PROCESS_SEALER, agents, url, token, instance = IN
     }
     const gated = workshopGate(event, ctx);                 // first: the native log holds only calls that may run
     if (gated) return gated;
-    if (NATIVE.has(name) && allowed.has(agentId) && url) {
+    // A Skill Workshop review reports nothing. Its code-mode exec is no shell call, and the report would carry the start of the program,
+    // which can quote the conversation. The rule for reviews refuses that call before it comes here; this holds without it.
+    const reviewProgram = event?.toolKind === 'code_mode_exec' && typeof runId === 'string' && runId.startsWith('skill-workshop-review:');
+    if (NATIVE.has(name) && allowed.has(agentId) && url && !reviewProgram) {
       const p = event?.params || {};
       const target = typeof p.command === 'string' ? p.command : typeof p.path === 'string' ? p.path
         : typeof p.file_path === 'string' ? p.file_path : null;
@@ -396,23 +398,25 @@ export function answerHook({agents, url, token, instance = INSTANCE, fetchImpl =
 
 export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
   const config = api.pluginConfig || {};
-  // The skill gate holds without this plugin's own tools and credential too: it is about OpenClaw's tool, not ours.
-  if (config.enabled !== true) { api.on?.('before_tool_call', workshopGate); return; }
-  let factory, url, token, agents;
+  // The skill gate and the rule for reviews hold without this plugin's own tools and credential too: they are about OpenClaw's tools, not ours.
+  const gateOnly = () => api.on?.('before_tool_call', reviewFirst(workshopGate, refused));
+  if (config.enabled !== true) { gateOnly(); return; }
+  let factory, url, token, agents, tracker;
   try {
     agents = config.agents || ['cos-agent-a', 'cos-meeting'];
     token = tokenFromFile(config.tokenFile);
     url = endpointUrl(config.endpoint);
     factory = toolFactory({tutorEnabled: config.tutorEnabled === true, outputEnabled: config.outputEnabled === true, endpoint: config.endpoint, token, tokenFile: config.tokenFile, agents,
                            acceptCredentialReadableBy: config.acceptCredentialReadableBy || []});
+    // Here, not below: if depth proof is on and its rules are not there, the gate must still be registered.
+    tracker = process.env.MINIMOI_DEPTH_PROOF === '1' ? proofRules().tracker : undefined;
   } catch {
     (api.logger?.warn ?? console.warn).call(api.logger ?? console, 'cos-bound: not registered (credential or configuration unavailable)');
-    api.on?.('before_tool_call', workshopGate);
+    gateOnly();
     return;
   }
   const toolsHook = hook({agents, url, token});
   if (process.env.MINIMOI_DEPTH_PROOF === '1') {
-    const {tracker} = createRequire(import.meta.url)(process.env.MINIMOI_RUNTIME_PROOF_MODULE || '../../../../core/model_routes/runtime_proof.cjs');
     const proof = tracker({instance: INSTANCE, onRefuse: refused, publish: async evidence => {
       const response = await fetch(`${url.href}/terminal`, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: headers(token, {sessionKey: evidence.session, agentId: evidence.agent, run: evidence.run, toolCallId: '', instance: INSTANCE}),
@@ -423,7 +427,7 @@ export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
     api.on('agent_end', proof.ended);
     api.on('agent_end', answerHook({agents, url, token}));     // same conversation-access grant as the proof
     api.on('before_tool_call', (event, ctx) => proof.beforeTool(event, ctx) || toolsHook(event, ctx));
-  } else api.on('before_tool_call', toolsHook);
+  } else api.on('before_tool_call', reviewFirst(toolsHook, refused));
   api.on('model_call_ended', servedHook({agents, url, token}));
   announcer({url, token}).start();          // before any turn's first call (review M3)
   api.registerTool(factory, {names: ['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault',
