@@ -90,6 +90,7 @@ def _is_release_only(path: str) -> bool:
         or path.startswith(PRIVATE_SERVER_PREFIXES)
         or path.startswith(OPS_ONLY_PREFIXES)
         or path in OPS_ONLY_FILES
+        or path in WORKSTATION_ONLY_FILES
         or path in MC_HOST_INSTALL_FILES
         or path.startswith(MC_IMAGE_PREFIXES)
         or path.startswith(VAULT_EMBEDDER_IMAGE_PREFIXES)
@@ -141,6 +142,14 @@ OPS_ONLY_FILES = frozenset({"scripts/operations/deploy_mc_container_ec2.sh",
                             "scripts/operations/guildhall_prod.sh",
                             "docker-compose.guildhall-production.yml",
                             "docker-compose.records-production.yml"})
+# Working files (issue 977), the owner's workstation side: the publisher, its launchd installer and the consent script.
+# The owner's Mac runs them, the publisher from its own installed copy; no service image, compose file, Dockerfile or
+# workflow starts or imports any of them (tests/test_release_classifier.py guards this). Without this line an edit
+# to one is an unknown path and a full nine-service release for a file no service runs. The host's side
+# (working_files_worker.sh, working_files_consent_put.sh) is not listed: it keeps the full fallback.
+WORKSTATION_ONLY_FILES = frozenset({"scripts/operations/working_files_publish.py",
+                                    "scripts/operations/working_files_publish_install.sh",
+                                    "scripts/dropbox_oauth_authorize.py"})
 # The host runtime's installer (host runtime spec v0.5 R3.4-a; S1-H): run by an operator on the Mac (launchd) or on
 # the staging host (the systemd templates), on Robert's word, from a checkout; it installs a bundle outside any
 # checkout and is in no service image's command, compose file, Dockerfile or workflow (the test guards this). Without
@@ -327,7 +336,8 @@ LOCAL_TOOL_FILES = frozenset({"scripts/mc/morning.py", "scripts/mc/regression.py
 
 # Workshop readers/writers remain portal-owned, with laptop-only callers.
 # The two exact scrub modules also serve the CoS Vault context renderer below;
-# changing them must rebuild all three production consumers. Import guards keep
+# and the tutors' partner routes (core/domain_operations/partner_selection.py), so
+# changing them must rebuild every production consumer. Import guards keep
 # expected laptop homes separate from any newly introduced production consumer.
 # Portal files the cos-scheduler image copies and loads by path (docker/Dockerfile.cos-scheduler): the upload reader for
 # Confer attachments (domains/cos/files.py). A change to it rebuilds both images.
@@ -679,7 +689,7 @@ def classify(paths: list[str],
         elif path.startswith("core/telegram/"):
             services.update(("curator", "system-bot", "cos-bot"))
         elif path in SHARED_SCRUB_FILES:
-            services.update(("portal", "cos-bot", "cos-scheduler"))
+            services.update(("portal", "german", "portuguese", "cos-bot", "cos-scheduler"))
         elif path in REGRESSION_REPORT_FILES:
             services.add("portal")
         elif path in VAULT_COS_FILES:

@@ -4,6 +4,8 @@
   "description": "MC's MiniMoi tools, bound to Robert's live turn by MiniMoi (docs/design/mc_tool_path_design_2026-10-21.md).",
   "contracts": {
     "tools": [
+      "minimoi_tutor_save",
+      "minimoi_tutor_read",
       "minimoi_host_health",
       "minimoi_describe_house",
       "minimoi_describe_domain",
@@ -88,6 +90,7 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
+      "tutorEnabled": {"type": "boolean", "default": false},
       "enabled": {
         "type": "boolean",
         "default": false
@@ -107,7 +110,7 @@
       },
       "tools": {
         "type": "array",
-        "maxItems": 78,
+        "maxItems": 80,
         "items": {
           "type": "string"
         }

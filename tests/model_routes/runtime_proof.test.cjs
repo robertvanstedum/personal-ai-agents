@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 // MINIMOI_RUNTIME_PROOF_MODULE lets the same checks run against another build of the tracker (e.g. the pre-#606 one).
-const {tracker} = require(process.env.MINIMOI_RUNTIME_PROOF_MODULE || '../../core/model_routes/runtime_proof.cjs');
+const {tracker, reviewCall} = require(process.env.MINIMOI_RUNTIME_PROOF_MODULE || '../../core/model_routes/runtime_proof.cjs');
 const run = 'chatcmpl_11111111-1111-4111-8111-111111111111';
 const ctx = {runId: run, agentId: 'mc-chat', sessionKey: 'agent:mc-chat:openai-user:fixture'};
 const instance = 'a'.repeat(32);
@@ -166,6 +166,21 @@ async function retryScenarios() {
     assert.match(t.beforeTool({toolName: 'skill_workshop', params: {action: 'draft'}, runId: 'other'}, review).blockReason, /conflicts/);
     await t.ended({success: true}, review); await t.ended({success: false}, review);
     assert.deepEqual([receipts.length, states.size, timers.pending.size], [0, 0, 0]);
+  }
+
+  { // the rule by itself, as the plugins ask it with depth proof off: three answers, and no state
+    const run = 'skill-workshop-review:55555555-3333-4333-8333-333333333333';
+    const review = {agentId: 'mc-chat', runId: run, sessionKey: 'agent:mc-chat:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c'};
+    const exec = {toolName: 'exec', toolKind: 'code_mode_exec', params: {code: 'x'}}, draft = {toolName: 'skill_workshop', params: {action: 'draft'}};
+    for (const c of [id('abcdabcd'), {...ctx, runId: '44444444-3333-4333-8333-333333333333'}, {}, undefined]) assert.equal(reviewCall(exec, c), undefined);
+    assert.equal(reviewCall(draft, review), null);
+    assert.equal(reviewCall(exec, review).rule, 'proof_review');
+    for (const event of [exec, draft]) {
+      assert.equal(reviewCall(event, {...review, runId: undefined}).rule, 'proof_untracked');            // the session alone names it
+      assert.equal(reviewCall(event, {...review, sessionKey: 'agent:mc-chat:main'}).rule, 'proof_untracked');
+      assert.equal(reviewCall({...event, runId: run}, {agentId: 'mc-chat'}).rule, 'proof_untracked');
+      assert.equal(reviewCall({...event, runId: 'other'}, review).rule, 'proof_identity_conflict');
+    }
   }
 
   { // code mode's exec and wait: refused in a review, also when a caller vouches for the engine; an ordinary turn runs them

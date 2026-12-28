@@ -2,7 +2,7 @@
 """
 parse_transcript.py — Convert ---SESSION---/---END--- transcript text to session JSON.
 
-Standalone entry point. Works independently of OpenClaw.
+Session numbering shares the INIT-2026-0036 Language lock. Standalone entry point. Works independently of OpenClaw.
 Freeform fallback: if no ---SESSION--- delimiter is present, treats the entire
 input as raw turns and defaults header fields from domain.json.
 
@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from german_domain import GERMAN_DIR, GERMAN_STATE_DIR
-from domains.german.session_files import next_session_id as _next_session_id
+from domains.german.session_files import append_session, next_session_id as _next_session_id
 from domains.german.transcript_text import (
     HEADER_FIELDS,
     INLINE_SPEAKER_RE as _INLINE_SPEAKER_RE,
@@ -67,6 +67,7 @@ def _load_lesson_defaults(sessions_dir: Path) -> dict:
 
 
 def parse_transcript(raw_text: str, sessions_dir: Path) -> Path:
+    """Publish a numbered import after validation. Invalid dates or short exchanges create no session."""
     # --- Format 3: ##YYYY-MM-DD|persona|scenario|duration|mode key line ---
     key_match = _KEY_LINE_RE.search(raw_text)
     if key_match:
@@ -86,17 +87,15 @@ def parse_transcript(raw_text: str, sessions_dir: Path) -> Path:
                 "⚠️ Couldn't parse a clear conversation (fewer than 2 turns found). "
                 "Paste again or upload the file directly — session not saved."
             )
-        session_id = _next_session_id(date_str, sessions_dir)
         session = {
-            "session_id": session_id, "date": date_str, "persona": persona,
+            "date": date_str, "persona": persona,
             "scenario": scenario, "duration_estimate_min": duration, "mode": mode,
             "source": "manual", "raw_transcript": turns,
             "reviewer_output": None, "anki_generated": False,
             "next_lesson_generated": False, "drill_mode": False,
             "drill_session": 0, "drill_total": 0,
         }
-        out_path = sessions_dir / f"{session_id}.json"
-        out_path.write_text(json.dumps(session, indent=2, ensure_ascii=False))
+        out_path = append_session(sessions_dir, session, prefix="", mode=0o666)  # an import keeps the ordinary mode
         print(f"✅ Session saved: {out_path}")
         print(f"   Persona: {persona} | Scenario: {scenario} | Turns: {len(turns)}")
         return out_path
@@ -187,8 +186,6 @@ def parse_transcript(raw_text: str, sessions_dir: Path) -> Path:
             except ValueError:
                 pass
 
-    session_id = _next_session_id(date_str, sessions_dir)
-
     turns = _parse_turns(turn_lines)
 
     # Estimate duration from turn count if not provided (≈ 0.5 min per turn)
@@ -202,7 +199,6 @@ def parse_transcript(raw_text: str, sessions_dir: Path) -> Path:
         )
 
     session = {
-        "session_id": session_id,
         "date": date_str,
         "persona": persona,
         "scenario": scenario,
@@ -218,8 +214,7 @@ def parse_transcript(raw_text: str, sessions_dir: Path) -> Path:
         "drill_total": drill_total,
     }
 
-    out_path = sessions_dir / f"{session_id}.json"
-    out_path.write_text(json.dumps(session, indent=2, ensure_ascii=False))
+    out_path = append_session(sessions_dir, session, prefix="", mode=0o666)  # an import keeps the ordinary mode
     print(f"✅ Session saved: {out_path}")
     print(f"   Persona: {persona} | Scenario: {scenario} | Turns: {len(turns)}")
     return out_path

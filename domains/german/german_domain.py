@@ -1,5 +1,5 @@
 """
-German language domain — pure logic layer.
+German language domain. Session writes share the INIT-2026-0036 Language lock.
 
 Both telegram_bot.py and html_server.py import from here.
 Both @minimoi_cmd_bot and @minimoi_agent_bot route to the same Python entrypoint.
@@ -7,6 +7,7 @@ Both @minimoi_cmd_bot and @minimoi_agent_bot route to the same Python entrypoint
 Group A: constants, data structures, pure functions (no I/O, no async, no Telegram).
 Group B: file I/O, subprocess, LLM callers (no async, no Telegram).
 Group C: resolver functions — sync, with optional progress_cb for mid-execution messages.
+Keep-all writing files: specs/keep-all-tutor-sessions.md (INIT-2026-0037).
 """
 
 import fcntl
@@ -15,6 +16,7 @@ import os
 import re
 import tempfile
 import random
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -28,9 +30,10 @@ _REPO_ROOT  = _BASE_DIR.parent.parent        # repo root
 
 import sys as _sys
 _sys.path.insert(0, str(_REPO_ROOT))
+from core.durable_files import write_bytes
 from core.get_secret import get_secret as _get_secret
 from domains.german.transcript_text import parse_review_turns as _parse_transcript_turns
-from domains.german.session_files import next_session_id as _next_session_id, session_sort_key
+from domains.german.session_files import append_session, next_session_id as _next_session_id, session_sort_key
 from domains.german.reading_rules import (
     normalize_url as _normalize_lesen_url,
     article_id as _lesen_article_id,
@@ -1075,6 +1078,9 @@ def refresh_lesen_feed(*, now: datetime.datetime | None = None) -> dict:
             complete = counts["failed"] == 0
             if complete:
                 live["last_fetched"] = report["attempted_at"]
+            # Any refresh that brought articles in counts as the week's scheduled one (lesen_refresh_cli), also with a source
+            # down: retrying every hour for a dead feed fetched and paid for the other sources' new articles each time.
+            live["last_refreshed"] = report["attempted_at"]
             _atomic_write_lesen_articles(live)
 
         return {
@@ -1434,18 +1440,42 @@ def save_lesen_drill(article_id: str, article_title: str, direction: str,
     return record
 
 
+_JSON_APPEND_LOCK = threading.Lock()
+
+
+def _append_json_list(path: Path, key: str, item: dict) -> None:
+    """Append item under key. Refuses to replace an unreadable file. Concurrent saves wait on
+    a thread lock and a sidecar flock so both items remain (macOS flock is per process).
+    write_bytes leaves the previous file whole if the write stops (specs/keep-all-tutor-sessions.md)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(path.name + ".lock")
+    with _JSON_APPEND_LOCK:
+        with open(lock_path, "a+b") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            if path.exists():
+                try:
+                    loaded = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError, UnicodeError) as exc:
+                    raise OSError(f"{path.name} is unreadable") from exc
+                if not isinstance(loaded, dict):
+                    raise OSError(f"{path.name} is unreadable")
+                data = loaded
+            else:
+                data = {key: []}
+            bucket = data.setdefault(key, [])
+            if not isinstance(bucket, list):
+                raise OSError(f"{path.name} is unreadable")
+            bucket.append(item)
+            write_bytes(path, json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8"))
+
+
 def save_writing_entry(mode: str, text_original: str, text_corrected: str = "",
                        notes: list = None, context_title: str = "",
                        user_id=None) -> dict:
-    """Append a writing session entry to per-user JSON. Trims to last 50. Returns new entry."""
+    """Keep every writing text in the per-user file. Refuses to replace an unreadable file.
+    Returns the new entry."""
     user_id = _require_numeric_user_id(user_id)
     path = _writing_sessions_path(user_id)
-    data = {"entries": []}
-    if path.exists():
-        try:
-            data = json.loads(path.read_text())
-        except Exception:
-            pass
     entry = {
         "id": f"ws_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}",
         "user_id": user_id,
@@ -1456,9 +1486,7 @@ def save_writing_entry(mode: str, text_original: str, text_corrected: str = "",
         "timestamp": datetime.datetime.now().isoformat(),
         "context_title": context_title,
     }
-    data.setdefault("entries", []).append(entry)
-    data["entries"] = data["entries"][-50:]
-    safe_write_json(path, data)
+    _append_json_list(path, "entries", entry)
     _publish_activity()
     return entry
 
@@ -1496,6 +1524,13 @@ def get_phrasebook_entries(source: str = None, status: str = None,
     if status:
         entries = [e for e in entries if e.get("status", "") == status]
     return sorted(entries, key=lambda e: e.get("added", ""), reverse=True)
+
+
+def visible_word(user_id, local_id):
+    """INIT-2026-0036. Return one owned, visible German phrase. No legacy user fallback."""
+    _require_numeric_user_id(user_id)
+    matches = [row for row in get_phrasebook_entries(user_id=user_id) if row.get("id") == local_id]
+    return matches[0] if len(matches) == 1 else None
 
 
 def get_personas() -> list:
@@ -2114,8 +2149,6 @@ def analyse_session(
 
     ts = datetime.datetime.now()
     date_str = ts.strftime("%Y-%m-%d")
-    file_stem = _next_session_filename(date_str)
-    session_id = f"session_{file_stem}"
 
     turns = _parse_transcript_turns(transcript)
 
@@ -2175,7 +2208,6 @@ def analyse_session(
             feedback["overall_summary"] = raw_text[:500]
 
     session = {
-        "session_id": session_id,
         "user_id": user_id,
         "date": date_str,
         "created_at": ts.astimezone().isoformat(timespec="seconds"),
@@ -2188,8 +2220,7 @@ def analyse_session(
         "anki_generated": False,
         "next_lesson_generated": False,
     }
-    session_path = _SESSIONS_DIR / f"{file_stem}.json"
-    safe_write_json(session_path, session)
+    append_session(_SESSIONS_DIR, session)
     _publish_activity()
 
     update_persona_memory(
@@ -2205,7 +2236,7 @@ def analyse_session(
         }
     )
 
-    return {"session_id": session_id, "feedback": feedback}
+    return {"session_id": session["session_id"], "feedback": feedback}
 
 
 def save_review_session(transcript: str, persona_name: str, scene: str,
@@ -2221,10 +2252,7 @@ def save_review_session(transcript: str, persona_name: str, scene: str,
 
     now = datetime.datetime.now()
     date_str = now.strftime("%Y-%m-%d")
-    file_stem = _next_session_filename(date_str)
-    session_id = f"session_{file_stem}"
     session_data = {
-        "session_id": session_id,
         "date": date_str,
         "created_at": now.astimezone().isoformat(timespec="seconds"),
         "persona": persona_name,
@@ -2238,9 +2266,9 @@ def save_review_session(transcript: str, persona_name: str, scene: str,
         "next_lesson_generated": False,
         "user_id": user_id,
     }
-    safe_write_json(_SESSIONS_DIR / f"{file_stem}.json", session_data)
+    append_session(_SESSIONS_DIR, session_data)
     _publish_activity()
-    return session_id
+    return session_data["session_id"]
 
 
 def get_gesprache_sessions(limit: int = 5, user_id=None) -> list:

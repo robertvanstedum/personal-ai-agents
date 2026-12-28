@@ -153,6 +153,33 @@ function showSaveToast() {
   }, 1500);
 }
 
+const WRITE_SAVE_FAILED = 'O texto não foi salvo.';
+const WRITE_SAVE_UNCERTAIN = 'Não foi possível confirmar se o texto foi salvo. Confira a lista antes de tentar de novo.';
+
+async function confirmWriteSave(res) {
+  // "Not saved" only when the tutor said ok:false. postJSON is unchanged
+  // so correction calls keep today's behaviour (specs/keep-all-tutor-sessions.md).
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (res.ok && data && data.ok === true) {
+    return { saved: true, known: true };
+  }
+  if (data && data.ok === false) {
+    return { saved: false, known: true };
+  }
+  return { saved: false, known: false };
+}
+
+function showWriteSaveFailure(statusEl, known) {
+  if (statusEl) {
+    statusEl.textContent = known ? WRITE_SAVE_FAILED : WRITE_SAVE_UNCERTAIN;
+  }
+}
+
 (function () {
   'use strict';
 
@@ -305,16 +332,28 @@ function showSaveToast() {
 
   async function saveDiarioEntry(text, corrected, notes) {
     const status = document.getElementById('diario-status');
+    const submitBtn = document.getElementById('diario-submit');
     try {
-      const data = await postJSON('/api/pt/escrita/save', {
-        text, corrected_text: corrected, notes, mode: 'diario',
+      const res = await fetch('/api/pt/escrita/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text, corrected_text: corrected, notes, mode: 'diario',
+        }),
       });
-      if (!data.ok) throw new Error(data.error || 'save failed');
+      const result = await confirmWriteSave(res);
+      if (!result.saved) {
+        showWriteSaveFailure(status, result.known);
+        if (submitBtn) submitBtn.disabled = false;
+        return;
+      }
       showSaveToast();
       document.getElementById('diario-input').value = '';
+      if (submitBtn) submitBtn.disabled = true;
       setTimeout(() => { window.location.reload(); }, 1500);
     } catch {
-      status.textContent = 'Erro ao salvar.';
+      showWriteSaveFailure(status, false);
+      if (submitBtn) submitBtn.disabled = false;
     }
   }
 
@@ -351,18 +390,28 @@ function showSaveToast() {
     const correctedEl = document.getElementById('kontext-corrected');
     const status = document.getElementById('kontext-status');
     try {
-      const data = await postJSON('/api/pt/escrita/save', {
-        text:           btn.dataset.original  || '',
-        corrected_text: correctedEl.innerText.trim() || btn.dataset.corrected || '',
-        notes:          JSON.parse(btn.dataset.notes || '[]'),
-        mode:           'contexto',
+      const res = await fetch('/api/pt/escrita/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text:           btn.dataset.original  || '',
+          corrected_text: correctedEl.innerText.trim() || btn.dataset.corrected || '',
+          notes:          JSON.parse(btn.dataset.notes || '[]'),
+          mode:           'contexto',
+        }),
       });
-      if (!data.ok) throw new Error(data.error || 'save failed');
+      const result = await confirmWriteSave(res);
+      if (!result.saved) {
+        showWriteSaveFailure(status, result.known);
+        btn.disabled = false;
+        return;
+      }
       showSaveToast();
       btn.disabled = true;
       setTimeout(() => { window.location.reload(); }, 1500);
     } catch {
-      status.textContent = 'Erro ao salvar.';
+      showWriteSaveFailure(status, false);
+      btn.disabled = false;
     }
   });
 
