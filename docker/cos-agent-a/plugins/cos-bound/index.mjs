@@ -231,7 +231,7 @@ export function toolFactory({tutorEnabled = false, outputEnabled = false, endpoi
       if (!opened) return text('CoS could not confirm which turn this call belongs to, so nothing was sent.',
                                {status: 'refused', code: 'run_identity_missing'});
       if (spec === TUTOR_SPEC) {
-        const fields = {save:['turn_quotes','reason_quote','correction_quote'], find:['query_quote','which'],
+        const fields = {save:['turn_quotes','reason_quote','correction_quote','word_quote','word_meaning','word_example'], find:['query_quote','which'],
           open:['reference'], practice:['topic'], word:['word_quote']};
         const args = opened.args;
         const valid = (rule, value) => {
