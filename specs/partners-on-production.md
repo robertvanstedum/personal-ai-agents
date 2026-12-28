@@ -13,7 +13,7 @@ A release alone switches nothing on. Everything stays off until the layer file i
 | Chief of Staff's tool | `COS_PARTNER_TUTOR`, set by the layer | the layer is not there |
 | Master Craftsman's tool | `MC_PARTNER_TUTOR=1` for his own project | not set, or 0 |
 
-Master Craftsman's rules must also allow the two tools. They are in `mc-policy.prod.json`, revision `mc-prod-20261227-tutors`, and count only once the owner has approved that exact file on the host.
+Master Craftsman's rules must also allow the two tools. They are in `mc-policy.prod.json`, revision `mc-prod-20261227-tutors-actions`, and count only once the owner has approved that exact file on the host. The same file adds the Action Log's two rules, so the owner is asked once. He is told that saving at a tutor and saving an action then need no question each time. The Action Log stays off until its own steps are done ([action-log.md](action-log.md)).
 
 Master Craftsman's flag needs an image of his that has this version of `docker/mc-agent-container/start.sh`.
 
