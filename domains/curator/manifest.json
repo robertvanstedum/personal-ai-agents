@@ -9,6 +9,13 @@
   "purpose": "Daily curated reading and the Library of saved sources; CoS's working domain.",
   "capabilities": [
     {
+      "id": "library.link.save",
+      "kind": "action",
+      "label": "Save a link, its title and the owner's reason to the Library",
+      "mc_tool": "minimoi_curator_save",
+      "status": "implemented"
+    },
+    {
       "id": "library.intake",
       "kind": "action",
       "label": "Add a link or file to the Library",

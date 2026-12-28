@@ -45,6 +45,7 @@ def snapshot(service, policy_tools, offered_tools):
     """
     tutors = getattr(service, "tutor_tool", None) is not None
     gates = {
+        "minimoi_curator_save": [(getattr(service, "curator_tool", None) is not None, "curator_unavailable")],
         "minimoi_tutor_save": [(tutors, "tutor_unavailable")],
         "minimoi_tutor_read": [(tutors, "tutor_unavailable")],
         "minimoi_recall": [(getattr(service,"recall_source",None) is not None,"recall_unavailable")],

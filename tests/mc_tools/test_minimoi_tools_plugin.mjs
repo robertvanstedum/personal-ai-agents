@@ -865,3 +865,14 @@ test('INIT-0036 only opted-in MC gets tutor tools and sees the authorized answer
   assert.equal((await call(read,'invalid',{...word,id:7})).details.code,'arguments_invalid');
   assert.equal(sent.length,3);
 });
+
+test('Saving to Curator is offered only to MC and only with its own switch', async () => {
+  const tools = ['minimoi_curator_save'], ctx = {agentId:'mc-chat', sessionKey:SESSION};
+  for (const curatorEnabled of [undefined,false,'true',1]) assert.deepEqual(setup(undefined,{tools,curatorEnabled,tutorEnabled:true}).create(ctx),[]);
+  const {create, call, sent} = setup(() => json(200,{status:'done',code:'ok',message:'Saved.',data:{}}),{tools,curatorEnabled:true,agents:['mc-chat','mc-agent']});
+  assert.deepEqual(create({...ctx,agentId:'mc-agent',sessionKey:SESSION.replace('mc-chat','mc-agent')}),[]);
+  const save = tool(create(ctx), tools[0]);
+  assert.equal((await call(save,'bad',{url:'https://example.com/a',topic:'x'})).details.code,'arguments_invalid');
+  assert.equal((await call(save,'ok',{url:'https://example.com/a'})).content[0].text,'Saved.');
+  assert.deepEqual(JSON.parse(sent[0].init.body),{arguments:{url:'https://example.com/a'}});
+});
