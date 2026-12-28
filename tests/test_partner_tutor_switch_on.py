@@ -93,6 +93,19 @@ def test_once_on_it_survives_later_releases():
         assert script.index('COMPOSE+=(-f "$MINIMOI_1_2_LAYER")') < script.index(inclusion) < script.index('"${COMPOSE[@]}" config -q')
 
 
+def test_production_lets_master_craftsman_use_both_tutor_tools_on_the_owners_word():
+    from core.mc_tools import policy
+    rules = {}
+    for name in ('prod', 'example'):
+        raw = (ROOT / f'services/mc_operations/policy/mc-policy.{name}.json').read_bytes()
+        doc = json.loads(raw)
+        approval = json.dumps({'schema': policy.AUTHORITY_SCHEMA, 'revision': doc['revision'], 'digest': policy.digest_of(doc),
+                               'approved_by': 'robert', 'approved_at': '2026-12-27T00:00:00Z', 'ref': '#1016'}).encode()
+        made = policy.compile_policy(raw, approval)
+        rules[name] = [(made.rule_for(t).tier, made.rule_for(t).capability, made.rule_for(t).egress) for t in ('minimoi_tutor_save', 'minimoi_tutor_read')]
+    assert rules['prod'] == rules['example'] == [(2, 'tutor.save', 'none'), (1, 'tutor.read', 'none')]
+
+
 node = pytest.mark.skipif(not shutil.which('node'), reason='node is not installed')
 
 

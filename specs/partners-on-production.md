@@ -13,13 +13,22 @@ A release alone switches nothing on. Everything stays off until the layer file i
 | Chief of Staff's tool | `COS_PARTNER_TUTOR`, set by the layer | the layer is not there |
 | Master Craftsman's tool | `MC_PARTNER_TUTOR=1` for his own project | not set, or 0 |
 
+Master Craftsman's rules must also allow the two tools. They are in `mc-policy.prod.json`, revision `mc-prod-20261227-tutors`, and count only once the owner has approved that exact file on the host.
+
 Master Craftsman's flag needs an image of his that has this version of `docker/mc-agent-container/start.sh`.
 
 ## Switching on
 
 Each step waits for the one before it. The owner's yes comes first.
 
-1. The release with this page is live, and Master Craftsman's image is released from the same code or later.
+1. The release with this page is live. Then Master Craftsman's image is released from the same code or later, which puts the new rules on the host. **From then until they are approved, all his tools are refused**, because the earlier approval is for the earlier file. So have the owner's words ready and run this at once, as root:
+
+   ```bash
+   /opt/minimoi/scripts/deploy_mc_container_ec2.sh approve-policy "<the owner's words>"
+   docker exec minimoi-portal python3 -m minimoi_portal.guild_ui.mc_tools_wiring activate-policy
+   ```
+
+   His database changes up to `025` must be applied before this.
 2. Copy both tutors' history folders to a dated folder outside the data folder, and compare the file count and checksums. There is no undo for a wrong save, so this copy is the way back.
 3. Make the key folders with the portal's own image. The target must be new or empty, and the services run as root, so the folders are root's.
 
