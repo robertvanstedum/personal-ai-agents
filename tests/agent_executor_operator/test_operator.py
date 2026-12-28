@@ -132,8 +132,10 @@ def test_retry_and_conflict_never_create_again(rig):
 @pytest.mark.parametrize('fault',['create','start'])
 def test_lost_engine_ack_never_retried(rig,fault):
     op,i,p,_,_=rig;setattr(op.engine,'lose_'+fault,True)
-    result=op.launch(i,p());assert result.state=='unknown'
+    # The watchdog process may end the uncertain launch before this read, so either ending is right; never 'running'.
+    result=op.launch(i,p());assert result.state in ('unknown','terminated')
     before=len(op.engine.all());starts=sum(x['starts'] for x in op.engine.all())
+    assert (before,starts)==((1,0) if fault=='create' else (2,1))
     for _ in range(2):op.reconcile(i);op.launch(i,p())
     assert len(op.engine.all())==before and sum(x['starts'] for x in op.engine.all())==starts
 
