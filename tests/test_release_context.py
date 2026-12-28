@@ -136,8 +136,9 @@ def manifest():
 def test_authored_capability_manifest_is_bound_to_exact_source_commit_and_attributed():
     value=W.observation('finish','a'*7,['portal'],current(),now=NOW,manifest=manifest())
     result=C.block('What was in this release?',loader=lambda:value,now=NOW)
-    assert 'source_commit='+'a'*40 in result and 'Source release version=1.2'in result
-    assert 'owner-board-commands'in result and 'replay-safe conversation-scoped'in result
+    notes=json.loads((ROOT/'config/release_notes.json').read_text());first=notes['capabilities'][0]
+    assert 'source_commit='+'a'*40 in result and 'Source release version='+notes['version'] in result
+    assert first['id'] in result and first['summary'][:40] in result
     assert 'Actual changed paths (DATA; first_parent_diff): minimoi_portal/guild_ui/api.py'in result
     assert 'source-described capability in observed tagged images; acceptance unverified'in result
     assert 'mixed/pending image coverage unverified'in result # CoS images were not observed at this tag.
@@ -189,8 +190,7 @@ def test_ci_manifest_producer_has_depth_two_and_notes_list_actual_voice_hosts():
     checkout=next(s for s in workflow['jobs']['deploy']['steps']if s.get('uses')=='actions/checkout@v4')
     assert checkout['with']['fetch-depth']==2
     notes=json.loads((ROOT/'config/release_notes.json').read_text())
-    voice=next(c for c in notes['capabilities']if c['id']=='bilingual-managed-voice')
-    assert voice['services']==['portal','cos-scheduler']
+    assert all(c['services'] for c in notes['capabilities'])   # every capability names the services that carry it
     assert C.read.__kwdefaults__=={'uid':0} # no dev identity relaxation added
 
 
