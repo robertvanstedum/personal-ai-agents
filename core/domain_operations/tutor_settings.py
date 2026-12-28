@@ -1,10 +1,10 @@
-"""INIT-2026-0036. Load an opt-in tutor trial from the private folder in joint contract v0.1 §7."""
+"""INIT-2026-0036. Load the opt-in tutor settings from the private folder in joint contract v0.1 §7."""
 import os
 from pathlib import Path
 import stat
 
 from core import names
-from core.domain_api.contract import decode, require
+from core.domain_api.contract import SIGNED_REQUEST_ENVIRONMENTS, decode, require
 from core.domain_api.provision import require_key_root
 
 
@@ -22,7 +22,7 @@ def _settings(folder, language):
         cfg = decode(stream.read(4097), maximum=4096)
     require(set(cfg) == {"language", "environment", "installation", "owner_id", "model", "hosts"}
             and cfg["language"] == language and language in ("german", "portuguese")
-            and cfg["environment"] in ("dev", "staging")
+            and cfg["environment"] in SIGNED_REQUEST_ENVIRONMENTS
             and cfg["environment"] == os.environ.get("MINIMOI_ENV")
             and type(cfg["owner_id"]) is int and cfg["owner_id"] > 0
             and cfg["model"] in ("claude", "openai", "grok"), "invalid_tutor_settings")

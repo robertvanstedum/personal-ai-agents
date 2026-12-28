@@ -5,7 +5,7 @@
       "name": "minimoi_tutor_save",
       "capability": "tutor.save",
       "label": "Save tutor exchange",
-      "description": "Save approved German or Portuguese turns in conversation order. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request.",
+      "description": "The owner's German and Portuguese tutors. save keeps part of this chat: quote a piece of each turn in turn_quotes. To add a word to the owner's word list use operation save, never word: turn_quotes with the owner's request, word_quote (the word exactly as written in the chat), a short English word_meaning on one line and, if useful, one word_example on one line. The meaning and example may be your own words. Quote exact passages for the host to verify. Never invent a quote. Supply correction_quote only for an explicit owner request.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -45,7 +45,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1000
-          }
+          },
+          "word_quote": {"type": "string", "minLength": 1, "maxLength": 300},
+          "word_meaning": {"type": "string", "minLength": 1, "maxLength": 200},
+          "word_example": {"type": "string", "minLength": 1, "maxLength": 300}
         }
       }
     },
@@ -53,7 +56,7 @@
       "name": "minimoi_tutor_read",
       "capability": "tutor.read",
       "label": "Read tutor exchanges",
-      "description": "Find by query_quote, open by returned reference, invite practice by topic or check vocabulary by word_quote from the owner request. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request.",
+      "description": "Read from the owner's German and Portuguese tutors. word only looks up whether word_quote from the owner's request is already in the list; to add a word use minimoi_tutor_save. find uses query_quote, open a returned reference. Quote exact passages for the host to verify. Never invent a quote.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,

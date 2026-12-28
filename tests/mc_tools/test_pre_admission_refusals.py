@@ -29,7 +29,7 @@ class Cursor:
         self.statements.append((sql, args))
 
     def fetchone(self):
-        return self.rows.pop(0)
+        return self.rows.pop(0) if self.rows else None
 
 
 def service(duplicate=False):
@@ -91,6 +91,22 @@ def test_live_refusal_is_durable_and_visible_without_admitting(duplicate):
     assert "Those tool arguments do not fit" in svc.show.call_args.args[2]
     assert svc.show.call_args.args[0] == "c-owner"
     admit.assert_not_called()
+
+
+def test_a_repeated_refusal_in_one_reply_adds_one_line_not_one_each():
+    """Issue 1019: nine identical lines stood in the owner's chat. The first refusal of a tool and reason in a reply is
+    shown; every later one writes the same second note, which the platform keeps once."""
+    live = SimpleNamespace(ledger_id=7, generation=2, conversation_id="c-owner", note_request_id="owner-note")
+    keys = []
+    for mine in ("first-refusal", "second-refusal", "third-refusal"):
+        svc, cursor = service()
+        cursor.rows = [(mine,), ("first-refusal",)]          # the insert's id, then the reply's first for this tool and code
+        with patch.object(binding, "resolve", return_value=live):
+            refusals.record(svc, "minimoi_host_read", refused("tool_arguments_invalid"), **CONTEXT)
+        keys.append(svc.show.call_args.args[1])
+        assert any("pg_advisory_xact_lock" in sql for sql, _ in cursor.statements)
+    assert keys == ["tool-refusal-first-refusal", "tool-refusal-again-first-refusal", "tool-refusal-again-first-refusal"]
+    assert "again in this reply" in svc.show.call_args.args[2] and "Host read" in svc.show.call_args.args[2]
 
 
 def test_unbound_refusal_is_recorded_without_conversation_attachment():

@@ -19,9 +19,9 @@
       "id": "phrases.create",
       "kind": "action",
       "label": "Save a phrase to Palavras",
-      "mc_tool": null,
-      "status": "planned",
-      "milestone": "D2"
+      "mc_tool": "minimoi_tutor_save",
+      "status": "implemented",
+      "note": "Use operation save with word_quote and word_meaning when the owner asks. The owner can take it back on the tutor's Partner saves page."
     }
   ],
   "source_adapters": [

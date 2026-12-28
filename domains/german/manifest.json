@@ -14,10 +14,9 @@
       "id": "phrases.create",
       "kind": "action",
       "label": "Save a phrase to Wörter",
-      "mc_tool": null,
-      "status": "planned",
-      "milestone": "D1",
-      "note": "Wörter saves exist in the German web app and Telegram; an agent-callable save comes with the domain API (D1)."
+      "mc_tool": "minimoi_tutor_save",
+      "status": "implemented",
+      "note": "Use operation save with word_quote and word_meaning when the owner asks. The owner can take it back on the tutor's Partner saves page."
     },
     {
       "id": "phrases.read",

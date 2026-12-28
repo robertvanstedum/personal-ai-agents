@@ -72,7 +72,7 @@ class PartnerAccess:
             bound, source, asking = self.turn(binding)
             choice = self.choices.choose(source, asking, operation, args)
         except ChoiceRefused as refusal:
-            return dict(status="refused", code=refusal.code, message=refusal.message)
+            return dict(status="refused", code=refusal.code, message=refusal.message + " This call sent nothing to the tutor and saved nothing.")
         except NotOwnersTurn:
             return dict(status="refused", code="scope_denied", message="Only the owner's own request can use a tutor.")
         except Exception as error:

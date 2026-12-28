@@ -177,9 +177,11 @@ def test_registered_everywhere_a_tool_must_be():
                             "approved_by": "test", "approved_at": "2026-12-25T00:00:00Z", "ref": "test"}).encode()
     compiled = P.compile_policy(json.dumps(example).encode(), authority)
     assert (compiled.rule_for(tools[0]).tier, compiled.rule_for(tools[1]).tier) == (1, 2)
-    # Production's policy is the owner's to approve as a new revision; until he does, it does not carry these rules.
+    # Production's revision carries the same two rules. They count only once the owner has approved that exact file on the
+    # host, and the tools stay unavailable there until the Action Log itself is on (specs/action-log.md).
     prod = json.loads((ROOT / "services/mc_operations/policy/mc-policy.prod.json").read_text())
-    assert not [r for r in prod["rules"] if r["handler"].startswith("actions_")]
+    pick = lambda doc: [r for r in doc["rules"] if r["handler"].startswith("actions_")]
+    assert len(pick(prod)) == 2 and pick(prod) == pick(example)
 
 
 def test_the_catalogue_checks_the_arguments_shape():

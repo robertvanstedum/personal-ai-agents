@@ -12,6 +12,7 @@ This table also defines the proposed path-to-spec map for advisory checks. Cover
 | [master-craftsman-tools](#master-craftsman-tools) | Expose approved tools and trustworthy build and release evidence | [Master Craftsman tools spec](../core/mc_tools/SPEC.md) | `core/mc_tools/`, `minimoi_portal/guild_ui/mc_tools_wiring.py`, `scripts/operations/write_production_delivery_record.py` | Starter |
 | [in-flight-notes](#in-flight-notes) | Show a line sent during a reply at once and answer it when the reply ends, on any runtime | [In-flight notes build spec](in-flight-notes.md) | `domains/cos/held_lines.py`, `domains/cos/history.py`, `domains/cos/templates/cos_ui.html`, `core/running_reply.py`, `minimoi_portal/guild_ui/static/js/mc_queue.js`, `minimoi_portal/guild_ui/static/js/mc_queue_words.js` | Draft, not yet reviewed |
 | [action-log](#action-log) | One list of actions and notes between the owner and any agent, kept by the partnership task service | [Action Log spec](action-log.md); how the path was chosen: [Action Log: which path](action-log-options.md) | `services/partnership_tasks/action_log.py`, `docker-compose.action-log.yml` | Built, off until switched on, not on production |
+| [partners-on-production](#partners-on-production) | Switch the partners' access to the tutors on and off on a production host | [The partners and the tutors on production](partners-on-production.md) | `docker-compose.partner-tutors.yml`, `scripts/domain_api/set_up_partner_tutors.py` | Built, off until switched on, not on production |
 | [cos-to-mc](#from-chief-of-staff-to-master-craftsman) | Carry what the owner means from Chief of Staff's chat to Master Craftsman, and the answer back | [Chief of Staff to Master Craftsman build spec](cos-to-mc.md) | `domains/cos/mc_send.py`, `core/owner_referent.py`, `minimoi_portal/guild_ui/cos_delivery.py`, `docker/cos-agent-a/plugins/cos-bound/` | Draft, not yet run on staging |
 
 ### Release path
@@ -25,6 +26,10 @@ See the [Master Craftsman tools spec](../core/mc_tools/SPEC.md). This is the sta
 ### In-flight notes
 
 See the [in-flight notes build spec](in-flight-notes.md). Read it before changing how either lead holds, shows or sends a line typed during a reply, or before giving an adapter the ability to take a line mid-reply.
+
+### Partners on production
+
+See [the partners and the tutors on production](partners-on-production.md). Read it before changing the layer, the key folders or either agent's flag.
 
 ### Action Log
 

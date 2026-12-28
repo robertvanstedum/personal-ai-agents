@@ -153,6 +153,13 @@ if [[ -f "$ACTION_LOG_LAYER" ]]; then
   COMPOSE+=(-f "$ACTION_LOG_LAYER")
 fi
 
+# The partners' access to the tutors (specs/partners-on-production.md): the same rule. On the host only once the owner has
+# said yes; dropping it would switch the partners off the tutors.
+PARTNER_TUTORS_LAYER=/opt/minimoi/docker-compose.partner-tutors.yml
+if [[ -f "$PARTNER_TUTORS_LAYER" ]]; then
+  COMPOSE+=(-f "$PARTNER_TUTORS_LAYER")
+fi
+
 # Working files for the partners (issue 977; docs/runbooks/working_files.md): the same rule. On the host only once switched
 # on; dropping it would take the copy and the register away from the portal and the CoS scheduler.
 WORKING_FILES_LAYER=/opt/minimoi/docker-compose.working-files.yml

@@ -1258,9 +1258,12 @@ def install_partner_tutor(settings=None):
             settings = load_trial("german", folder)
         from core.domain_operations.tutor_startup import install_tutor
         from core.domain_operations.tutor_words import german_rows
-        from german_domain import _SESSIONS_DIR, visible_word, _PHRASEBOOK_FILE
+        from german_domain import (_SESSIONS_DIR, visible_word, _PHRASEBOOK_FILE, add_partner_word,
+                                   remove_partner_word)
+        from types import SimpleNamespace
         installed = install_tutor(app, language="german", root=_SESSIONS_DIR.parent,
                                   vocabulary_rows=lambda owner: german_rows(_PHRASEBOOK_FILE, owner),
+                                  word_list=SimpleNamespace(add=add_partner_word, remove=remove_partner_word),
                                   read_word=visible_word, settings=settings)
         if installed:
             app.config["PARTNER_TUTOR"] = settings

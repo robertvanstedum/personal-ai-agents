@@ -364,6 +364,11 @@ of the copy or the register and none of the settings. Staging's were put on by h
 - `tests/test_working_files_production_layer.py`: seven cases (who receives what, read-only, nothing created, the
   consent reaches no service, the switch defaults off, the journals' folders, the deploy scripts, the job entry).
 
+- Brought up to main at `04705b6c8` (28 December): the deploy scripts include three opt-in layers in this order:
+  the Action Log's, the partners' tutors', working files'. The tutors' layer and this one name no setting or mount
+  in common. `tests/test_staging_mc_stage_a.py` lists the working files block among the scoped deploy's guarded
+  blocks, so the reviewed digest of that script is unchanged.
+
 DEPARTURE from the Action Log's layer: the switch is a setting as well as the file, so the lookup can be turned off
 without a change of layers.
 

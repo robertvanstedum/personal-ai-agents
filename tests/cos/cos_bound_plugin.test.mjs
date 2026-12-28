@@ -603,6 +603,22 @@ test('planning lookup is offered on owner agent and sealed', async () => {
   assert.equal(meeting.tools.some(t => t.name === 'cos_shared_lookup'), false);
 });
 
+test('a save that adds a word reaches the listener, as Master Craftsman\'s does', async () => {
+  // Seen on staging, 28 December: her model sent a correct word save and this plugin refused it before it left her
+  // container, because the fields a save may carry did not name the three word fields.
+  const trial = rig({tutorEnabled:true});
+  const tool = trial.tools.find(t => t.name === 'cos_tutor');
+  const params = {operation:'save', language:'german', turn_quotes:['when do you use Praxis versus Übung?'],
+    word_quote:'Praxis', word_meaning:'real use, not a drill', word_example:'In der Theorie stimmt das, in der Praxis nicht.'};
+  const sealed = trial.h({toolName:'cos_tutor', params}, {...trial.context, runId:RUN, toolCallId:'word-save'});
+  const reply = await tool.execute('word-save', sealed.params);
+  assert.equal(reply.details.status, 'done');
+  assert.deepEqual(trial.fetchImpl.calls.filter(c => c.url.endsWith('/tools/cos_tutor')).map(c => c.body), [{arguments:params}]);
+  const twoLines = {...params, word_meaning:'x'.repeat(201)};
+  const sealed2 = trial.h({toolName:'cos_tutor', params:twoLines}, {...trial.context, runId:RUN, toolCallId:'word-long'});
+  assert.equal((await tool.execute('word-long', sealed2.params)).details.status, 'refused');
+});
+
 test('INIT-0036 tutor calls need the owner seat, explicit enablement and exact quotes', async () => {
   const tutor = rig => rig.tools.find(t => t.name === 'cos_tutor');
   for (const tutorEnabled of [false,'true',1]) assert.equal(tutor(rig({tutorEnabled})), undefined);

@@ -11,10 +11,11 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from .partner_selection import ExchangeRead, NativeSelection
-from .return_context import Reference
+from .partner_selection import ExchangeRead, NativeSelection, clean
+from .return_context import WORD_FIELDS, Reference
 from .session_files import read_document, session_lock, write_document
 from .tutor_returns import Turn
+from .tutor_words import check_word
 
 LANGUAGES = ("german", "portuguese")
 MAX_SAVES = 5    # for one owner request
@@ -23,7 +24,8 @@ MAX_BACK = 40    # stored turns searched for a quote
 MIN_QUOTE = 3    # characters
 MIN_CORRECTION = 5    # a shorter piece could come from any message and would send his words to a model unasked
 _FIELDS = {
-    "save": ({"language", "turn_quotes"}, {"reason_quote", "correction_quote"}),
+    "save": ({"language", "turn_quotes"}, {"reason_quote", "correction_quote", "word_quote", "word_meaning",
+                                                "word_example"}),
     "find": ({"language", "query_quote"}, {"which"}),
     "open": ({"language", "reference"}, set()),
     "word": ({"language", "word_quote"}, set()),
@@ -115,7 +117,8 @@ class OwnerChoices:
         with session_lock(self.folder, key):
             path = self.folder / (key + ".json")
             data = read_document(path)
-            data["saves"][choice.slot].pop("reason", None)
+            for field in ("reason", *WORD_FIELDS):
+                data["saves"][choice.slot].pop(field, None)
             write_document(path, data)
 
     def _save(self, source, asking, request, language, pointers):
@@ -127,8 +130,9 @@ class OwnerChoices:
             correction = self._quote(request, pointers["correction_quote"])
             _need(len(correction) >= MIN_CORRECTION, "quote_too_short",
                   f"Quote {MIN_CORRECTION} characters or more of the words that ask for a correction.")
+        word = self._word(source, asking, request, keys, pointers)
         # Which words asked for a correction is not part of the save. Quoting them differently is the same request.
-        entry = dict(language=language, turns=keys, reason=reason, correction=correction is not None)
+        entry = dict(language=language, turns=keys, reason=reason, correction=correction is not None, **word)
         fingerprint = _digest(entry)
         key = self._key(source)
         with session_lock(self.folder, key):
@@ -145,7 +149,26 @@ class OwnerChoices:
                 data["saves"].append(dict(entry, fingerprint=fingerprint))
                 write_document(path, data)
         return NativeSelection(self.installation, language, tuple(keys), reason,
-                               review_requested=correction is not None, slot=slot)
+                               review_requested=correction is not None, slot=slot, **word)
+
+    def _word(self, source, asking, request, keys, pointers):
+        """The word to add, or nothing. The word is quoted. Its meaning and example are the partner's, and are shown as such."""
+        word, meaning, example = (v.strip() if isinstance(v, str) else v for v in
+                                  (pointers.get(k) for k in ("word_quote", "word_meaning", "word_example")))
+        if word is None and meaning is None and example is None:
+            return {}
+        _need(word is not None and meaning is not None, "word_incomplete",
+              "To add a word, send word_quote and a short word_meaning. word_example is optional.")
+        try:
+            check_word(word, meaning, example)
+        except ValueError:
+            raise ChoiceRefused("word_invalid", "Send one word or phrase, a short meaning and at most one example, "
+                                                "each on one line.") from None
+        texts = [request.text] + [turn.text for turn in (self._turn(source, asking, k) for k in keys) if turn]
+        _need(any(word in text for text in texts), "word_not_found",
+              "The word is not in the owner's message or in the turns you quoted. Quote it exactly as written there.")
+        _need(clean(word) == word, "word_invalid", "This cannot be kept as a word.")
+        return dict(word=word, word_meaning=meaning, word_example=example)
 
     def _find_turns(self, source, asking, request, quotes):
         """The native keys the quotes lead to, oldest first. Two different turns for one quote is not an answer."""

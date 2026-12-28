@@ -29,7 +29,7 @@ class HouseTests(Base, unittest.TestCase):
         self.service.registers, self.service.domain_health = self.registers, lambda: self.health
         self.owner_notes[(CONV, NOTE)] = PHRASE
 
-    def gap(self, quote=PHRASE, domain="german", capability="phrases.create"):
+    def gap(self, quote=PHRASE, domain="german", capability="phrases.read"):
         return self.call("minimoi_record_gap", {"domain": domain, "capability": capability, "quote": quote})
 
     # ── A09: what exists, and what is unavailable versus absent ──
@@ -39,14 +39,15 @@ class HouseTests(Base, unittest.TestCase):
         names = {d["domain"]: d for d in r["data"]["domains"]}
         self.assertEqual(set(names), {"guild", "german", "portuguese", "curator", "cos"})
         self.assertEqual(names["german"]["name"], "Mein Deutsch")
-        self.assertEqual(names["german"]["capabilities"], {"not_implemented": 2})
+        self.assertEqual(names["german"]["capabilities"], {"disabled": 1, "not_implemented": 1})
         self.assertIn("Mein Deutsch (german)", r["message"])
 
     def test_a09_a_domain_tells_unavailable_apart_from_absent_with_evidence(self):
         r = self.call("minimoi_describe_domain", {"domain": "german"})
-        save = next(c for c in r["data"]["capabilities"] if c["id"] == "phrases.create")
-        self.assertEqual((save["state"], save["milestone"]), ("not_implemented", "D1"))
-        self.assertIn("phrases.create): not_implemented, planned for D1", r["message"])
+        save, read = (next(c for c in r["data"]["capabilities"] if c["id"] == i) for i in ("phrases.create", "phrases.read"))
+        self.assertEqual((save["state"], save["tool"]), ("disabled", "minimoi_tutor_save"))     # built, not connected here
+        self.assertEqual((read["state"], read["milestone"]), ("not_implemented", "D1"))
+        self.assertIn("phrases.read): not_implemented, planned for D1", r["message"])
         self.assertEqual(r["data"]["sources"][0]["manifest"], "domains/german/manifest.json")
         self.assertEqual(r["data"]["sources"][1]["liveness"], "internal_dev_health:german")
         guild = self.call("minimoi_describe_domain", {"domain": "guild"})["data"]["capabilities"]
@@ -90,13 +91,13 @@ class HouseTests(Base, unittest.TestCase):
         denied = self.call("minimoi_keep_preference", {"quote": PHRASE, "lasting": "standing"})
         self.assertEqual(denied["code"], "tool_not_in_policy")
 
-    # ── A09b: the deferred Wörter save is owned, evidenced and tracked, never claimed ──
+    # ── A09b: a capability that is not built yet is owned, evidenced and tracked, never claimed ──
     def test_a09b_the_gap_is_recorded_once_with_source_evidence_and_no_authority(self):
         r = self.gap()
         self.assertEqual((r["status"], r["code"], r["data"]["reference"]), ("done", "recorded", "MC-0001"))
         [card] = self.registers.projection("mc", entry_id="MC-0001")["entries"]
         self.assertEqual((card["kind"], card["status"], card["title"]),
-                         ("task", "open", "Gap: Save a phrase to Wörter (german/phrases.create)"))
+                         ("task", "open", "Gap: Read the Wörter phrasebook (german/phrases.read)"))
         self.assertIn(PHRASE, card["body"])
         self.assertIn("state not_implemented, planned for D1; evidence domains/german/manifest.json", card["body"])
         self.assertIn("This record grants nothing", card["body"])

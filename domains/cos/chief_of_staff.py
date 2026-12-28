@@ -1297,8 +1297,10 @@ def _start_background_copies():
           f"Action Log {'on' if _actions_copy else 'off'}")
 
 
-def _tutor_tool():
-    """The tutors, for the tool listener. None, and nothing changes, unless both private folders are named."""
+def _tutor_tool(listener):
+    """The tutors, for the tool listener. None, and nothing changes, unless both private folders are named.
+
+    ``listener`` also answers the tutors' question about a save. This server cannot: a spoken turn holds its one place."""
     # The names of partner_startup.KEYS and STATE, written out so that nothing of the tutors is loaded while they are off.
     if not os.environ.get("MINIMOI_PARTNER_TUTOR_DIR") and not os.environ.get("MINIMOI_PARTNER_TUTOR_STATE_DIR"):
         return None
@@ -1311,7 +1313,7 @@ def _tutor_tool():
         from core.domain_operations.partner_access import cos_turn
         from core.domain_operations.partner_startup import start_partner
         from core.domain_operations.tutor_sources import CosTurns
-        connected = start_partner("cos", app, os.environ, environment=os.environ.get("COS_STORE_ENVIRONMENT", "dev"),
+        connected = start_partner("cos", listener, os.environ, environment=os.environ.get("COS_STORE_ENVIRONMENT", "dev"),
                                   reader=CosTurns(_history), recent=cos_recent(_history),
                                   turn=lambda owners: cos_turn(owners, backend_session))
     except Exception as exc:                # the listener and its other tools never depend on the tutors
@@ -1345,7 +1347,7 @@ def _start_tool_listener():
                                     vault=_vault_tool(), own_action=action_changed or _catch_up().own_action,
                                     action_log=action_log,
                                     restarted=_warm_up.restarted, meeting_open=_meeting_open(),
-                                    tutor_tool=_tutor_tool()),
+                                    connect_tutor=_tutor_tool),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
     print(f"   CoS tool listener: port {port} ✅")

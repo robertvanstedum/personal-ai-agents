@@ -79,7 +79,7 @@ const note = {type: 'string', minLength: 1, maxLength: 280};
 const label = {type: ['string', 'null'], enum: ['decide', 'blocked', 'remember', 'followup', 'idea', 'fyi', null]};
 export const BOARD_SPEC = {
   name: 'cos_board', label: 'CoS Board',
-  description: 'Read and write Robert’s CoS Board, scoped to CoS. Use save only when Robert asks to keep a note; preserve his language, maximum 280 characters, never truncate. List/read to identify existing notes; clarify ambiguous targets. Read the current semantic_revision before update or undo and pass expected_revision. update changes text, label or done (true to complete, false to reopen). result recovers a prior operation receipt. undo reverses your own specified saved operation only when Robert asks; no force or permanent delete. Only report saved when state is verified with a receipt. On unknown, keep the operation_id and use result; never create a replacement. Board and Actions are separate. Photos use the Board UI. Never copy private material to a room without Robert’s permission. Not available in meetings.',
+  description: 'Read and write Robert’s CoS Board, scoped to CoS. Use save only when Robert asks for a note or names the Board; "save this for later", a reminder or a follow-up is not a note and goes to cos_actions. Preserve his language, maximum 280 characters, never truncate. List/read to identify existing notes; clarify ambiguous targets. Read the current semantic_revision before update or undo and pass expected_revision. update changes text, label or done (true to complete, false to reopen). result recovers a prior operation receipt. undo reverses your own specified saved operation only when Robert asks; no force or permanent delete. Only report saved when state is verified with a receipt. On unknown, keep the operation_id and use result; never create a replacement. Board and Actions are separate. Photos use the Board UI. Never copy private material to a room without Robert’s permission. Not available in meetings.',
   parameters: {type: 'object', additionalProperties: false, required: ['operation'], properties: {
     operation: {type: 'string', enum: ['list', 'read', 'save', 'update', 'result', 'undo', 'capabilities']},
     query: {type: 'string', maxLength: 200}, state: {type: 'string', enum: ['active', 'done', 'all']},
@@ -184,7 +184,7 @@ const OUTPUT_SPEC = {
 // INIT-2026-0036 Language. The listener supplies the owner's turn and selected wording.
 const TUTOR_SPEC = {
   name: 'cos_tutor', label: 'German or Portuguese tutor',
-  description: "Save by turn_quotes, find by query_quote, open by returned reference, practise by topic or check vocabulary by word_quote from the owner request. Quote exact passages for the host to verify. Never invent wording. Supply correction_quote only for an explicit owner request.",
+  description: "The owner's German and Portuguese tutors. save keeps part of this chat: quote a piece of each turn in turn_quotes. To add a word to the owner's word list use operation save, never word: turn_quotes with the owner's request, word_quote (the word exactly as written in the chat), a short English word_meaning on one line and, if useful, one word_example on one line. The meaning and example may be your own words. word only looks up whether word_quote from the owner's request is already in the list and adds nothing. find uses query_quote, open a returned reference. Quote exact passages for the host to verify. Never invent a quote. Supply correction_quote only for an explicit owner request.",
   parameters: {type: 'object', additionalProperties: false, required: ['operation','language'],
     properties: {operation: {type: 'string', enum: ['save', 'find', 'open', 'practice', 'word']},
       language: {"type": "string", "enum": ["german", "portuguese"]},
@@ -192,6 +192,8 @@ const TUTOR_SPEC = {
       reason_quote: {"type": "string", "minLength": 1, "maxLength": 1000},
       correction_quote: {"type": "string", "minLength": 1, "maxLength": 1000},
       word_quote: {type: "string", minLength: 1, maxLength: 300},
+      word_meaning: {type: "string", minLength: 1, maxLength: 200},
+      word_example: {type: "string", minLength: 1, maxLength: 300},
       query_quote: {"type": "string", "minLength": 1, "maxLength": 300},
       which: {"type": "string", "enum": ["all", "first", "latest"]},
       reference: {"type": "object", "additionalProperties": false, "required": ["installation", "environment", "domain", "kind", "platform_id"], "properties": {"installation": {"type": "string", "minLength": 1, "maxLength": 200}, "environment": {"type": "string", "minLength": 1, "maxLength": 200}, "domain": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "minLength": 1, "maxLength": 200}, "platform_id": {"type": "string", "minLength": 1, "maxLength": 200}}},
@@ -229,7 +231,7 @@ export function toolFactory({tutorEnabled = false, outputEnabled = false, endpoi
       if (!opened) return text('CoS could not confirm which turn this call belongs to, so nothing was sent.',
                                {status: 'refused', code: 'run_identity_missing'});
       if (spec === TUTOR_SPEC) {
-        const fields = {save:['turn_quotes','reason_quote','correction_quote'], find:['query_quote','which'],
+        const fields = {save:['turn_quotes','reason_quote','correction_quote','word_quote','word_meaning','word_example'], find:['query_quote','which'],
           open:['reference'], practice:['topic'], word:['word_quote']};
         const args = opened.args;
         const valid = (rule, value) => {
@@ -245,7 +247,11 @@ export function toolFactory({tutorEnabled = false, outputEnabled = false, endpoi
         if (!keys || !Object.hasOwn(args, keys[0]) || !Object.hasOwn(args, 'language') ||
             !Object.entries(args).every(([k,v]) => ['operation','language',...keys].includes(k) &&
               valid(spec.parameters.properties[k],v))) {
-          return text('Use only an approved tutor selection.', {status:'refused',code:'arguments_invalid'});
+          return text("Those fields do not fit this operation, so nothing was sent to the tutor and nothing was saved by this call. " +
+            (args.operation === 'word' && (Object.hasOwn(args, 'word_meaning') || Object.hasOwn(args, 'turn_quotes')) ?
+              'word only looks a word up. To add it, use operation save with the same fields.' :
+              Object.hasOwn(fields, args.operation) ? `${args.operation} takes language and ${fields[args.operation].join(', ')}.` : 'Use save, find, open or word.'),
+            {status:'refused',code:'arguments_invalid'});
         }
       }
       if (signal?.aborted) return text('CoS did not send this call, so nothing was done.', {status: 'refused', code: 'not_sent'});

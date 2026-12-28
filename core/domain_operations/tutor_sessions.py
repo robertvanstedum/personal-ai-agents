@@ -33,6 +33,9 @@ class Selection:
     work_id: str | None = None
     review_requested: bool = False
     cleaned: bool = False
+    word: str | None = None
+    word_meaning: str | None = None
+    word_example: str | None = None
 
 
 def _wording(turns):
@@ -51,6 +54,8 @@ class Return:
     review: Review | str | None
     recorded_at: str
     replayed: bool = field(compare=False)
+    word: str | None = None
+    word_outcome: str | None = None
 
 
 def _decode(row):
@@ -66,6 +71,8 @@ def _decode(row):
     if record.review_outcome is not None and (record.review_outcome not in ("stopped", "refused")
             or record.feedback is not None or not record.review_finished or not record.request.review_requested):
         raise ValueError("Invalid correction outcome")
+    if record.word_outcome not in ((None,) if record.request.word is None else ("added", "already_there")):
+        raise ValueError("Invalid word outcome")
     # Validate persisted kinds and request fingerprint before recovery.
     return tutor_record(record.request, record, saved_at=record.saved_at)
 
@@ -116,6 +123,7 @@ class TutorSessions:
     complete_review: Callable | None = None
     inserted: Callable | None = None
     wait_review: Callable | None = None
+    word_list: object | None = None     # the tutor's own list: add(...) and remove(owner, operation)
 
     def __post_init__(self):
         if type(self.user_id) is not int or self.user_id <= 0:
@@ -229,8 +237,13 @@ class TutorSessions:
             return None
         if selection.review_requested and not self._allows(caller, "review", selection):
             return None
+        if selection.word is not None and self.word_list is None:
+            raise ValueError("No word list")
         with self.admission(), self._history() as (data, rows):
             op = selection.operation_id
+            if any(m["partner"] == caller.partner and m["operation_id"] == op
+                   for m in self._withdrawals(data, rows)):
+                raise ValueError("Exchange withdrawn")
             expired = data.get("expired_partner_operations", []) if data else []
             # Legacy markers lack the partner and must still block recreation.
             if op in expired or {"partner": caller.partner, "operation_id": op} in expired:
@@ -272,16 +285,29 @@ class TutorSessions:
                 if not self._allows(caller, "save", selection):
                     return None
                 def insert():
-                    if data is None:
-                        self._native.append_locked(self.root / "sessions", row)
-                    else:
-                        self._native.append_locked(self._native.history_path(self.root, self.user_id), data, row)
+                    # The word goes first and carries this operation, so a save on record always tells what became of it.
+                    nonlocal record
+                    if request.word is not None:
+                        outcome = self.word_list.add(self.user_id, request.word, request.word_meaning,
+                                                     request.word_example, caller.partner, op)
+                        record = replace(record, word_outcome=outcome)
+                        _attach(row, record)
+                    try:
+                        if data is None:
+                            self._native.append_locked(self.root / "sessions", row)
+                        else:
+                            self._native.append_locked(self._native.history_path(self.root, self.user_id), data, row)
+                    except Exception:
+                        if record.word_outcome == "added":
+                            self.word_list.remove(self.user_id, op)
+                        raise
                 if self.guarded:
                     self.guarded("save", selection, insert)
                 else:
                     insert()
         if self.inserted and prior is None and request.review_requested:
-            self.inserted(record, Return(record.reference, session_id, "review pending", record.saved_at, False))
+            self.inserted(record, Return(record.reference, session_id, "review pending", record.saved_at, False,
+                                         request.word, record.word_outcome))
 
         def finished(_exchange):
             with self.admission():
@@ -301,7 +327,45 @@ class TutorSessions:
             return None
         if not self._allows(caller, "read", record):
             return None
-        return Return(record.reference, session_id, review, record.saved_at, prior is not None)
+        return Return(record.reference, session_id, review, record.saved_at, prior is not None,
+                      request.word, record.word_outcome)
+
+    def _withdrawals(self, data, rows):
+        markers = (data.get("partner_withdrawals", []) if data is not None else
+                   [row["partner_withdrawal"] for _, row in rows if "partner_withdrawal" in row])
+        for marker in markers:
+            if not isinstance(marker, dict):
+                raise ValueError("Invalid withdrawal")
+            if marker["scope"] == [self.user_id, self.installation, self.environment, self.principal, self.language]:
+                yield marker
+
+    def receipts(self):
+        """Owner page only. Return this tutor's saves and content-free withdrawal receipts."""
+        with self.admission(), self._history() as (data, rows):
+            return ([record for _, _, record in self._entries(rows)], list(self._withdrawals(data, rows)))
+
+    def withdraw(self, exchange_id):
+        """Owner page only. Replace exactly one save and block replay in the same native transaction."""
+        with self.admission(), self._history() as (data, rows):
+            matches = [(p, row, record) for p, row, record in self._entries(rows)
+                       if record.exchange_id == exchange_id]
+            if len(matches) != 1:
+                return False
+            path, row, record = matches[0]
+            if record.word_outcome == "added":
+                # First, and safe to repeat: a word must not outlive the receipt that could take it back.
+                self.word_list.remove(self.user_id, record.request.operation_id)
+            marker = dict(scope=[self.user_id, self.installation, self.environment, self.principal, self.language],
+                          partner=record.request.origin.partner, operation_id=record.request.operation_id,
+                          saved_at=record.saved_at, withdrawn_at=datetime.now(timezone.utc).isoformat())
+            if data is None:
+                # Keep the filename reserved for German numbering, with no visible practice session.
+                write_document(path, {"partner_withdrawal": marker, "reviewer_output": {}}, mode=None)
+            else:
+                data["sessions"].remove(row)
+                data.setdefault("partner_withdrawals", []).append(marker)
+                write_document(path, data, mode=None)
+            return True
 
     def source_candidates(self):
         """Snapshot before calling a host. The host receives only its own source IDs."""
