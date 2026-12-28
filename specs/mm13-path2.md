@@ -1933,8 +1933,7 @@ tool call was rejected (`invalid_input`), and why is not yet known.
 *What was done.* The opening was taken out, not put behind a setting: nothing reads the engine to decide about a review any more, so no setting can open it by accident. The code is again what it was before
 the opening. `tests/model_routes/runtime_proof.test.cjs` and the tests of both plugins hold that a review's program is refused on `quickjs`, and that the same calls in an ordinary turn run.
 
-*Limit.* The rule is part of depth proof. On a host with `MINIMOI_DEPTH_PROOF` off, nothing here stops a review's program. OpenClaw's own limits and the skill gate hold there, as before this release. A host that must have
-GPT-6 reviews closed needs depth proof on.
+*Limit, closed on 27 December.* The rule was part of depth proof, so a host with `MINIMOI_DEPTH_PROOF` off had none. It now holds on every host (section 23).
 
 *What would reopen it,* all of these:
 
@@ -1957,7 +1956,7 @@ plugin's own checks and for depth proof:
 | `tool` | The tool's name. `unnamed` if it is missing or not shaped like one |
 | `action` | Only for `skill_workshop` and `skill_library`. A word that is not one of their actions is logged as `other`, a missing one as `none` |
 | `code_mode` | Only there, and true, for the `exec` of code mode. Without it, `exec` is the shell |
-| `rule` | `skill_gate`; `skill_folder_write` (a file written into a skills folder); `agent_not_allowed`, `turn_not_confirmed` (the plugin's own tools); `proof_review` (a review called something else), `proof_untracked`, `proof_finished`, `proof_between_attempts`, `proof_identity_conflict` (depth proof) |
+| `rule` | `skill_gate`; `skill_folder_write` (a file written into a skills folder); `agent_not_allowed`, `turn_not_confirmed` (the plugin's own tools); `proof_review` (a review called something else; also with depth proof off, section 23), `review_rule_missing` (section 23), `proof_untracked`, `proof_finished`, `proof_between_attempts`, `proof_identity_conflict` (depth proof) |
 | `review` | Whether the run is named as a review. True with `proof_untracked` means that the rest of its identity did not fit |
 
 It never has an argument, a text, an id or a session key. With `turn_not_confirmed` the older line `seal refused` stays beside it and says which check failed.
@@ -2209,7 +2208,7 @@ her image has no Claude program, and `plan-access.cjs` accepts only OpenAI model
 | Route | Names | Drafts |
 |---|---|---|
 | Grok tiers | `minimoi-xai-strong` (production's default), `-strong-deep`, `-strong-light`, `-mid`, `-low` | Yes, by the source |
-| OpenAI plan | `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6-luna` | With depth proof on: none, refused at code mode's `exec`, on purpose in this release (below). With it off: by the source, yes |
+| OpenAI plan | `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6-luna` | With depth proof on: none, refused at code mode's `exec`, on purpose in this release (below). With it off: none either, since 27 December (section 23) |
 | Her gateway role, on a host without a plan | `minimoi-cos-agent` | Expected: called the same way as the Grok tiers |
 | Paid routes a turn can switch to | `minimoi-openai-strong`, `-mid`, `-low`; `minimoi-anthropic-strong`, `-mid`, `-low` | Expected: called the same way as the Grok tiers |
 | Claude plan | `plan-anthropic-strong`, `plan-anthropic-mid` | None, and not hers today |
@@ -2400,8 +2399,86 @@ Both partners now draw on the same plan. One limit can stop both.
 
 - Not run on a host. A real limit of the plan has not been met in a test.
 - The script does not read or change the owner's saved Voice.
-- Reviews that propose skills give no draft on GPT-6 while depth proof is on (section 21).
+- Reviews that propose skills give no draft on GPT-6 (sections 21 and 23).
 
 **Tests.** `tests/operations/test_route_default.py`: the script against a copy of the production template, with the repository's check and with its
 own, and that both checks agree. `tests/test_minimoi_1_2_release_scripts.py`: Compose renders each setting unset, empty and with a value, and the
 partner's own start policy then names the default. `tests/model_routes/test_xai_default.py`: Sol as the default with Grok still offered.
+
+## 23. Reviews nobody watches stay closed on GPT-6 without depth proof too
+
+27 December 2026. Author: Claude Code builder. Tracking: issue 997. Built and tested here, not deployed.
+
+**Why.** Both partners may propose skills in a background review. On a GPT-6 model a review calls its tools from a small program. The rule that
+refuses this program was part of depth proof. Staging has depth proof on. Production has never run it. So production denies the Skill Workshop
+to both partners. We know this worked when a host without depth proof runs both partners in propose mode and refuses the program of a review.
+
+**Decided.** The refusal now holds without depth proof. Depth proof is not switched on anywhere and works as before.
+
+### 23.1 What is refused, and where
+
+| A background review calls | Answer |
+|---|---|
+| `skill_workshop` with `list`, `view` or `draft` | Runs |
+| `skill_workshop` with any other action, or none | Refused, `proof_review` |
+| The `exec` and `wait` of code mode, on every engine | Refused, `proof_review` |
+| Any other tool, the shell and MiniMoi's own tools included | Refused, `proof_review` |
+| Anything, if the run is named like a review but its name, session and agent do not fit together | Refused, `proof_untracked` or `proof_identity_conflict` |
+
+- **One rule for both partners.** It is `reviewCall` in `core/model_routes/runtime_proof.cjs`. Depth proof asks it when it is on. The plugins ask it when
+  depth proof is off: `minimoi-tools` for Master Craftsman and `cos-bound` for Chief of Staff, through `reviewFirst`. The words in the log are the same.
+- **It is on by default.** No setting turns it on or off. It also holds when the plugin's credential is missing or its own tools are switched off.
+- **If the file with the rule is missing or too old,** a review may call nothing. The log says `review_rule_missing`. Ordinary turns go on.
+- **The start checks the plugin.** In propose mode a partner does not start if the config keeps that plugin from loading. The message is
+  `Skill Workshop would run without the plugin that holds its reviews`, with the names of the settings. A host that denies the Workshop is not asked.
+- **Depth proof on, but its file missing:** the partner's MiniMoi tools are not offered, as before. New is that the skill gate is there in that case.
+- **An ordinary turn of the owner is untouched.** It runs programs and tools as before, and needs no proof on such a host.
+
+**What this means for drafts.** A review runs on the model of its conversation. GPT-6 models get only `exec` and `wait` (section 20), so a review
+there saves no draft. Drafts come from conversations on models that call tools directly, such as the Grok tiers. If the
+default model of a host is GPT-6, lifting the deny gives few drafts or none. Each review still costs its model requests.
+
+### 23.2 The private record of shell calls
+
+Chief of Staff's plugin reports each file and shell call with the first 500 characters of the command. The program of a review can quote the conversation. A
+guard kept it out of this record. It was taken out on 26 December (`1c7e1264b`) together with the opening of reviews. It is back. The rule above refuses the
+program before the report, so the guard is the second lock. An ordinary turn's program is reported as before. Master Craftsman has no such record.
+
+### 23.3 How a host lifts the deny
+
+Only on the owner's word, one partner at a time, and only with an image that has this change. The live file is
+`/home/node/.openclaw/openclaw.json` in the partner's state volume, for both.
+
+1. Start the new image with the deny still in place. The log says `Skill Workshop: denied on this host (plugins.deny); no drafts`.
+2. Stop the partner's container. A running gateway puts its own copy of the file back.
+3. Take `skill-workshop` out of `plugins.deny` in the live file. Leave other names in that list, `plugins.entries` and `meta` as they are. Keep the file's owner and mode.
+4. Start the container.
+5. Read the start line.
+
+| Partner | What the start does with the file | The start line |
+|---|---|---|
+| Master Craftsman | `start.sh` keeps a deny it finds in the live file and adds none | `mc-agent[start]: Skill Workshop: mode propose; code mode engine quickjs` |
+| Chief of Staff | `apply-config.sh` replaces the file with the image's and carries over only this deny (`keep-deny`) | `cos-agent-a: Skill Workshop: mode propose; no heartbeat, no scheduled jobs; code mode engine quickjs` |
+
+**Going back.** Stop the container, put `skill-workshop` into `plugins.deny`, start it. The line says `denied on this host` again.
+
+**To prove on staging,** with `MINIMOI_DEPTH_PROOF` not set, for each partner:
+
+1. The start line above.
+2. A conversation of 10 or more model calls on GPT-6 Sol, then a minute of quiet. Expect no draft. If the review called a tool, expect the line
+   `tool call refused {"tool":"exec","code_mode":true,"rule":"proof_review","review":true}` in the container's log.
+3. The same on a Grok tier. A draft may be saved. A line with `proof_review` for `list`, `view` or `draft`, or with `proof_untracked`, is a fault.
+4. An ordinary turn on GPT-6 Sol that uses tools. It works, and no refusal is logged.
+
+### 23.4 Not proved
+
+- Nothing here ran on a host or with the real OpenClaw. The tests give the plugins calls shaped as OpenClaw's source and staging's log show them.
+- That OpenClaw names a review and its session the same way with depth proof off. By the source these names do not depend on it. If they
+  differed in part, the review would be refused. If a call carried neither name, the rule could not see it.
+- Why a tool call in Chief of Staff's review on staging was rejected with `invalid_input`. No code of ours for the partners uses that word.
+- That a start of the plugin itself never fails. The start checks the settings, not the running plugin.
+
+**Tests.** `tests/model_routes/runtime_proof.test.cjs`: the rule by itself. `tests/cos/cos_bound_plugin.test.mjs` and `tests/mc_tools/test_minimoi_tools_plugin.mjs`:
+each plugin as it registers itself with depth proof off, without the rule's file, without its credential, and the guard of the private record.
+`tests/cos/test_cos_skill_workshop.py` and `tests/test_mc_container_retired_settings.py`: the check at the start, a host's deny, and lifting it.
+`tests/cos/test_cos_bound_plugin.py`: both plugins have this code in the same words.

@@ -239,6 +239,33 @@ def test_an_image_that_could_act_on_its_own_does_not_start(start, change, named)
     assert r.returncode == 1 and named in r.stderr and "refusing to start" in r.stderr
 
 
+GATE_OFF = [
+    (lambda p: p.update(enabled=False), "plugins.enabled"), (lambda p: p.update(deny=["cos-bound"]), "plugins.deny"),
+    (lambda p: p["allow"].remove("cos-bound"), "plugins.allow"), (lambda p: p.pop("allow"), "plugins.allow"),
+    (lambda p: p["entries"].pop("cos-bound"), "plugins.entries.cos-bound.enabled"),
+    (lambda p: p["entries"]["cos-bound"].update(enabled=False), "plugins.entries.cos-bound.enabled"),
+]
+
+
+@pytest.mark.parametrize("change, place", GATE_OFF)
+def test_propose_mode_does_not_start_without_the_plugin_that_holds_its_reviews(start, change, place):
+    """Issue 997: with depth proof off, only that plugin refuses the program of an unwatched review. A host that denies the Workshop needs no such rule."""
+    c = copy.deepcopy(PINNED)
+    change(c["plugins"])
+    start.image.write_text(json.dumps(c))
+    r = start()
+    assert r.returncode == 1 and f"the plugin that holds its reviews, cos-bound: see {place}\n" in r.stderr
+    c["plugins"]["deny"] = [*c["plugins"].get("deny", []), "skill-workshop"]
+    start.image.write_text(json.dumps(c))
+    r = start()
+    assert r.returncode == 0 and "Skill Workshop: denied on this host (plugins.deny); no drafts" in r.stderr
+
+
+def test_both_partners_check_that_plugin_in_the_same_words():
+    checks = [re.search(r"const GATE_PLUGIN = '(.*?)';\n(.*?\nfunction reviewGate\(.*?\n}\n)", p.read_text(), re.S).groups() for p in (IMAGE / "plan-access.cjs", MC_ACCESS)]
+    assert [name for name, _ in checks] == ["cos-bound", "minimoi-tools"] and checks[0][1] == checks[1][1]
+
+
 def test_the_plugin_disabled_in_the_image_is_accepted(start):
     c = copy.deepcopy(PINNED)
     c["plugins"]["entries"]["skill-workshop"] = {"enabled": False}

@@ -3,7 +3,7 @@ import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'no
 import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import plugin, {toolFactory, hook, endpointUrl, workshopGate} from '../../docker/cos-agent-a/plugins/cos-bound/index.mjs';
-import {runSealer, writesSkillFolder} from '../../docker/cos-agent-a/plugins/cos-bound/shared.mjs';
+import {runSealer, reviewFirst, writesSkillFolder} from '../../docker/cos-agent-a/plugins/cos-bound/shared.mjs';
 
 const TOKEN = 't'.repeat(40);
 const RUN = 'chatcmpl_00000001-0000-0000-0000-000000000000';
@@ -245,12 +245,21 @@ test('the skill gate is there without the credential, and with this plugin switc
   for (const pluginConfig of [{enabled: false}, {enabled: true, endpoint: ENDPOINT, tokenFile: '/nonexistent/token'}]) {
     const hooks = [];
     plugin.register({pluginConfig, on: (name, handler) => hooks.push([name, handler]), registerTool: () => assert.fail('registered'), logger: {warn: () => {}}});
-    assert.deepEqual(hooks, [['before_tool_call', workshopGate]]);
+    assert.deepEqual(hooks.map(([name]) => name), ['before_tool_call']);
+    const gate = (toolName, params, ctx = {agentId: 'cos-agent-a', sessionKey: SESSION, runId: RUN}) => hooks[0][1]({toolName, params}, ctx);
+    assert.equal(gate('skill_workshop', {action: 'create'}).block, true);
+    assert.equal(gate('write', {path: 'skills/x/SKILL.md'}).block, true);
+    for (const [name, params] of [['skill_workshop', {action: 'draft'}], ['exec', {command: 'ls'}]]) assert.equal(gate(name, params), undefined);
+    for (const name of ['exec', 'wait', 'read']) assert.match(gate(name, {}, reviewOf('cos-agent-a')).blockReason, /background review/);     // a review is held here too
+    assert.equal(gate('skill_workshop', {action: 'draft'}, reviewOf('cos-agent-a')), undefined);
   }
 });
 
 // specs/mm13-path2.md section 21: the plugin as it registers itself, with the depth-proof rules her image shares with MC's.
 const PRIVATE = 'PRIVATE-WORDS';
+const reviewOf = agentId => ({agentId, runId: 'skill-workshop-review:55555555-3333-4333-8333-333333333333', toolCallId: 'r1',
+  // The digest is written out (sha256 of the run's name, first 16 digits), so the test does not repeat the module's own sum.
+  sessionKey: `agent:${agentId}:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c`});
 /** Runs fn and gives back what it wrote with console.warn. */
 function warned(fn) {
   const lines = [], real = console.warn;
@@ -343,9 +352,6 @@ test('with depth proof on, a review of her own conversations may list, view and 
                    config, runtime: {config: {current: () => config}},
                    on: (name, handler) => { (hooks[name] ??= []).push(handler); }, logger: {warn: m => assert.fail(m)}});
   assert.equal(hooks.before_tool_call.length, 1);
-  const reviewOf = agentId => ({agentId, runId: 'skill-workshop-review:55555555-3333-4333-8333-333333333333', toolCallId: 'r1',
-    // The digest is written out (sha256 of the run's name, first 16 digits), so the test does not repeat the module's own sum.
-    sessionKey: `agent:${agentId}:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c`});
   const call = (toolName, params, ctx = reviewOf('cos-agent-a')) => hooks.before_tool_call[0]({toolName, params}, ctx);
   for (const action of ['list', 'view', 'draft']) assert.equal(call('skill_workshop', {action, name: 'x'}), undefined);
   for (const action of ['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard', undefined]) assert.match(call('skill_workshop', {action}).blockReason, /action=draft/);
@@ -375,9 +381,79 @@ test('with depth proof on, a review of her own conversations may list, view and 
   assert.equal(call('wait', {runId: 'cm_1'}, turn), undefined);
 });
 
+/** The plugin as it registers itself, with these two settings; undefined means the setting is not there. */
+function registered(t, {proof, module}) {
+  const dir = mkdtempSync(realpathSync(tmpdir()) + '/cos-bound-'), names = ['MINIMOI_DEPTH_PROOF', 'MINIMOI_RUNTIME_PROOF_MODULE'];
+  const saved = names.map(n => process.env[n]), realFetch = globalThis.fetch, hooks = {}, tools = [], said = [];
+  const set = values => names.forEach((n, i) => { if (values[i] === undefined) delete process.env[n]; else process.env[n] = values[i]; });
+  t.after(() => { rmSync(dir, {recursive: true}); globalThis.fetch = realFetch; });
+  writeFileSync(dir + '/token', TOKEN, {mode: 0o600});
+  globalThis.fetch = fakeFetch();
+  set([proof, module]);
+  try {
+    plugin.register({pluginConfig: {enabled: true, endpoint: ENDPOINT, tokenFile: dir + '/token'}, registerTool: (...a) => tools.push(a),
+                     on: (name, handler) => { (hooks[name] ??= []).push(handler); }, logger: {warn: m => said.push(m)}});
+  } finally { set(saved); }
+  const native = () => globalThis.fetch.calls.filter(c => c.url.endsWith('/native'));
+  return {hooks, tools, said, native, ask: (event, ctx) => { assert.equal(hooks.before_tool_call.length, 1); return hooks.before_tool_call[0](event, ctx); }};
+}
+const PROGRAM = {toolName: 'exec', toolKind: 'code_mode_exec', params: {code: PRIVATE, command: PRIVATE}};
+const TURN = {agentId: 'cos-agent-a', sessionKey: SESSION, runId: RUN, toolCallId: 'c1'};
+
+test('with depth proof off, a review is refused its program and every other tool, may list, view and draft, and an ordinary turn is untouched', t => {
+  for (const proof of [undefined, '0', '']) {                              // not set is the case of production
+    const {hooks, tools, native, ask} = registered(t, {proof}), review = reviewOf('cos-agent-a');
+    assert.deepEqual([Object.keys(hooks).sort(), tools.length], [['before_tool_call', 'model_call_ended'], 1]);
+    for (const action of ['list', 'view', 'draft']) {
+      assert.equal(ask({toolName: 'skill_workshop', params: {action, name: 'x'}}, review), undefined);
+      for (const agentId of ['cos-meeting', 'cos-closed']) assert.match(ask({toolName: 'skill_workshop', params: {action}}, reviewOf(agentId)).blockReason, /not available in this meeting/);
+    }
+    for (const action of ['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard', undefined])
+      assert.match(ask({toolName: 'skill_workshop', params: {action}}, review).blockReason, /action=draft/);
+    for (const toolName of ['exec', 'wait', 'read', 'write', 'edit', 'apply_patch', 'process', 'skill_library', 'cos_actions', 'cos_send_telegram', 'anything_new'])
+      assert.match(ask({toolName, params: {action: 'draft'}}, review).blockReason, /background review/);
+    assert.deepEqual(warned(() => ask(PROGRAM, review)), ['cos-bound: tool call refused {"tool":"exec","code_mode":true,"rule":"proof_review","review":true}']);
+    // A run that only looks like a review is refused whole, also what a review may do.
+    for (const wrong of [{sessionKey: SESSION}, {sessionKey: undefined}, {agentId: undefined}, {runId: RUN}, {runId: undefined}, {runId: 'skill-workshop-review:x'}])
+      for (const event of [PROGRAM, {toolName: 'skill_workshop', params: {action: 'draft'}}]) assert.equal(ask(event, {...review, ...wrong}).block, true, JSON.stringify(wrong));
+    assert.match(ask({...PROGRAM, runId: RUN}, review).blockReason, /conflicts/);
+    assert.deepEqual(native(), []);
+    // Her ordinary turn needs no proof here, and runs what it ran before.
+    for (const event of [PROGRAM, {toolName: 'wait', params: {runId: 'cm_1'}}, {toolName: 'exec', params: {command: 'ls'}}, {toolName: 'read', params: {}}, {toolName: 'skill_workshop', params: {action: 'draft'}}])
+      assert.equal(ask(event, TURN), undefined);
+    assert.ok(ask({toolName: 'cos_actions', params: {operation: 'list'}}, {...TURN, toolCallId: 'c2' + proof}).params);
+    assert.match(ask({toolName: 'skill_workshop', params: {action: 'create'}}, TURN).blockReason, /never changed directly/);
+    assert.deepEqual(native().map(c => c.body.target), [PRIVATE, 'ls']);
+  }
+});
+
+test('if the rule for reviews is not there, a review may call nothing, and an ordinary turn is untouched', t => {
+  const {ask, tools} = registered(t, {module: '/nonexistent/runtime-proof.cjs'});
+  assert.equal(tools.length, 1);
+  for (const event of [PROGRAM, {toolName: 'skill_workshop', params: {action: 'draft'}}]) assert.match(ask(event, reviewOf('cos-agent-a')).blockReason, /could not be loaded/);
+  assert.equal(ask(PROGRAM, TURN), undefined);
+  const older = reviewFirst(() => undefined, () => {}, () => ({tracker: () => {}}));                  // a file from before the rule was shared
+  assert.equal(older(PROGRAM, reviewOf('cos-agent-a')).block, true);
+  assert.equal(older(PROGRAM, TURN), undefined);
+  // With depth proof on and its rules gone, her tools are not offered, as before, but the gate is there.
+  const gone = registered(t, {proof: '1', module: '/nonexistent/runtime-proof.cjs'});
+  assert.deepEqual([gone.tools.length, gone.said.length, Object.keys(gone.hooks)], [0, 1, ['before_tool_call']]);
+  assert.equal(gone.ask(PROGRAM, reviewOf('cos-agent-a')).block, true);
+  assert.equal(gone.ask({toolName: 'skill_workshop', params: {action: 'create'}}, TURN).block, true);
+});
+
+test("the start of a review's program is not put in the record of shell calls, even without the rule for reviews; a turn's program is, as before", () => {
+  const {h, fetchImpl, context} = rig(), review = {...context, ...reviewOf('cos-agent-a')};
+  h(PROGRAM, review);
+  assert.deepEqual(fetchImpl.calls, []);
+  h({toolName: 'exec', params: {command: 'ls'}}, review);                  // the shell's exec is no program: the mark tells them apart
+  h(PROGRAM, {...context, runId: RUN, toolCallId: 'n'});
+  assert.deepEqual(fetchImpl.calls.map(c => [c.url.endsWith('/native'), c.body.target]), [[true, 'ls'], [true, PRIVATE]]);
+});
+
 test('hooks that read conversation content are registered only where the host grants that access', () => {
   const source = readFileSync(new URL('../../docker/cos-agent-a/plugins/cos-bound/index.mjs', import.meta.url), 'utf8');
-  const start = source.indexOf("if (process.env.MINIMOI_DEPTH_PROOF === '1') {"), end = source.indexOf("} else api.on('before_tool_call', toolsHook);");
+  const start = source.indexOf("if (process.env.MINIMOI_DEPTH_PROOF === '1') {"), end = source.indexOf("} else api.on('before_tool_call', reviewFirst(toolsHook, refused));");
   assert.ok(start > 0 && end > start);
   const hooks = text => [...text.matchAll(/api\.on\('([a-z_]+)'/g)].map(m => m[1]).sort();
   // Outside the granted branch: only hooks that carry no conversation text.

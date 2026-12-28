@@ -186,6 +186,17 @@ function refuseUnrecordedWorkshop(live) {
     throw Error('OpenClaw would ignore the Skill Workshop policy in this file, because meta.migrations.skillWorkshopPlugin is not there: '
       + 'with the gateway stopped, take skill-workshop out of plugins.deny and plugins.entries; the start puts the policy in itself');
 }
+const GATE_PLUGIN = 'minimoi-tools';
+/** Throws unless the plugin that refuses an unwatched review's program will load: propose mode without it has no such rule on a
+ *  host without depth proof (specs/mm13-path2.md section 23). It judges the file, not whether the plugin starts. */
+function reviewGate(plugins) {
+  const off = [
+    [plugins?.enabled === false, 'plugins.enabled'], [Array.isArray(plugins?.deny) && plugins.deny.includes(GATE_PLUGIN), 'plugins.deny'],
+    [!Array.isArray(plugins?.allow) || !plugins.allow.includes(GATE_PLUGIN), 'plugins.allow'],
+    [plugins?.entries?.[GATE_PLUGIN]?.enabled !== true, `plugins.entries.${GATE_PLUGIN}.enabled`],
+  ].filter(([wrong]) => wrong).map(([, name]) => name);
+  if (off.length) throw Error(`Skill Workshop would run without the plugin that holds its reviews, ${GATE_PLUGIN}: see ${off.join(', ')}`);
+}
 // After the patch, on the installed file: what the Skill Workshop will do, for the log. Throws if OpenClaw would not obey it.
 function workshopState(config) {
   if (!workshopRecorded(config)) throw Error('Skill Workshop policy is not recorded by OpenClaw: meta.migrations.skillWorkshopPlugin is missing, so it would learn on its own');
@@ -195,7 +206,9 @@ function workshopState(config) {
   for (const [id, agent] of Object.entries(config.agents?.entries || {}))
     if (!Array.isArray(agent?.skills)) throw Error(`agents.entries.${id}.skills is not a list, so this agent would load every skill it finds`);
   if (denied(config.plugins)) return 'denied on this host (plugins.deny); no drafts';
-  return config.plugins.entries[WORKSHOP].enabled === false ? 'disabled; no drafts' : 'mode ' + WORKSHOP_MODE;
+  if (config.plugins.entries[WORKSHOP].enabled === false) return 'disabled; no drafts';
+  reviewGate(config.plugins);
+  return 'mode ' + WORKSHOP_MODE;
 }
 // Code mode: on some models OpenClaw lets the model write a small program that calls the tools (specs/mm13-path2.md section 20).
 // CODE_ENGINE is the only engine such a program may run on here: OpenClaw's isolated one. Its default, `node`, is by its own
