@@ -5,7 +5,7 @@
   ],
   "deploy_scoped_release_base_sha256": "04fa9bee0dc9af0a314c02d0ee23f5da717de34830b2f4b19afaad81a3625e30",
   "digests": {
-    "docker-compose.prod.yml": "270825154aafb8a69941cf72ab49876bded7cc2ffafe4eec56739d48304b730e",
+    "docker-compose.prod.yml": "2297a81042ad0ef245a614a0102c6933847af395e539599132c7dec7efedb52a",
     "docker-compose.yml": "08bd957cc8f47a2cebf680f25d22a260c6308a1fe824e4082cef3c7da247365d",
     "docker/Dockerfile.cos-agent-a": "ec024816bdb7e60b3d00263d3823befdee4cba77dc77ea247ba538e3fa1187d3",
     "docker/cos-agent-a/apply-config.sh": "9db79f9cbf580aad79f3c8b0f900929ed4dce8b1d146c0a1e7827d511928ecf6",
