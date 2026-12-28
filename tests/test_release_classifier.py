@@ -1167,6 +1167,46 @@ def test_ops_only_scripts_are_release_only():
         assert classify([path]) == ("full", ALL_SERVICES), path
 
 
+def test_the_working_files_workstation_scripts_release_nothing_and_no_service_runs_them():
+    """Issue 977: the Mac's publisher, its installer and the consent script. The day a service imports, copies by
+    name or starts one, it must be classified as that service."""
+    from scripts.ci.classify_release import WORKSTATION_ONLY_FILES
+    assert WORKSTATION_ONLY_FILES == {"scripts/operations/working_files_publish.py",
+                                      "scripts/operations/working_files_publish_install.sh",
+                                      "scripts/dropbox_oauth_authorize.py"}
+    for path in sorted(WORKSTATION_ONLY_FILES):
+        assert classify([path]) == ("documents", ()), path
+    assert classify(sorted(WORKSTATION_ONLY_FILES) + ["specs/working-files-read-977.md",
+                                                      "tests/test_working_files_publish_upload.py"]) == ("documents", ())
+    # The host's side and neighbours keep the full fallback; core/ still releases its services.
+    for path in ("scripts/operations/working_files_worker.sh", "scripts/operations/working_files_consent_put.sh",
+                 "scripts/operations/working_files_publish_extra.py", "scripts/dropbox_oauth_authorize_extra.py"):
+        assert classify([path]) == ("full", ALL_SERVICES), path
+    assert classify(["core/shared_files/dropbox_oauth.py"])[0] != "documents"
+    root = Path(__file__).resolve().parent.parent
+    markers = ("working_files_publish", "dropbox_oauth_authorize")
+
+    def code(path):
+        return "\n".join(line for line in path.read_text(errors="ignore").splitlines() if not line.lstrip().startswith("#"))
+    production = [root / "docker-compose.prod.yml", root / "scripts/operations/deploy_scoped_release.sh",
+                  root / "scripts/operations/working_files_worker.sh"]
+    production.extend(p for p in (root / "docker").rglob("*") if p.is_file())
+    production.extend(p for p in (root / ".github/workflows").glob("*.yml"))
+    assert [(str(p.relative_to(root)), m) for p in production for m in markers if m in code(p)] == []
+    importers = []
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root).as_posix()
+        if SKIPPED_DIRS.intersection(rel.split("/")) or rel.startswith("tests/") or rel in WORKSTATION_ONLY_FILES:
+            continue
+        try:
+            names = _imported_names(path.read_text(errors="ignore"))
+        except SyntaxError:
+            continue
+        if any(name.endswith(markers) for name in names):
+            importers.append(rel)
+    assert importers == []
+
+
 def test_no_service_image_runs_the_ops_only_scripts():
     """The day a service imports, copies or starts one, it must be classified as that service."""
     root = Path(__file__).resolve().parent.parent
