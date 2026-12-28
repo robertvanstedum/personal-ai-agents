@@ -77,7 +77,7 @@
      "target": "/minimoi/data/curator_history.json",
      "type": "bind"
     },
-    "${MINIMOI_ROOT:-/opt/minimoi}/data/german:/minimoi/data/german",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/german:/minimoi/data/german:ro",
     "${MINIMOI_ROOT:-/opt/minimoi}/data/guild:/minimoi/data/guild",
     {
      "bind": {
@@ -100,7 +100,7 @@
      "target": "/minimoi/data/model_gateway_receipts.jsonl",
      "type": "bind"
     },
-    "${MINIMOI_ROOT:-/opt/minimoi}/data/portuguese:/minimoi/data/portuguese",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/portuguese:/minimoi/data/portuguese:ro",
     "${MINIMOI_ROOT:-/opt/minimoi}/data/research-config:/minimoi/data/research-config",
     {
      "bind": {
