@@ -27,7 +27,7 @@ def install_configured(app,*,environ,preferences_path,history_path,intake_factor
             nonces.claim(nonce,clock())
         except (ValueError,TypeError):return Response(status=403)
         try:
-            receipt=intake_factory(preferences_path,history_path=history_path).capture(principal=value['principal'],on_record=True,operation_id=value['operation_id'],url=value['url'],comment=value['comment'])
+            receipt=intake_factory(preferences_path,history_path=history_path).capture(principal=value['principal'],on_record=True,operation_id=value['operation_id'],url=value['url'],comment=value['comment'],**({'title':value['title']}if'title'in value else{}),saved_by=value.get('partner','mc'))   # only Master Craftsman's chat sends no name
             body=protocol.packed({'status':'saved','operation_id':value['operation_id'],'receipt':receipt})
             protocol.need(len(body)<=protocol.MAX_REPLY,'library_reply_bound')
             return Response(body,status=200,content_type='application/json',headers={'X-MiniMoi-Receipt':protocol.response_signature(profile,nonce,body),'Cache-Control':'no-store'})

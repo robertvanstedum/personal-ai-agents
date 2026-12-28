@@ -903,6 +903,7 @@ function render() {
       <td class="td-title">
         <div class="article-title">${escHtml(a.title)}</div>
         ${noteHtml}
+        ${a.saved_by ? `<div class="article-note" onclick="event.stopPropagation()">Saved by ${a.saved_by === 'cos' ? 'Chief of Staff' : 'Master Craftsman'} · <a href="/partner-saves">Partner saves</a></div>` : ''}
         ${appearancesHtml}
       </td>
       <td class="td-source"><span class="source-name">${escHtml(a.source||'')}</span></td>

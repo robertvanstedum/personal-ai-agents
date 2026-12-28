@@ -7,6 +7,7 @@
     "additionalProperties": false,
     "properties": {
       "tutorEnabled": {"type": "boolean", "default": false},
+      "curatorEnabled": {"type": "boolean", "default": false},
       "outputEnabled": {
         "type": "boolean"
       },
@@ -46,6 +47,7 @@
       "cos_vault",
       "cos_output",
       "cos_tutor",
+      "cos_curator",
       "cos_shared_lookup"
     ]
   }

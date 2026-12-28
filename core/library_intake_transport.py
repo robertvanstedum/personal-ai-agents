@@ -47,12 +47,14 @@ def operation(owner,conversation,note):
     need(all(valid(v,160)for v in (owner,conversation,note)),'library_source_identity_required')
     return 'guild-library-'+hashlib.sha256((owner+'\0'+conversation+'\0'+note).encode()).hexdigest()
 
-def payload(profile,conversation,note,url,comment):
+def payload(profile,conversation,note,url,comment,*,title=None,partner=None):
     value={'environment':profile.environment,'origin':profile.origin,'principal':profile.owner,'record_mode':'on_record','conversation':conversation,'note':note,'operation_id':operation(profile.owner,conversation,note),'url':url,'comment':comment}
+    value.update({k:v for k,v in (('title',title),('partner',partner))if v is not None})
     validate(value,profile);return value
 
 def validate(value,profile):
-    need(type(value)is dict and set(value)=={'environment','origin','principal','record_mode','conversation','note','operation_id','url','comment'},'library_payload_invalid')
+    need(type(value)is dict and set(value)-{'title','partner'}=={'environment','origin','principal','record_mode','conversation','note','operation_id','url','comment'},'library_payload_invalid')
+    need(('title'not in value or valid(value['title'],200))and value.get('partner','mc')in ('cos','mc'),'library_payload_invalid')
     need(value['environment']==profile.environment and value['origin']==profile.origin and value['principal']==profile.owner and value['record_mode']=='on_record','library_scope_refused')
     need(value['operation_id']==operation(profile.owner,value['conversation'],value['note']),'library_operation_invalid')
     need(valid(value['url'],3000)and isinstance(value['comment'],str)and len(value['comment'])<=4000 and '\x00'not in value['comment'],'library_metadata_invalid')

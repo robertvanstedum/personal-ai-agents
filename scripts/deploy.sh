@@ -69,6 +69,12 @@ if [[ -f "$PARTNER_TUTORS_LAYER" ]]; then
   COMPOSE+=(-f "$PARTNER_TUTORS_LAYER")
 fi
 
+# Chief of Staff's saves into Curator's Library (specs/partner-saves-to-curator.md): the same rule.
+PARTNER_CURATOR_LAYER=/opt/minimoi/docker-compose.partner-curator.yml
+if [[ -f "$PARTNER_CURATOR_LAYER" ]]; then
+  COMPOSE+=(-f "$PARTNER_CURATOR_LAYER")
+fi
+
 # MINIMOI_PARTNERSHIP_CARD_REF for this release; an exported value beats .env. EXACT=1: this release recreates the portal, so
 # the commit must be this tag's. EXACT=0: the portal isn't recreated, so any good commit lets the layer render; with none,
 # nothing is exported and the render below stops the release. Reads no other setting from the portal.

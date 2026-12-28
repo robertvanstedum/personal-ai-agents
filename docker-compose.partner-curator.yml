@@ -1,0 +1,19 @@
+# Chief of Staff saves a link into Curator's Library when the owner asks (specs/partner-saves-to-curator.md).
+# Opt-in: on the production host this file is put beside the other layers only when the owner has said yes. Every later
+# release then keeps it. Without it nothing here runs. Taking it away and recreating these services switches it off again.
+#
+# It also switches on Curator's receiver for the portal, so "save this to library: <link>" works with Master Craftsman.
+# Curator needs its own key file first, named by MINIMOI_CURATOR_INTAKE_ENV_FILE (scripts/operations/curator_library_key.py).
+services:
+  curator:
+    environment: &intake
+      MINIMOI_LIBRARY_INTAKE: "1"
+      MINIMOI_LIBRARY_INTAKE_ENV: ${MINIMOI_PARTNER_CURATOR_ENV:-production}
+      MINIMOI_LIBRARY_INTAKE_OWNER: robert
+  portal:
+    environment: *intake
+  cos-scheduler:
+    environment: *intake
+  cos-agent-a:
+    environment:
+      COS_PARTNER_CURATOR: "1"
