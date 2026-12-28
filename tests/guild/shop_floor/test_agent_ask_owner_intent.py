@@ -131,6 +131,20 @@ class NaturalWordingTests(unittest.TestCase):
    with self.subTest(text=text):self.assertIsNotNone(self.guard(text,['codex'])[1])
   for text in ('Contact Codex and send the attached file.','Contact Codex and send the latest file.','Contact Codex and share this screenshot.'):
    with self.subTest(text=text):self.assertEqual(self.guard(text,['codex'])[1],ask.OWNER_FILES_REFUSED)
+ def test_speaking_to_mc_by_name_before_the_instruction(self):
+  """28 Dec, production: his message in MC's own chat was refused because it began with "MC -"."""
+  his=('MC - send this to claude code and ask for a review and opinion.  I will follow up separately with claude , grok and '
+       'codex, but you can start it')
+  for text in (his,'MC, ask Claude Code to review the brief.','MC: please ask Claude Code to review the brief.',
+               'Master Craftsman \u2013 can you ask Claude Code to review the brief?','MC - can you ask claude code to review this as well.'):
+   with self.subTest(text=text):
+    self.assertIsNone(self.guard(text,['claude-code'])[1])
+    for wrong in (['codex'],['claude-code','codex','grok']):self.assertIsNotNone(self.guard(text,wrong)[1])
+ def test_his_name_in_front_makes_nothing_else_an_instruction(self):
+  for text in ('MC said ask Claude Code to review the brief.','MC, Grok said to ask Claude Code.','MC, do not ask Claude Code.',
+               'MC, if it fails ask Claude Code.','MC, yesterday I asked Claude Code.','MC-agent ask Claude Code to review.',
+               'MC, ask Claude Code or Codex.','"MC, ask Claude Code to review."','MC, should we ask Claude Code?'):
+   with self.subTest(text=text):self.assertIsNotNone(self.guard(text,['claude-code'])[1])
  def test_refusal_says_plainly_what_to_say(self):
   self.assertIn('for example: Ask Codex to',ask.OWNER_INTENT_REFUSED)
 
