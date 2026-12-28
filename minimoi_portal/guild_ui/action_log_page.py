@@ -5,6 +5,8 @@
     GET  /api/v1/action-log/<id>     one action with its comments, history and reminder
     POST /api/v1/action-log          one change: {operation, arguments, idempotency_key}
 
+Chief of Staff's Actions tab shows the same page and routes under an address of its own (cos_actions.py).
+
 This module holds no rows. The Action Log is kept by the partnership task service; each route here is one call to it,
 made with the portal's principal seat and signed for the signed-in owner over the exact bytes (tasks_owner_api._client),
 so only a click by the owner himself acts as the owner.
@@ -26,10 +28,11 @@ import re
 
 from flask import abort, jsonify, render_template, request
 
+from core.action_log_flag import action_log_on
+
 from . import owner_page
 from .security import json_error
 
-FLAG = "MINIMOI_ACTION_LOG"
 OPERATIONS = ("open", "update", "comment", "close", "reopen", "share", "pick")
 _ID = re.compile(r"(act-[0-9a-f]{32}|IF-[A-Za-z0-9_-]{1,64})")
 _AGENT = re.compile(r"[a-z][a-z0-9-]{1,40}")
@@ -49,7 +52,7 @@ _WORDS = {
 
 
 def enabled(environ=None) -> bool:
-    return ((os.environ if environ is None else environ).get(FLAG) or "").strip().lower() in ("1", "on", "true", "yes")
+    return action_log_on(os.environ if environ is None else environ)
 
 
 def nav_state() -> dict:

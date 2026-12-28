@@ -660,7 +660,7 @@ body.landing-mode .cos-header { position: sticky; top: 0; }
 body.show-cos-board .tab-layout-split { display: block; }
 body.show-cos-board .tab-panel-photo, body.show-cos-board #mc-both { display: none; }
 body.show-cos-board .tab-content { width: 100%; padding: 0; }
-#cos-board { display: block; width: 100%; height: calc(100dvh - 150px); min-height: 420px; border: 0; }
+#cos-board, #cos-actions { display: block; width: 100%; height: calc(100dvh - 150px); min-height: 420px; border: 0; }
 
 /* #633: a phone call must not keep this desktop column. 100vh under the picture is taller than the screen, so the composer covers the reply. The call layout in calm-confer.css caps it. */
 @media (max-width: 700px) {

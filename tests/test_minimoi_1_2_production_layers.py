@@ -265,3 +265,40 @@ def test_mc_nightly_refresh_is_scheduled_by_the_refresh_script():
     assert 'bash "$REPO_REFRESH" install-cron' in text
     assert "scripts/mc_repo_refresh.sh refresh nightly >>" in _text("scripts/operations/mc_repo_refresh.sh")
     assert 'install -d -m 0711 -o root -g root "$MC_DIR"' in text and 'install -d -m 0700 -o root -g root "$MC_DIR"' not in text
+
+
+def _mounts(layers, service, environ):
+    """A service's mounts, {target: source}, as compose merges the layers: a later layer replaces a mount by its target."""
+    out = {}
+    for layer in layers:
+        for mount in (layer["services"].get(service) or {}).get("volumes", []):
+            source = re.sub(r"\$\{([A-Z0-9_]+)(?::?[-?][^}]*)?\}", lambda m: environ[m[1]], mount["source"])
+            out[mount["target"]] = source
+    return out
+
+
+def test_with_the_action_log_the_worker_shares_no_folder_with_the_task_service():
+    host = {"MINIMOI_1_2_STATE": "/h/state", "MINIMOI_1_2_SECRETS": "/h/secrets", "MINIMOI_ACTION_LOG_STATE": "/h/action-log",
+            "MINIMOI_PARTNERSHIP_WORKER_STATE": "/h/worker-data", "MINIMOI_PARTNERSHIP_WORKER_SECRETS": "/h/worker-secrets"}
+    base, layer = _compose(LAYERS[0]), _compose("docker-compose.action-log.yml")
+    service, worker = (_mounts([base, layer], s, host) for s in ("partnership-tasks", "partnership-worker"))
+    assert service == {"/data": "/h/state/partnership", "/run/secrets/partnership": "/h/secrets/partnership",
+                       "/action-log": "/h/action-log"}
+    assert worker == {"/data": "/h/worker-data", "/run/secrets/partnership": "/h/worker-secrets"}
+    # Nothing else in either file reaches the Action Log's folder, and the layer names no other service.
+    assert set(layer["services"]) == {"partnership-tasks", "partnership-worker"}
+    assert all(m["bind"]["create_host_path"] is False for s in layer["services"].values() for m in s["volumes"])
+    # The files the worker reads are the ones its own folder must hold; the spec's steps copy exactly these.
+    read = {v.rsplit("/", 1)[1] for v in base["services"]["partnership-worker"]["environment"].values()
+            if str(v).startswith("/run/secrets/partnership/")}
+    assert read == {"drainer.token", "runner-seats.json", "db.url", "notices.token"}
+    steps = _text("specs/action-log.md")
+    assert all(name in steps for name in read)
+
+
+def test_without_the_action_log_layer_the_production_layer_is_as_it_was():
+    host = {"MINIMOI_1_2_STATE": "/h/state", "MINIMOI_1_2_SECRETS": "/h/secrets"}
+    base = _compose(LAYERS[0])
+    shared = {"/data": "/h/state/partnership", "/run/secrets/partnership": "/h/secrets/partnership"}
+    assert _mounts([base], "partnership-tasks", host) == _mounts([base], "partnership-worker", host) == shared
+    assert "ACTION_LOG" not in _text(LAYERS[0]) and "ACTION_LOG" not in _text("docker-compose.prod.yml")

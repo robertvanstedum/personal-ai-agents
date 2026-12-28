@@ -27,7 +27,6 @@ from . import effects
 
 READ_CAPABILITY = "action_log.read"
 WRITE_CAPABILITY = "action_log.write"
-FLAG = "MINIMOI_ACTION_LOG"
 _WRITE_FIELDS = {
     "open": {"type", "title", "detail", "kind", "priority", "status", "due", "next_move"},
     "update": {"id", "revision", "title", "kind", "priority", "status", "due", "next_move"},
@@ -57,14 +56,8 @@ _REFUSALS = {
 def client_from_environ(environ):
     """MC's seat client for the task service, or None while the Action Log is off for MC or the portal holds no
     seat token for him: the tools then say they are unavailable, and nothing is sent."""
-    if (environ.get(FLAG) or "").strip().lower() not in ("1", "on", "true", "yes"):
-        return None
-    url = str(environ.get("PARTNERSHIP_TASKS_URL", "") or "").strip()
-    token_file = str(environ.get("PARTNERSHIP_MC_TOKEN_FILE", "") or "").strip()
-    if not url.startswith(("http://", "https://")) or not token_file:
-        return None
-    from services.partnership_tasks.client import TaskClient, read_token
-    return TaskClient(url, lambda: read_token(token_file))
+    from services.partnership_tasks.client import action_log_client
+    return action_log_client(environ, "PARTNERSHIP_MC_TOKEN_FILE")
 
 
 def context_from_environ(environ):

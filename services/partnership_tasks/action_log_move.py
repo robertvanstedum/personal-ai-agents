@@ -1,4 +1,8 @@
-"""Move Chief of Staff's action rows into the Action Log (specs/action-log.md, step 8).
+"""Move Chief of Staff's action rows into the Action Log (specs/action-log.md, step 8). Retired: no step runs it.
+
+The owner decided on 27 December 2026 that both partners start on an empty Action Log and nothing is moved. Switching
+the Action Log on, on staging or production, never calls this. It is kept, with its tests, because the store can still
+read a moved row (``ActionLog.move_in``) and another installation may one day have rows worth moving.
 
 Reads her list and her reminder file. Writes only through ``ActionLog.move_in``. It never writes to her store, so
 her list keeps working, and a rehearsal runs on copies of both.

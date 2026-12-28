@@ -97,7 +97,7 @@
         },
         "current_revision": { "$ref": "urn:minimoi:contract:cos:common#/$defs/revision" },
         "code": {
-          "description": "Fixed codes: command_id_reused, transition_not_allowed, wrong_scope, wrong_environment, not_authorized, payload_invalid, robert_source_unverified, store_unavailable, read_back_mismatch.",
+          "description": "Fixed codes: command_id_reused, transition_not_allowed, wrong_scope, wrong_environment, not_authorized, payload_invalid, robert_source_unverified, store_unavailable, read_back_mismatch, action_log_is_on.",
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,63}$"
         }

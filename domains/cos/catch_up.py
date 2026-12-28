@@ -5,7 +5,9 @@ changed since the last one, once, and nothing when nothing changed. Asked about 
 (``cos_actions``, ``cos_board``).
 
 No message waits for this. Actions come from the CoS store on this host, through the Actions page's own reader, so the
-list and the count are the page's. The Board is the scheduler's background copy (background_copy.py).
+list and the count are the page's. While the Action Log is on (specs/action-log.md) they come from the scheduler's
+background copy of what CoS may see there (action_log_tool.table_reader), never from the CoS store. The Board is a
+background copy too (background_copy.py).
 
 What CoS has been told is one record for the owner, shared by every chat, voice and Telegram, in a small file beside the
 tool bindings, so a restart does not repeat the morning. It moves forward only once the agent has answered: a message that
@@ -81,15 +83,17 @@ def _note(note: dict, width: int) -> str:
     return f"- note {_cut(note.get('id'), 20)}{label} “{_cut(note.get('text'), width)}”"
 
 
-def _full(rows: list | None, board, now: datetime, *, unread: bool, actions: bool, notes: bool) -> str:
+def _full(rows: list | None, board, now: datetime, *, unread: bool, actions: bool, notes: bool, read_at=None) -> str:
     """The whole picture of the sources asked for, at most MAX_CHARS. Counts are never cut. ``unread``: name a source that
-    could not be read (the day's first message); otherwise it is left out until it can be."""
+    could not be read (the day's first message); otherwise it is left out until it can be. ``read_at``: when a background
+    copy of the actions was read; None: they were read now."""
     actions_line = board_line = None
     shown_rows, shown_notes, total, more = [], [], 0, False
     if actions and rows is not None:
         total, shown_rows = len(rows), rows[:SHOWN]
         each = ", ".join(f"{sum(r['with'] == who for r in rows)} with {who}" for who in _WITH)
-        actions_line = f"Actions: {total} open" + (f" ({each})." if rows else ".")
+        when = "" if read_at is None else f", read at {datetime.fromtimestamp(read_at, _TZ).strftime('%H:%M:%S')} Chicago time"
+        actions_line = f"Actions{when}: {total} open" + (f" ({each})." if rows else ".")
     elif actions and unread:
         actions_line = "Actions: could not be read just now. That is not an empty list: use cos_actions, or say so."
     if notes and board is not None:
@@ -180,7 +184,8 @@ def _action_news(told: dict, rows: list, closed: dict, now: datetime) -> list[st
         row, by_cos = closed.get(item), was.get("closed_by_cos")
         what = _changes(was, row, _FIELDS[1:]) if row else []           # closing sets the status itself
         if what or not by_cos:
-            end = "closed by you" if by_cos else f"closed, {(row or {}).get('outcome') or 'outcome not known'}"
+            gone = "no longer on your list" if told.get("list") else "closed, outcome not known"
+            end = "closed by you" if by_cos else f"closed, {row.get('outcome') or 'outcome not known'}" if row else gone
             line(row or {"item_id": item, "title": was["title"]}, [end, *what])
     for item, row in closed.items():
         if item in was_open:
@@ -246,10 +251,12 @@ class Told:
 
 class CatchUp:
     """``writer()`` and ``board()`` give the CoS store's writer and the Board's background copy, or None. ``path``: where
-    what CoS was told is kept; None keeps it in memory only."""
+    what CoS was told is kept; None keeps it in memory only. ``actions()``, given while the Action Log is on, gives the
+    background copy of CoS's actions there, or None when it is not running: ``writer`` is then not read at all."""
 
-    def __init__(self, *, writer, board, path=None, clock=lambda: datetime.now(timezone.utc)):
+    def __init__(self, *, writer, board, path=None, clock=lambda: datetime.now(timezone.utc), actions=None):
         self._writer, self._board, self._path, self._clock = writer, board, Path(path) if path else None, clock
+        self._actions = actions
         self._lock = threading.Lock()
         self._told = self._load()               # replaced whole, never edited
         self._saved = self._told
@@ -272,9 +279,12 @@ class CatchUp:
             self._count += 1
             mine = self._count
         now = self._clock()
-        today, rows, closed = _day(now), None, {}
+        today, rows, closed, read_at = _day(now), None, {}, None
         try:
-            table = rows_payload(self._writer(), now)
+            if self._actions is None:
+                table = rows_payload(self._writer(), now)
+            else:
+                table, read_at = self._actions().get()          # no copy: the same as unread
             rows, closed = table["open"], _just_closed(table, now)
         except Exception as exc:  # noqa: BLE001 - never call an unread list empty
             _log.warning("actions not read for a turn (%s)", type(exc).__name__)
@@ -283,15 +293,19 @@ class CatchUp:
         with self._lock:
             told = self._told
         actions, notes = told.get("actions") or {}, told.get("board") or {}
-        first_actions, first_notes = actions.get("day") != today, notes.get("day") != today
-        parts = [_full(rows, board, now, unread=told.get("day") != today, actions=first_actions, notes=first_notes)]
+        which = {} if self._actions is None else {"list": "action_log"}
+        # The day the Action Log is switched on or off is a first look at another list, not news about this one.
+        first_actions = actions.get("day") != today or actions.get("list") != which.get("list")
+        first_notes = notes.get("day") != today
+        parts = [_full(rows, board, now, unread=told.get("day") != today, actions=first_actions, notes=first_notes,
+                       read_at=read_at)]
         lines = [] if first_actions or rows is None else _action_news(actions, rows, closed, now)
         lines += [] if first_notes or board is None else _board_news(notes, board.value)
         if lines:
             parts.append(_news(lines, now))
         seen = {"schema": SCHEMA, "day": today}
         if rows is not None:
-            seen["actions"] = {"day": today, "items": {r["item_id"]: _kept_action(r) for r in rows}, 
+            seen["actions"] = {"day": today, **which, "items": {r["item_id"]: _kept_action(r) for r in rows}, 
                                "closed": {i: len(_others(r)) for i, r in closed.items()}}
         if board is not None:
             seen["board"] = {"day": today, "floor": _floor(board.value),
