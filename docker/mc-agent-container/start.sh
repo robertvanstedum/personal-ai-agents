@@ -101,6 +101,11 @@ const I=merge(policy.overlay(process.env),base);
 if (process.env.MINIMOI_DEPTH_PROOF === "1") {
   I.plugins.entries["minimoi-tools"].hooks = {...I.plugins.entries["minimoi-tools"].hooks, allowConversationAccess: true};
 }
+// The tutors, only on a host that names them. The live config is kept between starts, so off is written too once it was on.
+const tutors=process.env.MC_PARTNER_TUTOR === "1", had=(((L.plugins||{}).entries||{})["minimoi-tools"]||{}).config||{};
+if (tutors || had.tutorEnabled !== undefined) {
+  I.plugins.entries["minimoi-tools"].config = {...I.plugins.entries["minimoi-tools"].config, tutorEnabled: tutors};
+}
 policy.refuseUnrecordedWorkshop(L);
 const retired=policy.retire(L,process.env);
 const out=merge(I,L);

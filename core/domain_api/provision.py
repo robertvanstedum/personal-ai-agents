@@ -354,12 +354,13 @@ def rights_path(root, *, domain, installation, environment):
 
 
 def provision_tutor_rights(root, *, environment, installation, expires_at,
-                           actors=PARTNER_ACTORS, domains=TUTOR_DOMAINS, clock=time.time):
+                           actors=PARTNER_ACTORS, domains=TUTOR_DOMAINS, renew=False, clock=time.time):
     """Give each receiver key its current rights, until ``expires_at``. A key alone allows nothing.
 
     Every key is read before anything is written. An existing rights file is
     left alone and reported, so running this again never renews a right that
-    has expired or brings back one that was withdrawn.
+    has expired or brings back one that was withdrawn. Only ``renew`` does that:
+    it writes every right again with the new end.
     """
     require_signed_environment(environment)
     root = require_key_root(root)
@@ -382,7 +383,7 @@ def provision_tutor_rights(root, *, environment, installation, expires_at,
         store = RightsStore(folder)
         with _lock_for(folder):
             path = store.path_for(caller.credential_id)
-            written = not path.exists()
+            written = renew or not path.exists()
             if written:
                 store.write(caller)
         rows.append({'key_id': caller.credential_id, 'path': str(path), 'written': written})

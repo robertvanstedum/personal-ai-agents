@@ -12,7 +12,7 @@ from pathlib import Path
 import stat
 
 from core import names
-from core.domain_api.contract import decode
+from core.domain_api.contract import SIGNED_REQUEST_ENVIRONMENTS, decode
 from core.domain_api.provision import load_caller_profile, load_source_host_keys, require_key_root
 from .owner_choice import OwnerChoices
 from .partner_access import PartnerAccess
@@ -81,7 +81,7 @@ def _settings(environ, seat, environment):
     cfg = _file(keys)
     _need(cfg["seat"] == seat, "seat")
     # The host's own environment decides. The file can only agree with it.
-    _need(environment in ("dev", "staging") and cfg["environment"] == environment, "environment")
+    _need(environment in SIGNED_REQUEST_ENVIRONMENTS and cfg["environment"] == environment, "environment")
     try:
         names.require_installation(cfg["installation"])
     except names.UnknownName:
@@ -132,7 +132,7 @@ def start_partner(seat, app, environ, *, environment, reader, recent, turn):
         choices, stops = OwnerChoices(state, installation, source.read, recent), StopSender()
         partner = source.bind(profiles, {language: address[1] for language, address in cfg["tutors"].items()}, owner,
                               choices.lookup, stops=stops,
-                              staging_network=cfg["tutors"]["german"][0] != "127.0.0.1")
+                              service_network=cfg["tutors"]["german"][0] != "127.0.0.1")
         connected = Connected(PartnerAccess(seat, partner, choices, turn(owner_ids(owner))), stops)
         step = "source route"
         app.register_blueprint(source_blueprint(source, tutors, owner_id=owner))

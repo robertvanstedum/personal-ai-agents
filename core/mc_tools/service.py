@@ -606,7 +606,7 @@ class ToolService:
             return answer
 
     def _tutor_read(self, args, caller, observation):
-        if self.environment not in ("dev", "staging") or self.tutor_tool is None:
+        if self.tutor_tool is None:
             return refused("tool_unavailable")
         if args["operation"] not in ("practice", "word", "find", "open"):
             return refused("invalid_arguments")
@@ -616,7 +616,7 @@ class ToolService:
         """INIT-2026-0036 Language. Require a current MC admission even for recovery."""
         if args["operation"] != "save":
             return refused("invalid_arguments")
-        if self.environment not in ("dev", "staging") or self.tutor_tool is None:
+        if self.tutor_tool is None:
             return refused("tool_unavailable")
         return self._call_tutor(args, caller)
 

@@ -15,13 +15,13 @@ from flask import Blueprint, Response, copy_current_request_context, request
 from core import names, platform_ids
 from core.domain_api.admission import caller_from_verified
 from core.domain_api.receiver import SignedReceiver
-from core.domain_api.contract import DomainError, RequestOrigin, decode, packed, require
+from core.domain_api.contract import SIGNED_REQUEST_ENVIRONMENTS, DomainError, RequestOrigin, decode, packed, require
 from core.domain_api.flask_adapter import verify_request
 from core.domain_api.protocol import VERSION_2, response_signature
 from .return_context import Conversation
 from .tutor_history import OperationConflict, Record
 from .tutor_returns import QUESTIONS, Review, Turn
-from .tutor_search import candidates as matching_records, search, clean_feedback, UNAVAILABLE
+from .tutor_search import candidates as matching_records, search, clean_feedback, within_reach, NARROW, UNAVAILABLE
 from .tutor_permissions import SourceAnswers, StopNotes
 from .tutor_sessions import MissingSave, Selection, TutorSessions
 from .tutor_words import answer, valid_text
@@ -143,7 +143,7 @@ def _result(ctx, result):
 def tutor_blueprint(*, language, installation, owner_id, registry, root, router, model, read_word, can_open=None, vocabulary_rows=None,
                     environment, receiver, admission, live_turn, request_ok, selection_ok, word_ok, record_ok, same_live_turn=None,
                     ask_sources=None, review_wait=19.0, confirmed_restart=None):
-    """Build isolated dev or staging handlers. Actor, principal and user come solely from verified profiles.
+    """Build one environment's isolated handlers. Actor, principal and user come solely from verified profiles.
 
     Lock order for a write is registry, native history, current rights. The native
     append assumes its caller holds the history lock. Admission callbacks must
@@ -153,7 +153,7 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
     Unconfirmed effects are reported as unknown. No browser identity fallback.
     """
     names.require_installation(installation)
-    require(environment in ("dev", "staging"), "invalid_tutor_environment")
+    require(environment in SIGNED_REQUEST_ENVIRONMENTS, "invalid_tutor_environment")
     require(type(owner_id) is int and owner_id > 0, "invalid_owner")
     bp = Blueprint(language + "_tutor", __name__, url_prefix=_base(language))
     require(isinstance(receiver, SignedReceiver) and
@@ -385,14 +385,19 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 store = TutorSessions(root, language, owner_id, installation, environment, profile.principal,
                                       permitted, router, model, registry.admission, profile.key_id, guarded, complete_review,
                                       lambda record, receipt: inserted.append((record, receipt)), wait_review)
+                left_out = False
+                def find():
+                    value, found = search(store, caller, body)
+                    # Nothing permitted among the saves asked about says nothing about the rest.
+                    return ({"message": NARROW}, []) if left_out and not found else (value, found)
                 if answers is not None:
                     guarded("read", None, lambda: True)
                     candidates = store.source_candidates()
                     if querying:
-                        candidates = matching_records(candidates, body)
+                        candidates, left_out = within_reach(matching_records(candidates, body), body)
                     answers.refresh(candidates)
                 if querying:
-                    value, disclosed = search(store, caller, body)
+                    value, disclosed = find()
                 elif action == "save":
                     selection = _selection(caller, language, ctx.operation_id, body)
                     require(permitted(caller, "read") and
@@ -427,7 +432,7 @@ def tutor_blueprint(*, language, installation, owner_id, registry, root, router,
                 answers.refresh(candidates)
                 practice_sources.clear()
                 if querying:
-                    value, disclosed = search(store, caller, body)
+                    value, disclosed = find()
                 else:
                     value = {"question": store.invite(caller, topic)}
             with registry.admission():

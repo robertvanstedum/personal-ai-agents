@@ -621,7 +621,7 @@ def test_native_transcript_access(tmp_path, monkeypatch, signed, tutor, ledger, 
         port = {"german": 8767, "portuguese": 8770}[language]
         def bind(caller, destination, enabled):
             return caller.bind({language: profiles[writer]}, {language: destination}, 71, lambda *a: None,
-                               staging_network=enabled)
+                               service_network=enabled)
         for destination, enabled in [(port + 1, True), (port, "true")]:
             with pytest.raises(ValueError):
                 bind(sources[writer], destination, enabled)
@@ -663,7 +663,7 @@ def test_native_transcript_access(tmp_path, monkeypatch, signed, tutor, ledger, 
             return selection if key == source else None
         if network:
             adapter = sources[actor].bind({language: profiles[actor]}, {language: port if private else http.server_port},
-                                          71, lookup, staging_network=private)
+                                          71, lookup, service_network=private)
         else:
             adapter = PartnerTutor(tmp_path / actor, {language: client(actor)}, lookup, read_turn=sources[actor].read)
         from core.domain_operations.tutor_sources import HostRequest

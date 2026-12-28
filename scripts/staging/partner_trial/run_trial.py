@@ -149,6 +149,7 @@ def main():
     parser.add_argument("--build", action="store_true")
     parser.add_argument("--lock", default=LOCK)
     parser.add_argument("-k", default="")
+    parser.add_argument("--environment", default="staging", choices=("staging", "prod"), help="what the made-up services are told they are")
     args = parser.parse_args()
     source, work = Path(args.source).resolve(), Path(args.work).resolve()
     with open(args.lock, "a") as lock:
@@ -176,7 +177,7 @@ def main():
                 "-v", f"{work}:/trial", "-v", f"{work}/tmp:/tmp", "-v", f"{tests}:/app/tests:ro",
                 "-v", f"{kit}:/kit:ro", "-e", "PYTHONPATH=/app:/kit", "-e", "MM15_TEST_POSTGRES=1",
                 "-e", "MM15_TEST_HTTP=1", "-e", "DISABLE_TELEGRAM_POLL=1", "-e", "MINIMOI_ROLE=standby",
-                "-e", "PYTHONDONTWRITEBYTECODE=1", f"minimoi-trial/driver:{args.tag}",
+                "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "PARTNER_TUTOR_TEST_ENV=" + args.environment, f"minimoi-trial/driver:{args.tag}",
                 "python", "-m", "pytest", "-p", "containers", "-p", "no:cacheprovider", "--basetemp=/trial/run/pytest",
                 "-q", "-rA", "--tb=short", "tests/test_partner_tutor_end_to_end.py", *(["-k", args.k] if args.k else []),
                 check=False)

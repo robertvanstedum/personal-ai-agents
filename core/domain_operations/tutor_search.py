@@ -7,6 +7,8 @@ from .return_context import Reference
 from .partner_selection import clean
 
 UNAVAILABLE = "Not found, or not available to you."
+NARROW = "Please narrow the search with a phrase or a date."
+ASK_AT_MOST = 100    # saves one search may ask the partners' hosts about; they must answer within two seconds
 
 
 def _normalized(text):
@@ -68,6 +70,20 @@ def candidates(records, body):
     return [r for r in records if _matches(r, needle)]
 
 
+def within_reach(matches, body):
+    """The matches the hosts are asked about, and whether some were left out.
+
+    ``matches`` is in save order. A first or latest request asks from that end.
+    A search for all that is too broad asks about none and is answered NARROW.
+    """
+    if len(matches) <= ASK_AT_MOST or "reference" in body:
+        return matches, False
+    which = body["which"]
+    if which == "all":
+        return [], True
+    return (matches[:ASK_AT_MOST] if which == "first" else matches[-ASK_AT_MOST:]), True
+
+
 def search(store, caller, body):
     """Return permitted matches and records for final revalidation. Never select among ambiguous hits."""
     if set(body) == {"conversation_id", "reference"}:
@@ -91,7 +107,7 @@ def search(store, caller, body):
     if which != "all":
         matches = [matches[0 if which == "first" else -1]]
     if len(matches) > 10:
-        return {"message": "Please narrow the search with a phrase or a date."}, matches
+        return {"message": NARROW}, matches
     clues = [dict(reference=asdict(r.reference), partner=r.request.origin.partner,
                   saved_at=r.saved_at, cleaned=r.request.cleaned or r.request.reason != clean(r.request.reason),
                   reason=(clean(r.request.reason) or "")[:80] or None) for r in matches]

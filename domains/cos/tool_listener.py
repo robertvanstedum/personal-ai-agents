@@ -127,7 +127,8 @@ def _actions_done(body: dict) -> str:
 def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agent-a", "cos-meeting"),
                wait_s: float | None = None, task_tools=None, board_tool=None, mc_send=None,
                telegram_send=None, due_reminders=None, vault=None, own_action=None, restarted=None,
-               meeting_open=None, output_sink=None, action_log=None, tutor_tool=None) -> Flask:
+               meeting_open=None, output_sink=None, action_log=None, tutor_tool=None,
+               connect_tutor=None) -> Flask:
     """``task_tools`` (``domains.cos.task_tools.CosTaskTools``) serves ``cos_tasks`` and ``board_tool``
     (``domains.cos.board_tool.CosBoardTool``) serves ``cos_board``; ``mc_send`` (``domains.cos.mc_send.CosMcSend``) serves
     ``cos_send_to_mc``; ``telegram_send`` (``domains.cos.telegram_send.CosTelegramSend``) serves ``cos_send_telegram``
@@ -137,7 +138,9 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
     ``meeting_open(binding)``: the meeting still runs, with nobody in it from outside the owner's own team; None: no meeting gets passages.
     ``action_log`` (specs/action-log.md) is given while the Action Log is on: it returns CoS's seat client, or None when
     that is not configured. ``cos_actions`` is then served only from the Action Log, and ``due_reminders`` is not used:
-    the task service keeps the reminder. None: ``cos_actions`` keeps the CoS store, as before."""
+    the task service keeps the reminder. None: ``cos_actions`` keeps the CoS store, as before.
+    ``connect_tutor(app)`` returns ``tutor_tool`` and adds the tutors' question about a save to this app. It belongs here:
+    this server answers many requests at once, while CoS's own holds its one place for the whole of a spoken turn."""
     if type(token_sha256) is not str or not _DIGEST.fullmatch(token_sha256):
         raise ValueError("cos_tools_listener_config_invalid")
     if bindings.environment != writer.environment:
@@ -145,9 +148,13 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
     allowed = tuple(allowed_agents)
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = MAX_WORK_BODY
+    if connect_tutor is not None:
+        tutor_tool = connect_tutor(app)
 
     @app.before_request
     def bound_work_body():
+        if request.path.startswith('/internal/domain-api/'):
+            return None                     # the signed door reads and bounds this body itself; reading it here would empty it
         raw = request.get_data(cache=True)
         if len(raw) <= MAX_BODY:
             return None
@@ -278,7 +285,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return jsonify(error="tool_request_invalid"), 400
         if name not in LIMITS:
             return _answer("refused", "tool_unknown", "That tool is not served here, so nothing was done.")
-        if name == "cos_tutor" and (tutor_tool is None or bindings.environment not in ("dev", "staging")):
+        if name == "cos_tutor" and tutor_tool is None:
             return _answer("refused", "tool_unavailable", "Tutor access is unavailable.")
         if name == "cos_output" and (output_sink is None or bindings.environment != "dev"):
             return _answer("refused", "tool_unavailable", "File delivery is unavailable.")

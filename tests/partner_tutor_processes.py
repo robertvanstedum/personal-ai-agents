@@ -5,6 +5,7 @@ It imports no test tool, so the staging trial can also run it inside the real im
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import time
 from types import SimpleNamespace
@@ -25,9 +26,9 @@ def isolate():
     socket.getaddrinfo = local
 
 
-def _serve(app, port):
+def _serve(app, port, threaded=True):
     from werkzeug.serving import make_server
-    server = make_server('127.0.0.1', port, app, threaded=True)
+    server = make_server('127.0.0.1', port, app, threaded=threaded)
     print('READY', flush=True)
     server.serve_forever()
 
@@ -68,14 +69,11 @@ def tutor_process(cfg):
 
 
 def cos_process(cfg):
-    import domains.cos.chief_of_staff as cos      # loading it runs the scheduler's own start-up
-    assert cos._bindings is not None and cos._bindings.on_stop is not None
-
-    @cos.app.post('/internal/test/stop/<turn>')
-    def stop(turn):
-        cos._stop_history_turn(turn)
-        return {}
-    _serve(cos.app, cfg['port'])
+    if shutil.which('gunicorn'):        # in her image: the command docker/Dockerfile.cos-scheduler starts her with
+        os.execvp('gunicorn', ['gunicorn', '--workers', '1', '--bind', f"127.0.0.1:{cfg['port']}", '--timeout', '0',
+                               'partner_tutor_cos:app'])
+    from partner_tutor_cos import app
+    _serve(app, cfg['port'], threaded=False)     # one request at a time, as there
 
 
 def mc_process(cfg):

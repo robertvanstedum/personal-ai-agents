@@ -304,9 +304,11 @@ class TutorSessions:
         return Return(record.reference, session_id, review, record.saved_at, prior is not None)
 
     def source_candidates(self):
-        """Snapshot before calling a host. The host receives only its own source IDs."""
+        """Snapshot in save order before calling a host. The host receives only its own source IDs."""
         with self.admission(), self._history() as (_, rows):
-            return [record for _, _, record in self._entries(rows)]
+            found = [(row.get("partner_order"), record) for _, row, record in self._entries(rows)]
+        # visible_history refuses an order it cannot trust. Here it only decides what is asked first.
+        return [record for _, record in sorted(found, key=lambda r: r[0] if type(r[0]) is int else 0)]
 
     def visible_history(self, caller):
         """Filter before matching. Refuse an uncertain order instead of guessing first or latest."""

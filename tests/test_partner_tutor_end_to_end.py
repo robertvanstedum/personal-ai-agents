@@ -31,7 +31,7 @@ from partner_tutor_processes import OWNER, TALK
 from test_tutor_api import postgres
 from test_tutor_runtime import AUTH, DIGEST, _policy, ledger
 
-ENV, INSTALL = 'staging', 'production'
+ENV, INSTALL = os.environ.get('PARTNER_TUTOR_TEST_ENV', 'staging'), 'production'
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = dict(cos="Chief of Staff", mc="Master Craftsman")
 WORDS = dict(german=("Rechnung", "invoice"), portuguese=("fatura", "invoice"))
@@ -111,7 +111,7 @@ class Installation:
             folder = self.folder(language + '-keys')
             give(folder.name, 'receivers/' + language, 'rights/' + language, 'source-callers/' + language)
             write_private(folder / 'tutor.json', dict(where, language=language, owner_id=71, model='claude', hosts={
-                seat: ['127.0.0.1', self.ports[seat]] for seat in ('cos', 'mc')}))
+                'cos': ['127.0.0.1', self.ports['cos-tools']], 'mc': ['127.0.0.1', self.ports['mc']]}))
         for seat in ('cos', 'mc'):
             folder = self.folder(seat + '-keys')
             give(folder.name, 'callers/' + seat, 'source-hosts/' + seat)
@@ -297,6 +297,24 @@ def test_save_find_and_open(running, seat, language):
         opened = use('open', reference=saved['data']['reference'])['data']['exchange']
         assert [turn['text'] for turn in opened['turns']] == [said, 'Nearly.']
         assert opened['feedback']['corrections'][0]['correction'] == better
+
+
+@every
+def test_chief_of_staff_finds_and_opens_while_her_own_server_is_held_by_a_spoken_turn(running, language):
+    said, _ = TALK[language]
+    subject = 'the ' + uuid4().hex[:8] + ' draft'
+    saved = Talk(running, 'cos', language).ask(f'Save this for {subject}: {said}')('save', turn_quotes=[said], reason_quote=subject)
+    assert saved['status'] == 'done', saved
+    held = threading.Thread(target=lambda: _post(running.ports['cos'], '/internal/test/spoken/3', {}))
+    held.start()
+    try:
+        time.sleep(0.3)
+        use = Talk(running, 'cos', language).ask(f'What did I save for {subject}?')
+        match, = use('find', query_quote=subject)['data']['matches']
+        opened = use('open', reference=match['reference'])['data']['exchange']
+        assert said in opened['turns'][0]['text'] and held.is_alive()
+    finally:
+        held.join()
 
 
 @every

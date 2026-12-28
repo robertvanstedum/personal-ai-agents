@@ -1,9 +1,9 @@
-"""INIT-2026-0036. Attach the signed tutor routes only to an explicitly configured trial app."""
+"""INIT-2026-0036. Attach the signed tutor routes only to an app whose host names them in private settings."""
 from pathlib import Path
 
 from core import names
 from core.domain_api.admission import Admission, RightsStore
-from core.domain_api.contract import require
+from core.domain_api.contract import SIGNED_REQUEST_ENVIRONMENTS, require
 from core.domain_api.provision import load_receiver_profiles, require_key_root, rights_path
 from core.domain_api.receiver import SignedReceiver
 from .tutor_api import tutor_blueprint
@@ -11,13 +11,13 @@ from .tutor_sessions import TutorSessions
 
 
 def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=None):
-    """No fallback to page login, global data, production or an external review provider."""
+    """No fallback to page login, global data, another environment or an external review provider."""
     if not settings or "partner_tutor" in app.extensions:
         return False
     receiver = None
     try:
         env = settings["environment"]
-        require(env in ("dev", "staging") and settings["enabled"] is True, "trial_only")
+        require(env in SIGNED_REQUEST_ENVIRONMENTS and settings["enabled"] is True, "not_enabled")
         installation = names.require_installation(settings["installation"])
         owner = settings["owner_id"]
         require(type(owner) is int and owner > 0, "invalid_owner")
@@ -64,5 +64,5 @@ def install_tutor(app, *, language, root, read_word, settings, vocabulary_rows=N
     except Exception:
         if receiver is not None:
             receiver.close()
-        app.logger.warning("Partner tutor unavailable. Check trial configuration and receiver ownership.")
+        app.logger.warning("Partner tutor unavailable. Check its settings and receiver ownership.")
         return False

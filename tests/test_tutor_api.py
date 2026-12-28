@@ -393,7 +393,7 @@ def test_host_separates_tutor_environments(tmp_path, signed):
     with pytest.raises(ValueError, match="wrong conversation environment"):
         TutorSource(tmp_path, profile.installation, "cos", history, Mock(), environment=env)
     with pytest.raises(ValueError, match="invalid tutor environment"):
-        TutorSource(tmp_path, profile.installation, "cos", Mock(), Mock(), environment="prod")
+        TutorSource(tmp_path, profile.installation, "cos", Mock(), Mock(), environment="production")
     source = TutorSource(tmp_path, profile.installation, "cos", Mock(), Mock(), environment=env)
     lookup = Mock()
     with pytest.raises(ValueError, match="wrong host credential"):
@@ -630,7 +630,7 @@ def test_trial_startup(tutor, tmp_path, monkeypatch):
     import time
     store, _, provider, server, _ = tutor
     assert not server.install_partner_tutor()
-    assert not server.install_partner_tutor({"enabled": True, "environment": "prod"})
+    assert not server.install_partner_tutor({"enabled": True, "environment": "production"})
     key_root = tmp_path / "private-keys"
     scope = dict(environment=store.environment, installation=store.installation)
     provision_tutor_keys(key_root, principal=store.principal, numeric_user_id=store.user_id, **scope)

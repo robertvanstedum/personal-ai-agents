@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid5
 
 from core.partner_identities import IdentityUnavailable, by_conversation
-from core.domain_api.contract import DomainError, RequestOrigin, TransportUnknown
+from core.domain_api.contract import SIGNED_REQUEST_ENVIRONMENTS, DomainError, RequestOrigin, TransportUnknown
 from core.domain_api.client import NotApplied, NotSent, Verified
 from .partner_selection import ExchangeRead, NativeSelection, clean, identify
 from .return_context import Conversation, intent_fingerprint
@@ -77,7 +77,7 @@ class PartnerTutor:
 
     def serve(self, seat, binding, operation, args, *, dispatch=None):
         """Retry the same save only. Never infer success from a prior local receipt."""
-        if args or binding.environment not in ("dev", "staging") or operation not in ("save", "practice", "word", "find", "open"):
+        if args or binding.environment not in SIGNED_REQUEST_ENVIRONMENTS or operation not in ("save", "practice", "word", "find", "open"):
             return _refuse("arguments_invalid")
         if seat == "cos":
             if (binding.origin, binding.scope, binding.audience, binding.agent_entry) != (
