@@ -150,6 +150,16 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
         self.assertIn("written during the gap", block.text)
         self.assertRegex(block.text, r"\d\d:\d\d, arrived \d\d:\d\d")
 
+    def test_what_was_just_written_stands_in_front_of_a_backlog_brought_later(self):
+        now = datetime.now(timezone.utc)
+        self.report(exchange(text="written a minute ago", at=now - timedelta(minutes=1)))
+        self.record.ingest_exchanges()
+        self.report(exchange(event="0000bbbb", text="from this morning, brought late", at=now - timedelta(hours=7),
+                             request_id="r-" + "bb11" * 6))
+        self.record.ingest_exchanges()
+        self.assertEqual([r["excerpt"] for r in self.record.waiting("mc")["rows"]],
+                         ["written a minute ago", "from this morning, brought late"])
+
     def test_listing_what_was_not_shown_hands_it(self):
         for i in range(25):
             self.report(exchange(event=f"{i:08x}", text=f"result {i}", request_id="r-" + f"{i:04x}" * 6))

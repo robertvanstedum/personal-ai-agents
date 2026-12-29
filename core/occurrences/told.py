@@ -81,7 +81,7 @@ def _quoted(row, room=EXCERPT) -> str:
 
 def _exchange(rows, now) -> str:
     """One request with what was said on it, oldest first, on one line."""
-    rows = sorted(rows, key=lambda r: r["no"])
+    rows = sorted(rows, key=lambda r: (r["happened_at"] or r["arrived_at"], r["no"]))
     request = rows[0]["relations"].get("request", "")[:12]
     parts = []
     for r in rows:

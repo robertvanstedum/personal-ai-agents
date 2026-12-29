@@ -179,16 +179,18 @@ class Occurrences:
         return cur.fetchone()["from_at"]
 
     def waiting(self, reader, limit=300) -> dict:
-        """What arrived for this partner and was never handed to it: the newest ``limit`` rows with a body excerpt,
-        how many there are in all, and the oldest of them. Reads only; moves nothing."""
+        """What arrived for this partner and was never handed to it: the ``limit`` rows that happened most recently,
+        with a body excerpt, how many there are in all, and the oldest arrival among them. By when a thing happened,
+        not when it arrived, so a backlog brought late does not stand in front of what was just written. Reads only;
+        moves nothing."""
         _reader(reader)
 
         def q(cur):
             args = {"reader": reader, "from_at": self._from(cur, reader), "days": WINDOW_DAYS}
             cur.execute(f"SELECT count(*) AS n, min(o.arrived_at) AS oldest {_WAITING}", args)
             total = cur.fetchone()
-            cur.execute(f"SELECT {_FIELDS}, left(o.body, 700) AS excerpt {_WAITING} ORDER BY o.no DESC LIMIT %(limit)s",
-                        dict(args, limit=limit))
+            cur.execute(f"SELECT {_FIELDS}, left(o.body, 700) AS excerpt {_WAITING} "
+                        "ORDER BY COALESCE(o.happened_at, o.arrived_at) DESC, o.no DESC LIMIT %(limit)s", dict(args, limit=limit))
             return {"rows": cur.fetchall(), "total": total["n"], "oldest": total["oldest"]}
         return self._run(q)
 

@@ -55,7 +55,7 @@ what the host holds when the Mac's sync brings something, every half minute whil
 partner's turn.
 
 **A partner's turn.** Before Master Craftsman or Chief of Staff answers the owner, the platform adds what arrived
-since that partner last read (`core/occurrences/told.py`): newest first while it fits in 3,600 characters, one line
+since that partner last read (`core/occurrences/told.py`): what happened most recently first, while it fits in 3,600 characters, one line
 per request with its replies. Each line gives the time it happened, the time it arrived when that was later, and
 its reference (`o-<number>`). An excerpt says it is one and of how many characters. If more arrived than fits, the
 block says how many were not shown. It also says when the Mac's sync last called in, and says SILENT when that is
@@ -93,8 +93,8 @@ No tool definition, rule or agent container changed.
 
 ## 5. Tests
 
-`tests/occurrences/test_occurrences.py` (24, no database) and `tests/occurrences/test_occurrences_postgres.py` (9,
-on a disposable PostgreSQL). Run on 29 December: 33 passed. Also run and passed: the tests that touch the sync, the
+`tests/occurrences/test_occurrences.py` (24, no database) and `tests/occurrences/test_occurrences_postgres.py` (10,
+on a disposable PostgreSQL). Run on 29 December: 34 passed. Also run and passed: the tests that touch the sync, the
 supervision store, the note register, Chief of Staff's catch-up, turn service and tools, and Master Craftsman's tools
 (1,560 passed, 563 skipped). One existing test,
 `test_connection_alerts_postgres.py::test_migration_004_runs_again...`, fails when run after other files and passes
