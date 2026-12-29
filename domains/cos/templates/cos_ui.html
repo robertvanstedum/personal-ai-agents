@@ -1125,6 +1125,7 @@ async function loadCosFiles() {
     const cid = window.cosHistory?.conversationId || '';
     const d = await fetch(UI_BASE + 'files?conversation_id=' + encodeURIComponent(cid)).then(r => r.json());
     if (cid !== (window.cosHistory?.conversationId || '')) return;
+    delete list.dataset.failed;
     if (!d.available) return note('Not available here yet.');
     if (!d.files.length) return note('Nothing yet. Ask CoS to save a result as a file.');
     list.textContent = '';
@@ -1139,6 +1140,7 @@ async function loadCosFiles() {
       list.appendChild(li);
     }
   } catch (err) {
+    list.dataset.failed = '1';           // the Files button stays, with a question mark (issue 971)
     note('Could not load the list.');
   }
 }

@@ -29,6 +29,8 @@ NAMES = {"owner": "You", "mc": "Master Craftsman", "codex": "Codex", "claude-cod
 SOURCE = "conversation"
 BODY_MAX = 16000
 ATTACHMENT_MAX = 64 * 1024
+PR_DIFF_NAME = re.compile(r"pr-\d+-[0-9a-f]{12}\.diff")     # the name core/mc_tools/service.py gives a pull request's diff
+DIFF_CUT = "\n\n[Cut here: one thread message holds 16,000 characters. Read the rest of the diff on GitHub, at the commit named above.]"
 HANDOFF_DAYS = 2                        # how long a closing handoff that could not be put on its thread is tried again
 SPACE = uuid.UUID("5d0d8b0e-6a57-4a34-9b0c-7f0a2b0c60a1")
 TOO_LONG = "This thread is now too long to hand to"
@@ -333,9 +335,19 @@ def ask(svc, conv, note, note_id, to, attachment=None, files=None, request_kind=
     pair = paired_checks(words)
     if pair and (files or attachment is not None or sorted(pair) != sorted(to)):
         raise ValueError("Paired checks require exactly both recipients and no attachments")
-    body = words
+    body, attached = words, None
     if isinstance(attachment, dict) and attachment.get("text"):
-        body = f"{words}\n\n--- {attachment.get('name') or 'attached text'} ---\n{svc.scrub(attachment['text'])}"
+        name = attachment.get("name") or "attached text"
+        head, text = f"{words}\n\n--- {name} ---\n", svc.scrub(attachment["text"])
+        room = BODY_MAX - len(head) - len(DIFF_CUT)
+        # 29 Dec: a pull request's diff is fetched up to 60 KiB and one thread message holds 16,000 characters, so a
+        # review of an ordinary pull request was refused as too long. Its diff is cut with a line that says so; the
+        # commit and the link are in its first lines. A pasted hand-off is never cut: a cut one is refused, as before.
+        cut = bool(PR_DIFF_NAME.fullmatch(name)) and len(head) + len(text) > BODY_MAX and room >= 2000
+        if cut:
+            text = text[:room].rstrip() + DIFF_CUT
+        body = head + text
+        attached = {"name": name, "bytes": len(text.encode("utf-8")), **({"cut": True} if cut else {})}
     made = []
     from . import work_delegation
 
@@ -376,7 +388,7 @@ def ask(svc, conv, note, note_id, to, attachment=None, files=None, request_kind=
                 paused = _state(store, posted["work"]) != "open"      # this very ask can reach the message limit
                 made.append({"request_id": request_id(str(posted["work"]), posted["no"], who), "to": who, "ok": True,
                              "created": posted["created"], "listening": svc.listening(who), "thread": posted["ref"],
-                             "paused": paused,
+                             "paused": paused, **({"attached": attached} if attached else {}),
                              "thread_url": page_url(svc, conv.get("id"))})
             except Refused as exc:
                 no(who, (CONCLUDED if _concluded(conv.get("id")) else STOPPED) if exc.code == "closed" else
@@ -609,7 +621,9 @@ def words(made):
         elif m.get("ok") is True:
             lines.append(f"{name}: on thread {m['thread']}. " + (
                 "Its connection is up, so it should collect this within about half a minute." if m.get("listening")
-                else "Its connection has not been seen just now; the question waits on the thread until it is."))
+                else "Its connection has not been seen just now; the question waits on the thread until it is.") + (
+                " The diff was cut to fit one thread message; the rest is on GitHub." if (m.get("attached") or {}).get("cut")
+                else ""))
         else:
             lines.append(f"{name}: {m['error']}")
     url = next((m.get("thread_url") for m in made if m.get("thread_url")), None)
