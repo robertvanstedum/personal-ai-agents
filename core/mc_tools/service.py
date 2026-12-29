@@ -2157,9 +2157,16 @@ class ToolService:
         repo = getattr(self.github_api, "repo", None)
         pr_number = _pull_request_named(take, repo) or _pull_request_named(text, repo)
         if item is None and purpose == "review" and pr_number is None:
+            # 28 Dec (issue 1032): the log had the refusal code and not what was asked, and the owner had to ask a second
+            # time. What was passed is logged without content; the words send MC on to the plain ask in the same turn.
+            _log.info("mc tools: review refused review_needs_item to=%s item_id=absent pull_request=absent analysis_chars=%d "
+                      "note_chars=%d conversation=%s", to, len(take), len(text or ""), b.conversation_id)
             return result("refused", "review_needs_item", "A review names one Build Log item (item_id) or one pull request: write "
                           "\"PR <number>\" in your analysis and MiniMoi attaches that pull request's diff and head commit itself. "
-                          "Nothing was sent. If he named the agent and just wants his message passed on, use minimoi_agent_ask instead.")
+                          "Nothing was sent. If his message names the agent, do not stop here and do not hand it back to him: call "
+                          "minimoi_agent_ask now, in this same turn, with that agent. It needs no new message from him and passes "
+                          "his own words on. Then tell him in a few words that a review cannot yet carry this kind of thing, so "
+                          "you passed his message on instead. If his message names no agent, ask him which one.")
         pr = attachment = None
         if pr_number is not None and (purpose == "review" or item is None):   # chain break 18: the diff and commit, from GitHub
             from .github_api import pull_diff
