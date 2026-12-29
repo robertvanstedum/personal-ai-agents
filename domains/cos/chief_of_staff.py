@@ -273,58 +273,50 @@ _LIVE_PROMPT = """--- TODAY ---
 CACHE_STABLE_END = "<!-- minimoi-cache-stable-end -->"
 
 
+BUILD_DISCIPLINE_SHOWN = 15     # one Telegram stays readable; the rest are counted
+
+
 def _run_build_discipline_check() -> dict:
     """
-    Loop F — daily staleness check.
-    Flags spec_ready/in_build items past threshold as blocked.
-    Threshold from cos_context.json build_discipline.staleness_days (default 3).
+    Loop F: daily staleness report. Names the spec_ready / in_build items with no transition for longer than the
+    threshold (cos_context.json build_discipline.staleness_days, default 3) in one Telegram to the owner.
+
+    It reads only. Until 29 December 2026 it also marked each such item blocked, and it had failed on every run
+    (issue 1036: it used the database helper as a connection). The owner's decision on repairing it: report, and
+    leave the statuses alone; Master Craftsman owns the backlog now.
     """
     try:
         raw = json.loads(COS_CONTEXT_FILE.read_text())
-        threshold_days = raw.get("build_discipline", {}).get("staleness_days", 3)
+        threshold_days = int(raw.get("build_discipline", {}).get("staleness_days", 3))
     except Exception:
         threshold_days = 3
 
-    flagged = []
     try:
-        conn = _db()
-        with conn.cursor() as cur:
+        with _db() as conn, conn.cursor() as cur:
             cur.execute("""
-                SELECT id, COALESCE(spec_title, spec_file, file_path) AS title,
-                       status, last_transition_at
+                SELECT COALESCE(spec_title, spec_file, file_path) AS title, status,
+                       floor(extract(epoch FROM NOW() - last_transition_at) / 86400)::int AS days
                 FROM guild.design_log
                 WHERE status IN ('spec_ready','in_build')
-                  AND last_transition_at < NOW() - INTERVAL '%s days'
+                  AND last_transition_at < NOW() - make_interval(days => %s)
+                ORDER BY last_transition_at
             """, (threshold_days,))
-            stale = cur.fetchall()
-
-            for log_id, title, prev_status, _ in stale:
-                cur.execute(
-                    "UPDATE guild.design_log SET status='blocked', "
-                    "blocked_reason=%s, last_transition_at=NOW() WHERE id=%s",
-                    (f"stale: no progress in {threshold_days}+ days", log_id)
-                )
-                cur.execute(
-                    "INSERT INTO guild.design_log_transitions "
-                    "(design_log_id, from_status, to_status, triggered_by, reason) "
-                    "VALUES (%s,%s,'blocked','cos_staleness',%s)",
-                    (log_id, prev_status,
-                     f"stale: no progress in {threshold_days}+ days")
-                )
-                flagged.append(title)
-
-        conn.commit()
-        conn.close()
+            stale = [dict(row) for row in cur.fetchall()]
     except Exception as e:
         log.error("build_discipline_check error: %s", e)
         return {"flagged": [], "error": str(e)}
 
-    if flagged:
+    flagged = [row["title"] for row in stale]
+    if stale:
         import html as _html
+        shown = stale[:BUILD_DISCIPLINE_SHOWN]
+        more = len(stale) - len(shown)
         msg = (
-            f"⏰ <b>Build discipline:</b> {len(flagged)} item(s) stale "
-            f"({threshold_days}+ days) → flagged blocked\n"
-            + "\n".join(f"  • {_html.escape(str(t or '(untitled)'))}" for t in flagged)
+            f"⏰ <b>Build discipline:</b> {len(stale)} item(s) with no progress in {threshold_days}+ days. "
+            "Their status is unchanged.\n"
+            + "\n".join(f"  • {_html.escape(str(row['title'] or '(untitled)'))} "
+                        f"({_html.escape(str(row['status']))}, {row['days']} days)" for row in shown)
+            + (f"\n  and {more} more" if more else "")
             + f'\nReview at <a href="{_guild_url("/guild/build/queue")}">{_guild_url("/guild/build/queue")}</a>'
         )
         from utils.role import is_production
@@ -344,7 +336,7 @@ def _run_build_discipline_check() -> dict:
             except Exception:
                 pass
 
-    log.info("build_discipline_check: %d item(s) flagged stale", len(flagged))
+    log.info("build_discipline_check: %d item(s) stale, statuses unchanged", len(flagged))
     return {"flagged": flagged, "threshold_days": threshold_days}
 
 
