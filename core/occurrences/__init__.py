@@ -20,8 +20,9 @@ def enabled(environ=None) -> bool:
     return env.get(FLAG) == "1" and bool(os.environ.get("DATABASE_URL"))
 
 
-def store():
-    """This host's record. One short connection per call, as the supervision store does."""
+def record():
+    """This host's record. One short connection per call, as the supervision store does. Not named ``store``: that is
+    this package's module, and importing it would replace a function of the same name after its first call."""
     import psycopg2
 
     from .store import Occurrences

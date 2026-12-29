@@ -14,7 +14,8 @@ import re
 import time
 from datetime import datetime, timezone
 
-from . import enabled, store
+from . import enabled
+from . import record as open_record
 
 MAX_CHARS = 3600                       # the whole block
 EXCERPT = 240                          # characters of an ask, a result or a note shown in the block
@@ -200,7 +201,7 @@ def turn(reader, *, environ=None, notes_root=None, working_root=None, record=Non
     if record is None and not enabled(environ):
         return None
     try:
-        record = record or store()
+        record = record or open_record()
         if not record.ready():
             return None
         refresh(record, notes_root=notes_root, working_root=working_root)

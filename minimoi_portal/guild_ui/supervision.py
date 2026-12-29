@@ -152,7 +152,7 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
         if phase is None or not occurrences.enabled():
             return
         try:
-            record = occurrences.store()
+            record = occurrences.record()
             if not record.ready():
                 return
             record.heard("mac-sync")

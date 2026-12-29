@@ -85,7 +85,7 @@ def _occurrence(wanted, offset):
         return _answer("refused", "tool_unavailable", "The record of what happened is not connected here, so nothing was read.")
     number, listing = wanted
     try:
-        record = occurrences.store()
+        record = occurrences.record()
         lines, facts = (reading.unshown(record, "cos") if listing else
                         reading.one(record, "cos", number, offset if type(offset) is int and offset > 0 else 0))
     except LookupError:

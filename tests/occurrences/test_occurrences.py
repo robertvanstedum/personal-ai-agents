@@ -214,6 +214,13 @@ class ThePartnersOwnTools(unittest.TestCase):
             self.assertIsNone(told.turn("mc"))
             self.assertIsNone(told.turn("cos"))
 
+    def test_the_record_opens_every_time_in_a_service_that_stays_up(self):
+        # The opener once shared its name with the package's module, and failed from its second call on.
+        from core import occurrences
+        with mock.patch.dict(os.environ, {"DATABASE_URL": "postgresql://nobody@127.0.0.1:1/none"}):
+            first, second, third = occurrences.record(), occurrences.record(), occurrences.record()
+        self.assertTrue(all(type(r).__name__ == "Occurrences" for r in (first, second, third)))
+
     def test_a_record_that_cannot_be_read_never_stops_a_turn(self):
         class Broken:
             def ready(self):

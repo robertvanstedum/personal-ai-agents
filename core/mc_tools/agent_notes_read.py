@@ -179,7 +179,7 @@ def occurrence(note, start=1, now=None):
                       asked={"note": note}, total=None)
 
     def read():
-        record = occurrences.store()
+        record = occurrences.record()
         try:
             return reading.unshown(record, "mc") if listing else reading.one(record, "mc", number, max(start - 1, 0))
         except LookupError:

@@ -118,5 +118,5 @@ waking a partner between turns (step 5, not granted).
 | Switch on, per service | `MINIMOI_OCCURRENCES=1` on the portal and on Chief of Staff's scheduler, after both migrations |
 | Switch off | remove the setting and restart that service. The tables stay; nothing reads them |
 | Staging's sync on the Mac | `scripts/mc_host/install_supervision_sync_dev.sh` (keeps its token; rewrites its job with the two settings) |
-| What a partner would be handed now, without handing it | `python -c "from core.occurrences import store, told; r = store(); print(told.compose('mc', r.waiting('mc'), r.sources(), __import__('datetime').datetime.now(__import__('datetime').timezone.utc))[0])"` inside the service |
+| What a partner would be handed now, without handing it | `python -c "from core.occurrences import record, told; r = record(); print(told.compose('mc', r.waiting('mc'), r.sources(), __import__('datetime').datetime.now(__import__('datetime').timezone.utc))[0])"` inside the service |
 | Go back on a host | the previous container (`-prev`); the migrations add columns and tables only and can stay |
