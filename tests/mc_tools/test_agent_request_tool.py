@@ -151,7 +151,8 @@ class TypedRequestTests(Base):
         with self.assertLogs("mc_tools", level="INFO") as logs:
             r = self.call({"to": "claude-code", "purpose": "review", "analysis": "The brief, please: SECRET-ANALYSIS-WORDS."})
         self.assertEqual(r["code"], "review_needs_item")
-        for words in ("minimoi_agent_ask now, in this same turn", "needs no new message from him", "Nothing was sent"):
+        for words in ("minimoi_agent_ask now, in this same turn", "needs no new message from him", "Nothing was sent",
+                      "follows that call's own result", "when it refuses, nothing was sent", "do not repeat it"):
             self.assertIn(words, r["message"])
         line = next(l for l in logs.output if "review_needs_item" in l)
         for part in ("to=claude-code", "item_id=absent", "pull_request=absent", "analysis_chars="):

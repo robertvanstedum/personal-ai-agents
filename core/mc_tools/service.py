@@ -2165,8 +2165,11 @@ class ToolService:
                           "\"PR <number>\" in your analysis and MiniMoi attaches that pull request's diff and head commit itself. "
                           "Nothing was sent. If his message names the agent, do not stop here and do not hand it back to him: call "
                           "minimoi_agent_ask now, in this same turn, with that agent. It needs no new message from him and passes "
-                          "his own words on. Then tell him in a few words that a review cannot yet carry this kind of thing, so "
-                          "you passed his message on instead. If his message names no agent, ask him which one.")
+                          "his own words on. What you tell him then follows that call's own result and nothing else: only when it says "
+                          "the request was recorded do you say, in a few words, that a review cannot yet carry this kind of thing "
+                          "and that his message was passed on instead; when it refuses, nothing was sent, and you say that and "
+                          "why; when it could not confirm, say that and do not repeat it. If his message names no agent, ask him "
+                          "which one.")
         pr = attachment = None
         if pr_number is not None and (purpose == "review" or item is None):   # chain break 18: the diff and commit, from GitHub
             from .github_api import pull_diff
