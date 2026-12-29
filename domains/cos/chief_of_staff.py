@@ -866,8 +866,30 @@ def _catch_up_for(binding: dict):
         except Exception:
             record = None
         if not isinstance(record, dict) or record.get("uat"):
-            return None
-    return _catch_up().turn()
+            return _with_happened(None, keep=False)
+    return _with_happened(_catch_up().turn())
+
+
+def _with_happened(told, *, keep=True):
+    """Central information flow, step 0 (INIT-2026-0038, spec v0.2 section 6): what the development team did since
+    Chief of Staff last read goes in front of the catch-up, and moves her place only once she has answered. Reading
+    only: her route for giving work to a builder is still Master Craftsman. ``keep=False`` (a staging UAT chat): she is
+    shown it and her place stays where it was. Off, unreadable or nothing new: the catch-up alone, as before."""
+    try:
+        from core.occurrences.told import turn
+        happened = turn("cos", working_root=os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None)
+    except Exception:
+        happened = None
+    if happened is None:
+        return told
+    from domains.cos.catch_up import Told
+
+    def settle(arrived):
+        if keep:
+            happened.settle(arrived)
+        if told is not None:
+            told.settle(arrived)
+    return Told("\n\n".join(part for part in (happened.text, told.text if told is not None else "") if part), settle)
 
 
 def _mc_answers_for(binding: dict) -> str:

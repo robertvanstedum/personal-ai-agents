@@ -33,6 +33,10 @@ class Refused(Exception):
 def check(args) -> dict:
     """The arguments of one reading, with ``since`` as the register writes its times, or Refused. Reads nothing."""
     if "note" in args:
+        from core.occurrences.reading import parse as occurrence_reference
+        if occurrence_reference(args["note"]) is not None and set(args) <= {"note", "start"}:
+            # "o-<number>" or "o-unshown": the record of what happened; start is where to read a long one from
+            return {"note": args["note"], "start": args.get("start", 1)}
         if len(args) > 1:
             raise Refused("tool_arguments_invalid", "With note, give nothing else. Nothing was read.")
         if not register.valid_id(args["note"]):
@@ -160,3 +164,31 @@ def one(root, note, now=None):
     if row["ref"]:
         lines.append(f"It points to “{row['ref']}”.")
     return r.done(lines, asked={"note": note}, total=1, notes=[row])
+
+
+def occurrence(note, start=1, now=None):
+    """Central information flow, step 0 (INIT-2026-0038): a reference that is an occurrence's reads the record of what
+    happened, one whole or the list of those not shown. Until that record is on the work-thread log this tool is how
+    Master Craftsman recovers an original. ``start`` is the character a long one is read from."""
+    from core import occurrences
+    from core.occurrences import reading
+    r = _Reading("occurrences")
+    number, listing = reading.parse(note)
+    if not occurrences.enabled():
+        return r.done(["The record of what happened is not connected here: what is in it is unknown, not nothing."],
+                      asked={"note": note}, total=None)
+
+    def read():
+        record = occurrences.store()
+        try:
+            return reading.unshown(record, "mc") if listing else reading.one(record, "mc", number, max(start - 1, 0))
+        except LookupError:
+            return "missing"
+    got = r.read("the record of what happened", read)
+    if got == "missing":
+        raise Refused("note_not_found", reading.NOT_HERE)
+    if got is None:
+        return r.done(["The record of what happened could not be read: that does not mean nothing happened."],
+                      asked={"note": note}, total=None)
+    lines, facts = got
+    return r.done(lines, asked={"note": note}, total=1, **facts)

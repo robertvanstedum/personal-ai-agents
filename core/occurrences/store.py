@@ -1,0 +1,221 @@
+"""The occurrences record in Postgres: what arrives, what each partner was handed, what it opened.
+
+Guarantees:
+* An occurrence is written once. The same thing arriving twice (same source, id and revision) is one row.
+* Nothing is edited. A fuller copy of an exchange is a new row that names the row it replaces.
+* A partner's place moves only by ``hand``: rows it was handed on a turn it answered. Opening is recorded apart.
+* Every read filters on ``readers`` in the query, so a row a partner may not see never leaves the database for it.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+
+from . import READERS
+
+WINDOW_DAYS = 14                 # news older than this is not counted as waiting; it stays openable
+FIRST_CONNECTION = timedelta(hours=24)
+
+_FIELDS = ("no, source, source_id, revision, sort, author, recipient, happened_at, arrived_at, body_chars, "
+           "body_sha256, whole, pointer, relations")
+_WAITING = """FROM guild.occurrences o WHERE NOT o.baseline AND %(reader)s = ANY(o.readers)
+    AND o.no > %(from_no)s AND o.arrived_at > clock_timestamp() - make_interval(days => %(days)s)
+    AND NOT EXISTS (SELECT 1 FROM guild.occurrence_handed h WHERE h.reader = %(reader)s AND h.no = o.no)"""
+
+
+def _reader(reader):
+    if reader not in READERS:
+        raise ValueError("reader")
+    return reader
+
+
+class Occurrences:
+    def __init__(self, connect):
+        self.connect = connect
+
+    def _run(self, fn):
+        from psycopg2.extras import RealDictCursor
+        conn = self.connect()
+        conn.autocommit = False
+        try:
+            with conn:
+                with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                    return fn(cur)
+        finally:
+            conn.close()
+
+    def ready(self) -> bool:
+        """True once migration 001 is applied here. Before that every caller does nothing."""
+        def q(cur):
+            cur.execute("SELECT to_regclass('guild.occurrences') IS NOT NULL AND "
+                        "to_regclass('guild.occurrence_handed') IS NOT NULL AS present")
+            return bool(cur.fetchone()["present"])
+        return self._run(q)
+
+    # ---- sources ------------------------------------------------------------------------------------------------
+    def heard(self, source, at=None):
+        """This source was heard from at ``at`` (now when None). Never moves backwards."""
+        def q(cur):
+            cur.execute("""INSERT INTO guild.occurrence_sources (source, heard_at)
+                VALUES (%s, COALESCE(%s, clock_timestamp()))
+                ON CONFLICT (source) DO UPDATE SET heard_at = GREATEST(guild.occurrence_sources.heard_at, EXCLUDED.heard_at)""",
+                        (source, at))
+        self._run(q)
+
+    def sources(self) -> dict:
+        def q(cur):
+            cur.execute("SELECT source, heard_at, clock_timestamp() AS now FROM guild.occurrence_sources")
+            return {r["source"]: r for r in cur.fetchall()}
+        return self._run(q)
+
+    @staticmethod
+    def _first(cur, source) -> bool:
+        cur.execute("SELECT NOT EXISTS (SELECT 1 FROM guild.occurrences WHERE source = %s) AS first", (source,))
+        return bool(cur.fetchone()["first"])
+
+    def ingest_exchanges(self) -> int:
+        """Every exchange the Mac's sync has stored and this record does not hold yet becomes an occurrence, in the
+        order it arrived. A row stored whole after an earlier 600-character cut is a new occurrence that replaces it."""
+        def q(cur):
+            cur.execute("SELECT to_regclass('guild.supervision_exchanges') IS NOT NULL AS present")
+            if not cur.fetchone()["present"]:
+                return 0
+            cur.execute("""SELECT count(*) AS n FROM information_schema.columns WHERE table_schema = 'guild'
+                AND table_name = 'supervision_exchanges' AND column_name IN ('chars', 'sha256', 'cut', 'rel')""")
+            if cur.fetchone()["n"] != 4:
+                return 0                                   # migration 005 not applied: exchanges are still cut
+            first = self._first(cur, "exchange")
+            cur.execute("""INSERT INTO guild.occurrences (source, source_id, revision, sort, author, recipient, happened_at,
+                    arrived_at, body, body_chars, body_sha256, whole, pointer, relations, baseline)
+                SELECT 'exchange', e.event_key, COALESCE(e.sha256, ''), 'message', e.actor, e.recipient, e.at, e.received_at,
+                    e.text, COALESCE(e.chars, length(e.text)), e.sha256,
+                    CASE WHEN e.sha256 IS NULL THEN length(e.text) < 600 ELSE NOT COALESCE(e.cut, false) END,
+                    'the request ledger on the owner''s Mac, request ' || e.request_id,
+                    jsonb_strip_nulls(jsonb_build_object('request', e.request_id, 'entry', e.kind,
+                        'reply_to', CASE WHEN e.kind <> 'ask' THEN e.request_id || ':ask' END,
+                        'replaces', (SELECT p.no FROM guild.occurrences p WHERE p.source = 'exchange'
+                                     AND p.source_id = e.event_key AND p.revision = '' AND e.sha256 IS NOT NULL)))
+                        || COALESCE(e.rel, '{}'::jsonb),
+                    %s AND e.at < clock_timestamp() - %s
+                FROM guild.supervision_exchanges e
+                WHERE e.received_at > clock_timestamp() - make_interval(days => %s)
+                  AND NOT EXISTS (SELECT 1 FROM guild.occurrences o WHERE o.source = 'exchange'
+                                  AND o.source_id = e.event_key AND o.revision = COALESCE(e.sha256, ''))
+                ORDER BY e.id
+                ON CONFLICT (source, source_id, revision) DO NOTHING""", (first, FIRST_CONNECTION, WINDOW_DAYS * 4))
+            return cur.rowcount
+        return self._run(q)
+
+    def ingest_notes(self, notes) -> int:
+        """``notes``: the register's notes as it reads them (core/mc_notes/register.all_notes). Each is one occurrence;
+        a note is never revised, so its id is enough. The note's own fields travel as they are."""
+        from hashlib import sha256
+
+        def q(cur):
+            first = self._first(cur, "note")
+            cur.execute("SELECT source_id FROM guild.occurrences WHERE source = 'note'")
+            held = {r["source_id"] for r in cur.fetchall()}
+            now, added = datetime.now(timezone.utc), 0
+            for n in notes:
+                if n["id"] in held:
+                    continue
+                text = str(n.get("text") or "")
+                try:
+                    at = datetime.strptime(str(n.get("at")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                except ValueError:
+                    at = None
+                own = {k: n[k] for k in ("said_by", "for", "topic", "ref", "host") if isinstance(n.get(k), str) and n[k]}
+                if isinstance(n.get("replaces"), list) and n["replaces"]:
+                    own["replaces_notes"] = [str(i)[:40] for i in n["replaces"][:20]]
+                cur.execute("""INSERT INTO guild.occurrences (source, source_id, sort, author, happened_at, body, body_chars,
+                        body_sha256, whole, pointer, relations, baseline)
+                    VALUES ('note', %s, 'note', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (source, source_id, revision) DO NOTHING""",
+                            (n["id"], str(n.get("by") or "")[:64], at, text[:64000], len(text),
+                             sha256(text.encode()).hexdigest(), len(text) <= 64000,
+                             "the agents' note register, note " + n["id"], json.dumps(own),
+                             first and (at is None or now - at > FIRST_CONNECTION)))
+                added += cur.rowcount
+            return added
+        return self._run(q)
+
+    def ingest_files(self, rows, checked=None) -> int:
+        """``rows``: the working-files index rows ({path, rev, size, hash, ref, modified, client_modified}). A file at a
+        revision this record has not seen is one occurrence. The file itself stays where it is: the pointer is its
+        path, and the working-files lookup opens it under that lookup's own grant check."""
+        def q(cur):
+            first = self._first(cur, "file")
+            cur.execute("SELECT source_id, revision FROM guild.occurrences WHERE source = 'file'")
+            held = {(r["source_id"], r["revision"]) for r in cur.fetchall()}
+            added = 0
+            for f in rows:
+                path, rev = f.get("path"), f.get("rev")
+                if not isinstance(path, str) or not isinstance(rev, str) or f.get("held") or (path, rev) in held \
+                        or not 0 < len(path) <= 600 or len(rev) > 128:
+                    continue
+                own = {"ref": f.get("ref"), "hash": f.get("hash"), "bytes": f.get("size")}
+                cur.execute("""INSERT INTO guild.occurrences (source, source_id, revision, sort, happened_at, body_chars,
+                        whole, pointer, relations, baseline)
+                    VALUES ('file', %s, %s, 'file revision', %s, 0, true, %s, %s, %s)
+                    ON CONFLICT (source, source_id, revision) DO NOTHING""",
+                            (path, rev, f.get("client_modified") or f.get("modified"), "working files: " + path,
+                             json.dumps({k: v for k, v in own.items() if v is not None}), first))
+                added += cur.rowcount
+            if checked is not None:
+                cur.execute("""INSERT INTO guild.occurrence_sources (source, heard_at) VALUES ('working-files', to_timestamp(%s))
+                    ON CONFLICT (source) DO UPDATE SET heard_at = GREATEST(guild.occurrence_sources.heard_at, EXCLUDED.heard_at)""",
+                            (checked,))
+            return added
+        return self._run(q)
+
+    # ---- a partner's place --------------------------------------------------------------------------------------
+    @staticmethod
+    def _from(cur, reader) -> int:
+        """Where this partner started. A partner seen for the first time starts a day back, not at the beginning."""
+        cur.execute("""INSERT INTO guild.occurrence_readers (reader, from_no)
+            SELECT %s, COALESCE((SELECT max(no) FROM guild.occurrences WHERE arrived_at < clock_timestamp() - %s), 0)
+            ON CONFLICT (reader) DO NOTHING""", (reader, FIRST_CONNECTION))
+        cur.execute("SELECT from_no FROM guild.occurrence_readers WHERE reader = %s", (reader,))
+        return cur.fetchone()["from_no"]
+
+    def waiting(self, reader, limit=300) -> dict:
+        """What arrived for this partner and was never handed to it: the newest ``limit`` rows with a body excerpt,
+        how many there are in all, and the oldest of them. Reads only; moves nothing."""
+        _reader(reader)
+
+        def q(cur):
+            args = {"reader": reader, "from_no": self._from(cur, reader), "days": WINDOW_DAYS}
+            cur.execute(f"SELECT count(*) AS n, min(o.arrived_at) AS oldest {_WAITING}", args)
+            total = cur.fetchone()
+            cur.execute(f"SELECT {_FIELDS}, left(o.body, 700) AS excerpt {_WAITING} ORDER BY o.no DESC LIMIT %(limit)s",
+                        dict(args, limit=limit))
+            return {"rows": cur.fetchall(), "total": total["n"], "oldest": total["oldest"]}
+        return self._run(q)
+
+    def hand(self, reader, numbers) -> int:
+        """These rows were handed to this partner on a turn it answered."""
+        _reader(reader)
+        numbers = sorted({int(n) for n in numbers})
+        if not numbers:
+            return 0
+
+        def q(cur):
+            cur.execute("""INSERT INTO guild.occurrence_handed (reader, no)
+                SELECT %s, o.no FROM guild.occurrences o WHERE o.no = ANY(%s) AND %s = ANY(o.readers)
+                ON CONFLICT (reader, no) DO NOTHING""", (reader, numbers, reader))
+            return cur.rowcount
+        return self._run(q)
+
+    def one(self, reader, no) -> dict | None:
+        """One occurrence whole, for a partner allowed to see it, and the fact that it opened it. None: not there, or
+        not this partner's to see; the two are not told apart."""
+        _reader(reader)
+
+        def q(cur):
+            cur.execute(f"SELECT {_FIELDS}, body FROM guild.occurrences o WHERE o.no = %s AND %s = ANY(o.readers)",
+                        (no, reader))
+            row = cur.fetchone()
+            if row is not None:
+                cur.execute("INSERT INTO guild.occurrence_opened (reader, no) VALUES (%s, %s)", (reader, no))
+            return row
+        return self._run(q)

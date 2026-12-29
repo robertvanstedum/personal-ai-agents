@@ -3504,7 +3504,35 @@ def _with_files(text: str, files) -> str:
 def _agent_state(conv):
     """What the agents have reported on THIS conversation's requests, for the next MC turn (None when there is nothing, or the switch is off)."""
     from .agent_ask import turn_state
-    return turn_state(conv)
+    state = turn_state(conv)
+    # Central information flow, step 0 (INIT-2026-0038, spec v0.2 section 6): what the development team did since he
+    # last read rides with the agents' status and is marked with it. Not in a turn that only voices a platform
+    # outcome, and never a reason for a turn to fail.
+    try:
+        from flask import has_app_context
+        from core import occurrences
+        if not occurrences.enabled() or (has_app_context() and getattr(g, "mc_platform_outcome", None) is not None):
+            return state
+        from core.mc_notes import mirror
+        from core.occurrences.told import turn
+        notes = mirror.folder(getattr(getattr(cfg().get("services"), "store", None), "folder", None))
+        happened = turn("mc", notes_root=notes, working_root=os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None)
+    except Exception:
+        _mc_log().warning("what happened since MC last read was not added to a message")
+        return state
+    return state if happened is None else _WithHappened(state, happened)
+
+
+class _WithHappened:
+    """The agents' status and what happened since Master Craftsman last read: one text, one mark()."""
+
+    def __init__(self, state, happened):
+        self._parts = [part for part in (state, happened) if part is not None]
+        self.text = "\n\n".join(part.text for part in self._parts)
+
+    def mark(self):
+        for part in self._parts:
+            part.mark()
 
 
 def _hear_marks(conv, principal, note, note_id):

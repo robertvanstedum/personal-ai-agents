@@ -38,6 +38,8 @@ cat > "$PLIST" <<EOF
     <key>MINIMOI_SUPERVISION_DIR</key><string>$ROOT</string>
     <key>MINIMOI_SUPERVISION_KEYCHAIN_ACCOUNT</key><string>sync_token_dev</string>
     <key>MINIMOI_SUPERVISION_RELAY_ONLY</key><string>1</string>
+    <key>MINIMOI_SUPERVISION_EXCHANGES</key><string>1</string>
+    <key>MINIMOI_SUPERVISION_EXCHANGE_TEXT</key><string>whole</string>
     <key>MINIMOI_AGENT_REQUESTS_DIR</key><string>$HOME/minimoi-staging/data/guild/agent_requests</string>
     <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
   </dict>

@@ -145,6 +145,25 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
             raise Refused("request_invalid") from None
         return {"ok": True}
 
+    def arrived(phase, body, out):
+        """Central information flow, step 0 (INIT-2026-0038): what the Mac's sync just brought joins the record both
+        partners read from, and the sync is marked as heard from. Never fails the sync's call."""
+        from core import occurrences
+        if phase is None or not occurrences.enabled():
+            return
+        try:
+            record = occurrences.store()
+            if not record.ready():
+                return
+            record.heard("mac-sync")
+            if phase == "report" and body.get("exchanges"):
+                record.ingest_exchanges()
+            if phase == "notes" and notes is not None and any(f.get("text") for f in body["files"]):
+                from core.mc_notes import register
+                record.ingest_notes(register.all_notes(str(notes)))
+        except Exception as exc:
+            _log.warning("occurrences: what the sync brought was not recorded (%s)", type(exc).__name__)
+
     def work(body, **kw):
         """The store's answer; around it, the notes of reported alerts: posted after a report stored them, and any
         not kept yet tried again before a pull reads which alerts it may acknowledge (#778)."""
@@ -154,7 +173,9 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
         if phase == "notes":                    # the agents' notes for Master Craftsman: files only, no database (section 17)
             if notes is None or set(body) != {"phase", "files"}:
                 raise Refused("request_invalid")
-            return {"notes": mirror.receive(notes, body["files"])}
+            held = {"notes": mirror.receive(notes, body["files"])}
+            arrived(phase, body, held)
+            return held
         s = store_factory()
         if post is not None and phase == "pull":
             post(s)
@@ -172,6 +193,8 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
             work_threads.tick(ledger_root, send=False)
         if post is not None and phase == "report" and out.get("connection_alerts"):
             post(s)
+        if phase in ("report", "pull"):
+            arrived(phase, body, out)
         return out
     handler = (lambda body: work(body, relay=relay)) if relay is not None else (lambda body: work(body))   # noqa: E731
     credentials = _credentials(environ, digest)

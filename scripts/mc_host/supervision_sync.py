@@ -41,6 +41,11 @@ RELAY_ONLY = os.environ.get("MINIMOI_SUPERVISION_RELAY_ONLY") == "1"
 # #778 on staging: a relay-only sync may still carry the connection managers' alerts and health up and Master
 # Craftsman's acknowledgements down, so the first-line path can be tried before production (the owner, 4 Dec).
 CONNECTIONS = not RELAY_ONLY or os.environ.get("MINIMOI_SUPERVISION_CONNECTIONS") == "1"
+# Central information flow, step A (INIT-2026-0038, spec v0.2): a relay-only sync may carry the agents' exchanges too,
+# and a sync told so carries each one whole. A host must hold migration 005 before its sync is told "whole": the older
+# door refuses a report with a text over 600 characters, and with it everything else in that report.
+EXCHANGES = not RELAY_ONLY or os.environ.get("MINIMOI_SUPERVISION_EXCHANGES") == "1"
+WHOLE = os.environ.get("MINIMOI_SUPERVISION_EXCHANGE_TEXT") == "whole"
 ROOT = Path(os.environ.get("MINIMOI_SUPERVISION_DIR") or Path.home() / ".minimoi" / "supervision")
 LEDGER = Path(os.environ.get("MINIMOI_AGENT_REQUESTS_DIR") or Path.home() / "minimoi-staging/data/guild/agent_requests")
 CODEX_LEDGER = os.environ.get("MINIMOI_DEV_CODEX_LEDGER")
@@ -80,6 +85,8 @@ EXCHANGE_ACTORS = ("mc", "claude-code", "codex", "grok", "robert")
 REPLY_KINDS = ("receipt", "progress", "result", "needs_you", "cancel")
 WINDOW_S = 7 * 86400          # only requests touched in the last week are read
 MAX_EXCHANGES = 50
+EXCHANGE_TEXT_MAX = 64000     # characters of one exchange a host keeps (core/supervision/store.EXCHANGE_TEXT_MAX)
+EXCHANGE_BYTES = 150000       # one report of whole exchanges stays well under the door's 256 KiB body bound
 # The relay, as production checks it (core/supervision/relay.py).
 RECIPIENTS = ("claude-code", "codex", "grok")
 RELAY_ACTORS = ("mc", "claude-code", "codex", "grok")
@@ -169,10 +176,40 @@ def _epoch(stamp):
     return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
 
 
+def _entry(text, req=None, req_dir=None):
+    """The words of one exchange as this sync carries them. Cut to 600 characters unless told "whole"; whole, it also
+    says how long the original is and its SHA-256, the request's own links, and ``cut`` when what travels is not
+    exactly the original (longer than a host keeps, or holding a character the door refuses)."""
+    text = text if isinstance(text, str) else ""
+    if not WHOLE:
+        return {"text": text[:600]}
+    sent = _CTRL.sub("\ufffd", text).encode("utf-8", "replace").decode("utf-8")[:EXCHANGE_TEXT_MAX]
+    out = {"text": sent, "chars": len(text), "sha256": hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest(),
+           "cut": sent != text}
+    rel = {}
+    if req is not None:
+        if isinstance(req.get("thread"), str) and _THREAD.fullmatch(req["thread"]):
+            rel["thread"] = req["thread"]
+        if isinstance(req.get("conversation_id"), str) and _CID.match(req["conversation_id"]):
+            rel["conversation"] = req["conversation_id"]
+        if req.get("origin") in RELAYED_ORIGINS:
+            rel["origin"] = req["origin"]
+        try:
+            attached = req_dir / ATTACHMENT_FILE
+            if not attached.is_symlink() and attached.is_file():
+                rel["attachment_bytes"] = attached.stat().st_size     # the attached text itself stays on this Mac
+        except OSError:
+            pass
+    if rel:
+        out["rel"] = rel
+    return out
+
+
 def exchanges(sent_keys, now):
     """New ledger entries from both ledgers (the shared one, then the MC worker's), oldest first: each request's ask,
-    then the recipient's replies; a request in both is read once. Never more than MAX_EXCHANGES per sync; a damaged
-    file is skipped, never guessed at. So is an exchange with a party production does not record."""
+    then the recipient's replies; a request in both is read once. Never more than MAX_EXCHANGES per sync, nor more
+    than EXCHANGE_BYTES of them; a damaged file is skipped, never guessed at. So is an exchange with a party
+    production does not record."""
     found, seen = [], set()
     for ledger in (LEDGER, WORKER_LEDGER):
         folder = ledger / "requests"
@@ -191,15 +228,21 @@ def exchanges(sent_keys, now):
                     continue
                 if f"{rid}:ask" not in sent_keys:
                     found.append({"request_id": rid, "event_id": "ask", "kind": "ask", "actor": frm, "to": to,
-                                  "at": _epoch(req["created_at"]), "text": (req.get("action") or "")[:600]})
+                                  "at": _epoch(req["created_at"]), **_entry(req.get("action"), req, req_dir)})
                 for ev in _events(req_dir):
                     if ev.get("kind") in REPLY_KINDS and ev.get("actor") in EXCHANGE_ACTORS and f"{rid}:{ev.get('event_id')}" not in sent_keys:
                         found.append({"request_id": rid, "event_id": ev["event_id"], "kind": ev["kind"],
                                       "actor": ev.get("actor"), "to": frm, "at": _epoch(ev["at"]),
-                                      "text": (ev.get("text") or "")[:600]})
+                                      **_entry(ev.get("text"))})
             except (OSError, KeyError, ValueError, TypeError):
                 continue
-    return sorted(found, key=lambda e: e["at"])[:MAX_EXCHANGES]
+    out, size = [], 0
+    for e in sorted(found, key=lambda e: e["at"])[:MAX_EXCHANGES]:
+        size += len(json.dumps(e))
+        if out and size > EXCHANGE_BYTES:
+            break                                  # the rest goes with the next pass, in order
+        out.append(e)
+    return out
 
 
 def _events(req_dir):
@@ -229,8 +272,11 @@ def _remember(name, have, new, keep=5000):
         _publish(ROOT / name, sorted(have | new)[-keep:])
 
 
+SENT_FILE = "exchanges-sent-whole.json" if WHOLE else "exchanges-sent.json"   # whole: each goes once more, whole
+
+
 def _sent_keys():
-    return _keys("exchanges-sent.json")
+    return _keys(SENT_FILE)
 
 
 # ── the relay: the ledger's own create, mirrored (core/agent_requests/ledger.create_request) ─────────────────────
@@ -654,7 +700,7 @@ def up(secret, now=None):
     now = now or time.time()
     stops, asks = ([], []) if RELAY_ONLY else (_pending("stops", 20), _pending("asks", 5))
     seen = _sent_keys()
-    news = [] if RELAY_ONLY else exchanges(seen, now)
+    news = exchanges(seen, now) if EXCHANGES else []
     answer = {}
     if stops or asks or news:
         body = {"phase": "report", "stops": [json.loads(f.read_text()) for f in stops],
@@ -662,7 +708,7 @@ def up(secret, now=None):
         answer = call(body, secret)
         if answer.get("exchanges"):
             keep = sorted(seen | set(answer["exchanges"]))[-5000:]
-            _publish(ROOT / "exchanges-sent.json", keep)
+            _publish(ROOT / SENT_FILE, keep)
         sent = ROOT / "sent"
         sent.mkdir(parents=True, exist_ok=True, mode=0o700)
         for f in stops + asks:
