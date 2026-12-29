@@ -76,7 +76,7 @@ def fetch_url_metadata(url: str, timeout: int = 10) -> Dict[str, str]:
         return {'title': '', 'preview': ''}
 
 
-def fetch_destination_text(url: str, tweet_text: str, timeout: int = 15) -> dict:
+def fetch_destination_text(url: str, tweet_text: str, timeout: int = 15, max_chars: int = 2000) -> dict:
     """
     Fetch readable article body from a destination URL using <p> tag extraction.
 
@@ -116,7 +116,7 @@ def fetch_destination_text(url: str, tweet_text: str, timeout: int = 15) -> dict
             for p in soup.find_all('p')
             if len(p.get_text(strip=True)) > 40
         ]
-        body_text = ' '.join(paragraphs)[:2000]  # cap for scoring context
+        body_text = ' '.join(paragraphs)[:max_chars]  # 2,000 is the cap for scoring context; a scan asks for more
 
         if len(body_text) < 100:
             error = f'Body too short ({len(body_text)} chars) — likely paywall or JS-rendered'
