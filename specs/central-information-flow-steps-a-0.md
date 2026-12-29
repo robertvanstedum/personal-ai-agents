@@ -48,7 +48,11 @@ row.
 | The owner's working files | the working-files copy shows a file at a revision not seen before | none: the pointer is the path, and the working-files lookup opens it under its own grant check |
 | The Mac's sync itself | every call | not an occurrence: the time it was last heard from |
 
-What a source already held when it was first connected is kept and can be opened, but is not handed as news.
+What counts as news for a partner is decided by when a thing happened: a partner starts one day before its first
+turn, and anything that happened earlier is history for it, openable but never handed, however late a source brings
+it. Something written while the Mac was away is news when it arrives, with both times. The record is brought up to
+what the host holds when the Mac's sync brings something, every half minute while it calls, and at the start of a
+partner's turn.
 
 **A partner's turn.** Before Master Craftsman or Chief of Staff answers the owner, the platform adds what arrived
 since that partner last read (`core/occurrences/told.py`): newest first while it fits in 3,600 characters, one line
@@ -89,8 +93,8 @@ No tool definition, rule or agent container changed.
 
 ## 5. Tests
 
-`tests/occurrences/test_occurrences.py` (23, no database) and `tests/occurrences/test_occurrences_postgres.py` (7,
-on a disposable PostgreSQL). Run on 29 December: 30 passed. Also run and passed: the tests that touch the sync, the
+`tests/occurrences/test_occurrences.py` (24, no database) and `tests/occurrences/test_occurrences_postgres.py` (9,
+on a disposable PostgreSQL). Run on 29 December: 33 passed. Also run and passed: the tests that touch the sync, the
 supervision store, the note register, Chief of Staff's catch-up, turn service and tools, and Master Craftsman's tools
 (1,560 passed, 563 skipped). One existing test,
 `test_connection_alerts_postgres.py::test_migration_004_runs_again...`, fails when run after other files and passes
@@ -108,7 +112,8 @@ alone; it does not touch this change. The complete suite was not run.
 3. **An attached text is not carried.** A request may have a text file attached on the Mac (up to 64 KB). Only its
    size travels. A partner cannot recover it yet, and the record says an attachment exists.
 
-Also not in this build: a file that was removed; the server posting silence as an occurrence of its own (step 4);
+Also not in this build: a clock on the server, so with the Mac silent a changed file joins the record only at a
+partner's next turn; a file that was removed; the server posting silence as an occurrence of its own (step 4);
 waking a partner between turns (step 5, not granted).
 
 ## 7. Operating it
@@ -119,4 +124,4 @@ waking a partner between turns (step 5, not granted).
 | Switch off | remove the setting and restart that service. The tables stay; nothing reads them |
 | Staging's sync on the Mac | `scripts/mc_host/install_supervision_sync_dev.sh` (keeps its token; rewrites its job with the two settings) |
 | What a partner would be handed now, without handing it | `python -c "from core.occurrences import record, told; r = record(); print(told.compose('mc', r.waiting('mc'), r.sources(), __import__('datetime').datetime.now(__import__('datetime').timezone.utc))[0])"` inside the service |
-| Go back on a host | the previous container (`-prev`); the migrations add columns and tables only and can stay |
+| Go back on a host | the container that ran before this build; the migrations add columns and tables only and can stay. First take the two settings off the Mac's sync for that host, or the older portal refuses its reports |

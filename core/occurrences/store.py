@@ -19,7 +19,8 @@ FIRST_CONNECTION = timedelta(hours=24)
 _FIELDS = ("no, source, source_id, revision, sort, author, recipient, happened_at, arrived_at, body_chars, "
            "body_sha256, whole, pointer, relations")
 _WAITING = """FROM guild.occurrences o WHERE NOT o.baseline AND %(reader)s = ANY(o.readers)
-    AND o.no > %(from_no)s AND o.arrived_at > clock_timestamp() - make_interval(days => %(days)s)
+    AND COALESCE(o.happened_at, o.arrived_at) > %(from_at)s
+    AND o.arrived_at > clock_timestamp() - make_interval(days => %(days)s)
     AND NOT EXISTS (SELECT 1 FROM guild.occurrence_handed h WHERE h.reader = %(reader)s AND h.no = o.no)"""
 
 
@@ -170,13 +171,12 @@ class Occurrences:
 
     # ---- a partner's place --------------------------------------------------------------------------------------
     @staticmethod
-    def _from(cur, reader) -> int:
-        """Where this partner started. A partner seen for the first time starts a day back, not at the beginning."""
-        cur.execute("""INSERT INTO guild.occurrence_readers (reader, from_no)
-            SELECT %s, COALESCE((SELECT max(no) FROM guild.occurrences WHERE arrived_at < clock_timestamp() - %s), 0)
-            ON CONFLICT (reader) DO NOTHING""", (reader, FIRST_CONNECTION))
-        cur.execute("SELECT from_no FROM guild.occurrence_readers WHERE reader = %s", (reader,))
-        return cur.fetchone()["from_no"]
+    def _from(cur, reader):
+        """When this partner started. A partner seen for the first time starts a day back, not at the beginning: what
+        happened before that is history for it, also when a source brings it late."""
+        cur.execute("INSERT INTO guild.occurrence_readers (reader) VALUES (%s) ON CONFLICT (reader) DO NOTHING", (reader,))
+        cur.execute("SELECT from_at FROM guild.occurrence_readers WHERE reader = %s", (reader,))
+        return cur.fetchone()["from_at"]
 
     def waiting(self, reader, limit=300) -> dict:
         """What arrived for this partner and was never handed to it: the newest ``limit`` rows with a body excerpt,
@@ -184,7 +184,7 @@ class Occurrences:
         _reader(reader)
 
         def q(cur):
-            args = {"reader": reader, "from_no": self._from(cur, reader), "days": WINDOW_DAYS}
+            args = {"reader": reader, "from_at": self._from(cur, reader), "days": WINDOW_DAYS}
             cur.execute(f"SELECT count(*) AS n, min(o.arrived_at) AS oldest {_WAITING}", args)
             total = cur.fetchone()
             cur.execute(f"SELECT {_FIELDS}, left(o.body, 700) AS excerpt {_WAITING} ORDER BY o.no DESC LIMIT %(limit)s",

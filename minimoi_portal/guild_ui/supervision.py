@@ -156,11 +156,12 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
             if not record.ready():
                 return
             record.heard("mac-sync")
-            if phase == "report" and body.get("exchanges"):
-                record.ingest_exchanges()
-            if phase == "notes" and notes is not None and any(f.get("text") for f in body["files"]):
-                from core.mc_notes import register
-                record.ingest_notes(register.all_notes(str(notes)))
+            from core.occurrences.told import refresh
+            brought = (phase == "report" and body.get("exchanges")) or (phase == "notes" and any(f.get("text") for f in body["files"]))
+            # What this call brought goes in now; otherwise the record is brought up to the host every half minute,
+            # which is also how a working file at a new revision joins it between a partner's turns.
+            refresh(record, notes_root=notes, working_root=os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None,
+                    every_s=0 if brought else 30)
         except Exception as exc:
             _log.warning("occurrences: what the sync brought was not recorded (%s)", type(exc).__name__)
 

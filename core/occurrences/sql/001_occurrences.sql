@@ -3,7 +3,8 @@
 --
 --   occurrences         one row per thing that happened at one place and time. Never edited: a correction or a
 --                       fuller copy is a new row that names the one it replaces (relations.replaces).
---   occurrence_readers  where each partner started reading.
+--   occurrence_readers  when each partner started reading. What happened more than a day before that is history
+--                       for it: openable, never handed as news, however late it arrives.
 --   occurrence_handed   what was handed to a partner on a turn it answered. Only this moves a partner's place.
 --   occurrence_opened   what a partner opened whole. Kept apart from handed (spec section 6, point 2).
 --   occurrence_sources  when each source was last heard from, so silence can be said.
@@ -36,9 +37,12 @@ CREATE TABLE IF NOT EXISTS guild.occurrences (
 CREATE INDEX IF NOT EXISTS occurrences_news ON guild.occurrences (no DESC) WHERE NOT baseline;
 CREATE TABLE IF NOT EXISTS guild.occurrence_readers (
     reader     text PRIMARY KEY CHECK (reader IN ('mc', 'cos')),
-    from_no    bigint NOT NULL,
+    from_no    bigint NOT NULL DEFAULT 0,
     started_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+ALTER TABLE guild.occurrence_readers ALTER COLUMN from_no SET DEFAULT 0;
+ALTER TABLE guild.occurrence_readers ADD COLUMN IF NOT EXISTS from_at timestamptz NOT NULL
+    DEFAULT (clock_timestamp() - interval '24 hours');
 CREATE TABLE IF NOT EXISTS guild.occurrence_handed (
     reader    text NOT NULL CHECK (reader IN ('mc', 'cos')),
     no        bigint NOT NULL REFERENCES guild.occurrences (no),

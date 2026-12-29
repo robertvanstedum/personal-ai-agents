@@ -117,7 +117,7 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
         files = [{"path": "initiatives/INIT-1/PLAN.md", "rev": "r1", "size": 10, "hash": "a" * 64, "ref": "wf1-" + "0" * 24,
                   "client_modified": "2026-12-29T20:00:00Z"}]
         self.assertEqual(self.record.ingest_files(files, 1798578000.0), 1)               # what the copy held when connected
-        files[0] = dict(files[0], rev="r2")
+        files[0] = dict(files[0], rev="r2", client_modified=new)
         self.assertEqual((self.record.ingest_files(files), self.record.ingest_files(files)), (1, 0))
         rows = self.record.waiting("mc")["rows"]
         self.assertEqual(sorted((r["source"], r["revision"]) for r in rows), [("file", "r2"), ("note", "")])
@@ -126,6 +126,29 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
         lines, _ = reading.one(self.record, "mc", next(r["no"] for r in rows if r["source"] == "file"))
         self.assertIn("working-files lookup", lines[1])
         self.assertIn("working-files", self.record.sources())
+
+    def test_a_backlog_that_arrives_in_several_passes_is_history_not_news(self):
+        week = datetime.now(timezone.utc) - timedelta(days=5)
+        for i in range(4):                                                               # two passes of an old backlog
+            self.report(exchange(event=f"{i:08x}", text=f"old {i}", at=week + timedelta(minutes=i), request_id="r-" + f"{i:04x}" * 6))
+            if i == 1:
+                self.record.ingest_exchanges()
+        self.report(exchange(event="0000ffff", text="written just now", request_id="r-" + "ff00" * 6))
+        self.record.ingest_exchanges()
+        waiting = self.record.waiting("mc")
+        self.assertEqual((waiting["total"], waiting["rows"][0]["excerpt"]), (1, "written just now"))
+        old = self.sql("SELECT no FROM guild.occurrences WHERE body = 'old 3'")[0][0]
+        self.assertEqual(reading.one(self.record, "mc", old)[1]["occurrence"], old)      # history is still openable
+
+    def test_something_written_while_the_mac_was_away_is_news_when_it_arrives(self):
+        self.record.waiting("cos")                                                       # she has started reading
+        away = datetime.now(timezone.utc) - timedelta(hours=6)
+        self.report(exchange(text="written during the gap", at=away))
+        self.record.ingest_exchanges()
+        self.record.heard("mac-sync")
+        block = told.turn("cos", record=self.record)
+        self.assertIn("written during the gap", block.text)
+        self.assertRegex(block.text, r"\d\d:\d\d, arrived \d\d:\d\d")
 
     def test_listing_what_was_not_shown_hands_it(self):
         for i in range(25):
