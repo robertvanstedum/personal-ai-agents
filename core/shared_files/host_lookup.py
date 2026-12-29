@@ -4,6 +4,7 @@ journal shared by workers, and a trusted synchronous local delivery callback.
 from contextlib import contextmanager
 from dataclasses import replace
 import sqlite3
+import threading
 from uuid import UUID
 
 from core.shared_files.broker import Context
@@ -23,18 +24,22 @@ class Calls:
     """Refuse every replay, even after a crash or a change of arguments."""
     def __init__(self, connection):
         self.db = connection
+        # One connection serves every worker thread of the host, so claims take turns. Without this, two lookups at
+        # the same moment met each other's open transaction and the second failed as "dedicated journal required".
+        self._turn = threading.Lock()
         self.db.execute('''CREATE TABLE IF NOT EXISTS lookup_calls(
             actor TEXT NOT NULL, turn TEXT NOT NULL, call TEXT NOT NULL,
             PRIMARY KEY(actor, turn, call))''')
 
     def claim(self, actor, turn, call):
-        if self.db.in_transaction:
-            raise RuntimeError('dedicated journal required')
-        try:
-            with self.db:
-                self.db.execute('INSERT INTO lookup_calls VALUES (?,?,?)', (actor, turn, call))
-        except sqlite3.IntegrityError:
-            raise PermissionError from None
+        with self._turn:
+            if self.db.in_transaction:
+                raise RuntimeError('dedicated journal required')
+            try:
+                with self.db:
+                    self.db.execute('INSERT INTO lookup_calls VALUES (?,?,?)', (actor, turn, call))
+            except sqlite3.IntegrityError:
+                raise PermissionError from None
 
 
 def _working(working, actor, binding, chat, resolve, private_owner, admit, hold,

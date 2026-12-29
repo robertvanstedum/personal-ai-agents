@@ -63,6 +63,18 @@ class SharedLookup(Base, unittest.TestCase):
     def test_the_other_agent_name_reads_it_the_same_way(self):
         self.lookup_as("mc-agent")
 
+    def test_past_the_policy_s_limit_is_that_refusal_not_a_complaint_about_the_arguments(self):
+        # A turn's limit reached inside the lookup used to be answered "Give find, or open ...".
+        from core.mc_tools.binding import NotBound
+        env = dict(MINIMOI_PLANNING_LOOKUP="1", MINIMOI_PLANNING_SNAPSHOTS=self.tmp.name, MINIMOI_PLANNING_MAX_AGE="3600",
+                   MINIMOI_PLANNING_JOURNAL=str(Path(self.tmp.name) / "calls.sqlite"))
+        with mock.patch.dict(os.environ, env), \
+                mock.patch("core.shared_files.host_lookup.mc_lookup", side_effect=NotBound("tool_quota_exceeded")), \
+                mock.patch("core.shared_files.host_inject.adapter"), mock.patch("core.shared_files.host_inject.kwargs", return_value={}):
+            answer = self.call("minimoi_shared_lookup", dict(planning="harbor-01", view="working"))
+        self.assertEqual((answer.get("status"), answer.get("code")), ("refused", "tool_quota_exceeded"), answer)
+        self.assertIn("as often as the policy allows", answer.get("message", ""))
+
     def test_a_sealed_folder_with_no_state_folder_named_is_refused_not_left_unknown(self):
         tmp = Path(self.tmp.name).resolve()
         sealed = tmp / "sealed"

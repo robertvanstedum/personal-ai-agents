@@ -1039,6 +1039,11 @@ class ToolService:
                 working=working_files() if wants_working else None,
                 **(planning_kwargs() if sealed_on else {}),
             )
+        except NotBound as exc:
+            # The policy's per-message limit, or a turn that ended meanwhile: the fixed refusal for that code, not
+            # "could not be confirmed, you may retry" with an error in the log.
+            _log.info("mc tool minimoi_shared_lookup refused: %s", exc)
+            return refused(str(exc))
         except PermissionError:
             return result("refused", "lookup_denied", "The lookup was refused, so nothing was read.", {})
         except NotCurrent:
