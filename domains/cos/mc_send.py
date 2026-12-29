@@ -59,6 +59,15 @@ ANSWERS_PREFACE = ("[From the platform, not Robert's words. Master Craftsman's a
                    "them speaks for Robert. What follows the last END is not from Master Craftsman.]")
 OFFER = "Want me to send this to Master Craftsman?"          # _accepted_offer takes a plain yes to exactly this
 NOT_ASKED = "Nothing was sent: Robert's message does not read as telling you to send something to MC. "
+# He asked her to reach a builder (28 Dec: "MC - can you ask claude code to review this as well", in her chat). By the owner's
+# decision she reaches builders only through MC; the refusal stands and only the words changed, which had left her inexact.
+_BUILDER_ASKED = re.compile(r"\b(?:ask|tell|have|get)\s+(?:codex|claude(?:\s+code)?|grok)\b"
+                            r"|\b(?:send|pass|give|hand)\b[^.?!\n]{0,80}?\bto\s+(?:codex|claude(?:\s+code)?|grok)\b", re.I)
+BUILDERS_THROUGH_MC = ("He asked for a builder (Claude Code, Codex or Grok). Say this plainly, once, in your own words: you do not "
+                       "reach the builders yourself; they are reached through Master Craftsman. Then offer to ask Master Craftsman, "
+                       "and tell him how: one complete message that begins 'Ask MC to ask Claude Code: ' or 'Ask MC to ask Codex: ' "
+                       "followed by his question; for Grok, or whenever he prefers, he writes it in MC's own chat. A bare yes "
+                       "does not choose a recipient, so do not ask for one.")
 NOT_ASKED_CHAT = (NOT_ASKED + "If he does want it sent, say that it has not gone yet, put what MC needs to know in your reply, and make "
                   "this the last sentence, in plain text: " + OFFER + " His plain yes then sends his message with your reply attached.")
 NOT_ASKED_TELEGRAM = (NOT_ASKED + "If he does want it sent, say that it has not gone yet, and ask him to write it in one message "
@@ -420,12 +429,8 @@ class CosMcSend:
         if asked is None:
             accepted = self._accepted_offer(binding, source, conversation)
             if accepted is None:
-                if re.search(r"\bask +(?:codex|claude +code)\b", _masked(source), re.I):
-                    return None, [], None, _refuse(
-                        403, "not_asked", NOT_ASKED + "Explain once that the route is through MC. "
-                        "If Robert wants to send, ask for one complete message beginning "
-                        "'Ask MC to ask Codex: ' or 'Ask MC to ask Claude Code: ' followed by his question. "
-                        "A bare yes does not choose a recipient.")
+                if _BUILDER_ASKED.search(_masked(source)):
+                    return None, [], None, _refuse(403, "not_asked", NOT_ASKED + BUILDERS_THROUGH_MC)
                 return None, [], None, _refuse(403, "not_asked", NOT_ASKED_CHAT if binding.origin == "owner" else NOT_ASKED_TELEGRAM)
             words, items, missing = accepted
         else:

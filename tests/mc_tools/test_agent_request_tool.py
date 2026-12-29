@@ -146,6 +146,20 @@ class TypedRequestTests(Base):
         self.assertEqual(r["code"], "review_needs_item")
         self.assertEqual(self.docs(), [])
 
+    def test_a_refused_review_sends_him_on_to_the_plain_ask_and_logs_what_was_passed(self):
+        """28 Dec, production (issue 1032): the owner had to ask twice, and the log did not say what had been passed."""
+        with self.assertLogs("mc_tools", level="INFO") as logs:
+            r = self.call({"to": "claude-code", "purpose": "review", "analysis": "The brief, please: SECRET-ANALYSIS-WORDS."})
+        self.assertEqual(r["code"], "review_needs_item")
+        for words in ("minimoi_agent_ask now, in this same turn", "needs no new message from him", "Nothing was sent",
+                      "follows that call's own result", "when it refuses, nothing was sent", "do not repeat it"):
+            self.assertIn(words, r["message"])
+        line = next(l for l in logs.output if "review_needs_item" in l)
+        for part in ("to=claude-code", "item_id=absent", "pull_request=absent", "analysis_chars="):
+            self.assertIn(part, line)
+        self.assertNotIn("SECRET-ANALYSIS-WORDS", line)
+        self.assertEqual(self.docs(), [])
+
     def test_an_unknown_item_is_refused(self):
         self.assertEqual(self.call(self.review(item_id=99))["code"], "item_not_found")
 
