@@ -1934,7 +1934,12 @@ class ToolService:
                           "their pickup.", data)
         status, code = (("unknown", "agent_ask_unconfirmed") if unsure else ("done", "asked") if all(ok)
                         else ("done", "asked_partly") if True in ok else ("refused", "agent_ask_not_recorded"))
-        return result(status, code, f"{words}\n\nTell Robert this in a few words, and nothing more about delivery. "
+        # 29 Dec (issue 1032): he asked for a review of a document, MC said it was sent, and the agent answered that it
+        # had no document. An ask carries his words and nothing else unless something is named as attached above.
+        bare = any(m.get("ok") for m in made) and not any(m.get("attached") for m in made if m.get("ok"))
+        alone = (" Only the words of his message went: no file or document travels with an ask. If his message refers to "
+                 "one, say so in the same few words, so that he can paste its text here and ask again." if bare else "")
+        return result(status, code, f"{words}\n\nTell Robert this in a few words, and nothing more about delivery.{alone} "
                       "Their pickup and reports come back into this conversation on their own.", data)
 
     # ── tier 2: MC asks in his own words (specs/mm13-path2.md section 4) ─────────────────────────────────────────

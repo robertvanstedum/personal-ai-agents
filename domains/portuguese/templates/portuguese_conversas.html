@@ -1636,6 +1636,10 @@ document.body.classList.add('parch-mode');
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ notes: notas }),
       });
+      if (res.status === 404) {          // this address is not built in Meu Português yet (issue 1034)
+        status.textContent = 'O resumo para o tutor ainda não está disponível no Meu Português.';
+        return;
+      }
       const data = await res.json();
       if (data.ok && data.brief) {
         preview.textContent = data.brief;

@@ -373,12 +373,16 @@ def _pt_get_conversas_sessions(user_id, limit: int = 10) -> list:
     try:
         conn = _db_conn()
         with conn, conn.cursor() as cur:
+            # 29 Dec (issue 1034): the ownerless rows are the owner's sessions from before accounts existed. They went
+            # to every signed-in user. Only a request the portal marks as the owner's sees them now; a missing header
+            # means the request did not come through the portal, and is not the owner either.
+            legacy = _request_user_tier_exact() == "owner"
             cur.execute(
                 """SELECT id, date, persona, scenario, source, created_at
                    FROM portuguese.sessions
-                   WHERE user_id IS NULL OR user_id = %s
+                   WHERE (user_id IS NULL AND %s) OR user_id = %s
                    ORDER BY created_at DESC LIMIT %s""",
-                (user_id, limit),
+                (legacy, user_id, limit),
             )
             rows = cur.fetchall()
         seen_ids = {s.get("id") for s in sessions}
@@ -558,6 +562,12 @@ def _request_user_id():
 
 def _request_user_tier() -> str:
     return request.headers.get("X-Minimoi-User-Tier", "guest")
+
+
+def _request_user_tier_exact():
+    """The tier the portal set, or None when it set none or there is no request."""
+    from flask import has_request_context
+    return request.headers.get("X-Minimoi-User-Tier") if has_request_context() else None
 
 
 # ── Translation ───────────────────────────────────────────────────────────────
@@ -1369,6 +1379,10 @@ def api_pt_review():
         )
     except Exception as e:
         return jsonify({"ok": False, "error": str(e), "model": model}), 502
+
+    # 29 Dec (issue 1034): a guest's review is shown and not kept, as Mein Deutsch does. It was saved here.
+    if _request_user_tier_exact() == "guest":
+        return jsonify({"ok": True, "guest": True, "saved": False, **result})
 
     # The review succeeded. A failure to keep history must not turn it into a
     # provider error the page would retry (and pay for) again (#474); say

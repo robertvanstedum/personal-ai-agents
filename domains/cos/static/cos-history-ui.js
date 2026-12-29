@@ -364,7 +364,8 @@
   }
   // Files shows only when CoS has files to give; its count follows the list in the Files sheet.
   const filesButton = document.getElementById('files-open'), fileList = document.getElementById('cos-files-list');
-  const countFiles = () => { const n = fileList.querySelectorAll('a').length; filesButton.hidden = !n; document.querySelector('[data-files-count]').textContent = n ? String(n) : ''; };
+  // A list that could not be loaded shows the button with a question mark, as Master Craftsman's panel does (issue 971): it used to hide the button, so a failure looked like "no files".
+  const countFiles = () => { const n = fileList.querySelectorAll('a').length, failed = fileList.dataset.failed === '1'; filesButton.hidden = !n && !failed; document.querySelector('[data-files-count]').textContent = failed ? '?' : n ? String(n) : ''; };
   new MutationObserver(countFiles).observe(fileList, {childList:true, subtree:true}); countFiles();
   if (typeof loadCosFiles === 'function') loadCosFiles();
   // MC's face, from the portal's own pictures (like the MC ↗ link itself).

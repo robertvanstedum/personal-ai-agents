@@ -455,3 +455,42 @@ def test_both_session_starts_clear_first_and_ignore_a_stale_finalize(template, h
     # A late finalize from an earlier controller cannot reach the new view.
     assert "onFinalize: (result) => { if (controller === thisController) return finalizeAndSave(result); }" in realtime
     assert "onFinalize: finalizeAndSave," not in source
+
+
+# ── 29 Dec 2026 (issue 1034): Meu Português guests and the ownerless history rows ──
+def test_a_portuguese_guest_gets_the_review_and_nothing_is_kept(portuguese, monkeypatch):
+    calls, saved = [], []
+    _patch_review(monkeypatch, "portuguese", calls)
+    monkeypatch.setattr(portuguese.server, "_pt_save_conversas_session", lambda uid, data: saved.append(data))
+    monkeypatch.setattr(portuguese.server, "_save_session", lambda **kw: saved.append(kw))
+
+    response = portuguese.client.post("/api/pt/review", json={"transcript": "Maria: Olá\nEu: Olá"},
+                                      headers={"X-Minimoi-Auth-Id": "9", "X-Minimoi-User-Tier": "guest"})
+
+    payload = response.get_json()
+    assert response.status_code == 200 and payload["ok"] is True
+    assert payload["guest"] is True and payload["saved"] is False and saved == [] and len(calls) == 1
+
+
+@pytest.mark.parametrize("tier,legacy", [("owner", True), ("family", False), (None, False)])
+def test_ownerless_portuguese_history_rows_go_to_the_owner_only(portuguese, monkeypatch, tier, legacy):
+    asked = []
+
+    class Cur:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, sql, args): asked.append((sql, args))
+        def fetchall(self): return []
+
+    class Conn:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def cursor(self): return Cur()
+        def close(self): pass
+
+    monkeypatch.setattr(portuguese.server, "_db_conn", lambda: Conn())
+    headers = {"X-Minimoi-Auth-Id": "7", **({"X-Minimoi-User-Tier": tier} if tier else {})}
+    with portuguese.server.app.test_request_context("/", headers=headers):
+        portuguese.server._pt_get_conversas_sessions(7, limit=5)
+    [(sql, args)] = asked
+    assert "(user_id IS NULL AND %s) OR user_id = %s" in sql and args == (legacy, 7, 5)
