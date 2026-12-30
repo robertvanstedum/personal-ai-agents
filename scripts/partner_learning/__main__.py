@@ -1,5 +1,5 @@
 """Run a local partner exercise. See specs/partner-learning-p2.md, specs/partner-corrections-p2.md,
-specs/partner-tutor-p2.md, specs/partner-transfer-p2.md and specs/partner-competence-p2.md.
+specs/partner-tutor-p2.md, specs/partner-transfer-p2.md, specs/partner-competence-p2.md and specs/partner-recovery-p2.md.
 """
 import argparse
 import json
@@ -11,7 +11,7 @@ import sqlite3
 import fcntl
 from datetime import datetime, timezone
 
-from . import competence, corrections, tutor, transfer
+from . import competence, corrections, recovery, tutor, transfer
 from .opening import opening
 from .continuity import comparison, form, validate
 from .assessment import ROLES, PHASES, template, required, assess, report, policy
@@ -358,7 +358,7 @@ def check_quiz(root, role, record):
 def main():
     """Run one explicit local operation. No background work or external delivery."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run", type=Path, help="new run under a private directory for init, existing run otherwise")
+    parser.add_argument("run", type=Path, help="shelf for recovery-check, new private run for init, existing run otherwise")
     subs = parser.add_subparsers(dest="command", required=True)
     for name in ("init","coach"):
         subs.add_parser(name).add_argument("edition", type=Path)
@@ -370,6 +370,9 @@ def main():
     sub = subs.add_parser("catalogue")
     sub.add_argument("library", type=Path)
     sub.add_argument("selection", type=Path)
+    sub = subs.add_parser("recovery-check", help="Use the shelf as the first argument. Print aggregate counts only.")
+    sub.add_argument("index", type=Path)
+    sub.add_argument("--restored", type=Path)
     sub = subs.add_parser("inventory")
     sub.add_argument("catalogue", type=Path)
     sub.add_argument("index", type=Path)
@@ -426,6 +429,9 @@ def main():
     os.umask(0o077)
     if args.command == "init":
         initialize(args.run, args.edition)
+        return
+    if args.command == "recovery-check":
+        print(json.dumps(recovery.check(args.run, args.index, args.restored), indent=2))
         return
     root = private(args.run)
     if args.command in ("correction-form", "correction-review"):
