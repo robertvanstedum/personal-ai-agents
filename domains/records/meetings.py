@@ -1163,6 +1163,7 @@ class Meetings:
             db.execute("INSERT INTO rooms VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (session_id, title[:160], current["purpose"], current["mode"], "active", 1, "robert",
                         timestamp, timestamp, current["parent_room_id"]))
+            generation(db, session_id)                 # at creation: an unused room must not hold up a release (30 Dec)
             db.execute("INSERT INTO members VALUES(?,?,?)", (session_id, actor, "contributor"))
             self.store._event(db, session_id, actor, "session_opened",
                               f"Recorded working session opened, continuing session {room}"
@@ -1252,6 +1253,7 @@ class Meetings:
             db.execute("INSERT INTO persistent_rooms VALUES(?,?,?,?,?)", (room, title, purpose, timestamp, timestamp))
             db.execute("INSERT INTO rooms VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (room, title, purpose, "meeting", "active", 1, "robert", timestamp, timestamp, room))
+            generation(db, room)
             db.execute("INSERT INTO members VALUES(?,?,?)", (room, actor, "contributor"))
             self.store._event(db, room, actor, "session_opened", "Recorded working session opened. " + purpose)
             generation(db, room)
