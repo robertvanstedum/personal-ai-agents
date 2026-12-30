@@ -891,12 +891,13 @@ function render() {
       ? `<div class="appearances">Appeared <span>${a.appearances.length}×</span> · peak score <span>${Math.max(...a.appearances.map(x => x.score||0)).toFixed(1)}</span></div>`
       : '';
 
-    // Deep dive button: show existing dive OR offer to start one
+    // Scan button: open the saved Scan; offer a new one when there is none, or when the saved one did not read the article
     let diveBtn = '';
     if (a.deep_dive_url) {
-      diveBtn = `<a class="arch-link" href="${escHtml(a.deep_dive_url)}" target="_blank">View scan →</a>`;
-    } else if (a.hash_id) {
-      diveBtn = `<button class="arch-link" data-hash-id="${escHtml(a.hash_id||'')}">Create scan →</button>`;
+      diveBtn = `<a class="arch-link" href="${escHtml(a.deep_dive_url)}" target="_blank">${a.scan_read ? 'View scan' : 'View scan (not read)'} →</a>`;
+    }
+    if (a.hash_id && !a.scan_read) {
+      diveBtn += `<button class="arch-link" data-hash-id="${escHtml(a.hash_id||'')}">Create scan →</button>`;
     }
 
     return `<tr style="animation-delay:${Math.min(i*20,300)}ms" onclick="window.open('${escHtml(a.url)}','_blank')">
@@ -989,17 +990,16 @@ async function executeScan() {
         hash_id: diveArticle.hash_id,
         interest,
         focus,
-        article: diveArticle,
       }),
     });
     const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not start Scan');
+    if (!res.ok || !data.ok) throw new Error(data.error || 'The Scan could not be started.');
     if (data.view_url) return finishLibraryScan(data.view_url);
     status.textContent = 'Scan in progress — you can leave this page safely.';
     pollLibraryScan(diveArticle.hash_id, 0);
   } catch (err) {
     status.className = 'modal-status error';
-    status.textContent = `Could not create Scan: ${err.message}`;
+    status.textContent = err.message;
     btn.disabled = false;
     btn.textContent = 'Retry';
   }
@@ -1017,13 +1017,13 @@ async function pollLibraryScan(hashId, attempt) {
   try {
     const res = await fetch(`/api/research/generate-scan/status?hash_id=${encodeURIComponent(hashId)}`);
     const data = await res.json();
-    if (!res.ok || (!data.ok && !data.running)) throw new Error(data.error || 'Scan failed');
+    if (!res.ok || (!data.ok && !data.running)) throw new Error(data.error || 'The Scan failed.');
     if (data.running) return pollLibraryScan(hashId, attempt + 1);
     if (data.view_url) finishLibraryScan(data.view_url);
   } catch (err) {
     const status = document.getElementById('modal-status');
     status.className = 'modal-status error';
-    status.textContent = `Could not create Scan: ${err.message}`;
+    status.textContent = err.message;
     const btn = document.getElementById('dive-execute-btn');
     btn.disabled = false;
     btn.textContent = 'Retry';

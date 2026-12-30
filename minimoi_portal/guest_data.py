@@ -70,11 +70,6 @@ def record_feedback(username: str, hash_id: str, action: str) -> dict:
         return state
 
 
-def get_user_feedback(username: str) -> dict:
-    """Return all feedback for a user, keyed by hash_id."""
-    return _load(FEEDBACK_FILE).get(username, {})
-
-
 def add_comment(username: str, display_name: str, hash_id: str, text: str) -> dict:
     """Append a comment from a guest user to an article."""
     with _lock:

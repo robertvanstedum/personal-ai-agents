@@ -39,8 +39,10 @@ Store client additions: `DropboxLive.pages` and `DropboxLive.fetch` (full metada
 ## 3. Decisions made in the build, and why
 
 1. **The existing tool, not a new one.** `minimoi_shared_lookup` and `cos_shared_lookup` gain `find` and `open`
-   (with `offset`). A new tool would need a new policy rule on each host; this needs none, and the two partners
-   stay twins: one description, one behaviour. The old synthetic call (`planning` + `view`) is unchanged and still
+   (with `offset`). The two partners stay twins: one description, one behaviour. Chief of Staff needs no
+   policy rule. Master Craftsman needs `shared_lookup_v1` in the policy of each host. The production policy does not have it,
+   so there he cannot use the lookup (corrected 30 December 2026, issue 1062; the rule is proposed in
+   `mc-policy-proposal-2026-12-30.md`). The old synthetic call (`planning` + `view`) is unchanged and still
    refuses production.
 2. **Find and open run on production; the synthetic lookup still does not.** The host's switch is the permission to
    exist. The turn checks are the same as before: the owner's own private chat, one answer per call id, a live

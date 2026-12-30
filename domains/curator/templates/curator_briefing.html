@@ -579,7 +579,8 @@ function showFeedback(button, action, rank) {
 }
 
 // ── Toast ────────────────────────────────────────────────────────────────────
-function showToast(message, type) {
+// `ms`: how long it stays; a refusal is a full sentence and needs longer than a confirmation.
+function showToast(message, type, ms) {
     type = type || 'success';
     var toast = document.createElement('div');
     toast.textContent = message;
@@ -596,19 +597,18 @@ function showToast(message, type) {
         toast.style.opacity   = '0';
         toast.style.transform = 'translateY(-20px)';
         setTimeout(function() { if (toast.parentNode) document.body.removeChild(toast); }, 300);
-    }, 2500);
+    }, ms || 2500);
 }
 
 // ── Investigate modal ────────────────────────────────────────────────────────
-var _inv = { hashId: '', title: '', url: '', source: '', category: '', btn: null };
+var _inv = { hashId: '', title: '', url: '', source: '', btn: null };
 
-function openInvestigateModal(hashId, title, url, source, category, btn) {
+function openInvestigateModal(hashId, title, url, source, btn) {
     _inv = {
         hashId: hashId,
         title: title,
         url: url,
         source: source,
-        category: category,
         btn: btn
     };
     document.getElementById('inv-article-title').textContent  = title;
@@ -658,18 +658,11 @@ function runScan() {
         body: JSON.stringify({
             hash_id: _inv.hashId,
             interest: interest,
-            focus: focus,
-            article: {
-                hash_id: _inv.hashId,
-                title: _inv.title,
-                url: _inv.url,
-                source: _inv.source,
-                category: _inv.category || 'other'
-            }
+            focus: focus
         })
     })
     .then(function(r) { return r.json().then(function(data) {
-        if (!r.ok || !data.ok) throw new Error(data.error || 'Could not start Scan');
+        if (!r.ok || !data.ok) throw new Error(data.error || 'The Scan could not be started.');
         return data;
     }); })
     .then(function(data) {
@@ -683,7 +676,7 @@ function runScan() {
     .catch(function(e) {
         btn.textContent = '🔍 Investigate →';
         btn.disabled = false;
-        showToast('Scan failed: ' + e.message, 'error');
+        showToast(e.message, 'error', 10000);
     });
 }
 
@@ -697,7 +690,7 @@ function pollScan(btn, hashId, attempt) {
     setTimeout(function() {
         fetch('/api/research/generate-scan/status?hash_id=' + encodeURIComponent(hashId))
         .then(function(r) { return r.json().then(function(data) {
-            if (!r.ok || (!data.ok && !data.running)) throw new Error(data.error || 'Scan failed');
+            if (!r.ok || (!data.ok && !data.running)) throw new Error(data.error || 'The Scan failed.');
             return data;
         }); })
         .then(function(data) {
@@ -710,7 +703,7 @@ function pollScan(btn, hashId, attempt) {
         .catch(function(e) {
             btn.textContent = '🔍 Investigate →';
             btn.disabled = false;
-            showToast('Scan failed: ' + e.message, 'error');
+            showToast(e.message, 'error', 10000);
         });
     }, 2000);
 }
@@ -855,10 +848,9 @@ function addInvestigateButton(rank, hashId) {
                 var t = card.dataset.title  || '';
                 var u = card.dataset.url    || '';
                 var s = card.dataset.source || '';
-                var c = card.dataset.category || 'other';
-                btn.onclick = (function(h, ti, ur, so, ca, b) {
-                    return function() { openInvestigateModal(h, ti, ur, so, ca, b); };
-                })(hashId, t, u, s, c, btn);
+                btn.onclick = (function(h, ti, ur, so, b) {
+                    return function() { openInvestigateModal(h, ti, ur, so, b); };
+                })(hashId, t, u, s, btn);
             }
             btn.style.animation = 'fadeIn 0.3s ease';
             cardActions.insertBefore(btn, cardActions.firstChild);

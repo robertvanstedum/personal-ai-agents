@@ -11,6 +11,9 @@ Fields per job
     expected_every_s         how often a run should finish
     missed_after_s           no completed run for this long = missed (alert / red)
     stuck_after_s            "running" for this long = stuck (alert / red)
+    failed_after_s           optional, for a job that runs every few minutes: a failed run is "failing" (yellow) until the
+                             last good run is older than this, then "failed" (red). All its failures since that good run
+                             are one incident, told once. Without it, any failed run is red and each run is its own
     grace_s                  optional, default 7200: slack added to expected_every_s before "overdue"
     active_from              optional ISO time: the job is expected to have run by active_from +
                              expected_every_s + grace_s; before that, a missing status file is not a fault
@@ -87,6 +90,7 @@ class Job:
     retired: bool = False
     optional: bool = False              # a best-effort extra (e.g. the Dropbox copy; S3 is the main backup): never red,
     #                                     never escalates, never pages; its problems show as watch (Robert, 29 Nov 2026)
+    failed_after_s: int | None = None
     status_root: str = "jobs"
     evidence: dict = field(default_factory=lambda: {"kind": "status_file"})
 
@@ -228,6 +232,7 @@ def parse(doc: object) -> Registry:
             expected_every_s=expected, missed_after_s=missed, stuck_after_s=_int(raw, "stuck_after_s", where),
             status_file=status_file, owner=_text(raw, "owner", where), runbook=_text(raw, "runbook", where),
             grace_s=_int(raw, "grace_s", where, minimum=0) if "grace_s" in raw else DEFAULT_GRACE_S,
+            failed_after_s=_int(raw, "failed_after_s", where) if "failed_after_s" in raw else None,
             active_from=active, healthy=healthy.strip(), retired=retired, optional=optional,
             status_root=status_root, evidence=evidence))
     return Registry(tuple(jobs))

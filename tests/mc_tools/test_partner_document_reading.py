@@ -20,7 +20,7 @@ def test_mc_both_installed_catalogues_offer_recovery_on_each_read_route():
         tools = {tool["name"]: tool["description"] for tool in json.loads((ROOT / file).read_text())["tools"]}
         for name in ("minimoi_shared_lookup", "minimoi_planning_read"):
             _check(tools[name])
-        assert "with minimoi_shared_lookup" in tools["minimoi_planning_read"]
+        assert "if minimoi_shared_lookup is among your tools" in tools["minimoi_planning_read"]
 
 
 def test_cos_each_read_route_offers_recovery_and_keeps_the_lookup_limit():

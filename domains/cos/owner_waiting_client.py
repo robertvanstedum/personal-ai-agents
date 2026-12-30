@@ -14,12 +14,16 @@ import logging
 import os
 from datetime import datetime
 
+from core import current_state as cs
 from core import owner_waiting as ow
 from core.owner_waiting import agent_work
 from domains.cos.background_copy import BackgroundCopy
 from domains.cos.in_flight import _TZ
 
 FLAG = "MINIMOI_OWNER_WAITING"
+STATE_SWITCH = "MINIMOI_CURRENT_STATE"             # the portal's switch, read here too: "0" takes the state out
+STATE_MISSING = ("[Current state: not loaded. What runs where, job health and what went into a release are not known in "
+                 "this turn. Say so when asked; never guess.]")
 PATH = "/internal/mc/v1/waiting"
 AUDIENCE = "waiting-from-cos"
 PORTALS = (
@@ -106,3 +110,22 @@ def block(environ=None, portal: BackgroundCopy | None = None) -> str:
         _log.exception("owner waiting view failed")
         reason = f"the view failed ({type(exc).__name__})"
         return ow.block(ow.unreadable_view(list(ow.SOURCES), reason)) + _work({"unreadable": reason})
+
+
+def state_block(environ=None, portal: BackgroundCopy | None = None, owner_text="") -> str:
+    """What runs where and what is open, in the same words Master Craftsman gets (core/current_state), and what went into
+    the last release when the owner's words ask for it. From the same background copy as ``block``, whose read time the
+    header shows. "" when off; never raises, never asks the portal, and without a copy says that it is not loaded."""
+    environ = os.environ if environ is None else environ
+    if not enabled(environ) or environ.get(STATE_SWITCH) == "0":
+        return ""
+    try:
+        held = portal.get() if portal is not None else None
+        state = held.value.get("state") if held is not None else None
+        if not state:
+            return STATE_MISSING
+        merged = ow.merge(ow.collect([("cos_saved", _own_saved)]), held.value)
+        return cs.text({**state, "waiting": cs.waiting_counts(merged)}, owner_text)
+    except Exception:  # noqa: BLE001 - never fail her turn
+        _log.exception("the current state could not be shown")
+        return STATE_MISSING

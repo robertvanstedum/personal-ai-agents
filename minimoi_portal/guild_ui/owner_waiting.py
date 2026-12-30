@@ -302,12 +302,18 @@ def view(environ, *, prefix="", user=None, without=(), cos_session=None, ledger_
 
 # ── Master Craftsman's per-turn block ──
 
-def context_block(principal, environ, *, prefix="") -> str:
-    """The owner's turn only, with the switch on. Never fails the turn: any error names the view itself as unreadable."""
+def context_block(principal, environ, *, prefix="", seen=None) -> str:
+    """The owner's turn only, with the switch on. Never fails the turn: any error names the view itself as unreadable.
+    ``seen``: a dict that gets the view under "view" (None when it failed), so the turn's current-state block counts from
+    this one read; left empty where the view is off."""
     if not enabled(environ) or not principal or principal != owner_of(environ):
         return ""
     try:
+        if seen is not None:
+            seen["view"] = None
         got = view(environ, prefix=prefix)
+        if seen is not None:
+            seen["view"] = got
         return ow.block(got) + "\n\n" + agent_work.block(got["work"])
     except Exception as exc:  # noqa: BLE001
         _log.exception("owner waiting view failed")
@@ -363,6 +369,12 @@ def attach(listener, environ, *, prefix="", ledger_root=None):
             _log.exception("owner waiting view failed for Chief of Staff")
             got = ow.unreadable_view([s for s in ow.SOURCES if s not in without],
                                      f"the view failed ({type(exc).__name__})")
+        try:
+            from . import current_state
+            if current_state.enabled(environ):
+                got["state"] = current_state.for_partner(environ)
+        except Exception:  # noqa: BLE001 - the list still goes; she says that the state is not loaded
+            _log.exception("the current state was not added for Chief of Staff")
         return Response(ow.to_json(got), mimetype="application/json", headers={"Cache-Control": "no-store"})
 
     listener.add_url_rule(PATH, "owner_waiting", endpoint, methods=["GET"])

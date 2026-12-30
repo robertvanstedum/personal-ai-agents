@@ -233,6 +233,228 @@ def test_the_page_api_shows_and_changes_the_voice_for_the_owner_only(host):
     assert client.post(url, json={"voice": "openai", "revision": 1}).status_code in (401, 403)
 
 
+# ── The model chosen for one chat (specs/model-selector-2026-12-30.md) ──
+
+GROK, GROK_46, URL = "api-xai-strong", "api-xai-mid", "/ui/history/partner-settings"
+
+
+@pytest.fixture
+def menu(host):
+    history, cid, path = host
+    catalogue = json.loads(path.read_text())
+    catalogue["voice_routes"] = {"cos": {"openai": SOL}}
+    for route in catalogue["routes"]:
+        if route["route_id"] in (GROK, GROK_46):
+            route["offered"]["cos"] = "available"
+    path.write_text(json.dumps(catalogue))
+    app = Flask(__name__)
+    app.register_blueprint(create_blueprint(history, resolve_owner=lambda _: "owner-1"))
+    return history, cid, path, app.test_client()
+
+
+def _model(client, cid, model, revision):
+    return client.post(URL, json={"model": model, "model_revision": revision, "conversation": cid, "idempotency_key": "k" * 12})
+
+
+def _sent(history, cid):
+    return model_route.for_turn(history, cid, owner="owner-1")["route_id"]
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_a_chat_goes_from_sol_to_two_groks_and_back(menu, named):
+    """The page sends no id for the first chat (``conversation`` null): that chat is still the one changed."""
+    history, first, _, client = menu
+    cid = history.create("Other")["conversation_id"] if named else None
+    real, other = cid or first, first if named else history.create("Other")["conversation_id"]
+    query = f"?conversation={cid}" if cid else ""
+    assert _sent(history, real) == SOL
+    for n, (choice, sent) in enumerate(((GROK, GROK), (GROK_46, GROK_46), (None, SOL)), 1):
+        r = _model(client, cid, choice, n - 1)
+        assert r.status_code == 200 and r.get_json()["result"] == "model_selected"
+        route = model_route.for_turn(history, real, owner="owner-1")
+        assert route["route_id"] == sent
+        model_route.record(history, real, route, {"provider": route["provider"], "model": route["model"]})
+        model_route.notice_for_turn(history, real, f"t{n}", route)
+        view = client.get(URL + query).get_json()                      # a reload, after a turn kept its evidence
+        assert [o["id"] for o in view["model_options"] if o["selected"]] == [choice]
+        assert view["model"]["route_id"] == sent and view["model_revision"] == n
+        assert view["last_served"] == "Last answer: " + view["model"]["text"]
+        assert _sent(history, other) == SOL
+    assert view["revision"] == 0 and view["voice"]["selected"] == "openai"
+
+
+def test_the_voice_and_a_chosen_model_do_not_move_each_other(menu):
+    history, cid, _, client = menu
+    other = history.create("Other")["conversation_id"]
+    assert _model(client, None, GROK_46, 0).get_json()["voice"]["selected"] == "openai"
+    changed = client.post(URL, json={"voice": "xai", "revision": 0, "conversation": None}).get_json()
+    assert changed["voice"]["selected"] == "xai" and changed["model"]["route_id"] == GROK_46
+    assert _sent(history, cid) == GROK_46 and _sent(history, other) == GROK
+
+
+def test_model_refusals_change_nothing(menu):
+    history, cid, path, client = menu
+    for model, status, error in (("plan-anthropic-strong", 409, "route_unavailable"), ("no-such", 409, "route_unknown"),
+                                 ("gateway-cos-role", 409, "route_unknown"), (7, 400, "settings_request_invalid")):
+        r = _model(client, None, model, 0)
+        assert (r.status_code, r.get_json()["error"]) == (status, error), model
+    assert _model(client, None, GROK, "0").status_code == 400 and _model(client, 7, GROK, 0).status_code == 400
+    assert _model(client, "cosc-" + "0" * 24, GROK, 0).status_code == 404
+    assert not (history.root / "routes").exists()
+    assert _model(client, None, GROK, 0).status_code == 200
+    stale = _model(client, None, GROK_46, 0)
+    assert stale.status_code == 409 and stale.get_json()["error"] == "model_changed" and stale.get_json()["revision"] == 1
+    catalogue = json.loads(path.read_text())
+    catalogue["roles"]["cos-conversation"]["selectable"] = False
+    path.write_text(json.dumps(catalogue))
+    assert _model(client, None, GROK_46, 1).get_json()["error"] == "route_not_selectable"
+
+
+def test_an_old_pickers_choice_on_disk_is_ignored(menu):
+    from core import durable_files as fsio
+    history, cid, _, client = menu
+    model_route.record(history, cid, model_route.for_turn(history, cid, owner="owner-1"), None)
+    path = model_route._path(history, cid)
+    fsio.write_doc(path, {**fsio.read_doc(path), "route_id": GROK_46, "revision": 3})
+    assert _sent(history, cid) == SOL and client.get(URL).get_json()["model"]["route_id"] == SOL
+
+
+def test_a_withdrawn_choice_refuses_and_the_default_can_be_chosen(menu):
+    history, cid, path, client = menu
+    assert _model(client, None, GROK, 0).status_code == 200
+    catalogue = json.loads(path.read_text())
+    next(r for r in catalogue["routes"] if r["route_id"] == GROK)["offered"]["cos"] = "Key withdrawn"
+    path.write_text(json.dumps(catalogue))
+    with pytest.raises(RouteRefused):
+        _sent(history, cid)
+    view = client.get(URL).get_json()
+    assert next(o for o in view["model_options"] if o["selected"])["reason"] == "Key withdrawn"
+    assert _model(client, None, None, 1).status_code == 200 and _sent(history, cid) == SOL
+
+
+def test_a_host_without_routes_has_no_model_to_choose(menu, monkeypatch):
+    monkeypatch.delenv(CATALOGUE_VAR)
+    assert _model(menu[3], None, GROK, 0).status_code == 404 and menu[3].get(URL).get_json()["model_options"] == []
+    assert _default(menu[3], GROK, 0).status_code == 404 and menu[3].get(URL).get_json()["partner_default"] is None
+
+
+# ── The owner's default for CoS ──
+
+def _default(client, route_id, seen, cid=None, **extra):
+    return client.post(URL, json={"default_model": route_id, "default_model_revision": seen, "conversation": cid,
+                                  "idempotency_key": "k" * 12, **extra})
+
+
+def test_the_owners_default_serves_every_chat_without_its_own_choice(menu):
+    from core.partner_settings import PartnerSettings
+    history, first, _, client = menu
+    old, own = history.create("Old")["conversation_id"], history.create("Own")["conversation_id"]
+    assert _model(client, own, GROK, 0).status_code == 200
+    saved = _default(client, GROK_46, 0).get_json()
+    assert saved["result"] == "default_model_selected" and saved["revision"] == 0
+    assert saved["model_options"][0]["text"] == "Default: Grok 4.6 · API (your default for this partner)"
+    new = history.create("New")["conversation_id"]
+    assert [_sent(history, c) for c in (first, old, new, own)] == [GROK_46, GROK_46, GROK_46, GROK]
+    assert model_route.for_turn(history, old, owner="someone-else")["route_id"] == SOL
+    changed = client.post(URL, json={"voice": "xai", "revision": 0, "conversation": None}).get_json()
+    assert changed["voice"]["selected"] == "xai" and changed["model"]["route_id"] == GROK_46
+    assert "model" not in PartnerSettings(history.root, "mc").get("owner-1")
+    cleared = _default(client, None, 1).get_json()
+    assert cleared["voice"]["selected"] == "xai" and cleared["model"]["route_id"] == GROK == _sent(history, old)
+
+
+def test_default_refusals_change_nothing(menu):
+    history, _, _, client = menu
+    for model, status, error in (("plan-anthropic-strong", 409, "route_unavailable"), ("no-such", 409, "route_unknown"),
+                                 (7, 400, "settings_request_invalid")):
+        r = _default(client, model, 0)
+        assert (r.status_code, r.get_json()["error"]) == (status, error), model
+    assert _default(client, GROK, "0").status_code == 400 and _default(client, GROK, True).status_code == 400
+    assert _default(client, GROK, 0, model=GROK, model_revision=0).status_code == 400              # one choice at a time
+    assert not (history.root / "partner-settings").exists() and not (history.root / "routes").exists()
+    assert _default(client, GROK, 0).status_code == 200
+    stale = _default(client, GROK_46, 0)
+    assert (stale.status_code, stale.get_json()["error"], stale.get_json()["revision"]) == (409, "default_model_changed", 1)
+    voiced = _default(client, GROK_46, 1, voice="xai", revision=0).get_json()                      # a body naming a voice is a voice change
+    assert voiced["result"] == "voice_selected" and voiced["partner_default"]["id"] == GROK
+
+
+def test_a_withdrawn_default_does_not_stop_a_turn(menu):
+    history, cid, path, client = menu
+    assert _default(client, GROK, 0).status_code == 200
+    catalogue = json.loads(path.read_text())
+    next(r for r in catalogue["routes"] if r["route_id"] == GROK)["offered"]["cos"] = "Key withdrawn"
+    path.write_text(json.dumps(catalogue))
+    assert _sent(history, cid) == SOL
+    view = client.get(URL).get_json()
+    assert "Key withdrawn" in view["partner_default"]["note"] and view["model"]["route_id"] == SOL
+
+
+# ── The named voice and the delivery for her calls (specs/partner-voices-2026-12-30.md) ──
+
+def _sound(client, seen, cid=None, **choice):
+    return client.post(URL, json={**choice, "voice_revision": seen, "conversation": cid, "idempotency_key": "k" * 12})
+
+
+def test_a_named_voice_and_a_delivery_never_change_the_model_or_the_provider(menu, monkeypatch):
+    history, cid, _, client = menu
+    assert _default(client, GROK_46, 0).status_code == 200 and _model(client, None, GROK, 0).status_code == 200
+    other = history.create("Other")["conversation_id"]
+    from core.model_routes import menu as shared
+    def refuse(*_a, **_k):
+        raise AssertionError("a voice name or delivery derived a chat model")
+    monkeypatch.setattr(shared, "check_choice", refuse)
+    before = client.get(URL).get_json()
+    seen = 0
+    for provider, names in (("openai", ("sage", "echo", None)), ("xai", ("eve", None))):
+        for name in names:
+            for delivery in ("slower", "accent-british", None):
+                saved = _sound(client, seen, voice_name=name, provider=provider, delivery=delivery).get_json()
+                seen += 1
+                assert saved["result"] == "voice_choice_saved" and saved["voice_choice"]["revision"] == seen
+                for key in ("model", "model_revision", "model_options", "partner_default", "voice", "revision"):
+                    assert saved[key] == before[key], (provider, name, delivery, key)
+                assert (_sent(history, cid), _sent(history, other)) == (GROK, GROK_46)
+
+
+def test_voice_name_refusals_change_nothing(menu):
+    from domains.cos.model_route import settings
+    history, _, _, client = menu
+    for choice, status, error in (({"voice_name": "marin", "provider": "openai"}, 409, "voice_name_reserved"),
+                                  ({"voice_name": "leo", "provider": "xai"}, 409, "voice_name_reserved"),
+                                  ({"voice_name": "eve", "provider": "openai"}, 409, "voice_name_unknown"),
+                                  ({"delivery": "shouting"}, 409, "delivery_unknown"),
+                                  ({"voice_name": "sage"}, 400, "settings_request_invalid"),
+                                  ({"voice_name": 7, "provider": "openai"}, 400, "settings_request_invalid"),
+                                  ({"delivery": "slower", "model": None}, 400, "settings_request_invalid")):
+        r = _sound(client, 0, **choice)
+        assert (r.status_code, r.get_json()["error"]) == (status, error), choice
+    assert _sound(client, "0", delivery="slower").status_code == 400
+    assert "voice_revision" not in settings(history).get("owner-1")
+    assert _sound(client, 0, delivery="slower").status_code == 200
+    stale = _sound(client, 0, delivery="brisk")
+    assert (stale.status_code, stale.get_json()["error"], stale.get_json()["revision"]) == (409, "voice_choice_changed", 1)
+
+
+def test_a_body_naming_a_voice_is_still_a_voice_change(menu):
+    changed = menu[3].post(URL, json={"voice": "xai", "revision": 0, "voice_name": "eve", "provider": "xai", "voice_revision": 0}).get_json()
+    assert changed["result"] == "voice_selected" and changed["voice_choice"]["revision"] == 0
+
+
+def test_the_menu_offers_the_shown_providers_names_and_keeps_each_providers_own(menu, monkeypatch):
+    client = menu[3]
+    for name in ("MINIMOI_COS_VOICE_DIRECT", "MINIMOI_COS_DIRECT_VOICE_PRODUCTION", "MINIMOI_ROLE"):
+        monkeypatch.delenv(name, raising=False)
+    view = client.get(URL).get_json()["voice_choice"]
+    assert view["provider"] == "openai" and view["names"][0]["text"] == "Card default: Ballad"
+    assert "do not change them" in view["note"]                          # this host's calls are not on the direct path
+    assert _sound(client, 0, voice_name="sage", provider="openai").status_code == 200
+    grok = client.post(URL, json={"voice": "xai", "revision": 0}).get_json()["voice_choice"]
+    assert grok["provider"] == "xai" and grok["names"][0]["selected"] and "OpenAI keeps Sage." in grok["note"]
+    back = client.post(URL, json={"voice": "openai", "revision": 1}).get_json()["voice_choice"]
+    assert next(n for n in back["names"] if n["selected"])["id"] == "sage"
+
+
 # ── The evidence ──
 
 def _served(client, body, **kw):

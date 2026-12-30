@@ -109,6 +109,11 @@ def test_actual_with_context_preserves_owner_words_and_selective_read(monkeypatc
     result=space['_with_context']('exact owner words','What version is deployed?',None,'robert')
     assert result.startswith('exact owner words\n\n'+input_context()+'\n\n[Recorded deployment observation')and len(calls)==1
 
+def test_the_short_line_says_what_was_recorded_and_sends_nobody_to_a_live_lookup():
+    line=C.brief('What version is deployed?',loader=doc,now=NOW)
+    assert 'release aaaaaaa'in line and 'Answer from it, with its time'in line
+    assert 'mc-delivery'not in line and 'minimoi_github_get'not in line
+
 def test_wiring_keeps_artifact_readonly_and_begins_before_mutation():
     compose=(ROOT/'docker-compose.prod.yml').read_text()
     assert 'target: /app/runtime/release\n        read_only: true\n        bind:\n          create_host_path: false'in compose

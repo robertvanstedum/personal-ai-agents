@@ -366,6 +366,7 @@ class ConferTurnService:
         recent_chat: Callable[[], str] | None = None,
         said_elsewhere: Callable[[dict], str] | None = None,
         mc_send=None,
+        current_state: Callable[[str], str] | None = None,
     ) -> None:
         self._call_backend = call_backend
         self._build_context = build_context
@@ -387,6 +388,8 @@ class ConferTurnService:
         # said_elsewhere(binding) quotes his other CoS chats and his own meetings for an ordinary message of his, or "".
         self._said_elsewhere = said_elsewhere
         self._mc_send = mc_send
+        # current_state(owner's words) gives what runs where and what is open (owner_waiting_client.state_block), or "".
+        self._current_state = current_state
 
     def handle(self, request: ConferTurnRequest) -> ConferTurnResult:
         text = request.text.strip()
@@ -577,6 +580,11 @@ class ConferTurnService:
             flow = evidence(request)
             if flow:
                 context["system_prompt"] += "\n\nCoS evidence for this turn only.\n" + flow
+            # Written chat only: her voice rules still send deployments and job health to Master Craftsman.
+            if self._current_state is not None and request.channel != "html_voice" and not handoff:
+                state = self._current_state(request.text)
+                if state:
+                    context["system_prompt"] += "\n\n" + state
         if handoff:
             context["system_prompt"] += (
                 "\nThis message explicitly asks for a handoff through MC. An older answer does not "

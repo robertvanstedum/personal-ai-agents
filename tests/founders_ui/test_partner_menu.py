@@ -29,6 +29,7 @@ def test_the_partial_is_the_same_for_both_twins_but_its_partner():
     assert order == ["data-dictate", "data-partner-voice", "data-partner-model", "data-private", "data-partner-last",
                      "Voice is AI-generated."]
     assert re.findall(r'<option value="(\w+)"', mc) == ["openai", "xai"]          # no Claude in Voice
+    assert re.search(r'<select data-partner-model aria-label="Model for this conversation" disabled></select>', mc)   # filled by the server's list
     assert "plan-" not in mc and "api-" not in mc and "route" not in mc.lower()
 
 

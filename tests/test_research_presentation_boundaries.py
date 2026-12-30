@@ -84,9 +84,11 @@ def test_fake_provider_scan_to_index_journey(tmp_path,monkeypatch):
         return SimpleNamespace(content=[SimpleNamespace(type='text',text='## Findings\n\nUseful **evidence**.')],
                                usage=SimpleNamespace(input_tokens=10,output_tokens=20))
     monkeypatch.setattr(adapter,'Anthropic',lambda **kw:SimpleNamespace(messages=SimpleNamespace(create=create)))
-    article={'title':'A useful article','source':'Example','url':'https://example.com/article'}
-    monkeypatch.setattr(adapter,'_article_text',lambda url:('',"the test reads no page"))
-    markdown,cost,path=adapter.generate_scan('abc12',article,'Evidence')
+    from domains.curator import article_reader
+    from domains.curator.article_store import StoredArticle
+    article=StoredArticle('abc12','A useful article','https://example.com/article','Example','','other','','curator_latest')
+    monkeypatch.setattr(article_reader,'read_article',lambda a:article_reader.Reading(ok=True,kind='article',text='Read.',characters=5))
+    markdown,cost,path=adapter.generate_scan(article,'Evidence')
     assert len(calls)==1 and calls[0]['model']=='claude-sonnet-5-5' and calls[0]['max_tokens']==4000
     assert cost==pytest.approx(0.00022) and Path(path).read_text()==markdown
     assert '<strong>evidence</strong>' in Path(path).with_suffix('.html').read_text()

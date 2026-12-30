@@ -5,6 +5,7 @@ tool MC has, and (c) that "how are things?" still carries the job health, the da
 """
 import functools
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ import pytest
 from flask import Flask
 
 import minimoi_portal.guild_ui as guild
-from minimoi_portal.guild_ui import (api, github_awareness, jobs_health, mc_context, mc_regression, mc_registers,
+from minimoi_portal.guild_ui import (api, current_state, github_awareness, jobs_health, mc_context, mc_regression, mc_registers,
                                      mc_voice_transcripts, release_context, supervision)
 from tests.jobs.test_health import NOW as HEALTH_NOW, daily_setup
 from core.jobs import registry
@@ -85,6 +86,15 @@ def turn(monkeypatch, tmp_path):
     (tmp_path / "health" / "helper-note.json").write_text(json.dumps({
         "written_at": HEALTH_NOW.isoformat(), "date": "2026-10-26", "accepted_by": "mc",
         "note": "Daily note: the nightly backup ran; one job needs action."}))
+    release = tmp_path / "release"
+    release.mkdir()
+    (release / "delivery.json").write_text(json.dumps({
+        "format": "minimoi.production-delivery/1", "observed_at": "2026-10-26T14:57:00+00:00", "release_tag": "e2974e1",
+        "version": "1.5", "subject": "The trim", "selected": ["portal"], "services": {"portal": "e2974e1"}}))
+    (release / "delivery.json").chmod(0o644)
+    monkeypatch.setattr(current_state, "RELEASE_DIR", release)
+    monkeypatch.setattr(current_state, "HEALTH_ROOT", tmp_path / "health")
+    monkeypatch.setattr(current_state, "RECORD_UID", os.getuid())
     monkeypatch.setattr(jobs_health, "block", functools.partial(
         jobs_health.block, now=HEALTH_NOW, root=str(tmp_path / "health"),
         registry_loader=lambda: registry.load(tmp_path / "reg.json")))
@@ -111,8 +121,8 @@ def turn(monkeypatch, tmp_path):
     monkeypatch.setattr(api, "_tools_own_actions", lambda principal: True)
     app = Flask(__name__)
 
-    def say(words, trim=True, **kw):
-        env = dict(ENV, **({} if trim else {"MINIMOI_MC_CONTEXT_TRIM": "0"}))
+    def say(words, trim=True, env=None, **kw):
+        env = dict(ENV, **({} if trim else {"MINIMOI_MC_CONTEXT_TRIM": "0"}), **(env or {}))
         monkeypatch.setattr(guild, "feature_environ", lambda: env)
         monkeypatch.setattr(api, "cfg", lambda: {"base_url": "http://localhost",
                                                  "services": SimpleNamespace(mc=SimpleNamespace(kind=state["kind"]))})
@@ -126,15 +136,47 @@ def turn(monkeypatch, tmp_path):
 def test_a_two_word_message_carries_about_a_tenth_of_what_it_did(turn):
     say, _ = turn
     before, after = say("hi there", trim=False), say("hi there")
-    # Before: awareness, the static rules, the full check-in and the voice notes again. After: job health, lessons and
-    # one supervision count line.
+    # Before: awareness, the static rules, the full check-in and the voice notes again. After: the current state, job
+    # health, lessons and one supervision count line.
     assert len(before) > 12000
-    assert len(after) < 2600, len(after)
+    state = next(part for part in after.split("\n\n") if part.startswith("[Current state"))
+    assert len(state.partition("\n")[2]) <= current_state.cs.MAX_CHARS
+    assert len(after) - len(state) < 2600, len(after)                 # everything else keeps its limit
+    assert len(after) < 3000, len(after)
     assert "[MiniMoi job health" in after and "[Owner lessons" in after and "[Build supervision" in after
     for gone in ("repository awareness", "[MiniMoi operating rules", "[Board conversational partnership",
                  "CURRENT INPUT MODALITY", VOICE_HEAD, "Agents' exchanges", "Daily note:"):
         assert gone not in after, gone
     assert "3 open PRs, 1 sessions not done, 1 open items; delegated jobs open now: 1; 5 recent agent exchanges" in after
+
+
+def test_the_current_state_comes_first_in_every_mc_turn_and_the_switch_takes_it_out(turn):
+    say, state = turn
+    for trim in (True, False):
+        assert say("hi there", trim=trim).startswith("\n\n[Current state, kept by the platform")
+    off = {"MINIMOI_CURRENT_STATE": "0"}
+    assert "[Current state" not in say("hi there", env=off)
+    before = say("what is deployed?", env=off)                        # switched off: the short recorded line, as before
+    assert "[Last recorded deployment" in before and "minimoi_github_get" not in before
+    state["kind"] = "cos"
+    assert "[Current state" not in say("hi there")                    # Chief of Staff waits for the owner's decision
+
+
+def test_the_counts_come_from_the_one_waiting_view_of_the_turn(turn, monkeypatch):
+    from minimoi_portal.guild_ui import owner_waiting
+    say, _ = turn
+    reads = []
+
+    def view(environ, **kw):
+        reads.append(1)
+        return {"items": [], "unreadable": [], "checked": [], "observed_at": CHECKIN_AT.timestamp(),
+                "work": {"read_at": CHECKIN_AT.timestamp(), "jobs": [], "more": 0, "runners": []}}
+    monkeypatch.setattr(owner_waiting, "view", view)
+    on = {"MINIMOI_OWNER_WAITING": "1"}
+    assert "Open: 0 waiting on the owner; 0 delegated jobs open; read 14 Nov" in say("hi there", env=on) and reads == [1]
+    monkeypatch.setattr(owner_waiting, "view", lambda *a, **kw: 1 / 0)
+    assert "Open: NOT READ (the waiting view failed)." in say("hi there", env=on)
+    assert "Open:" not in say("hi there").split("[MiniMoi job health")[0]
 
 
 def test_the_trim_needs_mc_tools_and_cos_keeps_its_static_lines(turn, monkeypatch):
@@ -187,9 +229,10 @@ def test_removed_facts_are_still_reachable_through_mc_tools(turn):
     assert "#592 · issue · open · Trim what MC carries" in named and "minimoi_github_issues" in named
     assert "A long description of the trim" not in named
     assert "A long description of the trim" in say("what about #592?", trim=False)
-    # Deploy questions: one recorded line, and the delivery record and live GitHub named.
-    line = release_context.brief("what is deployed?", loader=lambda: (_ for _ in ()).throw(OSError()))
-    assert "unavailable" in line and "mc-delivery" in line and "minimoi_github_get" in line
+    # Deploy questions: the recorded release is already in the turn, with its time, and nothing sends MC to look it up.
+    asked = say("what was the latest deployment into prod?")
+    assert "Production: release e2974e1, version 1.5, “The trim”; on portal; verified 26 Oct 09:57." in asked
+    assert "mc-delivery" not in asked and "minimoi_github_get" not in asked and "Last recorded deployment" not in asked
     # The persona's delivery card already reads the delivery record and live GitHub before any cache.
     card = (REPO / "services/mc_operations/personas/mc-chat/releases/0.1.34/skills/mc-delivery/SKILL.md").read_text()
     assert "minimoi_github_get" in card and "PRODUCTION.md" in card
