@@ -54,6 +54,8 @@ Both partners explain what they recommend, what experience informs the choice, t
 
 ## When teaching should wait
 
+The direct coach command now applies the same judgment check as tutor status before writing either partner’s teaching files. One supported correction cannot fill a gap in another criterion. If any judgment mark is unobserved, keep both lessons private and resolve the missing evidence. A mixed review with all judgment criteria observed may still teach the specific supported issue. A delivery failure alone supplies no lesson about the learner’s judgment. Previously issued files remain untouched.
+
 | Evidence | What the program does |
 | --- | --- |
 | Missing first answer, missing independent review or only historical material | Shows the missing step. Neither quiz can start. |

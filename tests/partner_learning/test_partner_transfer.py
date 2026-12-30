@@ -107,3 +107,16 @@ def test_disallow_recycling_and_cross_environment_claim(judgment):
     e = transfer.observation(rows, "MC", "ready", encode(d))
     entries["ready"] = e, filled(e)
     assert "Keep observations separate" in transfer.report(rows, "MC", entries)
+
+
+@pytest.mark.parametrize("seq", [0, 2])
+def test_matching_later_pair_cannot_replace_first_turn(judgment, seq):
+    from scripts.partner_learning import corrections
+
+    rows = app.comparison_rows(prepare(judgment, "CoS"))
+    doc = exported("CoS", "separate")
+    doc["turns"] = "\n".join(json.dumps(dict(json.loads(line), seq=seq)) for line in doc["turns"].splitlines())
+    with pytest.raises(ValueError):
+        transfer.observation(rows, "CoS", "gap", encode(doc))
+    with pytest.raises(ValueError):
+        corrections.form("CoS", encode(inputs("CoS")[0]), encode(doc))

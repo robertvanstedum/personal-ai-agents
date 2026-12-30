@@ -1,5 +1,6 @@
 """Run a local partner exercise. See specs/partner-learning-p2.md, specs/partner-corrections-p2.md,
-specs/partner-tutor-p2.md, specs/partner-transfer-p2.md and specs/partner-competence-p2.md.
+specs/partner-tutor-p2.md, specs/partner-transfer-p2.md, specs/partner-competence-p2.md and specs/partner-recovery-p2.md.
+Decision comparison follows specs/partner-decision-trace-p2.md.
 """
 import argparse
 import json
@@ -11,7 +12,7 @@ import sqlite3
 import fcntl
 from datetime import datetime, timezone
 
-from . import competence, corrections, tutor, transfer
+from . import competence, corrections, recovery, trace, tutor, transfer
 from .opening import opening
 from .continuity import comparison, form, validate
 from .assessment import ROLES, PHASES, template, required, assess, report, policy
@@ -205,9 +206,8 @@ def coach(root, edition):
     """Create private tutor notes, isolated role feedback and a dated receipt after both reviews."""
     reviews = teaching_inputs(root)
     for a, review, result in results(root):
-        if a["phase"] == "first" and policy(a) and (
-                any(flag != "no" for flag in review["critical"].values()) or
-                (result["score"] is None and not result["coaching"])):
+        # Mixed feedback can be usable even without a score. A separate unobserved finding still holds the lesson.
+        if a["phase"] == "first" and policy(a) and tutor.lesson_state(review, result) != "ready":
             raise ValueError("resolve evidence or critical findings before coaching")
     hashes = load(root / "edition.json")["hashes"]
     parts = []
@@ -358,7 +358,7 @@ def check_quiz(root, role, record):
 def main():
     """Run one explicit local operation. No background work or external delivery."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run", type=Path, help="new run under a private directory for init, existing run otherwise")
+    parser.add_argument("run", type=Path, help="shelf for recovery-check, new private run for init, existing run otherwise")
     subs = parser.add_subparsers(dest="command", required=True)
     for name in ("init","coach"):
         subs.add_parser(name).add_argument("edition", type=Path)
@@ -370,6 +370,9 @@ def main():
     sub = subs.add_parser("catalogue")
     sub.add_argument("library", type=Path)
     sub.add_argument("selection", type=Path)
+    sub = subs.add_parser("recovery-check", help="Use the shelf as the first argument. Print aggregate counts only.")
+    sub.add_argument("index", type=Path)
+    sub.add_argument("--restored", type=Path)
     sub = subs.add_parser("inventory")
     sub.add_argument("catalogue", type=Path)
     sub.add_argument("index", type=Path)
@@ -380,6 +383,14 @@ def main():
     sub.add_argument("--include-reply", action="store_true")
     sub.add_argument("reference", type=Path)
     sub.add_argument("edition", type=Path)
+    sub = subs.add_parser("decision-trace")
+    sub.add_argument("role", choices=ROLES)
+    sub.add_argument("decision_id")
+    sub.add_argument("decision_time")
+    sub.add_argument("review_time")
+    sub.add_argument("events", type=Path)
+    sub.add_argument("--permitted", action="store_true", required=True,
+                     help="Confirm current permission to assess the selected work records for this reader")
     sub = subs.add_parser("reconcile")
     sub.add_argument("role", choices=ROLES)
     sub.add_argument("cutoff")
@@ -426,6 +437,9 @@ def main():
     os.umask(0o077)
     if args.command == "init":
         initialize(args.run, args.edition)
+        return
+    if args.command == "recovery-check":
+        print(json.dumps(recovery.check(args.run, args.index, args.restored), indent=2))
         return
     root = private(args.run)
     if args.command in ("correction-form", "correction-review"):
@@ -530,6 +544,11 @@ def _run(root, args):
         view = opening(read(args.edition), args.role, reference, sheet, args.cutoff,
                        include_reply=args.include_reply, source=read(args.source) if args.source else None)
         save(root / f"opening-{args.role}-{stamp}.json", view)
+    elif args.command == "decision-trace":
+        data, summary = trace.compare(load(args.events), args.role, args.decision_id,
+                                      args.decision_time, args.review_time)
+        save(root / f"trace-{args.role}-{stamp}.json", data)
+        save(root / f"trace-{args.role}-{stamp}.md", summary)
     elif args.command == "reconcile":
         evidence = read(args.events)
         view = reconcile(json.loads(evidence), args.role, args.cutoff)

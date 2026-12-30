@@ -164,3 +164,19 @@ def test_book_and_guide_stay_separate(judgment):
     (root/"MC-tutor.md").write_text("changed")
     with pytest.raises(ValueError):
         app.tutor_status(root)
+
+
+@pytest.mark.parametrize("cause", ["both", "judgment"])
+def test_direct_coach_obeys_same_hold_as_status(judgment, cause):
+    root, package = judgment
+    _, review = practice(root, "MC")
+    review["diagnosis"] = cause
+    review["findings"]["initiative"]["mark"] = "missed"
+    review["findings"]["grounding"]["mark"] = "unobserved"
+    review["feedback"]["initiative"] = dict(when="condition", change="action", reverse="exception")
+    app.mark(root, "MC", "first", review)
+    submit_first(root, "CoS")
+    assert app.tutor_status(root)["teaching"] == "hold"
+    with pytest.raises(ValueError):
+        app.coach(root, package)
+    assert not list(root.glob("coaching.*")) and not list(root.glob("*-feedback.md"))
