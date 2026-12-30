@@ -21,6 +21,7 @@ import time
 import uuid
 
 ROOT = Path("/opt/minimoi-staging")
+MAX_FILES = 4000  # Keep in step with the separately deployed Dev feed worker.
 MAX_ARCHIVE = 256 * 1024 * 1024
 NAME = re.compile(r"dev--(?:c-[0-9a-f]{12}|legacy-[0-9a-f]{16})\.json\Z")
 EMBEDDER_URL = re.compile(r"^http://[a-z0-9][a-z0-9.-]{0,62}:[0-9]{2,5}\Z")
@@ -77,7 +78,7 @@ def unpack(archive, destination):
             if receipt is not None or not member.isfile() or member.size > 48 * 1024 * 1024:
                 raise ValueError("invalid_export")
             total += member.size
-            if total > MAX_ARCHIVE or len(files) > 2000:
+            if total > MAX_ARCHIVE or (member.name != "EXPORT.json" and len(files) >= MAX_FILES):
                 raise ValueError("export_limit")
             if member.name == "EXPORT.json":
                 if member.size > 65536:

@@ -33,8 +33,9 @@ from core.memory_shelf.bundle import from_parsed
 from core.memory_shelf.shelf import Shelf, read_front_matter
 from core.memory_index import career_filter, indexer, mc_index, store, resolver, policy
 
-MAX_FILES = 2000
+MAX_FILES = 4000  # Same per-source cap as the Dev host operator.
 MAX_SECONDS = 240
+EMBED_ADMISSION_SECONDS = 600  # Larger Dev inventories, within the 1800s embedded worker timeout.
 MIN_FREE = 1024 ** 3
 JOB = SimpleNamespace(id="dev-memory-feed", status_file="dev-memory-feed.json", host="dev")
 
@@ -43,13 +44,19 @@ def utc():
     return datetime.now(timezone.utc)
 
 
+class InventoryLimit(cos.Refused):
+    """The Dev snapshot cannot be admitted in full."""
+
+
 def mc_inventory(root):
     receipt = json.loads(cos.snapshot(root / "feed-export.json", 1024 * 1024))
     age = (utc() - datetime.fromisoformat(receipt["completed_at"].replace("Z", "+00:00"))).total_seconds()
     if receipt.get("schema") != "minimoi.dev-mc-export/1" or receipt.get("status") != "ok" or not 0 <= age <= 600:
         raise cos.Refused("export_stale")
     files = receipt["files"]
-    if not isinstance(files, dict) or len(files) > MAX_FILES or any(not mc.wanted(n) or not n.startswith("dev--") for n in files):
+    if isinstance(files, dict) and len(files) > MAX_FILES:
+        raise InventoryLimit("export_inventory")
+    if not isinstance(files, dict) or any(not mc.wanted(n) or not n.startswith("dev--") for n in files):
         raise cos.Refused("export_inventory")
     return files
 
@@ -129,6 +136,7 @@ def run(*, cos_root, mc_root, shelf_root, index_path, jobs_root, min_free=MIN_FR
         counts, errors, receipts = Counter(), Counter(), []
         mc_built = {"code": "not_configured"} if not mc_index_path else {"code": "not_run"}
         emb = embedder if embedder is not None else _embedder(embedder_url)     # #660: meaning indexes when configured
+        admission_seconds = EMBED_ADMISSION_SECONDS if emb is not None else MAX_SECONDS
         seed_report = None
         shelf = Shelf(shelf_root, min_free_bytes=min_free, min_free_fraction=None)
         candidate = Path(index_path).with_name(".dev-feed-" + secrets.token_hex(8) + ".sqlite")
@@ -145,21 +153,21 @@ def run(*, cos_root, mc_root, shelf_root, index_path, jobs_root, min_free=MIN_FR
                     try:
                         inventory = mc_inventory(root)
                         found = [root / name for name in sorted(inventory)]
+                    except InventoryLimit:
+                        raise
                     except (OSError, ValueError, KeyError, TypeError):
                         errors["mc_export_invalid"] += 1
                         continue
                 else:
                     found = sorted(root.glob(pattern))
                 if len(found) > MAX_FILES:
-                    errors["file_limit"] += 1
-                    continue
+                    raise InventoryLimit("file_limit")
                 if not found:
                     errors[family + "_empty"] += 1
                 candidates.extend((family, path) for path in found)
             for family, path in candidates:
-                if time.monotonic() - started > MAX_SECONDS:
-                    errors["run_deadline"] += 1
-                    break
+                if time.monotonic() - started > admission_seconds:
+                    raise InventoryLimit("run_deadline")
                 counts[family + "_seen"] += 1
                 try:
                     if family == "cos":
@@ -241,6 +249,19 @@ def run(*, cos_root, mc_root, shelf_root, index_path, jobs_root, min_free=MIN_FR
                 mc_built = build_mc_index(shelf_root, mc_index_path, [r["record_id"] for r in receipts],
                                           career_rules_private, min_free, embedder=emb if meaning else None,
                                           donor_path=Path(index_path))
+        except InventoryLimit as exc:
+            errors["run_deadline" if str(exc) == "run_deadline" else "file_limit"] += 1
+            indexed, checked = {}, {}
+            # Previously public turns may now be private. Retire both derived indexes until rebuilt.
+            for target in (index_path, mc_index_path):
+                if target:
+                    path = Path(target)
+                    try:
+                        os.replace(path, path.with_name("." + path.name + ".withdrawn"))
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        errors["withdraw_failed"] += 1
         except Exception:
             # No raw exceptions or content in operational status.
             errors["run_failed"] += 1
