@@ -1474,7 +1474,7 @@ void readDirect();
 </script>
 <script src="/static/cos-history-ui.js?v={{ founders_ui_version }}-priority1"></script>
 <script type="module">
-// The shared ⋯ menu (#661), as MC's: the owner's Voice, kept by MiniMoi for every device and chat; the Model follows it.
+// The shared ⋯ menu (#661), as MC's: the owner's Voice, for every device and chat, and this chat's Model. null names the first chat.
 import { initPartnerMenu } from '/founders-ui/partner-menu.js?v={{ founders_ui_version }}';
 const base = location.pathname.replace(/\/ui(?:\/[^/]*)?\/?$/, '') + '/ui/history/partner-settings';
 async function request(method, url, body) {

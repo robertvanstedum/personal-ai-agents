@@ -4,7 +4,11 @@
 .partner-menu label, .partner-menu p { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
 .partner-menu select { font: inherit; max-width: 100%; }
 .partner-menu-voice, .partner-menu-model { flex: 1 1 100%; }
-.partner-menu-model [data-partner-model] { font-weight: 600; }
+/* min-width 0: a long model name or reason shortens inside the menu instead of widening it on a phone. */
+.partner-menu-model { min-width: 0; }
+.partner-menu .partner-menu-model label { display: flex; }
+.partner-menu-model select { flex: 1 1 0; min-width: 0; text-overflow: ellipsis; }
+.partner-menu .partner-menu-model-detail { display: block; color: var(--gu-muted, #6b6b6b); font-size: 0.75rem; }
 .partner-menu-lock { color: var(--gu-muted, #6b6b6b); font-size: 0.75rem; }
 .partner-menu-last, .partner-menu-note, .partner-menu-foot { flex: 1 1 100%; color: var(--gu-muted, #6b6b6b); }
 .partner-menu-foot { font-size: 0.75rem; }

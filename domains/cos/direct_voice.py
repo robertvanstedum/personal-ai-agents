@@ -255,8 +255,8 @@ class ChiefOfStaff(DirectVoiceAdapter):
         self._files, self._card_root, self._clock = files or (lambda: None), card_root, clock
 
     def saved_voice(self, user_id):
-        """The owner's Voice for CoS, kept by MiniMoi beside her history (#659): the call is minted on it, so her
-        consults (turns on the owner's Voice's model, model_route.for_turn) run on the same provider."""
+        """The owner's Voice for CoS, kept by MiniMoi beside her history (#659): the call is minted on it. Her
+        consults are turns of the chat (model_route.for_turn), on the same provider unless he chose another model for it."""
         if self._history is None:
             return None
         from core.model_routes.menu import bound_voice

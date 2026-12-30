@@ -114,8 +114,11 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
 
     @bp.route("/ui/history/partner-settings", methods=["GET", "POST"])
     def partner_settings():
-        """The shared ⋯ menu for CoS (core.model_routes.menu), the same shape as MC's: the owner's Voice, kept by MiniMoi
-        for every device and chat; the Model follows it. ``conversation`` names whose last answer to describe."""
+        """The shared ⋯ menu for CoS (core.model_routes.menu), the same shape as MC's: the owner's Voice, for every device
+        and chat, and the model of the chat ``conversation`` names. No name means the first chat, which the page leaves
+        unnamed. A POST is one choice: ``voice`` with ``revision``, or ``model`` with ``model_revision``; a body that
+        names a voice is a Voice change."""
+        from core.model_routes import RouteRefused
         from core.model_routes.menu import VoiceUnavailable, catalogue_or_none, choose, menu_view
         from core.partner_settings import SettingsConflict
         from domains.cos import model_route
@@ -123,17 +126,44 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
         if owner is None:
             return refused(HistoryRefused("identity_required"))
         store = model_route.settings(history)
+
+        def chat(named):
+            return named or history.ensure_default()["conversation_id"]
+
+        def menu(setting, named):
+            cid = chat(named)
+            doc = history.conversation(cid) if isinstance(cid, str) else None
+            stored = model_route.selection(history, cid) if doc else {}
+            return menu_view(catalogue, "cos", setting, stored.get("last_turn"),
+                             selection=stored if doc and not doc.get("read_only") else None)
         try:
             catalogue = catalogue_or_none()
             if request.method == "GET":
-                return jsonify(menu_view(catalogue, "cos", store.get(owner),
-                                         model_route.last_turn(history, request.args.get("conversation"))))
+                return jsonify(menu(store.get(owner), request.args.get("conversation")))
             body = request.get_json(silent=True)
+            if isinstance(body, dict) and "model" in body and "voice" not in body:
+                model, cid = body["model"], chat(body.get("conversation"))
+                if (type(body.get("model_revision")) is not int or not isinstance(cid, str)
+                        or not (model is None or isinstance(model, str))):
+                    return jsonify({"error": "settings_request_invalid"}), 400
+                if catalogue is None:
+                    return jsonify({"error": "not_available", "message": "This conversation has no model routes. Nothing changed."}), 404
+                doc = history.conversation(cid)
+                if doc is None:
+                    return refused(HistoryRefused("conversation_not_found"))
+                if doc.get("read_only"):
+                    return refused(HistoryRefused("read_only"))
+                model_route.choose(history, cid, model, body["model_revision"])
+                return jsonify({"result": "model_selected", **menu(store.get(owner), cid)})
             if not isinstance(body, dict) or type(body.get("revision")) is not int:
                 return jsonify({"error": "settings_request_invalid"}), 400
             saved = choose(store, owner, catalogue, "cos", body.get("voice"), body["revision"])
-            return jsonify({"result": "voice_selected", **menu_view(catalogue, "cos", saved,
-                            model_route.last_turn(history, body.get("conversation")))})
+            return jsonify({"result": "voice_selected", **menu(saved, body.get("conversation"))})
+        except RouteRefused as exc:
+            return jsonify({"error": exc.code, "message": exc.message}), 409
+        except model_route.ModelRevisionConflict as exc:
+            return jsonify({"error": "model_changed", "revision": exc.revision,
+                            "message": "The model changed on another device. Showing it now."}), 409
         except VoiceUnavailable as exc:
             return jsonify({"error": "voice_unavailable", "message": exc.message}), 409
         except SettingsConflict as exc:

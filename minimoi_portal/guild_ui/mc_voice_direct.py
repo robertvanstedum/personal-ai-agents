@@ -340,8 +340,8 @@ class _MasterCraftsman(DirectVoiceAdapter):
         voice_calls_of(self.config.get("services")).record(path="direct", provider=provider, device=device, session=sid)
 
     def saved_voice(self, user_id):
-        """The owner's Voice for MC, kept by MiniMoi (#659): the call is minted on it, so its consults (MC turns on the
-        owner's Voice's model, api._route_snapshot) run on the same provider."""
+        """The owner's Voice for MC, kept by MiniMoi (#659): the call is minted on it. Its consults are MC turns of
+        the conversation (api._route_snapshot), on the same provider unless he chose another model for it."""
         from core.model_routes.menu import bound_voice
         from .api import _partner_settings
         return bound_voice(_partner_settings(self.config.get("services")), user_id, "mc")

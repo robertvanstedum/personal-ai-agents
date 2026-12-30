@@ -1,15 +1,19 @@
 // The shared ⋯ menu's Voice, Model, Last-answer line (#661), for Master Craftsman and Chief of Staff alike: one code path,
 // so the twins cannot drift. The server owns the choice (partner-settings): the owner's Voice per partner, the same on
-// every device and in every new conversation. The Model is that Voice's one strong model, shown, never chosen apart, so
-// a cross-provider pair cannot be picked. The page sends only the voice and the revision it saw. A change applies from
-// the next message and the next call; an active call never changes provider (setBusy holds the choice meanwhile).
+// every device and in every new conversation; and the Model of the conversation shown (specs/model-selector-2026-12-30.md),
+// whose first option is the default. The two are saved apart: neither changes the other. The page sends only an option's
+// id and the revision it saw. A Voice applies from the next message and the next call; a Model from this conversation's
+// next message. An active call never changes provider (setBusy holds the Voice meanwhile).
 //
 // request(method, url, body?) -> {ok, status, body}: the page's own fetch with its own write headers (MC's api.js, CoS's
-// cosWriteHeaders). onVoice(provider): called with the selected voice after every read and every change.
+// cosWriteHeaders). modelLock() -> a sentence while this page's model is fixed (MC's Private), else ''; call paintModel()
+// when that changes. onVoice(provider): called with the selected voice after every read and every change.
 
 const UNREADABLE = 'Voice and model settings could not be read.';
 const NOT_CHANGED = 'The voice could not be changed. Nothing changed.';
 const APPLIES = 'Applies from your next message and your next call.';
+const MODEL_NOT_CHANGED = 'The model could not be changed. Nothing changed.';
+const MODEL_APPLIES = 'Applies to this conversation from your next message.';
 
 export function newKey() {
   const bytes = new Uint8Array(12);
@@ -17,17 +21,19 @@ export function newKey() {
   return 'pm' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function initPartnerMenu({ root, settingsUrl, request, conversationId = () => null, onVoice = () => {}, key = newKey }) {
+export function initPartnerMenu({ root, settingsUrl, request, conversationId = () => null, onVoice = () => {},
+  modelLock = () => '', key = newKey }) {
   if (!root) return null;
   const row = root.querySelector('[data-partner-voice-row]');
   const select = root.querySelector('[data-partner-voice]');
   const modelRow = root.querySelector('[data-partner-model-row]');
   const model = root.querySelector('[data-partner-model]');
+  const detail = root.querySelector('[data-partner-model-detail]');
   const last = root.querySelector('[data-partner-last]');
   const note = root.querySelector('[data-partner-note]');
   const lock = root.querySelector('[data-partner-voice-lock]');   // the reason a live call holds the Voice (staging, 26 Nov)
-  if (!row || !select || !modelRow || !model || !last || !note) return null;
-  let revision = 0, selected = null, generation = 0, busy = false;
+  if (!row || !select || !modelRow || !model || !detail || !last || !note) return null;
+  let revision = 0, selected = null, generation = 0, busy = false, shown = null, saving = false;
   const say = (el, text) => { el.textContent = text || ''; el.hidden = !text; };
   const names = new Map(Array.from(select.options, (o) => [o.value, o.textContent]));
   // The page's voice code locks the select for a live call (data-call-live); the menu says why, whoever set it.
@@ -36,7 +42,39 @@ export function initPartnerMenu({ root, settingsUrl, request, conversationId = (
     try { new MutationObserver(paintLock).observe(select, { attributes: true, attributeFilter: ['disabled', 'data-call-live'] }); } catch (e) { /* stand-in element */ }
   }
 
+  function modelOption(value, text, disabled = false) {
+    const option = (root.ownerDocument || document).createElement('option');
+    option.value = value; option.textContent = text; option.disabled = disabled;
+    return option;
+  }
+
+  // The selected option is always the server's answer for the next message, never what was last clicked.
+  function paintModel() {
+    if (!shown) return;
+    const lockedWhy = modelLock();
+    const rows = shown.model_options || [];
+    modelRow.hidden = !shown.model && !rows.length;
+    if (lockedWhy || !rows.length) {
+      const text = lockedWhy ? 'Fixed' : (shown.model ? shown.model.text : '');
+      model.replaceChildren(modelOption('', text));
+      model.value = '';
+      model.title = text;
+      model.disabled = true;
+      say(detail, lockedWhy);
+      return;
+    }
+    model.replaceChildren(...rows.map((o) => modelOption(o.id || '', o.available ? o.text : `${o.text} · not available: ${o.reason}`, !o.available)));
+    const now = rows.find((o) => o.selected) || rows[0];
+    model.value = now.id || '';
+    model.title = shown.model ? shown.model.text : now.text;
+    model.disabled = saving;
+    say(detail, now.detail);
+  }
+
+  const voiceHeld = () => busy || saving || !selected || select.dataset.callLive === 'true';   // a live call's provider never changes
+
   function show(view) {
+    shown = view;
     revision = view.revision;
     selected = view.voice && view.voice.selected;
     const offered = (view.voice && view.voice.options) || [];
@@ -49,11 +87,10 @@ export function initPartnerMenu({ root, settingsUrl, request, conversationId = (
     }
     if (selected) select.value = selected;
     row.hidden = false;
-    select.disabled = busy || !selected || select.dataset.callLive === 'true';   // a live call's provider never changes
+    select.disabled = voiceHeld();
     paintLock();
-    say(model, view.model ? view.model.text : '');
-    modelRow.hidden = !view.model;
-    say(last, view.last_answer);
+    paintModel();
+    say(last, view.last_answer || view.last_served);
     onVoice(selected);
   }
 
@@ -72,7 +109,7 @@ export function initPartnerMenu({ root, settingsUrl, request, conversationId = (
 
   select.addEventListener('change', async () => {
     const wanted = select.value, mine = ++generation;
-    select.disabled = true;
+    select.disabled = model.disabled = true;            // one change at a time, so no answer describes half of two
     say(note, '');
     let r = null;
     try {
@@ -81,15 +118,36 @@ export function initPartnerMenu({ root, settingsUrl, request, conversationId = (
     if (mine !== generation) return;
     if (r && r.ok && r.body) { show(r.body); say(note, APPLIES); return; }
     if (selected) select.value = selected;
-    select.disabled = busy || !selected || select.dataset.callLive === 'true';
+    select.disabled = voiceHeld();
+    paintModel();
     say(note, (r && r.body && r.body.message) || NOT_CHANGED);
     if (r && r.body && r.body.error === 'settings_changed') await load();
   });
 
+  model.addEventListener('change', async () => {
+    const mine = ++generation;
+    saving = true;
+    model.disabled = select.disabled = true;
+    say(note, '');
+    let r = null;
+    try {
+      r = await request('POST', settingsUrl, { model: model.value || null, model_revision: shown.model_revision,
+        conversation: conversationId() || null, idempotency_key: key() });
+    } catch (e) { r = null; }
+    saving = false;
+    select.disabled = voiceHeld();
+    if (mine !== generation) { paintModel(); await load(); return; }      // another read began before this was saved: read again
+    if (r && r.ok && r.body) { show(r.body); say(note, MODEL_APPLIES); return; }
+    paintModel();                                                         // back to the model the server last gave
+    say(note, (r && r.body && r.body.message) || MODEL_NOT_CHANGED);
+    if (r && r.status === 409) await load();                              // changed elsewhere, or withdrawn: show it as it is now
+  });
+
   return {
     load,
+    paintModel,
     voice: () => selected,
-    setBusy(on) { busy = Boolean(on); select.disabled = busy || !selected || select.dataset.callLive === 'true'; paintLock(); },
+    setBusy(on) { busy = Boolean(on); select.disabled = voiceHeld(); paintLock(); },
     paintLock,
   };
 }

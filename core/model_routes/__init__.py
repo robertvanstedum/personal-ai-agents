@@ -132,11 +132,20 @@ def selection_of(conv: dict, agent: str) -> dict:
     return dict(((conv or {}).get("routes") or {}).get(agent) or {})
 
 
+def next_route(catalogue: dict, role_name: str, conv: dict | None) -> dict | None:
+    """The route a turn on this role would be sent on, offered or not; None when the stored id is no longer in the
+    catalogue. The one rule for turns (``snapshot``) and for the menu, so the two cannot disagree. ``conv`` must already
+    have passed ``picker.owner_conversation``; a role that is not selectable never reads a stored choice."""
+    role = catalogue["roles"][role_name]
+    selection = selection_of(conv, role["agent"]) if role.get("selectable") else {}
+    return route_of(catalogue, selection.get("route_id") or role["route"])
+
+
 def view(catalogue: dict, agent: str, conv: dict) -> dict:
     """What the conversation options show: the routes, the choice, and the last evidence, kept apart."""
     selection = selection_of(conv, agent)
     role = catalogue["roles"][conversation_role(agent)]
-    selected = route_of(catalogue, selection.get("route_id") or role["route"])
+    selected = next_route(catalogue, conversation_role(agent), conv)
     return {"agent": agent, "catalogue_revision": catalogue["revision"], "revision": int(selection.get("revision") or 0),
             "selected_route_id": selected["route_id"] if selected else None,
             "selected": _public(catalogue, selected, agent) if selected and agent in selected["offered"] else None,
@@ -159,12 +168,12 @@ def snapshot(catalogue: dict, role_name: str, conv: dict | None = None) -> dict:
     role = catalogue["roles"][role_name]
     agent = role["agent"]
     selection = selection_of(conv, agent) if role.get("selectable") else {}
-    route = route_of(catalogue, selection.get("route_id") or role["route"])
+    route = next_route(catalogue, role_name, conv)
     offered = route["offered"].get(agent) if route else None
     if offered != AVAILABLE:
         why = f": {offered}" if offered else ""
         raise RouteRefused("route_unavailable", f"This model route is not available{why}. Nothing was sent. "
-                                                "Choose another under Options.")
+                                                "Choose another in the ••• menu, under Model.")
     return {"route_id": route["route_id"], "agent": agent, "role": role_name, "tier": route["tier"],
             "provider": route["provider"], "model": route["model"], "reasoning_effort": route["reasoning_effort"],
             "billing_mode": route["billing_mode"], "runtime": route["runtime"],
