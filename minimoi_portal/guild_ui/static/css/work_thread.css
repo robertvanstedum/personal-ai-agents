@@ -20,7 +20,9 @@
 .wt-rows { display: grid; gap: var(--gu-s1, 6px); margin: var(--gu-s2) 0 var(--gu-s3); }
 .wt-row { display: grid; gap: 2px; padding: var(--gu-s2) var(--gu-s3); }
 .wt-line { display: flex; flex-wrap: wrap; gap: var(--gu-s2); justify-content: space-between; align-items: baseline; margin: 0; }
-.wt-row .wt-title { font: 600 1rem/1.35 var(--gu-font-body); overflow-wrap: anywhere; flex: 1 1 18rem; }
+/* body.gu: the shared page-title rule in components.css names .wt-title too (the Workshop topic's own title, same class
+   name), and would set every row's title in the large display face. A row title is body text. */
+body.gu .wt-row .wt-title { font: 600 1rem/1.35 var(--gu-font-body); overflow-wrap: anywhere; flex: 1 1 18rem; }
 .wt-row .wt-title a { font: inherit; }
 .wt-row .wt-title a { text-decoration: none; }
 .wt-row .wt-title a:hover { text-decoration: underline; }

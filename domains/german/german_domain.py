@@ -2165,7 +2165,8 @@ Required schema:
 
 
 def build_review_system_prompt(learner_name: str) -> str:
-    return _REVIEW_SYSTEM_PROMPT.replace("LEARNER_NAME", learner_name)
+    from core.language_review import with_rules
+    return with_rules(_REVIEW_SYSTEM_PROMPT, "Required schema:", "de").replace("LEARNER_NAME", learner_name)
 
 
 def _next_session_filename(date_str: str) -> str:
@@ -2197,6 +2198,21 @@ def _feedback_list(value) -> list:
     return value if isinstance(value, list) else []
 
 
+def _keep_unreviewed(turns, transcript, persona_name, scene, user_id, ts, feedback, *, source, model=None) -> dict:
+    """The owner's rule (30 Dec 2026): a session that cannot be reviewed is still kept, and says so itself."""
+    session = {
+        "user_id": user_id, "date": ts.strftime("%Y-%m-%d"), "created_at": ts.astimezone().isoformat(timespec="seconds"),
+        "persona": persona_name, "scenario": scene, "duration_estimate_min": max(1, len(transcript) // 300),
+        "source": source, "raw_transcript": turns, "reviewer_output": feedback, "review_status": "not_reviewed",
+        "anki_generated": False, "next_lesson_generated": False,
+    }
+    if model:
+        session["model"] = model
+    append_session(_SESSIONS_DIR, session)
+    _publish_activity()
+    return {"session_id": session["session_id"], "feedback": feedback, "reviewed": False}
+
+
 def analyse_session(
     transcript: str,
     persona_name: str,
@@ -2225,6 +2241,10 @@ def analyse_session(
 
     feedback = {"overall_summary": "", "errors": [], "strengths": [], "next_focus": ""}
     raw_text = None
+    from core.language_review import not_reviewed, status, transcript_issue
+    issue = transcript_issue(turns)
+    if issue:                                                  # F9: kept, marked not reviewed, and no reviewer is called
+        return _keep_unreviewed(turns, transcript, persona_name, scene, user_id, ts, not_reviewed(issue), source="html")
     api_key = _get_secret("ANTHROPIC_API_KEY", "anthropic", "api_key")
     if not api_key:
         raise AnalysisUnavailable(
@@ -2258,14 +2278,8 @@ def analyse_session(
             parsed = json.loads(text.strip())
             if not isinstance(parsed, dict):
                 raise ValueError("review is not a JSON object")
-            feedback = {
-                "overall_summary": parsed.get("overall_summary", ""),
-                "errors": _feedback_list(parsed.get("errors")),
-                "strengths": _feedback_list(parsed.get("strengths")),
-                "next_focus": parsed.get("next_focus", ""),
-                "topics": _feedback_list(parsed.get("topics")),
-                "vocabulary": _feedback_list(parsed.get("vocabulary")),
-            }
+            from core.language_review import normalise
+            feedback = normalise(parsed, "de")
         except Exception:
             feedback["overall_summary"] = raw_text[:500]
 
@@ -2279,11 +2293,14 @@ def analyse_session(
         "source": "html",
         "raw_transcript": turns,
         "reviewer_output": feedback,
+        "review_status": status(feedback),
         "anki_generated": False,
         "next_lesson_generated": False,
     }
     append_session(_SESSIONS_DIR, session)
     _publish_activity()
+    if status(feedback) == "not_reviewed":                     # nothing of an unreviewed session enters the persona's memory
+        return {"session_id": session["session_id"], "feedback": feedback, "reviewed": False}
 
     update_persona_memory(
         user=str(user_id) if user_id is not None else "anonymous",
@@ -2299,6 +2316,11 @@ def analyse_session(
     )
 
     return {"session_id": session["session_id"], "feedback": feedback}
+
+
+def _review_status(feedback) -> str:
+    from core.language_review import status
+    return status(feedback)
 
 
 def save_review_session(transcript: str, persona_name: str, scene: str,
@@ -2323,6 +2345,7 @@ def save_review_session(transcript: str, persona_name: str, scene: str,
         "source": source,
         "raw_transcript": _parse_transcript_turns(transcript),
         "reviewer_output": feedback,
+        "review_status": _review_status(feedback),
         "model": model,
         "anki_generated": False,
         "next_lesson_generated": False,

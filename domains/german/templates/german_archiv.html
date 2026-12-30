@@ -226,7 +226,7 @@ document.body.classList.add('parch-mode');
           const ro = s.reviewer_output;
           if (ro && typeof ro === 'object') {
             if (ro.overall_summary) {
-              html += '<div class="ad-label">FEEDBACK</div>';
+              html += '<div class="ad-label">' + (ro.reviewable === false ? 'NICHT AUSGEWERTET' : 'FEEDBACK') + '</div>';
               html += '<div class="ad-text">' + escHtml(ro.overall_summary) + '</div>';
             }
             if (Array.isArray(ro.strengths) && ro.strengths.length) {
@@ -235,14 +235,30 @@ document.body.classList.add('parch-mode');
                 html += '<div class="ad-note">' + escHtml(n) + '</div>';
               });
             }
-            if (Array.isArray(ro.corrections) && ro.corrections.length) {
+            // Two stored formats: older sessions keep "corrections", reviews since the review router keep "errors".
+            // Both are shown, each pair once.
+            const fixes = [], seen = new Set();
+            [ro.corrections, ro.errors].forEach(list => {
+              if (!Array.isArray(list)) return;
+              list.forEach(c => {
+                if (!c || typeof c !== 'object' || !(c.original || c.correction)) return;
+                const key = (c.original || '') + '\u2192' + (c.correction || '');
+                if (seen.has(key)) return;
+                seen.add(key); fixes.push(c);
+              });
+            });
+            if (fixes.length) {
               html += '<div class="ad-label">KORREKTUREN</div>';
-              ro.corrections.forEach(c => {
+              fixes.forEach(c => {
                 html += '<div class="ad-note"><em>' + escHtml(c.original || '') + '</em> → '
                   + escHtml(c.correction || '');
                 if (c.explanation) html += ' · ' + escHtml(c.explanation);
                 html += '</div>';
               });
+            }
+            if (typeof ro.next_focus === 'string' && ro.next_focus.trim()) {
+              html += '<div class="ad-label">NÄCHSTER FOKUS</div>';
+              html += '<div class="ad-text">' + escHtml(ro.next_focus) + '</div>';
             }
           }
 
