@@ -217,3 +217,36 @@ def test_no_cursor_beyond_tool_range():
     assert not facts["complete_in_reply"] and "ending was not read" in lines[-1]
     lines, facts = ReadingWhole().one("partial", whole=False, chars=30)
     assert not facts["complete_in_reply"] and "continuation" not in facts
+
+
+@pytest.mark.parametrize("suffix", ["", "0", "01", "-5", "5 ", "5\n", "1"*13, "２"])
+def test_follow_requires_exact_numeric_reference(suffix):
+    assert reading.parse("o-follow:" + suffix) is None
+
+
+def test_follow_uses_existing_owner_tools_and_preserves_literal_search(tmp_path, monkeypatch):
+    seen = []
+
+    class Record:
+        def follow(self, reader, anchor, start):
+            seen.append((reader, anchor, start))
+            return []
+
+        def sources(self):
+            return {}
+
+    monkeypatch.setattr(occurrences, "record", Record)
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    ref = "o-follow:17"
+    assert reading.parse("o-find:" + ref) == (ref, False)
+    args = {"operation": "lookup", "open": ref, "offset": 8}
+    guest, _, _ = setup(tmp_path / "guest", monkeypatch, origin="service:mc")
+    assert call(guest, args)["code"] == "lookup_denied"
+    owner, _, _ = setup(tmp_path / "owner", monkeypatch)
+    assert call(owner, dict(args, offset=1000000), "bad")["code"] == "arguments_invalid"
+    got = call(owner, args, "good")
+    assert got["status"] == "done" and got["data"]["preview_only"]
+    assert "unknown" in got["message"]
+    _, data = agent_notes_read.occurrence(ref, start=9)
+    assert data["listed"] == [] and data["preview_only"]
+    assert seen == [("cos", 17, 8), ("mc", 17, 8)]
