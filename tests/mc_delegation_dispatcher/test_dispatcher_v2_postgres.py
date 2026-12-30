@@ -156,7 +156,8 @@ class DispatcherV2(PostgresFixture, unittest.TestCase):
             for kind, ident in (("installation", ""), ("seat", "mac-a")):
                 stop.put(path, kind, ident, "owner")
                 self.assertIsNone(self.claim())
-                self.assertEqual(self.store.claim("mac-a", CAPS, protocol=2, claim_id=str(uuid4()), held=[]),
+                holds = [f"{running['request_id']}:{running['generation']}"]
+                self.assertEqual(self.store.claim("mac-a", CAPS, protocol=2, claim_id=str(uuid4()), held=holds),
                                  {"state": "refused", "code": "stopped_" + kind})
                 self.assertTrue(asked())
                 stop.lift(path, kind, ident, "owner")
@@ -166,6 +167,73 @@ class DispatcherV2(PostgresFixture, unittest.TestCase):
             os.remove(path)
             self.assertIsNone(self.claim())                                   # nothing new on a guess
             self.assertFalse(asked())                                         # and nothing killed on one
+
+    def halted(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        env = mock.patch.dict(os.environ, {stop.FILE: folder.name + "/stops.json"})
+        env.start()
+        self.addCleanup(env.stop)
+        stop.create(os.environ[stop.FILE])
+        return os.environ[stop.FILE]
+
+    def test_a_stopped_item_is_never_handed_out_and_never_stands_before_other_work(self):
+        path = self.halted()
+        self.beat()
+        jobs = [self.item() for _ in range(3)]
+        stop.put(path, "work", jobs[0], "owner")
+        stop.put(path, "work", str(self.row(jobs[1])["request_id"]), "owner")          # by either name
+        self.assertEqual(self.claim()["envelope"]["work_id"], jobs[2])
+        self.assertEqual([self.row(j)["state"] for j in jobs], ["queued", "queued", "claimed"])
+        self.assertIsNone(self.row(jobs[0])["runner_id"])
+
+    def test_an_item_stopped_after_it_was_picked_is_not_admitted_and_its_grant_is_untouched(self):
+        path = self.halted()
+        self.beat()
+        job = self.item()
+        stop.put(path, "work", job, "owner")
+        with mock.patch.object(stop, "named", return_value=([], [])):                  # the scan read the file just before
+            self.assertIsNone(self.claim())
+        self.assertEqual(self.row(job)["state"], "queued")
+        stop.lift(path, "work", job, "owner")
+        self.assertEqual(self.claim()["envelope"]["work_id"], job)
+
+    def test_a_stopped_agent_leaves_the_others_working(self):
+        path = self.halted()
+        self.beat()
+        self.item()
+        stop.put(path, "seat", "fakework", "owner")
+        self.assertIsNone(self.claim())
+        stop.lift(path, "seat", "fakework", "owner")
+        self.assertIsNotNone(self.claim())
+
+    def test_version_1_leaves_out_a_stopped_job_and_takes_the_next(self):
+        path = self.halted()
+        store = DispatcherStore(self.connect, principal="robert", environment="dev")
+        for n in (1, 2, 3):
+            self.assertEqual(store.enqueue(job_id=f"old-{n}", actor="claude-code", scope="research",
+                                           repository="personal-ai-agents", ref="a" * 40, brief=BRIEF, cost_cap_usd=1.0,
+                                           deadline_s=600), "accepted")
+            time.sleep(0.002)
+        stop.put(path, "work", "old-1", "owner")
+        self.assertEqual(store.claim("mac-old", V1_CAPS)["work_id"], "old-2")
+        stop.put(path, "seat", "claude-code", "owner")
+        self.assertIsNone(store.claim("mac-old", V1_CAPS))
+        stop.lift(path, "seat", "claude-code", "owner")
+        stop.put(path, "seat", "mac-old", "owner")
+        self.assertIsNone(store.claim("mac-old", V1_CAPS))
+
+    def test_a_claim_asked_again_under_a_stop_answers_the_same_and_reconciling_ends_the_item(self):
+        path = self.halted()
+        self.beat()
+        job, claim_id = self.item(), str(uuid4())
+        first = self.store.claim("mac-a", CAPS, protocol=2, claim_id=claim_id, held=[])
+        stop.put(path, "work", job, "owner")
+        again = self.store.claim("mac-a", CAPS, protocol=2, claim_id=claim_id, held=[])
+        self.assertEqual((again["state"], again["replayed"], again["envelope"]), ("claimed", True, first["envelope"]))
+        env = first["envelope"]                             # a replay is adopted and reconciled, never launched
+        answer = self.store.reconcile("mac-a", env["request_id"], env["generation"], {"child": "stopped", "checkpoint": None}, [])
+        self.assertEqual((answer["answer"], answer["code"]), ("stop", "stopped_work"))
 
     # ── the migration ──
     def test_migration_is_additive_and_idempotent(self):

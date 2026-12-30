@@ -28,7 +28,10 @@ class Stop(unittest.TestCase):
     def test_no_setting_asks_nothing_and_a_missing_or_broken_file_stops_everything(self):
         self.assertIsNone(stop.reason(environ={}))
         self.assertEqual(self.why(), stop.UNREADABLE)
-        for text in ("", "{}", '{"schema":"minimoi.stops.v1","revision":1,"stops":[{"kind":"other","id":"x"}]}'):
+        for text in ("", "{}", '{"schema":"minimoi.stops.v1","revision":1,"stops":[{"kind":"other","id":"x"}]}',
+                     '{"schema":"minimoi.stops.v1","revision":0,"stops":[]}',
+                     '{"schema":"minimoi.stops.v1","revision":1,"stops":[{"kind":"work","id":"no spaces"}]}',
+                     '{"schema":"minimoi.stops.v1","revision":1,"stops":[{"kind":"installation","id":"mac"}]}'):
             self.path.write_text(text)
             self.assertEqual(self.why(), stop.UNREADABLE, text)
 
@@ -61,6 +64,25 @@ class Stop(unittest.TestCase):
             stop.put(self.path, "work", "T-1", "owner")
         self.assertEqual(self.why(), stop.UNREADABLE)
         self.assertTrue(Path(str(self.path) + ".aside").exists())      # what it held is not lost
+
+    def test_a_stop_that_could_be_neither_written_nor_moved_says_not_stopped(self):
+        stop.create(self.path)
+        with mock.patch.object(stop, "_write", side_effect=OSError(30, "Read-only file system")), \
+                mock.patch.object(stop.os, "replace", side_effect=OSError(30, "Read-only file system")), \
+                self.assertRaisesRegex(stop.StopError, "^NOT STOPPED"):
+            stop.put(self.path, "work", "T-1", "owner")
+        self.assertIsNone(self.why(work=("T-1",)))                    # and that is the truth
+
+    def test_a_file_that_cannot_be_read_is_reported_as_not_known(self):
+        class NoTables:
+            def execute(self, *_):
+                pass
+
+            def fetchone(self):
+                return {"there": False}
+        self.assertIn("not known", stop.standing(NoTables(), self.env)["say"])
+        stop.create(self.path)
+        self.assertEqual(stop.standing(NoTables(), self.env)["say"], "Not stopped.")
 
     def test_a_merge_is_asked_about_when_handed_out_and_again_just_before_it_runs(self):
         from minimoi_portal.guild_ui import work_threads as wt

@@ -3,6 +3,7 @@ record (cube slice 1). The second class needs a disposable PostgreSQL (MC_BINDIN
 import json
 import os
 from pathlib import Path
+from datetime import datetime, timezone
 import sys
 import tempfile
 import time
@@ -16,7 +17,7 @@ from postgres_fixture_support import DSN, PostgresFixture  # noqa: E402
 
 from core import agent_requests as ar  # noqa: E402
 from core.caller_identity import check, generate, items, keys  # noqa: E402
-from core.occurrences import told  # noqa: E402
+from core.occurrences import reading, told  # noqa: E402
 from core.occurrences.store import Occurrences  # noqa: E402
 from core.supervision.store import Refused, Store, clean_exchange  # noqa: E402
 from tests.occurrences.test_occurrences import sync  # noqa: E402
@@ -130,6 +131,28 @@ class Received(PostgresFixture, Ledger):
                                   "JOIN guild.occurrence_callers c USING (no) ORDER BY o.no"),
                          [("ask", "verified", "claude-code"), ("receipt", "verified", "codex"), ("result", "verified", "codex")])
         self.assertEqual(self.sql("SELECT count(*) FROM guild.occurrences WHERE relations ? 'seal'")[0][0], 0)
+
+    def test_partners_are_told_whose_authorship_is_proved(self):
+        self.exchange(self.codex)
+        self.take()
+        self.sql("INSERT INTO guild.occurrences (source, source_id, sort, author, body, body_sha256, body_chars, readers, happened_at) "
+                 "SELECT 'note', 'n-' || w, 'note', 'grok', 'Words ' || w, repeat('a', 64), 7, ARRAY['mc','cos'], clock_timestamp() "
+                 "FROM unnest(ARRAY['relayed','claimed','unchecked']) w")
+        self.sql("INSERT INTO guild.occurrence_callers (no, state, caller) SELECT no, substr(source_id, 3), "
+                 "CASE source_id WHEN 'n-relayed' THEN 'codex' ELSE '' END FROM guild.occurrences "
+                 "WHERE source_id IN ('n-relayed', 'n-claimed')")
+        for reader in ("mc", "cos"):
+            text, _ = told.compose(reader, self.record.waiting(reader), self.record.sources(), datetime.now(timezone.utc))
+            line = {w: next(x for x in text.splitlines() if "Words " + w in x) for w in ("relayed", "claimed", "unchecked")}
+            self.assertIn("[passed on by Codex, writer not proved]", line["relayed"])
+            self.assertIn("[unsigned, writer not proved]", line["claimed"])
+            self.assertNotIn("proved", line["unchecked"])
+            self.assertIn("[signed by its writer]", next(x for x in text.splitlines() if x.startswith("- request")))
+            self.assertIn(told.WRITERS, text)
+        no = self.sql("SELECT no FROM guild.occurrences WHERE source_id = 'n-claimed'")[0][0]
+        lines, facts = reading.one(self.record, "mc", no)
+        self.assertIn("Authorship: unsigned, writer not proved.", lines)
+        self.assertEqual(facts["writer"], "claimed")
 
     def test_a_reply_that_only_says_it_is_codex_is_refused(self):
         self.exchange(self.claude)                       # Claude Code's session reports as codex

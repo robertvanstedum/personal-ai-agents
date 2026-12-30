@@ -216,6 +216,18 @@ class Occurrences:
         cur.execute("INSERT INTO guild.occurrence_callers (no, state, caller, kid) VALUES (%s, %s, %s, %s)",
                     (no, verdict.state, verdict.caller, verdict.kid))
 
+    @staticmethod
+    def _with_writer(cur, rows) -> list:
+        """Each row with ``wrote``: what the seal check said of its writer, {state, caller}, or None when none was made."""
+        cur.execute("SELECT to_regclass('guild.occurrence_callers') IS NOT NULL AS there")
+        found = {}
+        if rows and cur.fetchone()["there"]:
+            cur.execute("SELECT no, state, caller FROM guild.occurrence_callers WHERE no = ANY(%s)", ([r["no"] for r in rows],))
+            found = {r["no"]: {"state": r["state"], "caller": r["caller"]} for r in cur.fetchall()}
+        for r in rows:
+            r["wrote"] = found.get(r["no"])
+        return rows
+
     def ingest_notes(self, notes, judge=None) -> int:
         """``notes``: the register's notes as it reads them (core/mc_notes/register.all_notes). Each is one occurrence;
         a note is never revised, so its id is enough. The note's own fields travel as they are.
@@ -309,7 +321,7 @@ class Occurrences:
             total = cur.fetchone()
             cur.execute(f"SELECT {_FIELDS}, left(o.body, 700) AS excerpt {_WAITING} "
                         "ORDER BY COALESCE(o.happened_at, o.arrived_at) DESC, o.no DESC LIMIT %(limit)s", dict(args, limit=limit))
-            return {"rows": cur.fetchall(), "total": total["n"], "oldest": total["oldest"]}
+            return {"rows": self._with_writer(cur, cur.fetchall()), "total": total["n"], "oldest": total["oldest"]}
         return self._run(q)
 
     def hand(self, reader, numbers) -> int:
@@ -337,5 +349,6 @@ class Occurrences:
             row = cur.fetchone()
             if row is not None:
                 cur.execute("INSERT INTO guild.occurrence_opened (reader, no) VALUES (%s, %s)", (reader, no))
+                self._with_writer(cur, [row])
             return row
         return self._run(q)

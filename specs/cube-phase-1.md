@@ -141,8 +141,17 @@ A stop names the whole installation, one piece of work, or one seat (an agent or
 | `work_threads.effect_claim` and `effect_start` | A merge, when it is handed out and again just before it runs |
 | The work threads' pass | Asks to the builders. With a stop of the whole installation, none goes out |
 
+The dispatcher leaves stopped work and stopped agents out when it picks the next job, in both protocol versions and in a
+hand-over, so a stopped item never stands before other work. It asks once more with the item in hand.
+
+A claim asked again after a lost reply answers as before: the runner never launches it, it reconciles it, and reconciling
+ends an item that is stopped.
+
 A stop also ends running delegated jobs: their runner is told so when it asks. Results, reconciling, cancelling and status
 stay open.
+
+**When even that fails.** If the file can be neither written nor moved, the command says NOT STOPPED and what to do by hand.
+An unreadable file is reported as "not known", never as stopped or as clear.
 
 **Fails closed.** A file that is missing or not understood bars all new work, and ends none that is running. A stop that
 cannot be written, on a full disk for one, moves the file aside, which has the same effect, and says so.
@@ -157,3 +166,7 @@ a replaced one), then `MINIMOI_STOP_FILE` on the portal, Master Craftsman's tool
 - A merge that has started cannot be called back, and `standing` names merges as not read.
 - Supervision decisions and the task service do not ask yet. Neither carries out an effect itself.
 - One file is the only authority. There is no copy in the database, so the two can never disagree.
+
+**Who wrote it, as partners see it.** Beside each checked item: signed by its writer; passed on by a named sender, writer
+not proved; or unsigned, writer not proved. An item with no mark was not checked. The same in the block on a turn, in the
+list of what was not shown, and when one item is opened.

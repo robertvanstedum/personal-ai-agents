@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 
-from .told import clock, name, said
+from .told import clock, name, said, writer
 
 REF = re.compile(r"^o-(?:([1-9][0-9]{0,11})|(unshown))$")
 PAGE_CHARS = 12000
@@ -50,7 +50,9 @@ def one(record, reader, number, offset=0, now=None) -> tuple[list[str], dict]:
         raise LookupError
     own, body = row["relations"], row["body"]
     lines = [_head(row, now)]
-    facts = {"occurrence": row["no"], "source": row["source"], "characters": row["body_chars"], "whole": row["whole"],
+    if writer(row):
+        lines.append(f"Authorship: {writer(row)}.")
+    facts = {"writer": (row.get("wrote") or {}).get("state", "not_checked"), "occurrence": row["no"], "source": row["source"], "characters": row["body_chars"], "whole": row["whole"],
              "sha256": row["body_sha256"], "shown_from": offset}
     if row["source"] == "file":
         lines.append(f"The file is not copied here. Open it with the working-files lookup at this path: "
@@ -91,7 +93,7 @@ def unshown(record, reader, start=1, now=None) -> tuple[list[str], dict]:
     for position, r in enumerate(rows, max(start, 1)):
         words, cut = said(r["excerpt"], LIST_EXCERPT)
         mark = "" if not words else f": “{words}”" + (f" (cut: {r['body_chars']} characters whole)" if cut else "")
-        lines.append(f"{position}. {_head(r, now)[:-1]}{mark}")
+        lines.append(f"{position}. {_head(r, now)[:-1]}{f' [{writer(r)}]' if writer(r) else ''}{mark}")
     if not rows:
         lines.append("Nothing at that position." if waiting["total"] else "Nothing is waiting.")
     record.hand(reader, [r["no"] for r in rows])

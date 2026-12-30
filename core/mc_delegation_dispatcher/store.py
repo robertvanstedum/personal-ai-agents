@@ -731,6 +731,8 @@ SELECT d.*, clock_timestamp() AS now FROM guild.mc_delegations d JOIN w ON w.req
 WHERE w.wait IS NULL AND d.state = 'queued' AND d.route IS NOT NULL AND NOT d.cancel_requested
   AND d.deadline > clock_timestamp() AND d.queue_seq > %(after_seq)s
   AND NOT (d.request_id = ANY(%(seen)s::uuid[]))
+  AND NOT (d.job_id = ANY(%(halt_work)s) OR d.request_id::text = ANY(%(halt_work)s)
+           OR COALESCE(d.card_id::text, '') = ANY(%(halt_work)s) OR d.actor = ANY(%(halt_seats)s))
   AND (d.required_capabilities || jsonb_build_array('actor:' || d.actor, 'scope:' || d.scope,
                                                     'repo:' || d.repository)) <@ %(caps)s::jsonb
   AND d.required_capabilities @> %(seats)s::jsonb
@@ -1155,24 +1157,22 @@ class DispatcherStore:
 
     def claim(self, runner_id, capabilities, *, protocol=1, claim_id=None, held=None):
         if self._protocol(protocol, (claim_id, held)):
-            barred = _halt.reason(seat=(runner_id,))      # a stop: this runner is given nothing new
-            if barred is not None:
-                return {"state": "refused", "code": barred} if claim_id is not None else None
             return self._claim_v2(runner_id, capabilities, claim_id, held)
-        actors = [a for a in capabilities.get("cost_enforced_actors") or [] if _halt.reason(seat=(runner_id, a)) is None]
+        actors = list(capabilities.get("cost_enforced_actors") or [])
         scopes = list(capabilities.get("scopes") or [])
         repos = list(capabilities.get("repositories") or [])
-        if not actors or not scopes or not repos:
+        if not actors or not scopes or not repos or _halt.reason(seat=(runner_id,)) is not None:
             return None
         with self._tx() as cur:
             cur.execute("""SELECT * FROM guild.mc_delegations
                 WHERE state='queued' AND NOT cancel_requested AND principal_id=%s AND environment=%s
-                  AND actor = ANY(%s) AND scope = ANY(%s) AND repository = ANY(%s) AND deadline > clock_timestamp()"""
+                  AND actor = ANY(%s) AND scope = ANY(%s) AND repository = ANY(%s) AND deadline > clock_timestamp()
+                  AND NOT (job_id = ANY(%s) OR request_id::text = ANY(%s) OR actor = ANY(%s))"""
                         + (" AND route IS NULL" if self._v2 else "") + """
                 ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED""",
-                (self.principal, self.environment, actors, scopes, repos))
+                (self.principal, self.environment, actors, scopes, repos, (halt := _halt.named())[0], halt[0], halt[1]))
             row = cur.fetchone()
-            if row is None:
+            if row is None or self._halted(row, runner_id) is not None:      # asked again with the row in hand
                 return None
             cur.execute("""UPDATE guild.mc_delegations SET state='claimed', generation=generation+1, runner_id=%s,
                 lease_until=clock_timestamp() + %s * interval '1 second', heartbeat_at=clock_timestamp()
@@ -1224,14 +1224,18 @@ class DispatcherStore:
                 row = self._current(cur, request_id, generation, lock=False)
             # Only the owner's Stop reads as cancelled. A lost claim is found by renew() and ends lease_lost, so it is
             # never recorded as a Stop that was not pressed (independent review P3-d).
-            return row is not None and (bool(row["cancel_requested"]) or self._stop_reached(row))
+            return row is not None and (bool(row["cancel_requested"]) or self._stop_reached(row) is not None)
 
     @staticmethod
-    def _stop_reached(row) -> bool:
-        """A stop that names this job, its agent, its runner or everything also ends it. A stop file that cannot be read
-        bars new work only: running work is never killed on a guess."""
-        return _halt.reason(work=(row["job_id"], row["request_id"], row.get("card_id")),
-                            seat=(row["actor"], row["runner_id"])) not in (None, _halt.UNREADABLE)
+    def _halted(row, runner_id) -> str | None:
+        """The stop that bars this item for this runner now, or None: by its job, request or card, or either seat."""
+        return _halt.reason(work=(row["job_id"], row["request_id"], row.get("card_id")), seat=(row["actor"], runner_id))
+
+    def _stop_reached(self, row) -> str | None:
+        """The stop that also ends this running item, or None. A stop file that cannot be read bars new work only:
+        running work is never killed on a guess."""
+        code = self._halted(row, row["runner_id"])
+        return None if code == _halt.UNREADABLE else code
 
     def renew(self, request_id, generation, *, protocol=1, runner_id=None) -> bool:
         if self._protocol(protocol, (runner_id,)):
@@ -1587,6 +1591,7 @@ class DispatcherStore:
                         return again
                 if self._scope_adapter is None:
                     self._mark_waiting(cur, open_pairs)
+            barred = _halt.reason(seat=(runner_id,))      # a stop: nothing new. Replaying and reconciling stay open
             scanned=[]
             with self._txn(conn) as cur:
                 if exact:
@@ -1595,6 +1600,8 @@ class DispatcherStore:
                         return owed
                 elif self._withheld(cur, runner_id, host["host_id"]):
                     return None
+                if barred is not None:
+                    return {"state": "refused", "code": barred} if exact else None
                 handed = self._hand_over(cur, runner_id, host["host_id"], caps, scanned)
                 if handed is not None and exact:
                     handed = self._bind(cur, handed, runner_id, host["host_id"], claim_id)
@@ -1605,6 +1612,7 @@ class DispatcherStore:
             seen = [rid for rid,_ in scanned]
             after_seq=self._scan_after.get(runner_id,0) if self._scope_adapter else 0
             wrapped=False
+            halt_work, halt_seats = _halt.named()         # left out in SQL, so a stopped item never stands before another
             for _ in range(CLAIM_SCAN-len(scanned)):
                 empty=False;reset=False
                 # One candidate per transaction: a competing host locks (and judges) the next one, not the same one; a
@@ -1619,7 +1627,8 @@ class DispatcherStore:
                         return None
                     cur.execute(_WAITING_SQL + _CANDIDATE_SQL, {
                         "pairs": open_pairs, "env": self.environment, "principal": self.principal, "seen": seen,
-                        "caps": json.dumps(caps), "seats": json.dumps(_seats(caps)), "after_seq": after_seq})
+                        "caps": json.dumps(caps), "seats": json.dumps(_seats(caps)), "after_seq": after_seq,
+                        "halt_work": halt_work, "halt_seats": halt_seats})
                     row = cur.fetchone()
                     if row is None:
                         if self._scope_adapter and after_seq and not wrapped:
@@ -1774,6 +1783,8 @@ class DispatcherStore:
                     body={"code": code, "route": row["route"]})
 
     def _admit(self, cur, row, runner_id, host_id):
+        if self._halted(row, runner_id) is not None:      # set since the scan began: it stays queued, unmarked
+            return None
         self._execution(cur,row,runner_id)
         code = self._grant_refusal(cur, row) or self._card_refusal(cur, row)
         if code is not None:                 # W-EXP: expired before the claim, so never claimed
@@ -1878,8 +1889,11 @@ class DispatcherStore:
               AND d.state = 'queued' AND (d.facts ? 'reassigned' OR d.facts ? 'retry'
                    OR d.facts->'owner_question'->>'phase'='resume_ready')
               AND d.queue_seq > %s
+              AND NOT (d.job_id = ANY(%s) OR d.request_id::text = ANY(%s) OR COALESCE(d.card_id::text, '') = ANY(%s)
+                       OR d.actor = ANY(%s))
             ORDER BY {order} LIMIT %s FOR UPDATE SKIP LOCKED""",
-                    (self.principal, self.environment, runner_id, after, CLAIM_SCAN))
+                    (self.principal, self.environment, runner_id, after, (halt := _halt.named())[0], halt[0], halt[0],
+                     halt[1], CLAIM_SCAN))
         for row in cur.fetchall():
             scanned.append((str(row['request_id']),row['queue_seq']))
             taken = self._candidate(cur, lambda:self._hand_over_one(cur,row,runner_id,host_id,caps))
@@ -1888,6 +1902,8 @@ class DispatcherStore:
         return None
 
     def _hand_over_one(self, cur, row, runner_id, host_id, caps):
+        if self._halted(row, runner_id) is not None:
+            return None
         self._execution(cur,row,runner_id)
         code = self._grant_refusal(cur, row) or self._card_refusal(cur, row)
         if code is None and row["deadline"] <= row["now"]:
@@ -3003,7 +3019,7 @@ class DispatcherStore:
                                 ending)
         if ending is not None:
             return self._stop_item(cur, row, *ending, stopped)
-        code = self._grant_refusal(cur, row)
+        code = self._stop_reached(row) or self._grant_refusal(cur, row)
         if code is not None:
             return self._stop_item(cur, row, "interrupted", "authority", code, stopped)
         lapsed = state in ("lapsed", "paused") or row["lease_until"] <= row["now"]
@@ -3456,7 +3472,7 @@ class DispatcherStore:
             if code is None and row["cancel_requested"]:
                 code = "cancel_requested"
             if code is None:
-                code = _halt.reason(work=(row["job_id"], row["request_id"], row.get("card_id")), seat=(row["actor"], runner_id))
+                code = self._halted(row, runner_id)
             if code is None:
                 code = self._grant_refusal(cur, row)          # the item's own grant: a revocation refuses at once
             if code is None and (row["reservation"] or {}).get("unit") == "usd":

@@ -29,6 +29,8 @@ HEAD = ("[From the platform, not Robert's words. What the development team did s
         "author, and nothing here approves anything.]")
 RULE = ("When Robert comes from a talk with a builder, go by this record: say what happened, with its time. Where you saw "
         "only an excerpt, say so or read it whole first. Do not recite the list unasked.")
+WRITERS = ("Where the writer is not proved, say who it is said to be from, not that they wrote it. An item with no such mark "
+           "was not checked.")
 END = {"mc": "[End of what happened]", "cos": "[End of what happened. Robert's message follows]"}
 HINTS = {
     "mc": "To read one whole: minimoi_agent_notes with note set to its reference, such as {ref}. With note o-unshown it "
@@ -79,6 +81,20 @@ def _quoted(row, room=EXCERPT) -> str:
     return f": “{words}” ({mark})"
 
 
+def writer(row) -> str:
+    """How far it is proved that the named writer wrote it. Empty when nothing was checked."""
+    wrote = row.get("wrote")
+    if not wrote:
+        return ""
+    return {"verified": "signed by its writer",
+            "relayed": f"passed on by {name(wrote['caller'])}, writer not proved",
+            "claimed": "unsigned, writer not proved"}[wrote["state"]]
+
+
+def _marked(row) -> str:
+    return f" [{writer(row)}]" if writer(row) else ""
+
+
 def _exchange(rows, now) -> str:
     """One request with what was said on it, oldest first, on one line."""
     rows = sorted(rows, key=lambda r: (r["happened_at"] or r["arrived_at"], r["no"]))
@@ -87,7 +103,7 @@ def _exchange(rows, now) -> str:
     for r in rows:
         entry = r["relations"].get("entry", "message").replace("_", " ")
         who = f"{name(r['author'])} to {name(r['recipient'])}" if entry == "ask" else name(r["author"])
-        parts.append(f"{_times(r, now)} {who}, {entry} (o-{r['no']})" + ("" if entry == "receipt" else _quoted(r)))
+        parts.append(f"{_times(r, now)} {who}, {entry} (o-{r['no']}){_marked(r)}" + ("" if entry == "receipt" else _quoted(r)))
     return f"- request {request}: " + "; ".join(parts)
 
 
@@ -95,7 +111,7 @@ def _note(row, now) -> str:
     own = row["relations"]
     word = ("" if own.get("said_by") in (None, row["author"]) else f" on the word of {name(own['said_by'])}")
     topic = said(own.get("topic"), 80)[0]
-    return (f"- {_times(row, now)} note by {name(row['author'])}{word} (o-{row['no']})"
+    return (f"- {_times(row, now)} note by {name(row['author'])}{word} (o-{row['no']}){_marked(row)}"
             + (f", topic “{topic}”" if topic else "") + _quoted(row))
 
 
@@ -153,6 +169,8 @@ def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
     out = [HEAD, f"Read at {now:%H:%M} UTC on {now:%d %B %Y}. " + _presence(sources, now), *reversed(lines)]
     if left > 0:
         out.append(f"{left} more arrived and were not shown here, the oldest at {clock(waiting['oldest'], now)} UTC.")
+    if any(r.get("wrote") for r in rows):
+        out.append(WRITERS)
     out += [HINTS[reader].format(ref=f"o-{shown[0]}" if shown else "o-1"), RULE, END[reader]]
     return "\n".join(out), shown
 

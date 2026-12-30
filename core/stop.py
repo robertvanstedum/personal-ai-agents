@@ -31,12 +31,17 @@ class StopError(ValueError):
     pass
 
 
+def _names(kind, ident) -> bool:
+    """The one rule for what a stop names, for a file that is read and a stop that is set."""
+    return kind in KINDS and isinstance(ident, str) and bool(_ID.fullmatch(ident)) and (kind != "installation" or ident == "all")
+
+
 def _clean(doc):
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or type(doc.get("revision")) is not int \
-            or not isinstance(doc.get("stops"), list):
+            or doc["revision"] < 1 or not isinstance(doc.get("stops"), list) or not isinstance(doc.get("history", []), list):
         raise StopError("not a stop file")
     for s in doc["stops"]:
-        if not isinstance(s, dict) or s.get("kind") not in KINDS or not isinstance(s.get("id"), str):
+        if not isinstance(s, dict) or not _names(s.get("kind"), s.get("id")):
             raise StopError("a stop is not understood")
     return doc
 
@@ -62,6 +67,17 @@ def reason(*, work=(), seat=(), environ=None) -> str | None:
         if s["kind"] == "installation" or s["id"] in names[s["kind"]]:
             return "stopped_" + s["kind"]
     return None
+
+
+def named(environ=None) -> tuple[list, list]:
+    """The work and the seats a stop names, so whoever picks the next job can leave them out and go on to other work.
+    Ask ``reason()`` first: a file that cannot be read names nothing here."""
+    path = (os.environ if environ is None else environ).get(FILE)
+    try:
+        stops = read(path)["stops"] if path else []
+    except StopError:
+        stops = []
+    return [s["id"] for s in stops if s["kind"] == "work"], [s["id"] for s in stops if s["kind"] == "seat"]
 
 
 @contextlib.contextmanager
@@ -108,7 +124,7 @@ def put(path, kind, ident, by) -> dict:
     """Stop this. When it cannot be written, a full disk for one, the file is moved aside, which stops everything: a stop
     that was asked for never fails open. That needs no space."""
     ident = "all" if kind == "installation" else str(ident or "")
-    if kind not in KINDS or not _ID.fullmatch(ident) or not _ID.fullmatch(str(by or "")):
+    if not _names(kind, ident) or not _ID.fullmatch(str(by or "")):
         raise StopError("a stop names installation, work or seat, an id, and who set it")
     try:
         with _locked(path):
@@ -119,8 +135,15 @@ def put(path, kind, ident, by) -> dict:
                 _write(path, doc)
             return doc
     except (OSError, StopError) as exc:
-        with contextlib.suppress(FileNotFoundError):
+        with contextlib.suppress(OSError):
             os.replace(path, str(path) + ".aside")
+        try:
+            read(path)
+        except StopError:
+            pass                                       # gone or unreadable: every reader now bars new work
+        else:
+            raise StopError(f"NOT STOPPED. The stop file could be neither written nor moved ({exc}). Only the stops that "
+                            f"were set before still hold. Remove {path} by hand to stop everything") from None
         raise StopError(f"it could not be written ({exc}), so EVERYTHING is stopped until the file is put right") from None
 
 
@@ -159,7 +182,10 @@ def standing(cur, environ=None) -> dict:
             continue
         cur.execute(query)
         left += [f"{name} {r['id']}" for r in cur.fetchall()]
-    if barred is None:
+    if barred == UNREADABLE:
+        say = ("The stop file CANNOT BE READ, so whether a stop was set is not known. New work is barred to be safe; running "
+               f"work was not told to end ({len(left)} not finished).")
+    elif barred is None:
         say = "Not stopped."
     elif left:
         say = f"New work is barred. CANCELLATION PENDING for {len(left)}: " + ", ".join(left[:10]) + "."
