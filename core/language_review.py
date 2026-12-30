@@ -31,9 +31,13 @@ Every "correction" must itself be fully grammatical. Check the whole corrected l
 only the part you changed: the auxiliary, the gender, the case and the word order. If you are not certain of the
 correct form, omit the item.
 
-If you judge that a form was probably misheard by speech recognition, it is not a learner error. Leave it out of
-"errors" and list the form in "recognition_noise". Never write a sentence the learner did not say as their original
-or as their intended line.
+The learner often speaks, and speech recognition writes down what it heard. For EVERY item you put in "errors", add
+the field "source" and decide it each time: "learner" when the learner really chose that form, "recognition" when the
+written form is more likely what the recogniser heard than what the learner said. Signs of "recognition": a word that
+does not exist in the language, or a real word that makes no sense where it stands, and that sounds like a word that
+would fit. An item without "source" is not accepted. A "recognition" item is not a learner error and is not counted
+against the learner; also list its form in "recognition_noise". Never write a sentence the learner did not say as
+their original or as their intended line.
 
 "next_focus" names one pattern and quotes one example from this session in its CORRECT form, for instance: Perfekt
 with sein for verbs of movement, as in "ich bin geblieben". Never quote the learner's wrong form as the example. A
@@ -106,6 +110,11 @@ def normalise(parsed: dict, language: str = "") -> dict:
             explanation = str(item.get("explanation") or "")
             if original and original.casefold() == correction.casefold():
                 continue                                        # nothing was corrected
+            source = str(item.get("source") or "").strip().casefold()
+            if source.startswith(("recog", "misheard", "asr", "transcri")):
+                noise.append(original or correction)            # the reviewer's own per-item decision (30 Dec, second fix)
+                flags.append("recognition_noise_moved")
+                continue
             if _NOISE.search(explanation):
                 noise.append(original or correction)            # the review itself says it was probably misheard
                 flags.append("recognition_noise_moved")
@@ -118,6 +127,7 @@ def normalise(parsed: dict, language: str = "") -> dict:
                 flags.append("correction_rejected")             # a correction that keeps a clear error teaches the error
                 continue
         errors.append(item)
+    noise = list(dict.fromkeys(noise))                          # a form listed and also moved is named once
     flags = sorted(set(flags))
     focus = parsed.get("next_focus", "")
     focus = focus if isinstance(focus, str) else ""

@@ -121,3 +121,18 @@ def test_only_the_german_reviewer_gets_the_german_rule():
     prompt = "x\nSchema:\n{\n}"
     assert "ich habe geblieben" in lr.with_rules(prompt, "Schema:", "de")
     assert "ich habe geblieben" not in lr.with_rules(prompt, "Schema:")
+
+
+def test_an_item_the_reviewer_marks_as_recognition_is_not_a_learner_error():
+    from core import language_review as lr
+    out = lr.normalise({"overall_summary": "ok", "next_focus": "", "recognition_noise": ["Fußgängersonn"], "errors": [
+        {"original": "in der Fußgängersonn", "correction": "in der Fußgängerzone", "explanation": "wrong word", "source": "recognition"},
+        {"original": "ich habe gegangen", "correction": "ich bin gegangen", "explanation": "sein", "source": "learner"}]}, "de")
+    assert [e["original"] for e in out["errors"]] == ["ich habe gegangen"]
+    assert out["recognition_noise"] == ["Fußgängersonn", "in der Fußgängersonn"]
+    assert "recognition_noise_moved" in out["review_flags"]
+
+
+def test_the_prompt_asks_for_a_decision_on_every_item():
+    from core import language_review as lr
+    assert 'For EVERY item you put in "errors", add\nthe field "source"' in lr.RULES
