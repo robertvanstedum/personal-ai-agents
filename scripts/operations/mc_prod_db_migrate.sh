@@ -100,6 +100,8 @@ MIGRATIONS=(
   core/occurrences/sql/005_warnings.sql
   # Slice 3: who opened which original. Only adds.
   core/occurrences/sql/006_read_audit.sql
+  # Slice 4: one row for each partner turn. Only adds.
+  core/occurrences/sql/007_turn_records.sql
   # The partnership worker's: after everything else, 002 then 003 (DispatcherStore needs 002's columns).
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql

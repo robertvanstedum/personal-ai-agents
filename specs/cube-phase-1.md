@@ -196,3 +196,21 @@ which part, and served, absent or denied. A partner is not told absent from deni
 - `owner_words` in the contract is not built.
 - Only typed turns were tested. Whether a voice turn should carry this block is open.
 
+
+## Slice 4 · The turn record
+
+`core/cube/turns.py`, migration `007`, `MINIMOI_CUBE_TURNS`. One row for each partner turn: when, which model was asked for,
+which one the evidence says answered, what the record handed over, and how the turn ended (answered, cut off, stopped, failed).
+
+- **No second copy of a conversation.** The owner's words are not kept. The reply is kept as a length and a fingerprint, so
+  deleting a chat leaves none of its words here. This is narrower than contracts section 8, on purpose.
+- What the record handed over is kept whole for 30 days, then only its fingerprint, and the row says so. Rows go after 12
+  months. Clearing out happens when a turn is written; with the switch off nothing is written and nothing is cleared.
+- No row for a Private, test, unfiled or off-record chat, nor for one whose own record cannot be read.
+- An unknown model is empty, never filled in with the one asked for.
+- It runs after the turn on its own thread. It cannot fail or delay one. A process that dies in that moment loses the row.
+
+**Limits.**
+- A turn is kept only when the record gave it a block. With `where` on that is every turn; without it, only turns with news.
+- Not built: tool calls with arguments and results, the revisions of role and guidance, and what an answer cites. The other
+  blocks a turn carries (Board, files, what was said elsewhere) are not listed, so a turn cannot be replayed from its row.

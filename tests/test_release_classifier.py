@@ -239,6 +239,7 @@ BACKEND_IMPORT_EXPECTED = {
     # only (the portal and the supervisor), which any core/jobs change rebuilds.
     "core/occurrences/producers.py": ("core.jobs.health",),
     "core/cube/warn.py": ("core.jobs.deadman",),
+    "core/cube/turns.py": ("utils.credential_scrub",),   # in the portal and CoS images, which any utils change rebuilds
     "core/meeting_care.py": ("utils.credential_scrub",),   # read by the portal and cos-scheduler, which that file rebuilds
     "core/morning/record.py": ("utils.credential_scrub",),   # in the portal image, which any utils change rebuilds
     # Pure Board text policy moved from the portal; all classified Guild consumers ship utils.

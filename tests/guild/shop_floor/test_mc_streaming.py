@@ -1109,3 +1109,37 @@ def test_a_streamed_turn_looks_for_the_files_of_its_own_ledger_turn(streaming, m
     end = _events(_stream(client, token, note["request_id"], request_id="req-" + "f" * 20))[-1]
     assert end["t"] == "error" and "saved and checked: a.txt." in end["message"]
     assert len(asked) == 1 and asked[0][0] and asked[0][1] == 1               # the claim's own ledger id
+
+
+# ── the cube's turn record (INIT-2026-0038, slice 4): one row, whichever way the turn ends, on both endpoints ─────────
+
+@pytest.mark.parametrize("live,script,outcome,reply", [
+    (True, HAPPY, "answered", "Item **12** is in build."),
+    (True, [nd({"t": "delta", "text": "half an"}), nd({"t": "finish", "reason": "length"})], "cut_off", "half an"),
+    (True, [nd({"t": "delta", "text": "half"}), nd({"t": "error", "class": "stopped"})], "stopped", None),
+    (True, [nd({"t": "delta", "text": "half"}), nd({"t": "error", "class": "deadline"})], "failed", None),
+    (False, None, "answered", "ok"),
+])
+def test_a_turn_is_kept_once_as_it_ended_with_the_reply_that_was_kept(streaming, monkeypatch, live, script, outcome, reply):
+    import minimoi_portal.guild_ui.api as api
+    from core.cube import turns
+    from core.occurrences.told import Told
+    kept, block = [], Told(object(), "mc", "what happened", [])
+    monkeypatch.setattr(api, "_agent_state", lambda conv: block)
+    monkeypatch.setattr(turns, "keep", lambda state, **turn: kept.append((state, turn)))
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    note = _keep(client, token, "hello")
+    if live:
+        streaming.extra["runtime"].script = script
+        turn_id = _events(_stream(client, token, note["request_id"]))[0]["turn_id"]
+    else:
+        streaming.extra["services"].mc_stream = False
+        turn_id = client.post(f"{API}/mc/turns", json={"note_request_id": note["request_id"], "record_mode": "on_record",
+                                                       "request_id": "rid-" + "f" * 20}, headers=write_headers(token)).get_json()["turn_id"]
+    _wait_idle()
+    assert len(kept) == 1 and kept[0][0] is block
+    turn = kept[0][1]
+    assert (turn["turn_id"], turn["outcome"], turn["reply"]) == (turn_id, outcome, reply)
+    if reply is not None:                                       # the fingerprint is of the reply he can read
+        assert reply in [n["text"] for n in client.get(f"{API}/notes").get_json()["notes"]]
