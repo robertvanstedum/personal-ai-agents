@@ -948,6 +948,9 @@ class AskService:
         """(request id for the note, text, author) for everything in this request that belongs in the conversation."""
         r, to = doc["request"], doc["request"]["to"]
         name, out = NAMES[to], []
+        sent = what_went(r, name)
+        if sent:
+            out.append((f"reqsent-{r['request_id']}", sent, GUILD_PLATFORM))
         ack = next((e for e in doc["events"] if e["kind"] == "receipt"), None)
         if ack is not None:
             who = f" (session {re.sub(r'[^A-Za-z0-9._:-]', '', str(ack.get('native_ref') or ''))[:40]})" if ack.get("native_ref") else ""
@@ -1226,6 +1229,36 @@ def attention_words(reason: str) -> str:
 
 def _listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+_WENT = re.compile(r"^" + re.escape(owner_referent.ATTACH_PREFACE) + r"(.+)$", re.M)
+SENT_NOTE_WINDOW_S = 24 * 3600
+
+
+def what_went(request: dict, name: str, now: float | None = None) -> str:
+    """Pillar 3 finding F2: the receipt, written by the platform from the stored request and nothing else, so it cannot
+    differ from what the agent was given. It names each quoted item inside the request and any attached text. Only for
+    a request made in the last day: an older conversation is not filled with receipts for requests long since answered."""
+    import time as _time
+    from datetime import datetime
+    try:
+        made = datetime.fromisoformat(str(request.get("created_at")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return ""
+    if not 0 <= (_time.time() if now is None else now) - made <= SENT_NOTE_WINDOW_S:
+        return ""
+    whose = "your words" if request.get("origin") in ar.RELAYED_ORIGINS or request.get("origin") == "owner_message_via_mc" \
+        else "Master Craftsman's words"
+    inside = [label.strip() for label in _WENT.findall(str(request.get("action") or ""))]
+    beside = (request.get("attachment") or {}).get("name")
+    parts = [f"**What went to {name}:** {whose}"]
+    if inside:
+        parts.append(", and inside the request, quoted and labelled: " + "; ".join(inside))
+    if beside:
+        parts.append(f"{', and' if inside else ', with'} the attached text {beside}")
+    if not inside and not beside:
+        parts.append(" alone. Nothing else travelled with them")
+    return "".join(parts) + "."
 
 
 def _short(text: str, n: int = 120) -> str:

@@ -281,6 +281,15 @@ class AgentAskToolTests(unittest.TestCase):
         self.assertEqual(r["data"]["went_with"], ["the earlier message his words point at"])
         self.assertNotIn("Only the words of his message went", r["message"])
 
+    def test_the_platform_s_receipt_names_what_is_inside_the_stored_request(self):
+        from minimoi_portal.guild_ui.agent_ask import what_went
+        self.say("Ask Codex to confirm it")
+        self.call(self.service_with_history(list(self.TALK)), {"to": "codex", "title": "Confirm"})
+        [req] = self.requests()
+        self.assertEqual(what_went(req, "Codex"), "**What went to Codex:** your words, and inside the request, quoted and labelled: "
+                         "Robert's message at 03:00 UTC; Master Craftsman's reply at 03:01 UTC.")
+        self.assertEqual(what_went(dict(req, created_at="2026-01-01T00:00:00+00:00"), "Codex"), "")      # an old request gets none
+
     def through_cos(self, whole, items=()):
         """The tool on a note that came through Chief of Staff: his whole message to her, and the items kept beside it."""
         note_id = "cos-" + "a" * 40

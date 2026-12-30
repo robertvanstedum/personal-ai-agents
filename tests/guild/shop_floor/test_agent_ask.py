@@ -140,20 +140,23 @@ def test_receipts_questions_and_reports_come_back_as_attributed_notes_once_each(
         assert r.status_code == 200, r.get_data(as_text=True)
         return r.get_json()
     first = post()
-    assert first["notes"] == [] and first["outstanding"] == 1 and first["requests"][0]["stage"] == "queued"        # nothing claimed before a receipt
+    # F2: the platform's own receipt of what went, from the stored request; still nothing claimed about pickup
+    sent = "**What went to Codex:** your words alone. Nothing else travelled with them."
+    assert [(n["text"], n["author_kind"]) for n in first["notes"]] == [(sent, "platform")]
+    assert first["outstanding"] == 1 and first["requests"][0]["stage"] == "queued"
     ar.receipt(root, rid, "codex", session_ref="thread-9")
     second = post()
-    assert [n["text"] for n in second["notes"]] == ["Codex (session thread-9) picked up the request: “" + owner_text + "”"] and second["notes"][0]["author_kind"] == "platform"
+    assert [n["text"] for n in second["notes"]] == [sent, "Codex (session thread-9) picked up the request: “" + owner_text + "”"] and second["notes"][1]["author_kind"] == "platform"
     ar.needs_you(root, rid, "codex", "Which branch?")
     ar.result(root, rid, "codex", "Two tabs are missing: A and B.")
     third = post()
     kinds = {n["author_label"]: n for n in third["notes"]}
-    assert third["outstanding"] == 0 and len(third["notes"]) == 3
+    assert third["outstanding"] == 0 and len(third["notes"]) == 4
     report = next(n for n in third["notes"] if "report" in n["text"])
     assert report["author_label"] == "Codex" and report["author_kind"] == "agent" and "not a verification and not an approval" in report["text"]
     assert "Two tabs are missing" in report["text"] and "needs you" in next(n for n in third["notes"] if "Which branch" in n["text"])["text"]
     again = post()
-    assert len(again["notes"]) == 3                                                                                  # the same three, not six
+    assert len(again["notes"]) == 4                                                                                  # the same four, not eight
     rows = [r["text"] for r in asks.extra["floor"].rows("floor_messages") if r["author_label"] == "Codex"]
     assert len(rows) == 2                                                                                            # kept once each in the conversation
     listed = client.get(f"{API}/conversations/{cid}/agent-requests").get_json()
