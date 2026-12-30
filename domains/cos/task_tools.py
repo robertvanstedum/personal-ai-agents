@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 from core.canonical_json import digest
+from core.mc_tools import planning_words
 from services.partnership_tasks.client import (CORRECTION_NOTE, TaskServiceRefused, TaskServiceUnavailable, command,
                                                 task_detail)
 
@@ -46,7 +47,7 @@ ARGS.update(initiative_find={"query"}, initiative_update={"initiative_id", "titl
 REQUIRED.update(initiative_find={"query"}, initiative_update={"initiative_id"},
                 initiative_doc_save={"initiative_id", "kind", "text"}, initiative_doc_read={"initiative_id", "kind"},
                 initiative_attach_text={"initiative_id", "name", "text"})
-ARGS.update(planning_receipt={"operation_id"}, planning_read={"planning_id", "document"}, planning_create={"title", "content"},
+ARGS.update(planning_receipt={"operation_id"}, planning_read={"planning_id", "document", "part", "list"}, planning_create={"title", "content"},
             planning_update={"planning_id", "document", "content", "base_revision",
                              "title", "status", "roadmap_authority", "implementation_authority",
                              "next_gate", "steward", "decision_owner", "release_target"})
@@ -92,6 +93,14 @@ RUNTIME = {"kind": "model", "model": None, "provider": "openclaw", "build": "cos
 
 def _refuse(status, error, **extra):
     return {"status": status, "body": dict(error=error, **extra)}
+
+
+def _working_files(binding):
+    """Can this turn use the working-files lookup. Not known in a meeting: its other agents do not have the tool."""
+    from core.shared_files.host_working import enabled
+    if not enabled():
+        return False
+    return True if binding.scope == "owner" else None
 
 
 class CosTaskTools:
@@ -175,10 +184,13 @@ class CosTaskTools:
             if op == "planning_read" and outgoing.get("initiative_id") == "INIT-2026-0024":
                 from core.mc_tools.record_scope import scope_fields
                 data = dict(data, **scope_fields(data, outgoing["initiative_id"], env=self.environment, cos_read=True))
+            if op == "planning_read" and data.get("exists") is False:
+                return {"status": 200, "body": {**data, "message": planning_words.missing("cos_shared_lookup", _working_files(binding))}}
             return {"status": 200, "body": {**data, "message":
                     "Authoritative Planning Studio repository result. Owner-requested initiative changes; no build starts or runtime permissions change. Mirror freshness is separate."}}
         except TaskServiceRefused as exc:
-            return _refuse(409, exc.code)
+            words = planning_words.refused(exc.code, "cos_shared_lookup", _working_files(binding)) if op == "planning_read" else None
+            return _refuse(409, exc.code, **({"message": words} if words else {}))
         except TaskServiceUnavailable:
             return _refuse(503, "planning_outcome_unconfirmed", operation_id=locals().get("operation_handle"), message="Use planning_receipt with this operation_id. Do not claim registered or create again until reconciled.")
 

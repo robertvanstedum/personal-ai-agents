@@ -19,11 +19,20 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from core.canonical_json import digest
+from core.shared_files.readable_text import Unreadable, html_note, html_text, parts
 
 ID = re.compile(r"INIT-(\d{4})-(\d{4})\Z")
 PREFIX = re.compile(r"initiatives/(INIT-(\d{4})-(\d{4}))(?:-|/)")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 MAX_CONTENT = 120_000
+MAX_BLOB = 512_000
+# What a read opens (issue 1062). A write stays narrower: _document(), Markdown only.
+TOP_DOCUMENTS = ('README.md', 'NOW.md', 'PLAN.md')
+READ_FOLDERS = ('documents', 'handoffs')
+HTML = frozenset({'.html', '.htm'})
+MAX_HTML = 4_000_000            # a page is mostly its pictures, which are left out before anything is sent
+LIST_ROWS, LIST_BYTES = 100, 30_000
+MAX_METADATA = 8_000
 COORDINATION_ID = 'INIT-2026-0024'
 COORDINATION_READS = frozenset({
     '00_START_HERE.md',
@@ -68,24 +77,59 @@ def _text(value, limit):
     return value
 
 
-def _document(value):
+def _path(value):
     if not isinstance(value, str) or len(value) > 180 or '\\' in value:
         raise Refused('planning_document_invalid')
     p = PurePosixPath(value)
     if str(p) != value or p.is_absolute() or any(x in ('.', '..') for x in p.parts):
         raise Refused('planning_document_invalid')
-    if value not in ('README.md', 'NOW.md', 'PLAN.md') and not (len(p.parts) >= 2 and p.parts[0] == 'documents' and p.suffix == '.md'):
-        raise Refused('planning_document_invalid')
     if any(not re.fullmatch(r'[A-Za-z0-9_. -]+', x) for x in p.parts):
+        raise Refused('planning_document_invalid')
+    return p
+
+
+def _document(value):
+    """A document that may be written."""
+    p = _path(value)
+    if value not in TOP_DOCUMENTS and not (len(p.parts) >= 2 and p.parts[0] == 'documents' and p.suffix == '.md'):
         raise Refused('planning_document_invalid')
     return value
 
 
 def _read_document(iid, value):
-    """Only the coordination initiative exposes its selected design records."""
-    if iid == COORDINATION_ID and isinstance(value, str) and value in COORDINATION_READS:
+    """A document that may be read. Only the coordination initiative exposes its selected design records."""
+    if value in TOP_DOCUMENTS or iid == COORDINATION_ID and isinstance(value, str) and value in COORDINATION_READS:
         return value
-    return _document(value)
+    p = _path(value)
+    if len(p.parts) < 2 or p.parts[0] not in READ_FOLDERS:
+        raise Refused('planning_document_invalid')
+    if p.suffix.lower() != '.md' and p.suffix.lower() not in HTML:
+        raise Refused('planning_document_type_unsupported')
+    return value
+
+
+def _metadata(meta, part):
+    """The initiative's own record as a reply carries it: whole with part 1, a stub with later parts, never unbounded."""
+    if part == 1 and len(json.dumps(meta, ensure_ascii=False).encode()) <= MAX_METADATA:
+        return meta
+    keys = ('initiative_id', *METADATA_FIELDS) if part == 1 else ('title', 'status', 'source')
+    return {k: meta[k][:240] if isinstance(meta[k], str) else None for k in keys if k in meta}
+
+
+def _reply(data, text, part, about=''):
+    """One part of a document's text, and in plain words which part it is, what it is and how to get the next."""
+    pieces = parts(text)
+    if part > len(pieces):
+        raise Refused('planning_part_not_found')
+    note = [about] if about else []
+    if len(pieces) > 1:
+        note.append(f'This is part {part} of {len(pieces)}, not the whole document. ' + (
+            f'Send the same call with part {part + 1} for the next.' if part < len(pieces) else 'This is the last part.')
+            + ' If revision is not the same in every part, the document changed: start again at part 1. Never save this '
+              'document from only some of its parts.')
+    return {**data, 'metadata': _metadata(data['metadata'], part), 'exists': True, 'part': part, 'parts': len(pieces),
+            'next_part': part + 1 if part < len(pieces) else None, 'characters': len(text),
+            **({'note': ' '.join(note)} if note else {}), 'content': pieces[part - 1]}
 
 
 class Repository:
@@ -237,11 +281,11 @@ class Repository:
             out[name.decode('utf-8')] = (mode, kind, sha)
         return out
 
-    def _blob(self, entry):
+    def _blob(self, entry, limit=MAX_BLOB):
         if entry[0] not in ('100644', '100755') or entry[1] != 'blob':
             raise Refused('planning_not_regular_file')
         data = self._git('cat-file', 'blob', entry[2])
-        if len(data) > 512_000:
+        if len(data) > limit:
             raise Refused('planning_file_too_large')
         return data
 
@@ -280,14 +324,124 @@ class Repository:
         return {'initiative_id': iid, 'metadata': meta, 'document': document, 'content': text,
                 'revision': self._revision(tree, folder, document), 'repository_commit': head}
 
+    def _read_part(self, head, tree, iid, document, part):
+        """_read() for a reader: a page as its text, any document in parts, and a missing one said to be missing."""
+        catalog, _ = self._catalog(tree)
+        if iid not in catalog:
+            raise Refused('planning_initiative_not_found')
+        folder, meta = catalog[iid]
+        data = {'initiative_id': iid, 'metadata': meta, 'document': document,
+                'revision': self._revision(tree, folder, document), 'repository_commit': head}
+        entry = tree.get(folder + '/' + document)
+        if entry is None:
+            if any(path.startswith(folder + '/' + document + '/') for path in tree):
+                raise Refused('planning_not_regular_file')
+            if part != 1:
+                raise Refused('planning_part_not_found')
+            return {**data, 'metadata': _metadata(meta, 1), 'exists': False, 'content': None}
+        if PurePosixPath(document).suffix.lower() in HTML:
+            try:
+                text, omitted = html_text(self._blob(entry, MAX_HTML).decode('utf-8-sig', 'replace'))
+            except Unreadable:
+                raise Refused('planning_document_unreadable') from None
+            return _reply({**data, 'extracted_text': True, 'diagrams_omitted': omitted}, text, part, html_note(text, omitted))
+        try:
+            text = self._blob(entry).decode('utf-8')
+        except UnicodeDecodeError:
+            raise Refused('planning_document_not_text') from None
+        return _reply(data, text, part)
+
+    def _sizes(self, blobs):
+        """{blob: bytes} for the files whose size can be had quickly.
+
+        A partial copy holds a file only once it was opened, and Git knows no size without the file. The missing ones are
+        fetched together, once, in a few seconds; what does not arrive has no size in the answer. The task service's
+        callers wait 15 seconds, so a listing must never wait on this.
+        """
+        def held():
+            out = self._git('cat-file', '--batch-check=%(objectname) %(objectsize)', data='\n'.join(blobs).encode(),
+                            env={'GIT_NO_LAZY_FETCH': '1'}, timeout=3).decode()
+            return {sha: int(size) for sha, _, size in (line.partition(' ') for line in out.splitlines()) if size.isdigit()}
+
+        sizes = {}
+        try:
+            sizes = held()
+            wanted = [b for b in blobs if b not in sizes]
+            if wanted:
+                self._git('-c', 'fetch.negotiationAlgorithm=noop', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head',
+                          '--no-auto-maintenance', '--recurse-submodules=no', '--filter=blob:none', '--stdin', 'origin',
+                          data='\n'.join(wanted).encode(), timeout=6)
+                sizes = held()
+        except Unavailable:
+            pass
+        return sizes
+
+    def _documents(self, head, tree, iid, part):
+        """What an initiative holds: names, types and sizes, and which of them a read opens. Never any content."""
+        catalog, _ = self._catalog(tree)
+        if iid not in catalog:
+            raise Refused('planning_initiative_not_found')
+        folder, meta = catalog[iid]
+        rows, elsewhere = [], {}
+        for path in sorted(p[len(folder) + 1:] for p in tree if p.startswith(folder + '/')):
+            top = path.split('/', 1)[0]
+            if path == 'initiative.json':
+                continue
+            if '/' in path and top not in READ_FOLDERS:
+                elsewhere[top] = elsewhere.get(top, 0) + 1
+                continue
+            entry, why = tree[folder + '/' + path], None
+            try:
+                _read_document(iid, path)
+                if entry[0] not in ('100644', '100755') or entry[1] != 'blob':
+                    why = 'a link, not a file'
+            except Refused as exc:
+                why = ('this type cannot be opened' if str(exc) == 'planning_document_type_unsupported' else
+                       'only README.md, NOW.md and PLAN.md open here' if '/' not in path else 'this name cannot be asked for')
+            row = {'document': path if len(path) <= 180 else path[:180] + '...',
+                   'type': PurePosixPath(path).suffix.lower().lstrip('.')[:20] or 'none', 'size': None, 'opens': why is None}
+            rows.append((entry[2], {**row, **({'why': why} if why else {})}))
+        pages, used = [[]], 0
+        for sha, row in rows:
+            size = len(json.dumps(row, ensure_ascii=False).encode('utf-8', 'replace')) + 20
+            if pages[-1] and (len(pages[-1]) >= LIST_ROWS or used + size > LIST_BYTES):
+                pages.append([])
+                used = 0
+            pages[-1].append((sha, row))
+            used += size
+        if part > len(pages):
+            raise Refused('planning_part_not_found')
+        shown = pages[part - 1]
+        sizes = self._sizes(sorted({sha for sha, row in shown if row['opens']}))
+        for sha, row in shown:
+            row['size'] = sizes.get(sha)
+            limit = MAX_HTML if '.' + row['type'] in HTML else MAX_BLOB
+            if row['opens'] and (row['size'] or 0) > limit:
+                row.update(opens=False, why='too large to open')
+        others = sorted(elsewhere.items())
+        note = ('Files on the main branch of the filed Planning repository. A file that is not here may not be committed yet; '
+                'that does not show it does not exist. Sizes are in bytes; null means not known here.')
+        if len(pages) > 1:
+            note = (f'This is part {part} of {len(pages)} of the list, not all of it. '
+                    + (f'Send the same call with part {part + 1} for the next. ' if part < len(pages) else '') + note)
+        return {'initiative_id': iid, 'title': str(meta.get('title') or '')[:240], 'repository_commit': head,
+                'documents': [row for _, row in shown], 'total': len(rows), 'part': part, 'parts': len(pages),
+                'next_part': part + 1 if part < len(pages) else None, 'truncated': len(pages) > 1,
+                'other_folders': [{'folder': name[:180], 'files': n} for name, n in others[:20]],
+                'other_folders_not_listed': max(len(others) - 20, 0), 'note': note}
+
     def read(self, args):
-        if not isinstance(args, dict) or set(args) - {'initiative_id', 'document'}:
+        if not isinstance(args, dict) or set(args) - {'initiative_id', 'document', 'part', 'list'}:
             raise Refused('planning_arguments_invalid')
-        iid = args.get('initiative_id')
+        iid, part, listing = args.get('initiative_id'), args.get('part', 1), 'list' in args
+        if type(part) is not int or not 1 <= part <= 1000:
+            raise Refused('planning_part_invalid')
+        if (listing and (args['list'] != 'documents' or 'document' in args) or iid is None and (listing or 'part' in args)):
+            raise Refused('planning_arguments_invalid')
         doc = _read_document(iid, args.get('document', 'README.md'))
         # A pinned Dev snapshot is identified separately from the private Git head.
         snapshot = os.environ.get("MINIMOI_DESIGN_SNAPSHOT")
-        if snapshot and self.environment == "dev" and iid == COORDINATION_ID:
+        if snapshot and not listing and self.environment == "dev" and iid == COORDINATION_ID:
             name = args.get("document", "00_START_HERE.md")
             if name in COORDINATION_READS and (Path(snapshot) / name).is_file():
                 if self.verify_private() is not True:
@@ -296,9 +450,8 @@ class Repository:
                 sha = hashlib.sha256(data).hexdigest()
                 if json.loads((Path(snapshot) / "manifest.json").read_text())[name] != sha:
                     raise Refused("planning_snapshot_changed")
-                return dict(initiative_id=iid, document=name, content=data.decode("utf-8"),
-                            metadata={"source":"staging snapshot", "sha256":sha},
-                            revision="snapshot:" + sha, repository_commit=None)
+                return _reply(dict(initiative_id=iid, document=name, revision="snapshot:" + sha, repository_commit=None,
+                                   metadata={"source":"staging snapshot", "sha256":sha}), data.decode("utf-8"), part)
         with self._lock():
             if self.verify_private() is not True:
                 raise Refused('planning_private_destination_unverified')
@@ -311,11 +464,13 @@ class Repository:
                     for i, (_, m) in sorted(catalog.items())]}
             if not isinstance(iid, str) or not ID.fullmatch(iid):
                 raise Refused('planning_id_invalid')
+            if listing:
+                return self._documents(head, tree, iid, part)
             if iid == COORDINATION_ID and 'document' not in args:
                 folder, _ = self._catalog(tree)[0].get(iid, (None, None))
                 if folder and folder + '/README.md' not in tree and folder + '/00_START_HERE.md' in tree:
                     doc = '00_START_HERE.md'
-            return self._read(head, tree, iid, doc)
+            return self._read_part(head, tree, iid, doc, part)
 
     def receipt(self, operation_id):
         if not isinstance(operation_id, str) or not re.fullmatch(r'[0-9a-f]{64}', operation_id):
