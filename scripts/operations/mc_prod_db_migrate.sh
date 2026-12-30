@@ -96,6 +96,8 @@ MIGRATIONS=(
   core/occurrences/sql/003_producers.sql
   # Slices 2b and 5: what is owed, and the dated status. Only adds; after 003, whose expected_sources the status reads.
   core/occurrences/sql/004_obligations_and_status.sql
+  # Slice 6: warnings and incidents. Only adds.
+  core/occurrences/sql/005_warnings.sql
   # The partnership worker's: after everything else, 002 then 003 (DispatcherStore needs 002's columns).
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql

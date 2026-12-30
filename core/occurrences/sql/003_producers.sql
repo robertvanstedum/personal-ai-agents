@@ -10,10 +10,11 @@
 BEGIN;
 ALTER TABLE guild.occurrences DROP CONSTRAINT IF EXISTS occurrences_source_check;
 ALTER TABLE guild.occurrences ADD CONSTRAINT occurrences_source_check CHECK (source IN
-    ('exchange', 'note', 'file', 'presence', 'release', 'job', 'guard', 'backup', 'session-note'));
+    ('exchange', 'note', 'file', 'presence', 'release', 'job', 'guard', 'backup', 'session-note', 'status'));
 ALTER TABLE guild.occurrences DROP CONSTRAINT IF EXISTS occurrences_sort_check;
 ALTER TABLE guild.occurrences ADD CONSTRAINT occurrences_sort_check CHECK (sort IN
-    ('message', 'note', 'file revision', 'run result', 'presence', 'release', 'job health', 'guard result', 'backup result'));
+    ('message', 'note', 'file revision', 'run result', 'presence', 'release', 'job health', 'guard result',
+     'backup result', 'status'));
 CREATE TABLE IF NOT EXISTS guild.intake_held (
     source       text NOT NULL CHECK (length(source) BETWEEN 1 AND 64),
     source_id    text NOT NULL CHECK (length(source_id) BETWEEN 1 AND 600),

@@ -104,3 +104,25 @@ unreadable. Anything else is "cannot say".
 - Acceptance has columns and no writer yet: the ledger has no entry that means "I accept these terms".
 - One edition of terms per ask: a ledger request cannot be changed. The key allows more.
 - A request relayed from the host to the Mac is made anew there and loses its review time.
+
+## Slice 6 · Who is told when it is not well
+
+`core/cube/warn.py`, right after each pass, in the process that made it. Migration `005_warnings.sql`. Switch:
+`MINIMOI_CUBE_NOTIFY=1`.
+
+| State | Partners | Owner |
+|---|---|---|
+| Known fault | At once, in the record both read | At once, one message per incident |
+| Cannot say | After 30 minutes | By the outside service, 60 minutes after the last "well" |
+| Well again | The end of any incident they were told of | Nothing |
+
+- The outside service hears "well" at the check's address, and otherwise a line at `/log`. The `/fail` route is never used:
+  it pages at once. The address is stored under the name `cube-status` where `core/jobs/deadman.py` looks. None is stored.
+  The 60 minutes are set at that service.
+- A message is recorded before it is sent. No clear answer stays `unknown` and is never resent. A refusal, where nothing
+  went, is tried again after 15 minutes, eight times at most.
+- The route is tested once a day between 14:00 and 24:00 UTC, with a message that says it is a test.
+- Off production every message goes to the test file (`core/owner_telegram.py`).
+
+**Limits.** Partners read it at their next turn; nothing wakes them. An ask past its review time counts as a known fault,
+so it reaches the owner at once.

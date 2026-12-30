@@ -11,7 +11,7 @@ import os
 import threading
 import time
 
-from . import OBLIGATIONS, STATUS, enabled, obligations, status
+from . import OBLIGATIONS, STATUS, enabled, obligations, status, warn
 
 EVERY_S = 300
 LOCK = 731241938
@@ -55,12 +55,16 @@ def start(environ=None, *, every_s=EVERY_S, wait=time.sleep):
     owed, well = enabled(OBLIGATIONS, environ), enabled(STATUS, environ)
     if not (owed or well):
         return None
+    warned = well and enabled(warn.NOTIFY, environ)
 
     def run():
         from core import occurrences
         while True:
             try:
-                once(occurrences.record(), owed=owed, well=well, where=host(environ), every_s=every_s)
+                record = occurrences.record()
+                made = once(record, owed=owed, well=well, where=host(environ), every_s=every_s)
+                if warned and made and made.get("status"):          # after the pass is stored; only by who made it
+                    warn.after(record, made["status"], where=host(environ), environ=environ)
             except Exception as exc:
                 _log.warning("cube: pass failed (%s)", type(exc).__name__)
             wait(every_s / 5)
