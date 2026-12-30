@@ -35,6 +35,9 @@ def test_prepare_has_complete_pin_candidates_and_preserves_old_jobs(tmp_path, mo
     pin = Path(result['runtime'])
     assert not Path(cfg['jobs_root']).exists() and not Path(cfg['ask_registry']).exists()
     assert (pin / 'core/agent_turns/writer.py').exists()
+    assert (pin / 'core/memory_shelf/grok_build.py').exists()
+    assert (pin / 'core/grok_build_capture/parser.py').exists()
+    assert (pin / 'core/grok_build_capture/mapping.py').exists()
     for script in ('query_suite.py', 'assets.py'):
         assert (pin / 'scripts/vault' / script).exists()
         assert result['runtime_file_hashes']['scripts/vault/' + script]

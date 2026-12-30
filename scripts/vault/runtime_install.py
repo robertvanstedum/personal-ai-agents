@@ -46,7 +46,7 @@ import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-ROOTS = ('core/memory_shelf', 'core/memory_index', 'core/memory_ask', 'core/memory_backup', 'core/memory_sync', 'core/vault_t1', 'core/jobs')
+ROOTS = ('core/memory_shelf', 'core/memory_index', 'core/memory_ask', 'core/memory_backup', 'core/memory_sync', 'core/vault_t1', 'core/jobs', 'core/grok_build_capture')
 FILES = ('core/__init__.py', 'core/agent_turns/__init__.py', 'core/agent_turns/writer.py',
          'utils/__init__.py', 'utils/credential_scrub.py', 'utils/payment_scrub.py',
          'scripts/moi', 'scripts/jobs/watchdog.py', 'scripts/jobs/canary_emit.py', 'scripts/vault/backup.py',
