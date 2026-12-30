@@ -111,9 +111,10 @@ def _first(role, doc, source=None):
            and meta["environment"] == env and env in ("prod", "dev", "staging")
            and (source is None or env == source["environment"]))
     pending, answer = map(_parse, doc["turns"].splitlines()[:2])
+    # CoS history starts at one. Matching events from a truncated export could otherwise credit a later reply.
     _check(pending["status"] == "pending" and pending.get("reply_text") is None
            and answer["status"] == "answered" and answer["conversation_id"] == cid
-           and type(answer["seq"]) is int and type(pending["seq"]) is int)
+           and type(answer["seq"]) is int and type(pending["seq"]) is int and pending["seq"] == 1)
     for key in ("conversation_id", "turn_id", "user_text", "created_at", "seq"):
         _check(pending[key] == answer[key])
     _text(answer["turn_id"])
