@@ -373,14 +373,14 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             # Central information flow, step 0 (INIT-2026-0038): open "o-<number>" reads one occurrence whole, and
             # open "o-unshown" lists what arrived and was not shown. Until the stream is on the work-thread log this
             # lookup also finds earlier work by o-recent and o-find. These reads require her own owner turn.
-            from core.occurrences.reading import parse as occurrence_reference
+            from core.occurrences.reading import Follow, parse as occurrence_reference
             wanted = occurrence_reference(args.get("open"))
             if wanted is not None:
                 if op != "lookup" or set(args) - {"operation", "open", "offset"} or getattr(binding, "origin", None) != "owner" or getattr(binding, "scope", None) != "owner":
                     return _answer("refused", "lookup_denied", "The record was not read: this is for Robert's own turns, "
                                                                "with open and, for a long one, offset.")
                 offset = args.get("offset", 0)
-                if type(offset) is not int or not 0 <= offset <= (999999 if isinstance(wanted[0], str) else 10000000):
+                if type(offset) is not int or not 0 <= offset <= (999999 if isinstance(wanted[0], (str, Follow)) else 10000000):
                     return _answer("refused", "arguments_invalid", "Give a valid offset. Nothing was read.")
             from core.shared_files.host_inject import adapter as planning_adapter, journal as planning_journal, kwargs as planning_kwargs
             from core.shared_files.host_lookup import cos_lookup, cos_record_lookup

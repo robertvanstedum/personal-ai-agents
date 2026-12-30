@@ -249,6 +249,38 @@ class Occurrences:
             return cur.fetchall()
         return self._run(q)
 
+    def follow(self, reader, anchor, start=0):
+        """Page through one visible request without opening its messages. See specs/partner-follow-through-p2.md."""
+        _reader(reader)
+        if (type(anchor) is not int or not 1 <= anchor < 10**12 or type(start) is not int
+                or not 0 <= start <= 999999):
+            raise ValueError("invalid request position")
+
+        def q(cur):
+            # Resolve the anchor and its siblings under the same snapshot. An invisible anchor cannot be
+            # used to infer whether any visible sibling exists. Only then prefer the fullest visible edition.
+            cur.execute("""WITH anchor AS (
+                SELECT relations->>'request' AS rid FROM guild.occurrences
+                WHERE source = 'exchange' AND no = %(anchor)s AND %(reader)s = ANY(readers)
+                  AND length(relations->>'request') > 0 AND starts_with(source_id, (relations->>'request') || ':')
+            ), visible AS (
+                SELECT DISTINCT ON (o.source_id) o.no, o.source_id, coalesce(o.happened_at, o.arrived_at) AS at
+                FROM anchor a JOIN guild.occurrences o ON o.relations->>'request' = a.rid
+                WHERE o.source = 'exchange' AND %(reader)s = ANY(o.readers)
+                  AND starts_with(o.source_id, a.rid || ':')
+                ORDER BY o.source_id, o.whole DESC, o.no DESC
+            ), page AS (
+                SELECT no, at FROM visible ORDER BY at DESC, no DESC LIMIT 9 OFFSET %(start)s
+            )
+            SELECT o.no, o.source, o.author, o.recipient, o.happened_at, o.arrived_at, o.whole,
+                   o.relations->>'entry' AS entry, o.relations->>'request' AS request,
+                   left(o.body, 280) AS excerpt, length(o.body) > 280 AS clipped
+            FROM page p JOIN guild.occurrences o ON o.no = p.no
+            WHERE %(reader)s = ANY(o.readers) ORDER BY p.at DESC, p.no DESC""",
+                        dict(anchor=anchor, reader=reader, start=start))
+            return cur.fetchall()
+        return self._run(q)
+
     @staticmethod
     def _note_links(cur, reader, row):
         # A replacement can omit the original search words. Show which records to open in either direction.

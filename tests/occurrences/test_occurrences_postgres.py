@@ -190,6 +190,36 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
         self.assertEqual(facts["related"], [ids["ask"], ids["receipt"]])
         self.assertIn("may describe a blocker", "\n".join(lines))
 
+    def test_follow_one_request_past_the_eight_reference_limit(self):
+        when = datetime.now(timezone.utc)
+        self.report(exchange(text="x"*600, whole=False))
+        self.record.ingest_exchanges()
+        old = self.record.waiting("mc")["rows"][0]["no"]
+        self.report(exchange(text="x"*700))
+        self.report(*(exchange(f"{i:08x}", kind="progress", text=f"body {i}",
+                               at=when - timedelta(minutes=i+1)) for i in range(10)))
+        self.report(exchange(request_id="r-"+"cd34"*5+"abcd", text="unrelated"))
+        self.record.ingest_exchanges()
+        ids = dict(self.sql("SELECT body,no FROM guild.occurrences"))
+        ref = reading.parse(f"o-follow:{old}")[0]
+        self.sql("UPDATE guild.occurrences SET readers = '{mc}' WHERE body = 'body 0'")
+        for who, cursor in (("cos", "offset 8"), ("mc", "start 9")):
+            lines, first = reading.one(self.record, who, ref)
+            self.assertIn(cursor, str(lines))
+            self.assertIn("…", str(lines))
+            self.assertTrue(first["more"])
+            _, last = reading.one(self.record, who, ref, 8)
+            self.assertFalse(last["more"])
+            expected = [ids["x"*700]] + [ids[f"body {i}"] for i in range(int(who == "cos"), 10)]
+            self.assertEqual(first["listed"] + last["listed"], expected)
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.occurrence_opened"), [(0,)])
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.occurrence_handed"), [(0,)])
+        self.assertIn(f"o-follow:{old}", str(reading.one(self.record, "mc", old)[0]))
+        self.sql("UPDATE guild.occurrences SET readers = '{mc}' WHERE no = %s", old)
+        self.assertEqual(reading.one(self.record, "cos", ref, 8),
+                         reading.one(self.record, "cos", reading.Follow(999999), 8))
+        self.assertFalse(self.record.follow("cos", old))
+
     def test_full_revision_preferred_and_history_bounded(self):
         self.report(exchange(text="x"*600, whole=False))
         self.record.ingest_exchanges()
