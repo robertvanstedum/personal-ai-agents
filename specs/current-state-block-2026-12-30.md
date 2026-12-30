@@ -27,7 +27,7 @@ further, and up to seven lines. All times are Chicago time.
 | --- | --- | --- |
 | Production | "Production: release e2974e1, version 1.5; on 5 services; verified 30 Dec 08:57." | `delivery.json`, else a finished `status.json` |
 | A newer deploy, only if there is one | "Newer deploy 0123abc: IN PROGRESS since 30 Dec 10:02." | `status.json` |
-| Went in | "Went in: Mein Deutsch 2, Chief of Staff 1, other 1 (changed files)." | the changed files in the release's manifest |
+| Went in | "Went in: Master Craftsman and portal 31 files, Mein Deutsch 4, tests 1." | the changes recorded for the release; for an older release, the changed files in its manifest |
 | Staging | "Staging: release p1-package, branch claude/p1, confirmed by its images, recorded 29 Dec 20:11 (report of 10:07)." | staging's hourly health report, `health-dev.json` |
 | MC agent and Guildhall | "MC agent: mc-agent-v0.1.36-5 (released 30 Dec 09:07)." | `mc-agent.json`, `guildhall.json` |
 | Jobs | "Jobs: 1 needs action; checked ec2 30 Dec 10:07." | the health reports. The full job-health block is still attached, unchanged |
@@ -41,16 +41,32 @@ Jobs, MC agent and Guildhall, Staging, Went in. Production's lines always stay.
 ## What went in
 
 When the owner's words ask what went in or what changed, or name an area together with a release word, a second part follows
-the block, up to 1,500 characters. If he names an area, it holds that area only. It gives the release's subject, the changed
-files by area, whether the area got a new image, and the release notes written by hand for its services. The areas are Mein
+the block, up to 2,500 characters. If he names an area, it holds that area only. It gives the release's subject, the number
+of changed files by area, the changes themselves in the developers' own one-line words, whether the area got a new image,
+and the release notes written by hand for its services. The areas are Mein
 Deutsch, Meu Português, Curator, Chief of Staff, Master Craftsman and portal, voice, operations, tests, documents and
 "other". One table in `core/current_state/went_in.py` maps a file to its area.
 
-**A gap in the records.** The deploy keeps no description of each change, and at most 12 changed files, the first by name. The
-release of 30 December changed 84 files. Four are in `domains/german/`, and none of them is recorded, because the first
-12 are all in `config/` and `core/`. The text says so: "Recorded as changed files only", and that an area not listed may still have changed. For "What went
-in for Mein Deutsch?" to have a full answer, the deploy must record all changed areas and the subjects of the merged changes.
-That is a change to `release_status.py` and its size limit, not made here.
+**How the deploy records it.** Before it replaces anything, the deploy's step "Record what goes into this release" does this:
+
+1. It asks the host which release is verified there now. That is the commit in `delivery.json`, or in `PRODUCTION.json` on a
+   host that has no `delivery.json` yet. If the same commit is deployed again, it is the release before it.
+2. In the full history it counts every changed file since that commit, by area, and collects the commits' subjects. It uses
+   the table above. Merge commits are left out, because their own commits are listed.
+3. It writes `went_in.json` in the release-status folder. After the deploy is confirmed,
+   `write_production_delivery_record.py` copies it into `delivery.json`, and into this release's line in `history.jsonl`.
+
+It is a file of its own because the manifest may hold 4,096 bytes. `went_in.json` may hold 8,000 bytes: at most 40 subjects
+of 120 characters each. The newest three of each area come first, so that a large release does not hide a small area. If
+subjects are left out, the text says so.
+
+**What it does not know, it says.** If the previous release is not recorded, or this one does not descend from it (after
+going back to an older release), only the files of the last commit are counted, no change is listed, and both the line and
+the text say that. The step can never stop a release: if it fails, the record has what it had before, "Recorded as changed
+files only".
+
+**Older releases** have no such record. For the release of 30 December, e2974e1, the text still says that only the first 12
+of its 84 files are recorded. The first deploy with this change records its own.
 
 ## The words to know
 
@@ -93,7 +109,11 @@ STALE, NOT READ and IN PROGRESS are the words on which a partner looks it up liv
 - "At least" stands before the number of delegated jobs when there are more than the view lists.
 - Each message to Master Craftsman is up to about 1,100 characters longer, and stays in the conversation's history. For Chief
   of Staff it is in the prompt of that message only.
-- What went in is known for production's last verified release only, not for earlier ones and not for staging.
+- What went in is told for production's last verified release only, not for staging. Earlier releases stand in
+  `history.jsonl`, which the block does not read.
+- An area is a folder. A change in shared code, such as `core/`, counts as "other", also when it changes what Mein Deutsch does.
+- The subjects are as good as the developers wrote them.
+- The recording step makes a deploy longer, by an estimated half a minute (not measured).
 - Chief of Staff's persona still tells her to leave deployments to Master Craftsman, so she may still send the owner to him.
 - The mc-delivery skill in his persona still tells him to read the record first. The header says otherwise. Whether he
   follows the header is what the staging test must show.
@@ -108,7 +128,6 @@ Putting the earlier release back also works: it does not read `delivery.json`.
 
 - Chief of Staff's persona and voice wording, which still follow the rule of 12 November, in a persona release of their own.
 - One sentence in Master Craftsman's persona, "answer from the current state", in the same way.
-- The deploy's record of what changed (see the gap above).
 - Possibly later: an hourly job that looks at the running images again, which would show a swap made by hand.
 
 ## What the host needs for Chief of Staff

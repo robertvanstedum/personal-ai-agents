@@ -7,7 +7,8 @@ where Dev's would be: ``/opt/minimoi/docs/delivery/PRODUCTION.md`` (+ ``PRODUCTI
 per release). MC's container mounts ``/opt/minimoi/docs`` read-only at ``/minimoi/docs``; nothing here widens that.
 
 Inputs are the deploy's own nonsecret observations in ``/opt/minimoi/release-status`` (scripts/operations/release_status.py):
-``status.json`` (the finish observation: image per service) and ``manifest.json`` (commit, subject, release notes). It
+``status.json`` (the finish observation: image per service), ``manifest.json`` (commit, subject, release notes) and, when
+the deploy could make it, ``went_in.json`` (files per area and commit subjects since the previous release). It
 writes only after a finish that confirmed the selected images, so the record never claims what production does not run.
 The same document, with what the deploy recorded about the change itself, goes to ``delivery.json`` in that folder, for
 the portal.
@@ -210,13 +211,30 @@ def note_mc_agent(status_root: Path, *, live=None, needed=None, changes=None, re
     _atomic(status_root, "mc-agent.json", (json.dumps(doc, sort_keys=True) + "\n").encode())
 
 
+def _changes(status_root: Path, commit: str) -> dict:
+    """went_in.json, when it describes this release; {} otherwise. It is extra: a damaged one must not cost the record."""
+    try:
+        doc = _read_json(status_root / "went_in.json")
+        if not isinstance(doc, dict) or doc.get("format") != "minimoi.release-changes/1" or doc.get("source_commit") != commit:
+            return {}
+        previous = doc.get("previous_commit")
+        return {"previous_commit": previous if re.fullmatch(r"[a-f0-9]{40}", previous or "") else None,
+                "files": int(doc["files"]), "areas": {_text(a, 40): int(n) for a, n in list(doc["areas"].items())[:20]},
+                "subjects_total": int(doc["subjects_total"]),
+                "subjects": [{"text": _text(s["text"], 120), "areas": [_text(a, 40) for a in s["areas"][:20]]}
+                             for s in doc["subjects"][:40]]}
+    except (Refused, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
 def _went_in(status: dict, status_root: Path, commit: str) -> dict:
     """The change as the deploy recorded it, kept here because the next release replaces manifest.json too. {} when the
     manifest describes another release."""
     manifest = _read_json(status_root / "manifest.json")
     if not commit or not isinstance(manifest, dict):
         return {}
-    return {"changed_paths": [_text(p, 160) for p in manifest.get("changed_paths") or []][:12],
+    changes = _changes(status_root, commit)
+    return {**({"changes": changes} if changes else {}), "changed_paths": [_text(p, 160) for p in manifest.get("changed_paths") or []][:12],
             "changed_paths_status": manifest.get("changed_paths_status"), "paths_truncated": manifest.get("paths_truncated"),
             "notes": [{"summary": _text(c.get("summary")), "services": c.get("services") or []}
                       for c in manifest.get("capabilities") or [] if isinstance(c, dict)][:8],
@@ -231,8 +249,11 @@ def write(status_root: Path, docs_root: Path, at: float | None = None) -> Path:
                        guildhall=_read_json(status_root / "guildhall.json"), mc=_read_json(status_root / "mc-agent.json"))
     # The portal mounts the status folder and not the docs, and the next deploy's begin overwrites status.json: this copy
     # is how it still knows the last verified release during a deploy and after a failed one (core/current_state).
-    _atomic(status_root, "delivery.json", (json.dumps({**doc, "went_in": _went_in(status, status_root, doc["commit"])},
-                                                       sort_keys=True) + "\n").encode())
+    went = _went_in(status, status_root, doc["commit"])
+    subjects = went.get("changes", {}).get("subjects")
+    while (raw := (json.dumps({**doc, "went_in": went}, sort_keys=True) + "\n").encode()) and len(raw) > MAX_INPUT and subjects:
+        subjects.pop()                      # a reader refuses the whole file over this size
+    _atomic(status_root, "delivery.json", raw)
     folder = docs_root / DELIVERY_DIR
     folder.mkdir(mode=0o755, parents=True, exist_ok=True)
     st = folder.lstat()
@@ -240,7 +261,9 @@ def write(status_root: Path, docs_root: Path, at: float | None = None) -> Path:
         raise Refused("delivery folder is not owned by this user or is writable by others")
     _atomic(folder, "PRODUCTION.md", text.encode())
     _atomic(folder, "PRODUCTION.json", (json.dumps(doc, sort_keys=True) + "\n").encode())
-    line = json.dumps(doc, sort_keys=True, separators=(",", ":")) + "\n"
+    # The history keeps it too: it is the only place that still says what went into an earlier release.
+    kept = {"changes": went["changes"]} if "changes" in went else {}
+    line = json.dumps({**doc, **kept}, sort_keys=True, separators=(",", ":")) + "\n"
     history = folder / "history.jsonl"
     previous = _last_history(history)
     if previous and (previous.get("release_tag"), previous.get("observed_at")) == (doc["release_tag"], doc["observed_at"]):

@@ -41,6 +41,9 @@ _GUILDHALL = {"refreshed": "refreshed and verified", "current": "verified, no ch
               "rollback_failed": "refresh FAILED and is NOT verified"}
 
 
+_EMPTY_WENT = {"changes": None, "paths": [], "cut": False, "notes": [], "replaced": []}
+
+
 # ── reading ──
 
 def _load(folder, name, uid):
@@ -86,13 +89,36 @@ def _match(pattern, value):
     return value if isinstance(value, str) and pattern.fullmatch(value) else ""
 
 
-def _went(paths, status, cut, notes, replaced):
+def _changes(doc, source=None):
+    """The files per area and the commit subjects of a release, or None. ``since`` is "" when the release before it was not
+    known. ``source``: the release's tag, for a file that must be shown to describe it."""
+    try:
+        if source is not None and not doc["source_commit"].startswith(source):
+            return None
+        areas, subjects, total, since = doc["areas"], doc["subjects"], doc["subjects_total"], doc["previous_commit"]
+        if not isinstance(areas, dict) or not isinstance(subjects, list) or type(total) is not int:
+            return None
+        counts = {}
+        for name, n in areas.items():
+            if type(n) is not int or n < 1:
+                return None
+            name = name if name in went_in.AREAS else went_in.OTHER      # a name this version does not know
+            counts[name] = counts.get(name, 0) + n
+        return {"areas": counts, "total": max(total, len(subjects)),
+                "since": _match(re.compile(r"[a-f0-9]{40}"), since),
+                "subjects": [{"text": _said(s["text"], 120), "areas": [a for a in s["areas"] if a in went_in.AREAS]}
+                             for s in subjects[:40] if _said(s["text"], 120)]}
+    except (KeyError, TypeError, AttributeError):
+        return None
+
+
+def _went(paths, status, cut, notes, replaced, changes=None):
     """What the deploy recorded about the change itself, or None when it recorded no file."""
     known = status in ("first_parent_diff", "root_commit") and isinstance(paths, list)
     paths = [p for p in (_said(v, 160) for v in (paths if known else [])[:12]) if p]
-    if not paths:
+    if not paths and not changes:
         return None
-    return {"paths": paths, "cut": cut is not False, "notes": [
+    return {"changes": changes, "paths": paths, "cut": cut is not False, "notes": [
         {"summary": _said(n.get("summary"), 240), "services": [s for s in n.get("services") or [] if _match(_SERVICE, s)][:9]}
         for n in (notes if isinstance(notes, list) else [])[:8] if isinstance(n, dict) and _said(n.get("summary"), 240)],
         "replaced": [s for s in (replaced if isinstance(replaced, list) else [])[:9] if _match(_SERVICE, s)]}
@@ -121,7 +147,7 @@ def _verified_record(doc, now):
         found.update(version=_match(_VERSION, doc.get("version")), subject=_said(doc.get("subject"), 70),
                      title=_said(doc.get("subject"), 160),
                      went=_went(went.get("changed_paths"), went.get("changed_paths_status"), went.get("paths_truncated"),
-                                went.get("notes"), went.get("images_changed")),
+                                went.get("notes"), went.get("images_changed"), _changes(went.get("changes"))),
                      services=services if isinstance(services, dict) else {})
     return found, why
 
@@ -177,6 +203,10 @@ def _production(folder, now, uid):
     # A finish newer than the kept record means that the record could not be written after it.
     if status and status["status"] == _OBSERVED and (verified is None or status["at"] > verified["at"]):
         verified = status
+        found, _ = _load(folder, "went_in.json", uid)
+        changes = _changes(found, status["tag"])
+        if changes:
+            verified["went"] = {**(verified["went"] or _EMPTY_WENT), "changes": changes}
     newer = None
     if status and status["status"] != _OBSERVED and (verified is None or status["at"] > verified["at"]):
         newer = {"tag": status["tag"], "at": status["at"], "failed": status["status"] == _FAILED,
@@ -425,11 +455,19 @@ def from_wire(doc) -> dict:
             raise ValueError("tag")
         return value
 
+    def wire_changes(c):
+        found = _changes({"areas": c["areas"], "subjects": c["subjects"], "subjects_total": c["total"],
+                          "previous_commit": c["since"]})
+        if found != c:
+            raise ValueError("changes")
+        return found
+
     def release(v):
         w = v["went"]
         return {"tag": tag(v["tag"]), "at": at(v["at"]), "selected": [said(s, 30) for s in v["selected"][:12]],
                 "version": _match(_VERSION, v["version"]), "subject": said(v["subject"]), "title": said(v["title"], 160),
-                "went": w and _went(w["paths"], "first_parent_diff", flag(w["cut"]), w["notes"], w["replaced"])}
+                "went": w and _went(w["paths"], "first_parent_diff", flag(w["cut"]), w["notes"], w["replaced"],
+                                   w.get("changes") and wire_changes(w["changes"]))}
 
     def production(p):
         n = p["newer"]
