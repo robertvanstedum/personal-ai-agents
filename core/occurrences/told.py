@@ -196,7 +196,7 @@ def exchange_judge(record, environ=None):
         return check(known, items.exchange(
             request_id=row["request_id"], event_id=row["event_key"].split(":", 1)[1], kind=row["kind"], actor=row["actor"],
             to=row["recipient"], at=row["at"].astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            sha256=row["sha256"] or measured, thread=rel.get("thread"),
+            sha256=row["sha256"] or measured, thread=rel.get("thread"), review_by=rel.get("review_by"),
             installation=known.installation), rel.get("seal"))
     return judge
 

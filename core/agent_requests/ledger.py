@@ -19,7 +19,7 @@ import os
 import re
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from core.agent_requests import parties as _parties
 
@@ -351,15 +351,34 @@ def clean_envelope(envelope) -> dict:
     return envelope
 
 
+def review_time(text: str, now: float | None = None) -> str | None:
+    """When proof is wanted, as the record keeps it (``20261231T180000Z``), from that form, an ISO time with its zone, or
+    ``+30m``, ``+4h``, ``+2d`` from now. None when it is none of these."""
+    text = str(text or "").strip()
+    ahead = re.fullmatch(r"\+([1-9][0-9]{0,3})([mhd])", text)
+    if ahead:
+        at = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc) + timedelta(
+            **{{"m": "minutes", "h": "hours", "d": "days"}[ahead.group(2)]: int(ahead.group(1))})
+    else:
+        try:
+            at = datetime.strptime(text, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc) if re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", text) \
+                else datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return at.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ") if at.tzinfo else None
+
+
 def create_request(root: str, *, request_id: str, frm: str, to: str, action: str, conversation_id: str | None = None,
                    topic_id: str | None = None, pointer: dict | None = None, origin: str = "agent",
-                   envelope: dict | None = None, attachment: dict | None = None, thread: str | None = None, kind: str | None = None) -> tuple[dict, bool]:
+                   envelope: dict | None = None, attachment: dict | None = None, thread: str | None = None, kind: str | None = None,
+                   review_by: str | None = None) -> tuple[dict, bool]:
     """(request, created). The same id with the same content is ``created=False`` and changes nothing; the same id with different content is refused.
     ``attachment`` (``{"name", "text"}``, #756) is kept in its own file, written before the request, and bound to it by its SHA-256.
     ``thread`` is the reference of the work thread the request comes from; it must agree with a thread attachment's name. It is kept beside the content hash, not
     inside it: a Mac sync older than the field rebuilds the hashed content without it, and would otherwise refuse every thread request.
     ``kind`` (KINDS) is kept beside the hash for the same reason: a side that does not know it reads an ask, which has the fewest rights. ``work`` belongs to a
-    work thread and is Master Craftsman's to send; recording it here starts nothing and grants nothing (the connection decides)."""
+    work thread and is Master Craftsman's to send; recording it here starts nothing and grants nothing (the connection decides).
+    ``review_by`` (``review_time``) is when the sender wants proof by. Beside the hash too. It stops and reminds nobody by itself."""
     if not valid_request_id(request_id):
         raise Refused("invalid", "Bad request id.")
     from .release import refusal
@@ -404,8 +423,12 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
             raise Refused("work_not_enabled", "Work requests are switched off here. Nothing was sent.")
         if kind != "ask":
             request["kind"] = kind
+    if review_by is not None:
+        if review_time(review_by) != review_by:
+            raise Refused("invalid", "Bad review time.")
+        request["review_by"] = review_by
     request = _sealed(request, request_id=request_id, event_id="ask", kind="ask", actor=frm, to=to, at=request["created_at"],
-                      words=request["action"], thread=thread_of(request))
+                      words=request["action"], thread=thread_of(request), review_by=review_by)
     folder = _dirs(root, request_id)
     _mkdir(_dirs(root))
     _mkdir(folder)
@@ -421,7 +444,7 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
     path = os.path.join(folder, "request.json")
     if not _write_new(path, json.dumps(request, ensure_ascii=False, sort_keys=True).encode("utf-8")):
         have = _read_json(path)
-        if not have or have.get("content_sha256") != digest or (thread is not None and have.get("thread") not in (None, thread)) or (kind is not None and kind_of(have) != kind):
+        if not have or have.get("content_sha256") != digest or (thread is not None and have.get("thread") not in (None, thread)) or (kind is not None and kind_of(have) != kind) or (review_by is not None and have.get("review_by") != review_by):
             raise Refused("id_reused", "That request id already holds a different request. Nothing was changed.")
         if not any(e.get("kind") == "delivery" for e in _events(root, request_id)):          # a previous call wrote the request and failed before its first event: finish that now
             _append_line(os.path.join(folder, "events.jsonl"), json.dumps(

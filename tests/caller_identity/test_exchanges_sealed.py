@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "tests" / "minimoi_actions"))
 from postgres_fixture_support import DSN, PostgresFixture  # noqa: E402
 
 from core import agent_requests as ar  # noqa: E402
-from core.caller_identity import generate, keys  # noqa: E402
+from core.caller_identity import check, generate, items, keys  # noqa: E402
 from core.occurrences import told  # noqa: E402
 from core.occurrences.store import Occurrences  # noqa: E402
 from core.supervision.store import Refused, Store, clean_exchange  # noqa: E402
@@ -61,6 +61,19 @@ class Ledger(unittest.TestCase):
         for bad in ("s1.x.y", "s1." + "a" * 40 + "." + "b" * 85, 7):
             with self.assertRaises(Refused):
                 clean_exchange({**with_seals[0], "rel": {"seal": bad}})
+
+    def test_an_asks_review_time_travels_and_is_part_of_what_was_signed(self):
+        with mock.patch.dict(os.environ, self.claude):
+            ar.create_request(str(self.root), request_id=RID, frm="claude-code", to="codex", action=ASK, review_by="20261231T180000Z")
+        ask, = self.carried(**self.WHOLE)
+        self.assertEqual(clean_exchange(ask)["rel"]["review_by"], "20261231T180000Z")
+        with self.assertRaises(Refused):
+            clean_exchange({**ask, "rel": {"review_by": "20269999T999999Z"}})
+        known = keys.registry(self.claude)
+        item = dict(request_id=RID, event_id="ask", kind="ask", actor="claude-code", to="codex", sha256=ask["sha256"],
+                    at=ar.load(str(self.root), RID)["request"]["created_at"], installation="home")
+        for due, state in (("20261231T180000Z", "verified"), ("20270131T180000Z", "refused"), (None, "refused")):
+            self.assertEqual(check(known, items.exchange(review_by=due, **item), ask["rel"]["seal"]).state, state)
 
     def test_with_no_key_file_the_ledger_is_as_before(self):
         with mock.patch.dict(os.environ):

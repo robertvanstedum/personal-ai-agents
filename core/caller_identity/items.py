@@ -22,9 +22,10 @@ def note(doc, installation: str) -> dict:
             "attributes_sha256": _digest({k: doc[k] for k in NOTE_ATTRIBUTES if doc.get(k)})}
 
 
-def exchange(*, request_id, event_id, kind, actor, to, at, sha256, thread=None, installation: str) -> dict:
+def exchange(*, request_id, event_id, kind, actor, to, at, sha256, thread=None, review_by=None, installation: str) -> dict:
     """The item for one entry of the request ledger (core/agent_requests/ledger): an ask, or a reply to one. ``sha256`` is
     of the whole words, as the Mac's sync measures them; it is also the revision the record keeps the entry under."""
     return {"installation": installation, "source": "exchange", "source_id": f"{request_id}:{event_id}", "revision": sha256,
             "author": actor, "happened_at": at, "body_sha256": sha256,
-            "attributes_sha256": _digest({"to": to, "kind": kind, **({"thread": thread} if thread else {})})}
+            "attributes_sha256": _digest({"to": to, "kind": kind, **({"thread": thread} if thread else {}),
+                                          **({"review_by": review_by} if review_by else {})})}

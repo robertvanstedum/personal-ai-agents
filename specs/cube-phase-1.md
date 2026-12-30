@@ -74,3 +74,33 @@ Migration `003_producers.sql` widens two lists of 001 and adds two tables.
 **Limits.** Exchanges, notes and files keep their own intake; a note whose id comes back with other words is still skipped,
 not held. The guard's record has no time of its own for a result, so the time is this record's. The guard is asked about
 the 40 most recent works.
+
+## Slices 2b and 5 · What is owed, and whether all is well
+
+`core/cube/`. One pass every five minutes, in the portal and in the supervisor; a database lock lets one through, so the
+status goes on when either is down. Migration `004_obligations_and_status.sql`. Switches: `MINIMOI_CUBE_OBLIGATIONS=1`,
+`MINIMOI_CUBE_STATUS=1`.
+
+**Owed.** Every ask in the record is followed. It is closed only by an entry on that same request, dated after the ask: a
+result from who owes it (`met`), a cancel from who asked (`withdrawn`), a cancel from anyone else (`closed_without_result`).
+A receipt or progress closes nothing. `agent_requests.py ask --review-by +4h` says when proof is wanted; it is signed with
+the ask, and the sync carries it only with `MINIMOI_SUPERVISION_SEALS=1`. Past it, the ask is overdue. An ask without one
+is reported as missing terms and does not count as missed work. `met` says proof arrived, not that the work is good.
+
+**Well.** Yes only when every input was read, is fresh and passes. A known failure is a no, even beside something
+unreadable. Anything else is "cannot say".
+
+| Input | Passes when |
+|---|---|
+| verifier | It ran in the last 15 minutes and nothing is overdue |
+| effects | No action has gone 15 minutes without a confirmed result, in every approval system |
+| sources | Every required source was heard from within its bound |
+| backup | No backup job of this host is failing, and one completed in the last 36 hours |
+| owner_route | The warning route was tested in the last day (slice 6) |
+
+**Limits.**
+- Today the answer is "cannot say" at best: the task service's record is in a database this process has no login for, and
+  the warning route is slice 6.
+- Acceptance has columns and no writer yet: the ledger has no entry that means "I accept these terms".
+- One edition of terms per ask: a ledger request cannot be changed. The key allows more.
+- A request relayed from the host to the Mac is made anew there and loses its review time.

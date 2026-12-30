@@ -4,7 +4,13 @@ from __future__ import annotations
 
 
 def start(environ=None):
-    """From the portal's main() only. The guard's results join only where work threads are configured."""
+    """From the portal's main() only: the timer of core/cube, and the producers. Each has its own switch."""
+    from core.cube import passes
+    return passes.start(environ), _producers(environ)
+
+
+def _producers(environ):
+    """The guard's results join only where work threads are configured."""
     from core.occurrences import producers
     if not producers.enabled(environ):
         return None

@@ -201,9 +201,13 @@ def _run(fn, root, args, *a, **k) -> int:
 
 def cmd_ask(args) -> int:
     seed = f"{args.sender}>{args.to}:{time.time_ns()}"
+    due = ar.review_time(args.review_by) if args.review_by else None
+    if args.review_by and due is None:
+        print("invalid: --review-by takes +30m, +4h, +2d or a time with its zone, such as 2026-12-31T18:00Z", file=sys.stderr)
+        return 1
     try:
         req, new = ar.create_request(_root(args), request_id=ar.request_id_for(seed), frm=args.sender, to=args.to, action=args.text,
-                                     conversation_id=args.conversation)
+                                     conversation_id=args.conversation, review_by=due)
     except ar.Refused as exc:
         print(f"{exc.code}: {exc.message}", file=sys.stderr)
         return 1
@@ -228,7 +232,7 @@ def main(argv=None) -> int:
         if name in ("progress", "result", "needs-you"):
             c.add_argument("text", nargs="?", default=""); c.add_argument("--file"); c.add_argument("--session", default="")
     a = sub.add_parser("ask"); a.add_argument("--from", dest="sender", required=True); a.add_argument("--to", required=True)
-    a.add_argument("--conversation"); a.add_argument("text"); a.set_defaults(fn=cmd_ask)
+    a.add_argument("--conversation"); a.add_argument("--review-by", help="when you want the result: +4h, +2d or 2026-12-31T18:00Z"); a.add_argument("text"); a.set_defaults(fn=cmd_ask)
     args, extra = p.parse_known_args(argv)     # a free-text report may follow the options, so it arrives as the leftover words
     if args.cmd in ("progress", "result", "needs-you") and extra:
         args.text = " ".join([args.text, *extra]).strip()

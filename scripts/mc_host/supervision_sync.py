@@ -46,7 +46,7 @@ CONNECTIONS = not RELAY_ONLY or os.environ.get("MINIMOI_SUPERVISION_CONNECTIONS"
 # door refuses a report with a text over 600 characters, and with it everything else in that report.
 EXCHANGES = not RELAY_ONLY or os.environ.get("MINIMOI_SUPERVISION_EXCHANGES") == "1"
 WHOLE = os.environ.get("MINIMOI_SUPERVISION_EXCHANGE_TEXT") == "whole"
-# Pillar 2 cube, slice 1: carry each exchange's seal, its writer's signature. Only with "whole", and only to a host whose
+# Pillar 2 cube, slices 1 and 2b: carry each exchange's seal, its writer's signature, and when an ask wants proof by. Only with "whole", and only to a host whose
 # door knows it: an older door refuses the report.
 SEALS = WHOLE and os.environ.get("MINIMOI_SUPERVISION_SEALS") == "1"
 ROOT = Path(os.environ.get("MINIMOI_SUPERVISION_DIR") or Path.home() / ".minimoi" / "supervision")
@@ -110,6 +110,7 @@ _THREAD = re.compile(r"T-[0-9a-f]{8}")       # a work thread's reference, as cor
 KINDS = ("ask", "brief", "work")
 _THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_MOMENT = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
 _SEAL = re.compile(r"^s1\.[A-Za-z0-9_-]{1,300}\.[A-Za-z0-9_-]{86}$")      # as core/supervision/store.SEAL
 # #778: the connection managers' alerts and health (core/agent_requests/connection.py), up to Master Craftsman on
 # production, which tells the owner first; its acknowledgement comes down into alerts-ack.jsonl, so the Mac's own
@@ -198,6 +199,8 @@ def _entry(text, req=None, req_dir=None, seal=None):
             rel["conversation"] = req["conversation_id"]
         if req.get("origin") in RELAYED_ORIGINS:
             rel["origin"] = req["origin"]
+        if SEALS and isinstance(req.get("review_by"), str) and _MOMENT.match(req["review_by"]):
+            rel["review_by"] = req["review_by"]
         try:
             attached = req_dir / ATTACHMENT_FILE
             if not attached.is_symlink() and attached.is_file():
