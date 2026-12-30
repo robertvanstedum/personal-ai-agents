@@ -723,15 +723,19 @@ class AgentAsker:
         """(the words to send, None) or (None, refusal). The recipients were already checked on his words alone: an item
         attached here cannot name anyone. "Send this to Claude Code" carries the latest prior message, labelled with its true
         author, from the record; words that came through CoS with an item carry that item. Nothing here comes from the model."""
-        from .agent_ask import ITEM_UNAVAILABLE, Carried, attached_item, carried_context, pointed_at
+        from .agent_ask import ITEM_UNAVAILABLE, SUBJECT_MISSING, Carried, attached_item, carried_context, pointed_at, subject_missing
         from .cos_delivery import is_delivered_note
         hint = pointed_at(note_text)
         if hint is None and not is_delivered_note(note_request_id):
+            if self.earlier_notes is None:
+                return note_text, None
             try:                                 # F1: words that lean on the conversation take its last exchanges along
-                context = carried_context(note_text, self.earlier_notes(conversation_id, note_request_id, 0)
-                                          if self.earlier_notes is not None else None)
+                earlier = self.earlier_notes(conversation_id, note_request_id, 0)
+                context = carried_context(note_text, earlier)
             except Exception:
-                context = None                   # what cannot be read is never guessed at: his words go alone
+                return note_text, None           # what cannot be read is never guessed at: his words go alone
+            if context is None and subject_missing(note_text, earlier):
+                return None, ("no_subject", SUBJECT_MISSING)
             return (context if context is not None else note_text), None
         try:
             earlier = self.earlier_notes(conversation_id, note_request_id, 0) if self.earlier_notes is not None else None

@@ -541,6 +541,30 @@ _STANDS_FOR_EARLIER = re.compile(
     r"\b(?:it|them|the\s+same|above)\b"
     r"|\b(?:this|that|these|those)(?=\s*(?:[.,;:!?]|$)|\s+(?:is|are|was|were|will|would|should|can|could|has|have|had|does|do|did|"
     r"works?|looks?|holds?|makes?|and|or|too|as|for|with|to|before|after|now|please|first|again|out|over|through)\b)", re.I)
+# The owner mixes languages. An ask is recognised by its English frame ("Ask Codex ..."), but what it stands for may be
+# said in German or Portuguese: "Ask Codex ob das stimmt", "Ask Codex what it thinks disso".
+_STANDS_FOR_EARLIER_OTHER = re.compile(
+    r"\b(?:davon|dar(?:\u00fc|ue)ber|dazu|damit|isso|isto|aquilo|disso|disto|nisso)\b"
+    r"|\b(?:das|dies|es)\s+(?:stimmt|passt|geht|richtig|funktioniert)\b", re.I)
+# The whole object of the ask is a pronoun: "Ask Codex to confirm it." With nothing on record to stand for it, the agent
+# would get a request about nothing, so it is not sent and Master Craftsman asks him once what he means. Read narrowly:
+# "ask Codex whether it can run the tests" has a subject of its own and goes.
+_ONLY_A_PRONOUN = re.compile(
+    r"\b(?:confirm|check|review|verify|evaluate|read|fix|test|approve|answer|assess|look\s+at|comment\s+on|weigh\s+in\s+on|"
+    r"thinks?\s+(?:about|of)|about|on)\s+(?:it|this|that|them|these|those)\s*[.!?]*\s*$", re.I)
+SUBJECT_MISSING = ("Not sent. His words stand for something said before (\"it\", \"this\"), and nothing on the record of this "
+                   "conversation fits. Nothing was put to any agent. Ask Robert once, in a few words, what he means; when he "
+                   "says it, call this again.")
+
+
+def subject_missing(words, earlier) -> bool:
+    """True when the ask is only a pronoun and no earlier message of his or an agent's is on record to stand for it."""
+    if not isinstance(words, str) or len(words.split()) > 14 or not _ONLY_A_PRONOUN.search(words.strip()):
+        return False
+    return not any(isinstance(n, dict) and n.get("author_kind") in ("owner", "agent") and str(n.get("text") or "").strip()
+                   for n in earlier or ())
+
+
 CONTEXT_EXCHANGES = 3      # as a hand-over from CoS to MC: the last three exchanges, whole, newest kept first
 
 
@@ -553,8 +577,10 @@ def carried_context(words, earlier):
     may be cut, visibly; an older one that does not fit stays out whole. None when his words stand alone or nothing is
     on record: the ask then goes as his words only, and the receipt says so."""
     from core.mc_tools.keep_here import says_keep_here
-    if (not isinstance(words, str) or not owner_referent.leans_on(words, to_partner=False)
-            or not (_STANDS_FOR_EARLIER.search(words) or owner_referent.leans_on(words, to_partner=False) == {"owner"})):
+    if not isinstance(words, str):
+        return None
+    leans = owner_referent.leans_on(words, to_partner=False)
+    if not (_STANDS_FOR_EARLIER_OTHER.search(words) or (leans and (_STANDS_FOR_EARLIER.search(words) or leans == {"owner"}))):
         return None
     usable, kept_back = [], False
     for note in earlier or ():

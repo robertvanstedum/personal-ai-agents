@@ -230,12 +230,24 @@ class AgentAskToolTests(unittest.TestCase):
         self.assertEqual(r["data"]["went_with"], [])
         self.assertIn("Only the words of his message went", r["message"])
 
-    def test_a_leaning_ask_with_nothing_on_record_goes_as_words_and_says_so(self):
+    def test_an_ask_that_is_only_a_pronoun_with_nothing_on_record_is_not_sent_and_mc_asks_once(self):
         self.say("Ask Codex to confirm it")
         r = self.call(self.service_with_history([]), {"to": "codex", "title": "Confirm"})
+        self.assertEqual((r["status"], r["code"]), ("refused", "no_subject"))
+        self.assertIn("Ask Robert once, in a few words, what he means", r["message"])
+        self.assertEqual(self.requests(), [])
+
+    def test_a_pronoun_inside_an_ask_with_its_own_subject_still_goes(self):
+        self.say("Ask Codex whether it can run the nightly tests tonight.")
+        r = self.call(self.service_with_history([]), {"to": "codex", "title": "Tests"})
         self.assertEqual(r["code"], "asked")
-        self.assertEqual(self.requests()[0]["action"], "Ask Codex to confirm it")
         self.assertIn("Only the words of his message went", r["message"])
+
+    def test_words_in_german_inside_an_english_ask_take_the_subject_too(self):
+        self.say("Ask Codex ob das stimmt")
+        r = self.call(self.service_with_history(list(self.TALK)), {"to": "codex", "title": "Stimmt"})
+        self.assertEqual(r["code"], "asked")
+        self.assertEqual(len(r["data"]["went_with"]), 2)
 
     def test_a_message_he_said_to_keep_here_and_its_reply_never_travel(self):
         rows = list(self.TALK) + [
