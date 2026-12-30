@@ -473,3 +473,85 @@ def test_dev_feed_refuses_unsubstantiated_receipts_and_recovers(tmp_path, damage
     assert sorted((main.parent / "editions").glob("*.jsonl")) == editions
     assert any(r["record_id"] == current["record_id"] and r["edition_hash"] == current["edition_hash"]
                for r in recovered["receipts"])
+
+
+def test_verified_replay_preserves_catalogue_and_ledgers_every_source(tmp_path, monkeypatch):
+    from core.memory_shelf import fsio
+    from core.memory_shelf.shelf import Shelf
+
+    root, _, _ = source(tmp_path)
+    mc = tmp_path / "mc"
+    mc_export(mc)
+    args = dict(cos_root=root, mc_root=mc, shelf_root=tmp_path / "shelf",
+                index_path=tmp_path / "index" / "memory.sqlite", jobs_root=tmp_path / "jobs", min_free=0)
+    shelf = Shelf(args["shelf_root"])
+    first = run(**args)
+    assert first["state"] == "ok"
+    log = shelf.ledger_dir / "ledger.jsonl"
+    rows = fsio.read_jsonl(log)
+    writes = []
+    write = fsio.write_json
+
+    def observe(path, doc):
+        if path == shelf.index_path:
+            writes.append(path)
+        return write(path, doc)
+
+    monkeypatch.setattr(fsio, "write_json", observe)
+    again = run(**args)
+    assert again["state"] == "ok" and not writes
+    assert again["receipts"] == [dict(r, outcome="unchanged") for r in first["receipts"]]
+    replay = fsio.read_jsonl(log)[len(rows):]
+    assert len(rows) == len(replay) == 2
+    assert replay == [dict(old, at=new["at"], outcome="unchanged") for old, new in zip(rows, replay)]
+    shelf._dirty.write_bytes(b"1")
+    assert run(**args)["state"] == "ok"
+    assert len(writes) == 1 and not shelf._dirty.exists()
+
+
+def test_replay_cannot_skip_low_disk_or_failed_ledger(tmp_path, monkeypatch):
+    from core.memory_shelf import ledger
+
+    root, _, _ = source(tmp_path)
+    mc = tmp_path / "mc"
+    mc_export(mc)
+    args = dict(cos_root=root, mc_root=mc, shelf_root=tmp_path / "shelf",
+                index_path=tmp_path / "index" / "memory.sqlite", jobs_root=tmp_path / "jobs")
+    assert run(**args, min_free=0)["state"] == "ok"
+    assert run(**args, min_free=2**62)["state"] == "failed"
+    assert not args["index_path"].exists()
+    assert run(**args, min_free=0)["state"] == "ok"
+
+    def fail(*args, **kwargs):
+        raise OSError
+
+    monkeypatch.setattr(ledger, "record", fail)
+    report = run(**args, min_free=0)
+    assert report["state"] == "failed" and not report["receipts"]
+    assert not args["index_path"].exists()
+
+
+@pytest.mark.parametrize("dirty", [False, True])
+def test_misdirected_dev_catalogue_cannot_change_another_record(tmp_path, dirty):
+    from core.memory_shelf import fsio
+    from core.memory_shelf.shelf import Shelf
+
+    root, _, _ = source(tmp_path)
+    mc = tmp_path / "mc"
+    mc_export(mc)
+    args = dict(cos_root=root, mc_root=mc, shelf_root=tmp_path / "shelf",
+                index_path=tmp_path / "index" / "memory.sqlite", jobs_root=tmp_path / "jobs", min_free=0)
+    assert run(**args)["state"] == "ok"
+    shelf = Shelf(args["shelf_root"])
+    index = shelf.index()
+    cos_key = next(k for k in index if k.startswith("minimoi-cos:"))
+    mc_key = next(k for k in index if k.startswith("minimoi-mc:"))
+    folder = shelf.main_path(index[mc_key]).parent
+    before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    index[cos_key] = dict(index[mc_key])
+    fsio.write_json(shelf.index_path, index)
+    if dirty:
+        shelf._dirty.write_bytes(b"1")
+    result = run(**args)
+    assert result["errors"].get("receipt_mismatch") == 1
+    assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before

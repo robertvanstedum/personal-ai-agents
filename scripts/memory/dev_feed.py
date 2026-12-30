@@ -28,9 +28,9 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from core.jobs import status
-from core.memory_shelf import cos, mc, codes, fsio, record
+from core.memory_shelf import cos, mc, codes, fsio, ledger, record
 from core.memory_shelf.bundle import from_parsed
-from core.memory_shelf.shelf import Shelf
+from core.memory_shelf.shelf import Result, Shelf, ShelfBusy
 from core.memory_index import career_filter, indexer, mc_index, store, resolver, policy
 
 MAX_FILES = 4000  # Same per-source cap as the Dev host operator.
@@ -62,35 +62,69 @@ def check_recovery(shelf):
             raise ReceiptMismatch
         try:
             rebuilt = shelf.index()
-            if any(rebuilt[key]["id"] != entry["id"] for key, entry in saved.items()):
+            if any(rebuilt[key]["id"] != entry["id"] or rebuilt[key]["dir"] != entry["dir"]
+                   for key, entry in saved.items()):
                 raise ReceiptMismatch
         except (OSError, KeyError, ValueError, TypeError):
             raise ReceiptMismatch from None
 
 
-def verified_edition(shelf, bundle, result):
-    """Return the durable edition digest only when the admitted bytes and current record agree."""
+def verified_edition(shelf, bundle, result, *, existing=None):
+    """Verify the exact record and retained edition. An earlier version needs normal ingestion."""
     try:
-        entry = shelf.index()[bundle.key]
+        entry = existing if existing is not None else shelf.index()[bundle.key]
         if Path(entry["dir"]).name != entry["dir"] or entry["dir"] in ("", ".", ".."):
             raise ReceiptMismatch
         main = shelf.main_path(entry)
         if main.is_symlink() or main.parent.is_symlink():
             raise ReceiptMismatch
         meta, body = record.load(record.read(main))
-        digest = hashlib.sha256(bundle.edition).hexdigest()
-        if (meta["source"] != bundle.key or meta["source_hash"] != bundle.source_hash
-                or not entry["id"] == result.record_id == meta["id"] or meta["edition_hash"] != digest
-                or type(meta["edition"]) is not int or meta["edition"] < 1 or body != bundle.body):
-            raise ReceiptMismatch
-        # The shelf can recognise a prior source without moving the current edition back to it.
+        # Never let a stale catalogue route one conversation's write to a different record.
         folder = main.parent / "editions"
+        if (meta["source"] != bundle.key or not entry["id"] == result.record_id == meta["id"]
+                or type(meta["edition"]) is not int or meta["edition"] < 1
+                or folder.is_symlink() or not folder.is_dir()):
+            raise ReceiptMismatch
+        if existing is not None and (meta["source_hash"] != bundle.source_hash or
+                                     meta["normalized"]["normalizer"] != bundle.meta["normalized"]["normalizer"]):
+            return None
+        digest = hashlib.sha256(bundle.edition).hexdigest()
+        if meta["source_hash"] != bundle.source_hash or meta["edition_hash"] != digest or body != bundle.body:
+            raise ReceiptMismatch
         path = folder / f"{meta['edition']}--{digest[:12]}.jsonl"
-        if folder.is_symlink() or cos.snapshot(path, len(bundle.edition)) != bundle.edition:
+        if cos.snapshot(path, len(bundle.edition)) != bundle.edition:
             raise ReceiptMismatch
         return digest
     except (OSError, ValueError, TypeError, KeyError):
         raise ReceiptMismatch from None
+
+
+def admit(shelf, bundle):
+    """Reverify one Dev source under the shelf lock. Never reuse a prior feed receipt."""
+    with shelf.lock():
+        if shelf.headroom():
+            raise ReceiptMismatch
+        # Each normal ingestion rewrites the full catalogue. Only an exact, clean replay can skip that write.
+        if shelf._dirty.exists():
+            check_recovery(shelf)
+        if shelf.index_path.exists():
+            index = fsio.read_json(shelf.index_path)
+            entry = index.get(bundle.key) if isinstance(index, dict) else None
+            if entry is not None:
+                result = Result(codes.UNCHANGED, bundle.key, entry["id"])
+                digest = verified_edition(shelf, bundle, result, existing=entry)
+                if digest is not None and not shelf._dirty.exists():
+                    norm = bundle.meta["normalized"]
+                    coverage = norm.get("coverage") or {}
+                    ledger.record(shelf, "dev", bundle.ledger_key or bundle.key[:16], result.outcome,
+                                  record_id=result.record_id, turns=norm.get("turns", 0),
+                                  redacted_turns=norm.get("redacted_turns", 0), omitted=norm.get("omitted"),
+                                  flags=coverage.get("flags"), gap=coverage.get("gap"), now=shelf.now())
+                    return result, digest
+        result = shelf.ingest(bundle)
+        if result.outcome not in codes.OK_OUTCOMES:
+            raise ReceiptMismatch
+        return result, verified_edition(shelf, bundle, result)
 
 
 def mc_inventory(root):
@@ -233,25 +267,20 @@ def run(*, cos_root, mc_root, shelf_root, index_path, jobs_root, min_free=MIN_FR
                     bundle = from_parsed(parsed, digest, len(raw), key=key, title="Dev conversation",
                                          origin="watch:dev", created=utc().isoformat().replace("+00:00", "Z"))
                     try:
-                        result = shelf.ingest(bundle)
-                    except (OSError, ValueError, TypeError, KeyError):
+                        result, digest_on_shelf = admit(shelf, bundle)
+                    except (OSError, ValueError, TypeError, KeyError, ShelfBusy):
                         errors[family + "_ingest"] += 1
                         raise ReceiptMismatch from None
-                    if result.outcome not in codes.OK_OUTCOMES:
-                        errors[family + "_ingest"] += 1
-                        raise ReceiptMismatch
-                    else:
-                        digest_on_shelf = verified_edition(shelf, bundle, result)
-                        counts[family + "_consumed"] += 1
-                        dialogue_expected = bool(policy.retrievable_turns(parsed.turns))
-                        if not dialogue_expected:
-                            counts[family + "_evidence_only"] += 1
-                        receipts.append({"source": key, "source_sha256": digest, "record_id": result.record_id,
-                                         "edition_hash": digest_on_shelf, "dialogue_expected": dialogue_expected,
-                                         "outcome": result.outcome})
-                        if family == "cos":
-                            checkpoints[path.stem] = parsed.manifest["cos_journal_checkpoint"]
-                            status.write_json_atomic(jobs_root, checkpoint_path.name, checkpoints)
+                    counts[family + "_consumed"] += 1
+                    dialogue_expected = bool(policy.retrievable_turns(parsed.turns))
+                    if not dialogue_expected:
+                        counts[family + "_evidence_only"] += 1
+                    receipts.append({"source": key, "source_sha256": digest, "record_id": result.record_id,
+                                     "edition_hash": digest_on_shelf, "dialogue_expected": dialogue_expected,
+                                     "outcome": result.outcome})
+                    if family == "cos":
+                        checkpoints[path.stem] = parsed.manifest["cos_journal_checkpoint"]
+                        status.write_json_atomic(jobs_root, checkpoint_path.name, checkpoints)
                 except cos.Refused as exc:
                     if str(exc) == "private":
                         counts["cos_private"] += 1
