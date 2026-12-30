@@ -1235,6 +1235,8 @@ const proofState = new Map();     // principal -> 'armed' | 'running' (#548: the
 let proofNote = null;             // { room, text }: the meeting page's line about a proof in progress or one that failed
 
 function cardState(c) {
+  // The connector says the proof on record is not for the program it runs now: it stays away until proven again.
+  if (c.proven_at && c.proof_needed_here) return `Proven ${when(c.proven_at)} with another runner — Prove again (${PROOF_COST})`;
   return c.proven_at ? `Proven ${when(c.proven_at)}` : `Not yet proven here — Prove first (${PROOF_COST})`;
 }
 
@@ -1265,6 +1267,7 @@ function renderCards() {
       unavailable ? 'Not available here: no connector reaches it on this host' : c.connected ? cardState(c) : 'No connector in Rooms yet'));
     const invited = member && member.rsvp !== 'declined';
     if (unavailable && !invited) return li;
+    if (c.connected && c.proven_at && c.proof_needed_here && !unavailable) { li.append(proveButton(c.principal, 'Prove again')); return li; }
     if (c.connected && !c.proven_at && !unavailable) {
       // #548: an unproven teammate is never invited into a silent wait. One button proves it (with Robert's OK for
       // the paid turn) and invites it in the same flow; it joins as soon as the proof is answered.
@@ -1335,7 +1338,10 @@ async function prove(button, fromDialog = true) {
 }
 
 async function runProof(principal, thenInvite, report) {
-  const name = (cards.find((c) => c.principal === principal) || {}).label || principal;
+  const card = cards.find((c) => c.principal === principal) || {};
+  const name = card.label || principal;
+  // Proving again: the old proof is still on record, so success is this proof turn's own answer, not proven_at.
+  const again = Boolean(card.proven_at && card.proof_needed_here);
   const roomId = current;
   if (thenInvite && roomId) {
     // Invite first: the invitation waits on the proof, so the teammate joins the moment it is proven.
@@ -1351,7 +1357,7 @@ async function runProof(principal, thenInvite, report) {
     await new Promise((done) => { window.setTimeout(done, 2000); });
     const s = await records(`/v1/teammates/${encodeURIComponent(principal)}/prove`);
     if (s.status !== 200) continue;
-    if (s.body.proven_at) {
+    if (again ? (s.body.proof_room === r.body.result?.proof_room && s.body.turn?.state === 'committed') : s.body.proven_at) {
       keys.delete(`prove:${principal}`);
       const inMeeting = roomId && (meeting?.participants || []).some((p) => p.id === principal && p.rsvp !== 'declined');
       report(inMeeting ? `${name} is proven (${when(s.body.proven_at)}) and joins this meeting in a few seconds.`

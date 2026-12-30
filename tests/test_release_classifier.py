@@ -256,6 +256,8 @@ BACKEND_IMPORT_EXPECTED = {
     "scripts/mc/github_awareness.py": ("core.jobs.registry", "core.jobs.status"),
     "scripts/rooms/archive.py": ("core.jobs.registry", "core.jobs.schedule", "core.jobs.status"),
     "scripts/rooms/production_connector.py": ("core.jobs.status",),
+    # The fresh meeting seats' monitor (issue 973) writes the same job status files; a workstation tool, in no image.
+    "scripts/rooms/fresh_seats.py": ("core.jobs.status",),
     # The agents' action-waiting CLI (Mac only) scrubs the words of its fallback Telegram message.
     "scripts/agents/waiting.py": ("utils.credential_scrub", "utils.payment_scrub"),
     # The Mac's connection manager (#784 Part A, 81f69e16): its 5-minute Telegram backstop sends through core.jobs.alert.
@@ -1535,6 +1537,7 @@ def test_mc_agent_cli_mode(tmp_path):
 
 def test_production_connector_is_a_workstation_operator_not_a_service():
     assert classify(["scripts/rooms/production_connector.py"]) == ("documents", ())
+    assert classify(["scripts/rooms/fresh_seats.py"]) == ("documents", ())
 
 def test_area_spec_layout_does_not_trigger_service_or_host_deploys():
     paths = [

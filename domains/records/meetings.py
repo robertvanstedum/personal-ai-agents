@@ -110,6 +110,9 @@ UNREADY_TEXT = {"runner_changed_since_proof": "changed since its proof — Prove
                 "signed_out": "its CLI is signed out on this Mac",
                 "startup_inputs": "extra startup instructions found on this Mac; it stays away until they are gone",
                 "runner_unavailable": "its CLI is not available on this Mac"}
+# The connector's own report that the proof Records holds is not for the program it runs now (another runner, or the
+# program changed). Records keeps proven_at (#548: nothing clears it); the owner is offered the proof again.
+PROOF_AGAIN = ("not_proven_with_this_runner", "runner_changed_since_proof")
 MENTION = re.compile(r"(?<![\w@.])@([A-Za-z][A-Za-z0-9_-]{0,59})")
 HEX32 = re.compile(r"[0-9a-f]{32}")
 
@@ -1191,6 +1194,8 @@ class Meetings:
                 record["reachable"] = fresh(db, "*", record["principal"], "reachable")
                 record["available_here"] = route_here(db, record["principal"])
                 record["auto_accept"] = bool(record["auto_accept"])
+                status = db.execute("SELECT unready FROM teammate_status WHERE principal=?", (record["principal"],)).fetchone()
+                record["proof_needed_here"] = status["unready"] if status and status["unready"] in PROOF_AGAIN else None
                 out.append(record)
             return out
 
