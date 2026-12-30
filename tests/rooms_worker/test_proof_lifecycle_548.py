@@ -209,3 +209,40 @@ def test_proof_room_robert_used_or_restored_stays_where_he_put_it(env):
     assert env.call("POST", f"/rooms/{room}/events", {"body": "keeping this one"})[0] == 201
     env.call("GET", "/teammates/mc/prove")
     assert any(t.startswith("Proof:") for t in env.active_rooms())
+
+
+# ── a proof held for another runner: kept, and offered again ────────────────
+
+def _card(env, who="mc"):
+    body = env.call("GET", "/teammates")[1]
+    cards = body["teammates"] if isinstance(body, dict) else body
+    return [c for c in cards if c["principal"] == who][0]
+
+
+@pytest.mark.parametrize("reason", ["not_proven_with_this_runner", "runner_changed_since_proof"])
+def test_a_connector_that_says_its_runner_is_not_the_proven_one_gets_prove_again(env, reason):
+    """30 Dec 2026, production: the fresh seats replaced the standing sessions proven on 1 Dec. Records still showed them
+    as proven, so the page offered no proof and the seats stayed away. The proof on record is kept; the card says a new
+    one is needed for as long as the connector reports it."""
+    proven_at = _prove_through_worker(env)["proven_at"]
+    assert _card(env)["proof_needed_here"] is None
+    env.worker.relay.is_ready, env.worker.relay.unready_reason = False, reason
+    env.housekeep()
+    card = _card(env)
+    assert card["proof_needed_here"] == reason and card["proven_at"] == proven_at          # #548: nothing clears a proof
+    env.worker.relay.is_ready = True                                                        # proven again on the connector
+    env.housekeep()
+    assert _card(env)["proof_needed_here"] is None
+
+
+def test_another_unready_reason_does_not_ask_for_a_proof(env):
+    _prove_through_worker(env)
+    env.worker.relay.is_ready, env.worker.relay.unready_reason = False, "signed_out"
+    env.housekeep()
+    assert _card(env)["proof_needed_here"] is None
+
+
+def test_the_page_offers_prove_again_and_judges_it_by_the_new_proof_turn():
+    page = (ROOT / "minimoi_portal" / "guild_ui" / "static" / "js" / "rooms.js").read_text()
+    assert "proveButton(c.principal, 'Prove again')" in page
+    assert "s.body.turn?.state === 'committed'" in page            # an old proven_at must not read as success
