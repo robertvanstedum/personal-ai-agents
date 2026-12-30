@@ -1552,7 +1552,7 @@ export function initConversation(p) {
   // it only ever goes back on the record, by the owner's own click, never by itself.
   if (exit) exit.addEventListener('click', () => { if (live.off) toggleRecord(); });
   wireOptionsMenu($('[data-mc-options]'), document);
-  // The shared ⋯ menu (#661): Voice, Model, the Last-answer line; the owner's choice, kept by MiniMoi (one for every device).
+  // The shared ⋯ menu (#661): Voice, this conversation's Model, the Last-answer line; the owner's choices, kept by MiniMoi.
   // Loaded by the shared UI revision (/founders-ui/partner-menu.js?v=…), as CoS loads it: a plain-path import was kept by the
   // browser for hours after a deploy (Cloudflare's 4-hour browser cache, staging 26 Nov), so a phone ran the old menu.
   if ($('[data-partner-menu]')) {
@@ -1561,10 +1561,12 @@ export function initConversation(p) {
       const partnerMenu = initPartnerMenu({ root: $('[data-partner-menu]'), settingsUrl: '/mc/partner-settings',
         request: (method, path, body) => (method === 'GET' ? apiGet(path) : apiPost(path, body)),
         conversationId: () => page?.conversation?.id,
+        modelLock: () => (live.off ? 'Private conversations use their fixed model.' : ''),
         onVoice: (voice) => document.dispatchEvent(new CustomEvent('partner:voice', { detail: voice })) });
       if (partnerMenu) {
         const opts = $('[data-mc-options]');
         if (opts) opts.addEventListener('toggle', () => { if (opts.open) partnerMenu.load(); });
+        onChange(partnerMenu.paintModel);              // Going Private or back changes whether a model can be chosen
         partnerMenu.load();
       }
     }).catch(() => {});

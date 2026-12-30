@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-from .picker import family
+from .picker import family, model_label
 
 PROVIDER_WORDS = {"openai": "OpenAI", "anthropic": "Claude", "xai": "Grok"}
 _ALIAS = re.compile(r"minimoi-(openai|anthropic|xai)-")
@@ -61,3 +61,17 @@ def line(catalogue: dict, last_turn: dict | None) -> str:
             if got and sent and got != sent:
                 return f"Last answer: {label_for(catalogue, served.get('model'), served.get('provider'))} (fallback)"
     return ""
+
+
+def served_line(catalogue: dict, last_turn: dict | None) -> str:
+    """What served the last turn and how it is billed, in a conversation where the owner uses the model menu. From the
+    runtime's own record only; without one it says so and names the model the turn was sent to, never as served."""
+    if not isinstance(last_turn, dict) or not last_turn.get("model"):
+        return ""
+    served = last_turn.get("served") if isinstance(last_turn.get("served"), dict) else None
+    seen = served if served and served.get("model") else None
+    name = model_label({"label": label_for(catalogue, (seen or last_turn)["model"], (seen or last_turn).get("provider"))})
+    billing = f" · {last_turn['billing_label']}" if last_turn.get("billing_label") else ""
+    if seen is None:
+        return f"Last message was sent to {name}{billing}; which model answered was not recorded"
+    return f"Last answer: {name}{billing}"

@@ -1,7 +1,8 @@
 """The owner's Voice choice for one partner, kept by MiniMoi, not by the browser (#659, #661).
 
-One value per owner per partner: ``{"voice": "openai"|"xai", "revision": n, "updated_at": iso}``. The model is never
-stored: it is derived from the voice (core.model_routes.picker), so a cross-provider pair cannot exist. Phone, desktop
+One value per owner per partner: ``{"voice": "openai"|"xai", "revision": n, "updated_at": iso}``. No model is
+stored here: the default is derived from the voice (core.model_routes.picker), and a model chosen for one conversation is
+kept with that conversation. Phone, desktop
 and car read the same file, and a new conversation starts on it.
 
 File-first: ``<root>/partner-settings/<sha256(owner)>/<partner>.json``, replaced atomically (core.durable_files) under an

@@ -1,17 +1,18 @@
-"""Voice and Model, linked (#661): the owner picks a Voice; the Model is that provider's one strong route.
+"""Voice and Model (#661; specs/model-selector-2026-12-30.md): the owner picks a Voice, and the default Model is that
+provider's one route. For one conversation he may choose another model from the menu; the Voice then stays as it is.
 
-The owner's rules (16 Nov): the Voice list is OpenAI and Grok; the Model list shows the strong model of the chosen
-Voice's provider, plan first where a plan exists, with the catalogue's declared one-step API failover behind it. Other
-routes stay in the catalogue (depth pairs, fallbacks, other tasks); only the picker narrows.
+The Voice list is OpenAI and Grok. The default is the chosen Voice's model, plan first where a plan exists, with the
+catalogue's declared one-step API failover behind it.
 
-Only the voice is stored (core.partner_settings). The route is derived here, so no cross-provider pair can be kept. A
-host's own catalogue may name its own mapping under ``voice_routes`` ({agent: {voice: route_id}}).
+The Voice is stored per owner (core.partner_settings) and the default route is derived from it here. A chosen model is
+stored on its conversation, marked ``chosen``; nothing unmarked is ever read as a choice. A host's own catalogue may name its own mapping under ``voice_routes`` ({agent: {voice: route_id}}).
 """
 from __future__ import annotations
 
 import re
 
-from . import AVAILABLE, BILLING_WORDS, conversation_role, route_of
+from . import (AVAILABLE, BILLING_WORDS, RouteRefused, check_selectable, conversation_role, next_route, route_of,
+               selection_of)
 
 VOICE_ROUTES = {"openai": "plan-openai-strong", "xai": "api-xai-strong"}
 VOICE_LABELS = {"openai": "OpenAI", "xai": "Grok"}
@@ -61,24 +62,131 @@ def effective_voice(catalogue: dict, agent: str, saved: str | None) -> str | Non
     return next((v for v in DEFAULT_ORDER if route_for(catalogue, agent, v) is not None), None)
 
 
+def model_label(route: dict) -> str:
+    """The route's name without its billing suffix, which the menu shows apart."""
+    return re.sub(r"\s*\((?:API|pay per use)\)\s*$", "", route["label"])
+
+
 def model_view(route: dict | None) -> dict | None:
     if route is None:
         return None
-    label = re.sub(r"\s*\((?:API|pay per use)\)\s*$", "", route["label"])
-    return {"route_id": route["route_id"], "label": label, "billing_label": BILLING_WORDS[route["billing_mode"]],
-            "text": f"{label} · {BILLING_WORDS[route['billing_mode']]}"}
+    label, billing = model_label(route), BILLING_WORDS[route["billing_mode"]]
+    return {"route_id": route["route_id"], "label": label, "billing_label": billing, "text": f"{label} · {billing}"}
+
+
+def chosen_route_id(selection: dict | None) -> str | None:
+    """The model the owner chose in the menu for this conversation, or None. A route_id without the ``chosen`` marker was
+    left by a picker removed in November 2026; reading it would silently move old conversations."""
+    selection = selection or {}
+    route_id = selection.get("route_id")
+    return route_id if selection.get("chosen") is True and isinstance(route_id, str) and route_id else None
+
+
+def with_choice(selection: dict, route_id: str | None, at: str) -> dict:
+    """The selection after the owner's choice, one revision on, its evidence kept. None goes back to the default: no route
+    and no marker remain. Both partners' stores write through here, after checking the revision under their own lock."""
+    kept = {k: v for k, v in selection.items() if k not in ("route_id", "chosen", "chosen_at", "selected_at", "cleared_at")}
+    kept["revision"] = int(selection.get("revision") or 0) + 1
+    return {**kept, "cleared_at": at} if route_id is None else {**kept, "route_id": route_id, "chosen": True, "chosen_at": at}
 
 
 def owner_conversation(conv: dict | None, agent: str, saved_voice: str | None, catalogue: dict) -> dict | None:
-    """The conversation as a turn should read it: its selection becomes the owner's voice route (its last_turn and other
-    evidence kept). Unchanged where the role is not selectable, or where no voice route is offered here."""
+    """The conversation as a turn, and the menu, should read it. The owner's marked choice stands, even when it is no longer
+    available (the turn then refuses; it never moves to another model). Otherwise the selection becomes his Voice's route,
+    or the role's default where no Voice route is offered here; its evidence is kept. The stored conversation is not
+    touched. Unchanged where the role is not selectable: ``snapshot`` reads no selection there."""
     role = catalogue["roles"].get(conversation_role(agent)) or {}
-    voice = effective_voice(catalogue, agent, saved_voice)
-    if not role.get("selectable") or voice is None:
+    if not role.get("selectable") or chosen_route_id(selection_of(conv, agent)):
         return conv
-    route = route_for(catalogue, agent, voice)
+    voice = effective_voice(catalogue, agent, saved_voice)
     base = dict(conv or {})
     routes = dict(base.get("routes") or {})
-    routes[agent] = {**(routes.get(agent) or {}), "route_id": route["route_id"]}
+    kept = {k: v for k, v in (routes.get(agent) or {}).items() if k != "route_id"}
+    if voice is not None:
+        kept["route_id"] = route_for(catalogue, agent, voice)["route_id"]
+    routes[agent] = kept
     base["routes"] = routes
     return base
+
+
+def _choices(catalogue: dict, agent: str) -> list[dict]:
+    """The routes the owner may be shown for this agent's conversations, available or not. Left out: a route that does not
+    set the runtime's model (choosing it would change nothing), and the role's deep and light routes, which are the
+    automatic effort of the quick one, not another model."""
+    role = catalogue["roles"].get(conversation_role(agent)) or {}
+    if not role.get("selectable"):
+        return []
+    pair = role.get("depth_routes") or {}
+    effort = {pair.get("deep"), pair.get("light")} - {pair.get("quick"), None}
+    return [r for r in catalogue["routes"] if agent in (r.get("offered") or {}) and r.get("runtime_override", True)
+            and r["route_id"] not in effort]
+
+
+def check_choice(catalogue: dict, agent: str, route_id: str | None) -> None:
+    """Refuses (RouteRefused) a model the owner cannot choose for this agent's conversations. None, the default, is always
+    allowed where the role is selectable, so a conversation on a withdrawn model can always be brought back."""
+    if not (catalogue["roles"].get(conversation_role(agent)) or {}).get("selectable"):
+        raise RouteRefused("route_not_selectable", "The model of this conversation is fixed. Nothing changed.")
+    if route_id is None:
+        return
+    if route_id not in {r["route_id"] for r in _choices(catalogue, agent)}:
+        raise RouteRefused("route_unknown", "That model is not offered for this conversation. Nothing changed.")
+    try:
+        check_selectable(catalogue, agent, route_id)
+    except RouteRefused as exc:
+        raise RouteRefused(exc.code, f"That model is not available: {exc.message}. Nothing changed.") from exc
+
+
+def _option(catalogue: dict, agent: str, route: dict, **more) -> dict:
+    shown = model_view(route)
+    offered = (route.get("offered") or {}).get(agent)
+    available = offered == AVAILABLE
+    target = route_of(catalogue, route.get("failover"))
+    behind = None
+    if target is not None:
+        behind = {k: model_view(target)[k] for k in ("label", "billing_label")}
+    words = []
+    if not available:
+        words.append(f"Not available: {offered or 'no longer offered here'}.")
+    words.append("Billing: Plan." if route["billing_mode"] == "subscription"
+                 else f"Billing: {shown['billing_label']}, rate not recorded.")      # no price is held anywhere; none is implied
+    if behind:
+        words.append(f"If unavailable, falls back to {behind['label']} ({behind['billing_label']}).")
+    return {"id": route["route_id"], "label": shown["label"], "billing_label": shown["billing_label"], "text": shown["text"],
+            "available": available, "reason": None if available else offered or "no longer offered here",
+            "failover": behind, "detail": " ".join(words), "selected": False, "is_default": False, **more}
+
+
+def model_options(catalogue: dict, agent: str, saved_voice: str | None, selection: dict | None) -> list[dict]:
+    """The model menu's rows, first the default (``id`` None) and the model it means now. Exactly one row is selected, and it
+    is the model ``owner_conversation`` gives the next turn: a chosen model that was withdrawn or is no longer listed
+    keeps its own row, so the menu never shows something else. Empty where the role is not selectable."""
+    choices = _choices(catalogue, agent)
+    role_name = conversation_role(agent)
+    if not (catalogue["roles"].get(role_name) or {}).get("selectable"):
+        return []
+    chosen = chosen_route_id(selection)
+    default = next_route(catalogue, role_name, owner_conversation(None, agent, saved_voice, catalogue))
+    first = _option(catalogue, agent, default, id=None, selected=chosen is None, is_default=True)
+    first["text"] = f"Default: {first['text']}"
+
+    def rank(route):
+        return (route["route_id"] != chosen, route["route_id"] != default["route_id"],
+                route["offered"][agent] != AVAILABLE)
+    best = {}
+    for route in choices:                               # two routes the owner cannot tell apart show once
+        key = model_view(route)["text"]
+        if key not in best or rank(route) < rank(best[key]):
+            best[key] = route
+    rows = [_option(catalogue, agent, r, selected=r["route_id"] == chosen, is_default=r["route_id"] == default["route_id"])
+            for r in choices if best[model_view(r)["text"]] is r]
+    if chosen and not any(row["selected"] for row in rows):
+        route = route_of(catalogue, chosen)
+        if route is not None:
+            rows.append(_option(catalogue, agent, route, selected=True))
+        else:
+            rows.append({"id": chosen, "label": "A model no longer here", "billing_label": None,
+                         "text": "A model no longer here", "available": False, "reason": "no longer in this host's list",
+                         "failover": None, "detail": "Not available: no longer in this host's list.", "selected": True,
+                         "is_default": False})
+    return [first, *rows]

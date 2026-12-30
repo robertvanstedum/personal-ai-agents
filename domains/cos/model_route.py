@@ -1,23 +1,32 @@
 """CoS's model route: the same catalogue, tiers and rules as Master Craftsman (core/model_routes).
 
 A host opts in by naming its catalogue. Elsewhere nothing changes: no route, no header, the runtime's default. The route
-is the owner's Voice's model (#661, core.model_routes.picker), kept per owner for every chat and device; the per-chat
-file beside CoS's conversation (its conversation file is written once, with a closed schema) keeps the evidence: the
-last turn's receipt and the notice candidates.
+is the model the owner chose for this chat, else his Voice's model (core.model_routes.picker). The per-chat file beside
+CoS's conversation (its conversation file is written once, with a closed schema) keeps that choice and the evidence: the
+last turn's receipt and the notice candidates (specs/model-selector-2026-12-30.md).
 It is fixed when a turn starts, a later change is the next turn's, and a route that cannot serve refuses that turn.
 Only the owner's typed and spoken turns read it. Telegram, the MC lane and meetings take the runtime's default, which is the same A."""
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timezone
 
 from core import durable_files as fsio
 from core.model_routes import RouteRefused, conversation_role, load_catalogue, routes_enabled, served_receipt
 from core.model_routes.depth import for_owner_turn
-from core.model_routes.picker import owner_conversation
+from core.model_routes.picker import check_choice, owner_conversation, with_choice
 from core.partner_settings import PartnerSettings, root_for
 
 AGENT = "cos"
 ROLE = conversation_role(AGENT)
+
+
+class ModelRevisionConflict(Exception):
+    """The page chose from an out-of-date menu; nothing was written."""
+
+    def __init__(self, revision: int):
+        super().__init__("model choice revision conflict")
+        self.revision = revision
 
 
 def enabled() -> bool:
@@ -67,7 +76,7 @@ def owner_voice(history, owner) -> str | None:
 def for_turn(history, conversation_id: str, owner_text: str = "", attached: bool | None = None, owner=None) -> dict | None:
     """This turn's route, or None where routes are off. Refuses (a ValueError) rather than substitutes. ``attached``
     False (known: no files) lets a short turn take a light route the host's catalogue pairs (#593). The route is the
-    owner's Voice's model (#661), the same for every chat and device; ``owner`` defaults to the request's owner."""
+    model chosen for this chat, else the owner's Voice's model; ``owner`` defaults to the request's owner."""
     if not enabled():
         return None
     with history._locked():
@@ -76,6 +85,26 @@ def for_turn(history, conversation_id: str, owner_text: str = "", attached: bool
     voice = owner_voice(history, owner if owner is not None else _request_owner())
     conv = owner_conversation({"routes": {AGENT: selection}}, AGENT, voice, catalogue)
     return for_owner_turn(catalogue, ROLE, conv, owner_text, attached=attached)
+
+
+def selection(history, conversation_id: str) -> dict:
+    """This chat's stored choice, revision and evidence; {} when it has none."""
+    with history._locked():
+        return _selection(history, conversation_id)
+
+
+def choose(history, conversation_id: str, route_id: str | None, revision: int) -> dict:
+    """The owner's model for this chat from its next turn; None goes back to the default. Refuses (RouteRefused) a model he
+    cannot choose here, and a stale page (ModelRevisionConflict), writing nothing. The caller has checked that the chat
+    exists and is his to write to."""
+    check_choice(_catalogue(), AGENT, route_id)
+    with history._locked():
+        stored = _selection(history, conversation_id)
+        if revision != int(stored.get("revision") or 0):
+            raise ModelRevisionConflict(int(stored.get("revision") or 0))
+        stored = with_choice(stored, route_id, datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        fsio.write_doc(_path(history, conversation_id), stored)
+    return stored
 
 
 def last_turn(history, conversation_id: str | None) -> dict | None:
