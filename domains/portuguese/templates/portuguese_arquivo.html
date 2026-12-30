@@ -36,7 +36,7 @@
           {% if s.reviewer_output %}
           {% set ro = s.reviewer_output %}
           {% if ro.overall_summary %}
-          <div class="ad-label">ANÁLISE</div>
+          <div class="ad-label">{{ 'NÃO AVALIADA' if ro.reviewable is sameas false else 'ANÁLISE' }}</div>
           <div class="ad-text">{{ ro.overall_summary }}</div>
           {% endif %}
           {% if ro.strengths %}

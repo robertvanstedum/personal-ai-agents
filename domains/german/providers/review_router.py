@@ -74,14 +74,10 @@ def _parse_feedback(raw: str) -> dict:
         if text.startswith("json"):
             text = text[4:]
     parsed = json.loads(text.strip())
-    return {
-        "overall_summary": parsed.get("overall_summary", ""),
-        "errors":          parsed.get("errors", []),
-        "strengths":       parsed.get("strengths", []),
-        "next_focus":      parsed.get("next_focus", ""),
-        "topics":          parsed.get("topics", []),
-        "vocabulary":      parsed.get("vocabulary", []),
-    }
+    if not isinstance(parsed, dict):
+        raise ValueError("review is not a JSON object")
+    from core.language_review import normalise
+    return normalise(parsed)
 
 
 def _review_grok(transcript: str, persona: str, scene: str, learner_name: str, **options) -> dict:
