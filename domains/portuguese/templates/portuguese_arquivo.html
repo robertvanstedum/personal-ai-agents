@@ -45,11 +45,23 @@
           <div class="ad-note">{{ strength }}</div>
           {% endfor %}
           {% endif %}
-          {% if ro.corrections %}
+          {# Two stored formats: older sessions keep "corrections", reviews since the review router keep "errors". Both are shown, each pair once. #}
+          {% set fixes = namespace(rows=[], keys=[]) %}
+          {% for source in [ro.corrections, ro.errors] %}{% if source is sequence and source is not string and source is not mapping %}
+          {% for c in source %}{% if c is mapping and (c.original or c.correction) %}
+          {% set key = (c.original or '') ~ '\u2192' ~ (c.correction or '') %}
+          {% if key not in fixes.keys %}{% set fixes.keys = fixes.keys + [key] %}{% set fixes.rows = fixes.rows + [c] %}{% endif %}
+          {% endif %}{% endfor %}
+          {% endif %}{% endfor %}
+          {% if fixes.rows %}
           <div class="ad-label">CORREÇÕES</div>
-          {% for c in ro.corrections %}
+          {% for c in fixes.rows %}
           <div class="ad-note"><em>{{ c.original }}</em> → {{ c.correction }}{% if c.explanation %} · {{ c.explanation }}{% endif %}</div>
           {% endfor %}
+          {% endif %}
+          {% if ro.next_focus is string and ro.next_focus.strip() %}
+          <div class="ad-label">PRÓXIMO FOCO</div>
+          <div class="ad-text">{{ ro.next_focus }}</div>
           {% endif %}
           {% endif %}
           {% if not s.raw_transcript and not s.reviewer_output %}
