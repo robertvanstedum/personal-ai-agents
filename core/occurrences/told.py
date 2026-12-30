@@ -1,6 +1,6 @@
 """What a partner is handed at the start of a turn: what happened since it last read.
 
-See specs/partner-request-evidence-p2.md for exchange guidance. Spec v0.2 section 6. The words here are fixed; everything a source wrote is quoted on one line as data. Four things
+See specs/partner-operational-judgment-p2.md and specs/partner-request-evidence-p2.md for exchange guidance. Spec v0.2 section 6. The words here are fixed; everything a source wrote is quoted on one line as data. Four things
 stay apart: a row arrived (the record), was handed (this module, once the turn is answered), was opened (reading.py),
 was acted on (not here). When more arrived than fits, the count that was not shown is said, and nothing unseen is
 marked as handed.
@@ -121,6 +121,19 @@ def _presence(sources, now) -> str:
     return f"The sync on the owner's Mac last called in at {clock(mac['heard_at'], now)} UTC."
 
 
+def _attention(reader, rows, shown):
+    # A request from the builder may be obsolete or already raised. Never manufacture a pending decision.
+    visible = set(shown)
+    requests = [r["no"] for r in rows if r["no"] in visible and r["source"] == "exchange"
+                and r["relations"].get("entry") == "needs_you"]
+    if not requests:
+        return ""
+    focus = ("Check the blocker and practical recovery." if reader == "mc" else
+             "Weigh the impact on commitments and owner effort.")
+    return (f"Check o-{requests[0]} for a requested decision and any later resolution. {focus} "
+            "Raise it only if still material. Bring a recommendation and avoid duplicate alerts.")
+
+
 def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
     """The block and the numbers it shows. Newest first while it fits; shown oldest first."""
     rows, groups, order = waiting["rows"], {}, []
@@ -171,7 +184,13 @@ def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
     if has_exchange:
         out.append(advice)
     out += [HINTS[reader].format(ref=f"o-{shown[0]}" if shown else "o-1"), RULE, END[reader]]
-    return "\n".join(out), shown
+    block = "\n".join(out)
+    attention = _attention(reader, rows, shown)
+    # Existing delivery takes precedence over an optional cue. Never displace a row or alter its receipt.
+    if attention and len(block) + len(attention) + 1 <= MAX_CHARS:
+        out.insert(-3, attention)
+        block = "\n".join(out)
+    return block, shown
 
 
 def refresh(record, *, notes_root=None, working_root=None, every_s=20.0, clock_s=time.monotonic) -> None:
