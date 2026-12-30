@@ -1194,6 +1194,7 @@ class HostRuntime:
         self.child = None
         self.announced = "online"
         self.last_gap_s = 0
+        self.wake_failures = []            # steps of a wake that failed (step:ErrorType), newest last, at most 20
         self.offline_since = None          # monotonic time of the first failed call; None while in contact
         self.failures = 0
         self.last_contact_ok = None
@@ -1443,7 +1444,10 @@ class HostRuntime:
         while not self._contact_stop.is_set():
             gap = self.detector.tick()
             if gap:
-                self.on_wake(gap)
+                try:
+                    self.on_wake(gap)
+                except Exception as exc:       # a failed freeze is found by the pass (reason wake); the timer lives on
+                    self._wake_failed("freeze", exc)
                 due = 0.0
             if self._mono() >= due and self.announced == "online":
                 try:
@@ -1489,21 +1493,35 @@ class HostRuntime:
         """A whole-host sleep was detected (by the contact timer's thread or by the pass itself): note it in the
         running child's journal, start §5.5 (reason ``wake``) and freeze the child. The wake is noted before its
         reason is published: the pass runs §5.5 on another thread as soon as it sees the reason, and what it notes
-        (freeze, clock_hold, reconcile) must follow the wake that caused it in the journal, never precede it. The
-        reason is published even if the note cannot be written."""
+        (freeze, clock_hold, reconcile) must follow the wake that caused it in the journal, never precede it. A
+        note or census line that cannot be written is kept in ``wake_failures`` and never stops the rest: the reason is
+        still published and the child is still frozen."""
         with self._lock:
             self.last_gap_s = int(round(gap["gap_s"]))
             child = self.child
         try:
             if child is not None:
                 child.journal.note("wake", self.at(), **gap)
+        except Exception as exc:
+            # The journal could not be written (Codex, 30 Dec 2026: an OSError here left the child unfrozen and ended
+            # the contact timer). The wake is still handled in full; what failed is kept for the pass and for status.
+            self._wake_failed("journal", exc)
         finally:
             with self._lock:
                 self.reasons.add("wake")
-        # R6.6-b: the whole host was suspended; an agent with no event since shows capture_gap until its next one.
-        self._census_gap("wake", (self._now() - _timedelta(gap["gap_s"])).isoformat())
+        try:
+            # R6.6-b: the whole host was suspended; an agent with no event since shows capture_gap until its next one.
+            self._census_gap("wake", (self._now() - _timedelta(gap["gap_s"])).isoformat())
+        except Exception as exc:
+            self._wake_failed("census", exc)
         if child is not None:
             child.freeze("wake")                      # as soon as detected; the rest of §5.5 runs in the pass
+
+    def _wake_failed(self, step, exc):
+        """A step of handling a wake failed. Kept, never raised: the freeze must not depend on a note being written."""
+        with self._lock:
+            self.wake_failures.append(f"{step}:{type(exc).__name__}")
+            del self.wake_failures[:-20]
 
     def call(self, name, *args, **kwargs):
         try:

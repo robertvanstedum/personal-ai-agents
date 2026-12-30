@@ -954,3 +954,80 @@ def test_n_f2_a_root_whose_start_was_missed_reads_start_unseen_and_a_lost_parent
     assert (rows["claude:sess-1"]["parent_id"], rows["claude:sess-1"]["state"], rows["claude:sess-1"]["reason"]) == \
         (None, "unknown", "start_unseen")
     assert (rows["y/c"]["state"], rows["y/c"]["reason"]) == ("unknown", "parent_unknown")
+
+
+class _Child:
+    """Stands in for the running child: its journal can be made unwritable; freezes are counted."""
+
+    def __init__(self, journal_error=None):
+        self.frozen, self.noted, self._error = [], [], journal_error
+        self.journal = self
+
+    def note(self, kind, at, **fields):
+        if self._error is not None:
+            raise self._error
+        self.noted.append(kind)
+
+    def freeze(self, reason):
+        self.frozen.append(reason)
+
+    def end_group(self):                                  # the fixture's teardown ends every runtime's child
+        pass
+
+
+WAKE = {"gap_s": 120.0, "wall_minus_mono_s": 0.0, "hint": None}
+
+
+def test_a_wake_whose_journal_note_fails_still_publishes_writes_the_gap_and_freezes(tmp_path, mirror):
+    # Codex, 30 Dec 2026: an OSError from the child's journal left the child unfrozen and escaped the contact timer.
+    fake = H.FakeAuthority(mirror[1])
+    rt = H.make_rt(tmp_path, mirror[0], fake)
+    rt.reasons.clear()
+    gaps = []
+    rt._census_gap = lambda cause, frm=None: gaps.append(cause)
+    child = _Child(journal_error=OSError("disk full"))
+    with rt._lock:
+        rt.child = child
+    rt.on_wake(WAKE)                                      # nothing is raised
+    assert "wake" in rt.reasons and gaps == ["wake"] and child.frozen == ["wake"]
+    assert rt.wake_failures == ["journal:OSError"]
+
+
+def test_a_wake_whose_census_line_fails_still_freezes(tmp_path, mirror):
+    fake = H.FakeAuthority(mirror[1])
+    rt = H.make_rt(tmp_path, mirror[0], fake)
+
+    def broken(cause, frm=None):
+        raise OSError("census unwritable")
+    rt._census_gap = broken
+    child = _Child()
+    with rt._lock:
+        rt.child = child
+    rt.on_wake(WAKE)
+    assert child.noted == ["wake"] and child.frozen == ["wake"] and rt.wake_failures == ["census:OSError"]
+
+
+def test_the_contact_timer_outlives_a_wake_that_cannot_freeze(tmp_path, mirror):
+    fake = H.FakeAuthority(mirror[1])
+    rt = H.make_rt(tmp_path, mirror[0], fake)
+    ticks = iter([WAKE, None, None])
+    seen = []
+
+    class Detector:
+        def tick(self):
+            gap = next(ticks, None)
+            seen.append(gap)
+            if len(seen) >= 3:
+                rt._contact_stop.set()
+            return gap
+    rt.detector = Detector()
+    rt._contact_stop.wait = lambda step: None             # no real waiting between ticks
+
+    def cannot(reason):
+        raise RuntimeError("freeze failed")
+    child = _Child()
+    child.freeze = cannot
+    with rt._lock:
+        rt.child = child
+    rt._contact_loop()                                    # returns only because the loop kept going to the third tick
+    assert len(seen) == 3 and "wake" in rt.reasons and rt.wake_failures[-1] == "freeze:RuntimeError"
