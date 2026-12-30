@@ -134,3 +134,25 @@ The portal build identifier and MC release identifier matched the combined commi
 ### 30 December 2026 · Development · follow-through and test isolation
 
 This change adds follow-up review and test position guards. Verify installed services separately before reporting activation. The deployment log in the initiative carries the private acceptance findings.
+
+### 30 December 2026 · Development · Checking the evidence during a conversation
+
+The intent is to help either partner notice a question worth checking while reading an original, without making the owner repeat the history. This is the first conversation change under Intelligent Partnership architecture v0.3. It leaves the approval and filing paths alone.
+
+When MC opens an occurrence through agent notes or CoS opens it through shared lookup, the new questions use only the page being returned. Existing decision navigation separately searches the first 100,000 characters. A page boundary can hide or split a phrase. A word fragment at an edge may also look complete. For an accessible exchange or note the reader can point to wording about an obligation, a change in guidance, an alternative, a filing or a comparison of owner effort. A document review has an additional check for identifying the edition. A location supplied later may clarify a reference without correcting a judgment. Ask which edition was inspected and keep the supported parts of the review. Do not turn a location alone into a lesson.
+
+The reader returns fixed questions with the occurrence number and the first matching character position on this page. MC positions start at one and CoS offsets start at zero. Positions locate words, including negated or quoted words. They establish no fact about consent, a commitment, the reason for a change or the result of an action. The source stays in the quoted data portion of the reply. Empty pages, file pointers and listings receive no such questions. The reader performs no extra lookup or write. A normal opening still records access as before.
+
+A note that mentions both the owner and a decision on the same page also raises one combined question. It asks who made the decision, what changed and which claims still lack evidence. This applies to the word combination even in a denial or quotation. Neither attribution nor approval follows from the match. Ordinary exchanges, pointers and search previews cannot trigger this note-specific question.
+
+The checks are prompts for judgment. A complete determination still needs original acceptance and due evidence, current guidance with dates and scope, the earlier reason and a new observation, an authorized destination inspection, or comparable reviewed periods. The private analytical commands remain separate. This change cannot compare document digests on its own, alter a correction record, verify that a model acted on the questions or establish a live staging result.
+
+**Finding the approved architecture.** For Initiative 38 use the Markdown source named in documents/P2_PARTNERSHIP.md. At planning revision 262df6d the source is documents/P2_ARCHITECTURE_v0.3/ARCHITECTURE.md. The formal reader accepts this nested path. A request for the default README returns no content and HTML is outside this reader. In a local read-only check the source matched the approved digest. A tool or model may still receive only part of the text. Check delivery before reporting a full review and verify figures separately.
+
+### 30 December 2026 · Staging candidate · Following citations in working files
+
+Fresh chats found the build plan but passed over its two decision references. The next change helps a reader follow the document back to an original note without asking the owner to relay it.
+
+After the second access check, a development working-file opening can carry a short navigation field. It looks only at the returned text and only when the existing occurrence reader is enabled. It offers the first two distinct note-shaped IDs as literal searches. MC can search with the note argument of its agent notes tool. CoS uses open in shared lookup. A partner still has to select a relevant citation, check the match and open the occurrence within the remaining call budget. A document can contain a made-up reference, a quotation or a stale plan. The hint confirms no match or access, confers no authority, and cannot establish that an action happened. A split ID can be missed. Tool output may be clipped.
+
+Search listings, production bindings and sealed lookups are unchanged. This reads no additional file, changes no delivery marker and makes no call automatically. The question for acceptance is whether either partner follows a material reference without the owner supplying its number.
