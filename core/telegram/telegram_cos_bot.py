@@ -236,6 +236,8 @@ def build_application(token: str, owner_id: int) -> Application:
     app.add_handler(CommandHandler(list(PLATFORM_COMMANDS), handle_message))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     app.add_handler(MessageHandler(filters.VOICE, handle_voice))
+    from core.telegram import polling_errors
+    polling_errors.register(app)
     return app
 
 

@@ -85,6 +85,7 @@ def test_fake_provider_scan_to_index_journey(tmp_path,monkeypatch):
                                usage=SimpleNamespace(input_tokens=10,output_tokens=20))
     monkeypatch.setattr(adapter,'Anthropic',lambda **kw:SimpleNamespace(messages=SimpleNamespace(create=create)))
     article={'title':'A useful article','source':'Example','url':'https://example.com/article'}
+    monkeypatch.setattr(adapter,'_article_text',lambda url:('',"the test reads no page"))
     markdown,cost,path=adapter.generate_scan('abc12',article,'Evidence')
     assert len(calls)==1 and calls[0]['model']=='claude-sonnet-5-5' and calls[0]['max_tokens']==4000
     assert cost==pytest.approx(0.00022) and Path(path).read_text()==markdown

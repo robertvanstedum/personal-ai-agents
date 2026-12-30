@@ -524,6 +524,98 @@ def attached_item(words, earlier, note_request_id, hint):
     return None
 
 
+class Carried(str):
+    """The words of an ask together with what the platform put beside them. ``went`` names each item that travels, in
+    plain words, for the receipt: the platform's own record of it, never the model's account."""
+    went: tuple = ()
+
+    def __new__(cls, text, went=()):
+        made = super().__new__(cls, text)
+        made.went = tuple(went)
+        return made
+
+
+# "this bug in the reader" names its own subject and takes nothing (a decision this file's tests pin); "confirm it",
+# "is this right", "what about that?" stand for something said before.
+_STANDS_FOR_EARLIER = re.compile(
+    r"\b(?:it|them|the\s+same|above)\b"
+    r"|\b(?:this|that|these|those)(?=\s*(?:[.,;:!?]|$)|\s+(?:is|are|was|were|will|would|should|can|could|has|have|had|does|do|did|"
+    r"works?|looks?|holds?|makes?|and|or|too|as|for|with|to|before|after|now|please|first|again|out|over|through)\b)", re.I)
+# The owner mixes languages. An ask is recognised by its English frame ("Ask Codex ..."), but what it stands for may be
+# said in German or Portuguese: "Ask Codex ob das stimmt", "Ask Codex what it thinks disso".
+_STANDS_FOR_EARLIER_OTHER = re.compile(
+    r"\b(?:davon|dar(?:\u00fc|ue)ber|dazu|damit|isso|isto|aquilo|disso|disto|nisso)\b"
+    r"|\b(?:das|dies|es)\s+(?:stimmt|passt|geht|richtig|funktioniert)\b", re.I)
+# The whole object of the ask is a pronoun: "Ask Codex to confirm it." With nothing on record to stand for it, the agent
+# would get a request about nothing, so it is not sent and Master Craftsman asks him once what he means. Read narrowly:
+# "ask Codex whether it can run the tests" has a subject of its own and goes.
+_ONLY_A_PRONOUN = re.compile(
+    r"\b(?:confirm|check|review|verify|evaluate|read|fix|test|approve|answer|assess|look\s+at|comment\s+on|weigh\s+in\s+on|"
+    r"thinks?\s+(?:about|of)|about|on)\s+(?:it|this|that|them|these|those)\s*[.!?]*\s*$", re.I)
+SUBJECT_MISSING = ("Not sent. His words stand for something said before (\"it\", \"this\"), and nothing on the record of this "
+                   "conversation fits. Nothing was put to any agent. Ask Robert once, in a few words, what he means; when he "
+                   "says it, call this again.")
+
+
+def subject_missing(words, earlier) -> bool:
+    """True when the ask is only a pronoun and no earlier message of his or an agent's is on record to stand for it."""
+    if not isinstance(words, str) or len(words.split()) > 14 or not _ONLY_A_PRONOUN.search(words.strip()):
+        return False
+    return not any(isinstance(n, dict) and n.get("author_kind") in ("owner", "agent") and str(n.get("text") or "").strip()
+                   for n in earlier or ())
+
+
+CONTEXT_EXCHANGES = 3      # as a hand-over from CoS to MC: the last three exchanges, whole, newest kept first
+
+
+def carried_context(words, earlier):
+    """Pillar 3 finding F1 (owner's decision, 30 Dec): an ask whose words lean on what was said before ("confirm it",
+    "what do you think about this") takes the subject with it without his having to point. The last exchanges kept on
+    the record of this conversation go beside his words, each labelled with its true author and marked as quoted
+    material. Never: a message he said to keep here, the reply to it, a message that was itself only an order to send
+    something, a platform line. A private question is never on the record, so it cannot be taken. Only the newest item
+    may be cut, visibly; an older one that does not fit stays out whole. None when his words stand alone or nothing is
+    on record: the ask then goes as his words only, and the receipt says so."""
+    from core.mc_tools.keep_here import says_keep_here
+    if not isinstance(words, str):
+        return None
+    leans = owner_referent.leans_on(words, to_partner=False)
+    if not (_STANDS_FOR_EARLIER_OTHER.search(words) or (leans and (_STANDS_FOR_EARLIER.search(words) or leans == {"owner"}))):
+        return None
+    usable, kept_back = [], False
+    for note in earlier or ():
+        if not isinstance(note, dict) or note.get("author_kind") not in ("owner", "agent"):
+            continue
+        text = str(note.get("text") or "").strip()
+        if not text:
+            continue
+        if note["author_kind"] == "owner":
+            kept_back = says_keep_here(text)
+            if kept_back or pointed_at(text) is not None:
+                continue
+        elif kept_back or says_keep_here(text):
+            continue
+        usable.append((note, text))
+    room, picked, owners = ar.ACTION_MAX - len(words) - 2, [], 0
+    for note, text in reversed(usable):
+        own = note["author_kind"] == "owner"
+        label = ("Robert's message" if own else f"{note.get('author_label') or 'An agent'}'s reply") + owner_referent.time_label(
+            note.get("created_at"))
+        need = len(owner_referent.ATTACH_PREFACE) + len(label) + 2 + len(text)
+        if room < 200 or (picked and need > room):
+            break
+        block = owner_referent.attachment(label, text, room)
+        picked.append((label + (" (cut)" if need > room else ""), block))
+        room -= len(block) + 2
+        owners += own
+        if owners >= CONTEXT_EXCHANGES:
+            break
+    if not picked:
+        return None
+    picked.reverse()
+    return Carried(f"{words}\n\n" + "\n\n".join(block for _, block in picked), [label for label, _ in picked])
+
+
 # #756: "Send a handoff to Claude Code" after pasting the hand-off (a long paste becomes pasted-text-<time>.txt in the chat) carries that text.
 # Only his words choose it: they must speak of a hand-off, a paste or an attachment, and only a pasted text kept in this conversation within
 # the last hour is taken, the newest one. Nothing else is guessed: no such words, or no such paste, and the request is his words alone.
@@ -882,6 +974,9 @@ class AskService:
         """(request id for the note, text, author) for everything in this request that belongs in the conversation."""
         r, to = doc["request"], doc["request"]["to"]
         name, out = NAMES[to], []
+        sent = what_went(r, name)
+        if sent:
+            out.append((f"reqsent-{r['request_id']}", sent, GUILD_PLATFORM))
         ack = next((e for e in doc["events"] if e["kind"] == "receipt"), None)
         if ack is not None:
             who = f" (session {re.sub(r'[^A-Za-z0-9._:-]', '', str(ack.get('native_ref') or ''))[:40]})" if ack.get("native_ref") else ""
@@ -1160,6 +1255,36 @@ def attention_words(reason: str) -> str:
 
 def _listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+_WENT = re.compile(r"^" + re.escape(owner_referent.ATTACH_PREFACE) + r"(.+)$", re.M)
+SENT_NOTE_WINDOW_S = 24 * 3600
+
+
+def what_went(request: dict, name: str, now: float | None = None) -> str:
+    """Pillar 3 finding F2: the receipt, written by the platform from the stored request and nothing else, so it cannot
+    differ from what the agent was given. It names each quoted item inside the request and any attached text. Only for
+    a request made in the last day: an older conversation is not filled with receipts for requests long since answered."""
+    import time as _time
+    from datetime import datetime
+    try:
+        made = datetime.fromisoformat(str(request.get("created_at")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return ""
+    if not 0 <= (_time.time() if now is None else now) - made <= SENT_NOTE_WINDOW_S:
+        return ""
+    whose = "your words" if request.get("origin") in ar.RELAYED_ORIGINS or request.get("origin") == "owner_message_via_mc" \
+        else "Master Craftsman's words"
+    inside = [label.strip() for label in _WENT.findall(str(request.get("action") or ""))]
+    beside = (request.get("attachment") or {}).get("name")
+    parts = [f"**What went to {name}:** {whose}"]
+    if inside:
+        parts.append(", and inside the request, quoted and labelled: " + "; ".join(inside))
+    if beside:
+        parts.append(f"{', and' if inside else ', with'} the attached text {beside}")
+    if not inside and not beside:
+        parts.append(" alone. Nothing else travelled with them")
+    return "".join(parts) + "."
 
 
 def _short(text: str, n: int = 120) -> str:

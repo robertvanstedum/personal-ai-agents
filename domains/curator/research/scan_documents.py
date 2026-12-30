@@ -65,6 +65,7 @@ def parse_scan(md_path: Path) -> dict:
             ('source',   '**Source:**'),
             ('url',      '**URL:**'),
             ('hash_id',  '**Hash ID:**'),
+            ('published', '**Published:**'),
             ('interest', '**Your Interest:**'),
             ('focus',    '**Focus:**'),
             ('date',     '**Analyzed:**'),
@@ -111,13 +112,57 @@ def parse_scan(md_path: Path) -> dict:
     }
 
 
+# What generate_scan writes at the head of an analysis when it had the article's own text.
+_READ_ARTICLE = "Read for this scan: the article's own text"
+_SCAN_HEADING = 'What the Scan Established'
+
+
+def _analysis_text(analysis_html: str) -> str:
+    """The Scan's whole analysis as plain text. Its headings become '###', so that none of them opens a new
+    section of the session file it is stored in."""
+    from bs4 import BeautifulSoup as _BS
+    blocks = []
+    for el in _BS(analysis_html, 'html.parser').find_all(['h2', 'h3', 'p', 'li']):
+        text = ' '.join(el.get_text().split())
+        if not text or text == 'Scan Analysis':
+            continue
+        blocks.append({'h2': f'### {text}', 'h3': f'### {text}', 'li': f'- {text}'}.get(el.name, text))
+    return '\n\n'.join(blocks)
+
+
+def scan_material(session_text: str, header: dict) -> dict | None:
+    """What a Scan gave to its synthetic session, or None for a real research session.
+
+    `read` is 'article' only when the Scan had the article's own text. A session written before these fields
+    existed returns empty strings for what it does not hold; callers must not guess them."""
+    if header.get('scan_synthetic') != 'true':
+        return None
+    m = _re.search(rf'\n## {_SCAN_HEADING}\n(.*?)(?=\n---\n|\n## |\Z)', session_text, _re.DOTALL)
+    return {
+        'title':     header.get('article_title', ''),
+        'source':    header.get('article_source', ''),
+        'url':       header.get('article_url', ''),
+        'published': header.get('article_published', ''),
+        'scanned':   header.get('scanned_on', ''),
+        'read':      header.get('scan_read', ''),
+        'analysis':  m.group(1).strip() if m else '',
+    }
+
+
 def build_session(dd: dict, hash_id: str, topic: str) -> str:
-    """Build a synthetic research session .md from a parsed scan for use by generate_dive.py."""
+    """Build a synthetic research session .md from a parsed scan for use by generate_dive.py.
+
+    Nothing from the Scan is shortened or left out. `sources_reviewed` counts what the Scan read (its one
+    article, or nothing when only the feed's summary was read); the reading list is counted apart, because
+    nobody has opened it."""
     from datetime import date as _date
     today = _date.today().isoformat()
+    metadata = dd.get('metadata') or {}
+    analysis = _analysis_text(dd.get('analysis_html', ''))
+    read = 'article' if _READ_ARTICLE in analysis else 'summary'
 
     # Extract findings from numbered scan analysis sections (### 1. Title + paragraph)
-    # Prefer section-title + first sentence of body so findings are coherent, not fragments.
+    # Section title + the whole of its first block, so that no finding is a fragment.
     analysis_html = dd.get('analysis_html', '')
     from bs4 import BeautifulSoup as _BS
     _soup = _BS(analysis_html, 'html.parser')
@@ -132,9 +177,7 @@ def build_session(dd: dict, hash_id: str, topic: str) -> str:
         while sibling:
             text = sibling.get_text(' ', strip=True)
             if len(text) > 40:
-                # Take first sentence (up to 220 chars)
-                sentence = _re.split(r'(?<=[.!?])\s+', text)[0][:220]
-                findings.append(f"{heading_text}: {sentence}")
+                findings.append(f"{heading_text}: {' '.join(text.split())}")
                 break
             sibling = sibling.find_next_sibling()
         if len(findings) >= 5:
@@ -153,12 +196,16 @@ def build_session(dd: dict, hash_id: str, topic: str) -> str:
     # Build sources in the [N] domain. "title".\n    url format that generate_dive.py parses
     bib = dd.get('bibliography', [])
     src_lines = []
-    for i, item in enumerate(bib[:10], 1):
+    for i, item in enumerate(bib, 1):
         domain = item.get('domain', '') or ''
         if not domain and item.get('url'):
             domain = _re.sub(r'^https?://(www\.)?', '', item['url'] or '').split('/')[0]
-        title_s = item.get('title') or item.get('raw', '')[:80]
         url_s   = item.get('url', '') or ''
+        title_s = item.get('title') or item.get('raw', '').replace(url_s, '').strip()
+        title_s = title_s.replace('"', "'") or url_s or '(untitled)'
+        # generate_dive.py reads a source line only when something stands before the title: an empty domain
+        # made it skip every item without a web address.
+        domain  = domain or item.get('author') or 'No web address given'
         src_lines.append(f'[{i}] {domain}. "{title_s}".')
         if url_s:
             src_lines.append(f'    {url_s}')
@@ -170,10 +217,17 @@ def build_session(dd: dict, hash_id: str, topic: str) -> str:
 date: {today}
 session: {topic}-001
 topic: {topic}
-cost: $0.0000
+cost: ${dd.get('cost') or '0.0000'}
 duration: 1min
-sources_reviewed: {len(bib)}
+sources_reviewed: {1 if read == 'article' else 0}
+reading_suggested: {len(bib)}
 scan_synthetic: true
+article_title: {dd['title']}
+article_source: {metadata.get('source', '')}
+article_url: {metadata.get('url', '')}
+article_published: {metadata.get('published', '')}
+scanned_on: {metadata.get('date', '')}
+scan_read: {read}
 <!-- END HEADER -->
 
 ## Research Question
@@ -185,6 +239,12 @@ Analysis of scan {hash_id}: {dd['title']}
 ## Key Findings
 
 {findings_text}
+
+---
+
+## {_SCAN_HEADING}
+
+{analysis or '(the Scan held no analysis)'}
 
 ---
 

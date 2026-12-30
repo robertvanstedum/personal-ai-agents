@@ -731,16 +731,22 @@ def api_review():
         return _identity_required_response()
 
     try:
-        from providers.review_router import run_review
-        result = run_review(
-            transcript,
-            persona_name,
-            scene,
-            model,
-            learner_name=resolve_user_display_name(request),
-        )
+        from core.language_review import not_reviewed, status, transcript_issue
+        from providers.review_router import _parse_transcript_turns, run_review
+        issue = transcript_issue(_parse_transcript_turns(transcript))
+        if issue:                                              # F9: kept below, marked not reviewed; no reviewer is called
+            result = {"feedback": not_reviewed(issue), "model": model}
+        else:
+            result = run_review(
+                transcript,
+                persona_name,
+                scene,
+                model,
+                learner_name=resolve_user_display_name(request),
+            )
     except Exception as e:
         return jsonify({"ok": False, "error": str(e), "model": model}), 502
+    result = dict(result, reviewed=status(result.get("feedback")) == "reviewed")
 
     if is_guest:
         return jsonify({"ok": True, "guest": True, "saved": False, **result})

@@ -19,9 +19,12 @@ if ! security find-generic-password -s minimoi_supervision -a sync_token_dev >/d
 fi
 install -d -m 0700 "$ROOT" "$ROOT/bin"
 install -m 0755 "$HERE/supervision_sync.py" "$ROOT/bin/supervision_sync.py"
-# Settings added to the job after it was first installed (Codex's own ledger on Dev, connection alerts) are kept:
+# The job carries the agents' exchanges, whole (central information flow, step A; INIT-2026-0038). Staging must hold
+# core/supervision/sql/005_exchanges_whole.sql first: an older host refuses a report with a text over 600 characters.
+# Settings added to the job after it was first installed (Codex's own ledger on Dev, connection alerts, the name of
+# its own token in the Keychain) are kept:
 # writing the job afresh without them would send Dev's asks for Codex to the wrong folder.
-KEEP=(MINIMOI_DEV_CODEX_LEDGER MINIMOI_SUPERVISION_CONNECTIONS)
+KEEP=(MINIMOI_DEV_CODEX_LEDGER MINIMOI_SUPERVISION_CONNECTIONS MINIMOI_SUPERVISION_KEYCHAIN_ACCOUNT)
 KEPT=()
 for name in "${KEEP[@]}"; do
   KEPT+=("$(plutil -extract "EnvironmentVariables.$name" raw -o - "$PLIST" 2>/dev/null || true)")
@@ -38,6 +41,8 @@ cat > "$PLIST" <<EOF
     <key>MINIMOI_SUPERVISION_DIR</key><string>$ROOT</string>
     <key>MINIMOI_SUPERVISION_KEYCHAIN_ACCOUNT</key><string>sync_token_dev</string>
     <key>MINIMOI_SUPERVISION_RELAY_ONLY</key><string>1</string>
+    <key>MINIMOI_SUPERVISION_EXCHANGES</key><string>1</string>
+    <key>MINIMOI_SUPERVISION_EXCHANGE_TEXT</key><string>whole</string>
     <key>MINIMOI_AGENT_REQUESTS_DIR</key><string>$HOME/minimoi-staging/data/guild/agent_requests</string>
     <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
   </dict>

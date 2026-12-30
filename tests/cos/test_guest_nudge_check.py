@@ -308,19 +308,22 @@ class TestMessageUrl:
 # ── Build discipline: NULL / markup titles ───────────────────────────────────
 
 class TestBuildDisciplineTitles:
-    def test_null_title_does_not_raise(self, monkeypatch, tmp_path):
-        """html.escape(None) would raise; str(t or '(untitled)') prevents it."""
+    """Issue 1036. The fakes used to hand back a connection where the real helper hands back a context manager,
+    so the tests passed while the check failed on every run. This fake has the helper's real shape, and rows are
+    mappings as the real cursor's are."""
+
+    @staticmethod
+    def run(monkeypatch, tmp_path, rows):
+        from contextlib import contextmanager
         module = _load_module(monkeypatch, tmp_path)
+        statements, sent = [], []
 
         class FakeCursor:
             def execute(self, sql, params=None):
-                if "SELECT" in sql:
-                    self._rows = [(1, None, "spec_ready", "2026-01-01")]
-                elif "UPDATE" in sql or "INSERT" in sql:
-                    pass
+                statements.append(sql)
 
             def fetchall(self):
-                return self._rows
+                return rows
 
             def __enter__(self):
                 return self
@@ -332,79 +335,37 @@ class TestBuildDisciplineTitles:
             def cursor(self):
                 return FakeCursor()
 
-            def commit(self):
-                pass
+        @contextmanager
+        def fake_db():
+            yield FakeConn()
 
-            def close(self):
-                pass
-
-        sent_messages = []
-        monkeypatch.setattr(module, "_db", lambda: FakeConn())
+        monkeypatch.setattr(module, "_db", fake_db)
         monkeypatch.setattr("utils.role.is_production", lambda: True)
         monkeypatch.setattr("utils.telegram.get_cos_token", lambda: "tok")
         monkeypatch.setattr("utils.telegram.get_chat_id", lambda: "123")
+        monkeypatch.setattr(module.requests, "post",
+                            lambda url, json=None, **kw: sent.append(json["text"]) or SimpleNamespace(ok=True, status_code=200))
+        return module._run_build_discipline_check(), sent, statements
 
-        def capture(url, json=None, **kw):
-            sent_messages.append(json["text"])
-            return SimpleNamespace(ok=True, status_code=200)
-
-        monkeypatch.setattr(module.requests, "post", capture)
-
-        result = module._run_build_discipline_check()
-        # The function must not raise, and the message must contain (untitled)
-        assert len(result["flagged"]) == 1
-        assert len(sent_messages) == 1
-        assert "(untitled)" in sent_messages[0]
+    def test_null_title_does_not_raise(self, monkeypatch, tmp_path):
+        result, sent, _ = self.run(monkeypatch, tmp_path, [{"title": None, "status": "spec_ready", "days": 9}])
+        assert "error" not in result and len(result["flagged"]) == 1
+        assert len(sent) == 1 and "(untitled)" in sent[0] and "9 days" in sent[0]
 
     def test_markup_title_is_escaped(self, monkeypatch, tmp_path):
-        """Titles with HTML markup are escaped in the message."""
-        module = _load_module(monkeypatch, tmp_path)
+        _, sent, _ = self.run(monkeypatch, tmp_path, [{"title": "<b>evil</b>", "status": "spec_ready", "days": 4}])
+        assert len(sent) == 1 and "<b>evil</b>" not in sent[0] and "&lt;b&gt;evil&lt;/b&gt;" in sent[0]
 
-        from contextlib import contextmanager
+    def test_it_reports_and_changes_no_status(self, monkeypatch, tmp_path):
+        rows = [{"title": f"item {i}", "status": "in_build", "days": 30 - i} for i in range(20)]
+        result, sent, statements = self.run(monkeypatch, tmp_path, rows)
+        assert len(result["flagged"]) == 20 and len(statements) == 1
+        assert not any(word in statements[0].upper() for word in ("UPDATE", "INSERT", "DELETE"))
+        assert "Their status is unchanged" in sent[0] and "and 5 more" in sent[0] and sent[0].count("•") == 15
 
-        sent_messages = []
-
-        class FakeCursor:
-            def execute(self, sql, params=None):
-                if "SELECT" in sql:
-                    self._rows = [(1, "<b>evil</b>", "spec_ready", "2026-01-01")]
-                elif "UPDATE" in sql or "INSERT" in sql:
-                    pass
-
-            def fetchall(self):
-                return self._rows
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *a):
-                pass
-
-        class FakeConn:
-            def cursor(self):
-                return FakeCursor()
-
-            def commit(self):
-                pass
-
-            def close(self):
-                pass
-
-        monkeypatch.setattr(module, "_db", lambda: FakeConn())
-        monkeypatch.setattr("utils.role.is_production", lambda: True)
-        monkeypatch.setattr("utils.telegram.get_cos_token", lambda: "tok")
-        monkeypatch.setattr("utils.telegram.get_chat_id", lambda: "123")
-
-        def capture(url, json=None, **kw):
-            sent_messages.append(json["text"])
-            return SimpleNamespace(ok=True, status_code=200)
-
-        monkeypatch.setattr(module.requests, "post", capture)
-
-        module._run_build_discipline_check()
-        assert len(sent_messages) == 1
-        assert "<b>evil</b>" not in sent_messages[0]
-        assert "&lt;b&gt;evil&lt;/b&gt;" in sent_messages[0]
+    def test_nothing_stale_sends_nothing(self, monkeypatch, tmp_path):
+        result, sent, _ = self.run(monkeypatch, tmp_path, [])
+        assert result["flagged"] == [] and sent == []
 
 
 # ── SELECT cooldown filter ────────────────────────────────────────────────────

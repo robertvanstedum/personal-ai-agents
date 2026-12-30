@@ -1127,11 +1127,12 @@ def api_research_scan_to_dive():
     Body: {"hash_id": "03624"}
 
     Creates a 1-session thread from the scan's content, then fires generate_dive.py
-    exactly as /api/research/generate-dive does. Returns immediately — poll
+    exactly as /api/research/generate-dive does. No research session and no search is
+    run: the Dive is written from the Scan, and its page says so. Returns immediately — poll
     /api/research/generate-dive/status for completion.
     """
     global _dd_proc
-    from domains.curator.research.agent.threads import cmd_create, load_thread, save_thread
+    from domains.curator.research.agent.threads import cmd_create, load_thread, record_sessions, save_thread
 
     body    = request.get_json() or {}
     hash_id = body.get('hash_id', '').strip()
@@ -1202,6 +1203,7 @@ def api_research_scan_to_dive():
     session_md   = _build_session_from_scan(dd, hash_id, topic)
     session_path = topics_dir / f'{topic}-001.md'
     session_path.write_text(session_md)
+    record_sessions(topic)      # the thread was created before its session existed
 
     # Fire generate_dive.py subprocess (identical to api_research_generate_dive)
     out_path = _next_dive_output_path(topic)

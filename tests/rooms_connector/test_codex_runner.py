@@ -218,3 +218,33 @@ def test_profile_hash_covers_flags_and_catalog(tmp_path):
     other.write_text(XR.CATALOG.read_text().replace('"text"', '"text", "image"'))
     r.catalog = other
     assert r.fingerprint()["profile_sha256"] != base
+
+
+def test_offered_tools_reads_a_namespace_as_the_tools_inside_it():
+    from services.rooms_connector.codex_runner import EXPECTED_TOOLS, offered_tools
+    new = {"tools": [{"type": "namespace", "name": "message_user", "tools": [{"type": "function", "name": "request_user_input"}]},
+                     {"type": "function", "name": "view_image"}]}
+    old = {"tools": [{"type": "function", "name": n} for n in ("update_plan", "request_user_input", "view_image")]}
+    assert offered_tools(new) == {"request_user_input", "view_image"} and offered_tools(new) <= EXPECTED_TOOLS
+    assert offered_tools(old) == EXPECTED_TOOLS
+    wider = {"tools": [{"type": "namespace", "name": "message_user", "tools": [{"type": "function", "name": "shell"}]}]}
+    assert not offered_tools(wider) <= EXPECTED_TOOLS                       # a tool hidden in a namespace is still seen
+    empty = {"tools": [{"type": "namespace", "name": "anything"}]}
+    assert offered_tools(empty) == {"anything"} and not offered_tools(empty) <= EXPECTED_TOOLS
+
+
+def test_the_sign_in_lock_files_are_allowed_only_when_empty(tmp_path):
+    from services.rooms_connector.codex_runner import CodexRunner
+    home = tmp_path / "home"
+    home.mkdir()
+    r = CodexRunner(cli="/usr/bin/true", home=str(home), state_dir=str(tmp_path / "s"), turns_root=str(tmp_path / "t"))
+    for name in ("auth.json", "auth.json.lock", "auth.lock"):
+        (home / name).write_text("{}" if name == "auth.json" else "")
+    assert r.home_problems() == []
+    (home / "auth.lock").write_text("read this")
+    assert r.home_problems() == ["auth.lock"]
+    (home / "auth.lock").unlink()
+    (home / "auth.lock").mkdir()
+    assert r.home_problems() == ["auth.lock"]
+    (home / "other.lock").write_text("")
+    assert sorted(r.home_problems()) == ["auth.lock", "other.lock"]

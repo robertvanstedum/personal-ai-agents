@@ -199,3 +199,26 @@ def test_planning_host_fail_closed_permission(case, store, change):
         cos_lookup(adapter, store, dict(headers, tool_call_id='again'), policy, 2,
                    dict(planning='kepler-recital', view='published'), **_plan_host())
 
+
+
+def test_lookups_at_the_same_moment_each_get_their_claim(tmp_path):
+    # Production, 29 December: one lookup failed as "dedicated journal required" (hypothesis: it met another
+    # lookup's open transaction on the one connection the host's worker threads share).
+    import threading
+    calls = host.Calls(sqlite3.connect(tmp_path / 'shared.sqlite', check_same_thread=False))
+    failed, start = [], threading.Barrier(8)
+
+    def worker(n):
+        start.wait()
+        for i in range(150):
+            try:
+                calls.claim('CoS', 'turn', f'{n}-{i}')
+            except Exception as exc:                                   # noqa: BLE001 - any failure is the finding
+                failed.append(repr(exc))
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert not failed, failed[:3]
+    assert calls.db.execute('SELECT count(*) FROM lookup_calls').fetchone()[0] == 8 * 150
+    with pytest.raises(PermissionError):                               # a replay is still refused
+        calls.claim('CoS', 'turn', '0-0')

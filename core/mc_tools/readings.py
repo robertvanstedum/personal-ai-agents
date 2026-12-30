@@ -762,6 +762,8 @@ class Readings:
     # ── the agents' notes (section 17): core/mc_tools/agent_notes_read.py ──
     def agent_notes(self, note=None, **asked):
         from . import agent_notes_read
+        if note is not None and note.startswith("o-"):       # the record of what happened (core/occurrences)
+            return agent_notes_read.occurrence(note, asked.get("start", 1))
         return agent_notes_read.listing(self.notes, **asked) if note is None else agent_notes_read.one(self.notes, note)
 
     # ── 3. what is in flight and what is waiting ──

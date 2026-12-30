@@ -111,7 +111,7 @@ class ApprovedAgents:
         self.store.owner(actor)
         PlatformAccess.enforce(db, actor, None, 'admin')
 
-    def inventory(self, actor):
+    def inventory(self, actor, can_install=True):
         with self.store.connect() as db:
             self.owner(db, actor)
             rows = []
@@ -123,7 +123,7 @@ class ApprovedAgents:
                 connected = db.execute("SELECT observed_at FROM presence WHERE actor=? AND kind='reachable' AND expires_at>? ORDER BY observed_at DESC LIMIT 1", (agent, stamp())).fetchone()
                 # #699: connected and holding for the owner (a paused MC) is still connected, and says so.
                 held = connected and db.execute("SELECT 1 FROM presence WHERE actor=? AND kind='held' AND expires_at>?", (agent, stamp())).fetchone()
-                row.update(label=label, approved=bool(r and r['state']=='active'),
+                row.update(label=label, approved=bool(r and r['state']=='active'), can_install=bool(can_install),
                            availability='Busy' if busy else ('Connected · paused, waiting for you' if held else 'Connected') if connected else 'Unknown',
                            observed_at=connected['observed_at'] if connected else None,
                            repo_write={'state':'unavailable','paths':[]}, host_write={'state':'unavailable','paths':[]},
@@ -156,7 +156,7 @@ class ApprovedAgents:
         db.execute("UPDATE turns SET state='cancelled',disposition='approval_withdrawn',updated=? WHERE addressee=? AND state NOT IN ('committed','cancelled','superseded','expired','failed','abandoned')", (stamp(), agent))
         db.execute("DELETE FROM presence WHERE actor=? AND kind IN ('reachable','answering')", (agent,))
 
-    def change(self, actor, agent, enabled, brief=None):
+    def change(self, actor, agent, enabled, brief=None, can_install=True):
         self.validate(agent)
         if type(enabled) is not bool: raise AccessError('enabled must be a boolean',422)
         if brief is not None and (not isinstance(brief,str) or len(brief)>8000):
@@ -170,6 +170,11 @@ class ApprovedAgents:
                 return {'agent':agent,'state':old['state'],'generation':old['generation']}
             kind=db.execute('SELECT kind FROM principals WHERE id=?',(agent,)).fetchone()
             if not kind or kind['kind']!='agent': raise AccessError('Provision the existing agent identity first',409)
+            # Issue 1042 (30 Dec, production): approving ends the agent's present access until an installer completes the
+            # setup. Where this Records has no installer key nothing can ever complete it, and the agent stayed cut off.
+            if enabled and not can_install:
+                raise AccessError('Not changed. Approving here would end this agent\'s access, and no installer on this '
+                                  'host can complete the setup. Its present access stays as it is.',409)
             self.revoke_all(db,agent)
             generation=str(uuid4()); text=brief if brief is not None else old['brief'] if old else ''
             digest=hashlib.sha256(text.encode()).hexdigest()

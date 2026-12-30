@@ -106,8 +106,8 @@ def test_owner_guard_preserves_handler_result():
 @pytest.mark.parametrize("configured,expected", [("", 0), ("43", 0), ("42", 2)])
 def test_actual_system_registration_applies_host_owner_to_voice_and_documents(bots, monkeypatch, configured, expected):
     command, system, _ = bots
-    handlers = []
-    app = NS(add_handler=handlers.append, run_polling=lambda **kwargs: None)
+    handlers, error_handlers = [], []
+    app = NS(add_handler=handlers.append, add_error_handler=error_handlers.append, run_polling=lambda **kwargs: None)
     builder = NS(token=lambda _: NS(build=lambda: app))
     monkeypatch.setattr(system, "Application", NS(builder=lambda: builder))
     monkeypatch.setattr(system, "_get_token", lambda: "synthetic")
@@ -120,6 +120,7 @@ def test_actual_system_registration_applies_host_owner_to_voice_and_documents(bo
     monkeypatch.setattr(command, "handle_document", document)
     system.main()
     assert len(handlers) == 5
+    assert len(error_handlers) == 1                     # a dropped connection is logged as one line, not left to the library
     for handler in handlers[-2:]:
         asyncio.run(handler.callback(update(), None))
     assert voice.await_count + document.await_count == expected

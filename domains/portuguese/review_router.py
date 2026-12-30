@@ -64,7 +64,8 @@ Be encouraging but honest. Write all feedback in English."""
 
 
 def build_review_prompt(learner_name: str) -> str:
-    return PORTUGUESE_REVIEW_PROMPT.replace("LEARNER_NAME", learner_name)
+    from core.language_review import with_rules
+    return with_rules(PORTUGUESE_REVIEW_PROMPT, "Return ONLY a valid JSON object with this exact structure:").replace("LEARNER_NAME", learner_name)
 
 
 class ProviderError(Exception):
@@ -116,14 +117,10 @@ def _parse_feedback(raw: str) -> dict:
         if text.startswith("json"):
             text = text[4:]
     parsed = json.loads(text.strip())
-    return {
-        "overall_summary": parsed.get("overall_summary", ""),
-        "errors":          parsed.get("errors", []),
-        "strengths":       parsed.get("strengths", []),
-        "next_focus":      parsed.get("next_focus", ""),
-        "topics":          parsed.get("topics", []),
-        "vocabulary":      parsed.get("vocabulary", []),
-    }
+    if not isinstance(parsed, dict):
+        raise ValueError("review is not a JSON object")
+    from core.language_review import normalise
+    return normalise(parsed)
 
 
 # ── Review (transcript analysis) ─────────────────────────────────────────────

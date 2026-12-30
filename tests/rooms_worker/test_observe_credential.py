@@ -168,3 +168,26 @@ def test_observer_stops_while_the_approval_is_not_active(adopted):
     status, _ = adopted.observer.call('POST', f"/turns/{turn['id']}/heartbeat", {'claim_id': turn['claim_id']},
                                       key=str(uuid4()))
     assert status == 401
+
+
+def test_approving_where_no_installer_can_finish_changes_nothing(env, tmp_path):
+    """Issue 1042 (production, 30 Dec): the switch ended Master Craftsman's access and nothing could bring it back."""
+    env.prove(); env.join()
+    manage = _load('records_poc_manage_for_tests_no_installer', 'manage.py')
+    manage.provision_rooms(env.store, 'cos', 'Chief of Staff', tmp_path / 'cos-secrets-1042', worker='rooms-worker-cos')
+    agents = env.store.approved_agents
+
+    def live():
+        with env.store.connect() as db:
+            return db.execute("SELECT count(*) FROM client_credentials c JOIN client_installations i ON i.id=c.installation "
+                              "WHERE i.principal='cos' AND c.revoked IS NULL").fetchone()[0]
+    before = live()
+    assert before > 0
+    with pytest.raises(AccessError) as refused:
+        agents.change('robert', 'cos', True, can_install=False)
+    assert refused.value.status == 409 and 'no installer' in refused.value.message
+    with env.store.connect() as db:
+        assert db.execute("SELECT 1 FROM agent_approvals WHERE agent='cos'").fetchone() is None
+    assert live() == before                                         # nothing revoked
+    assert [a['can_install'] for a in agents.inventory('robert', can_install=False) if a['agent'] == 'cos'] == [False]
+    assert agents.change('robert', 'cos', False, can_install=False)['state'] == 'off'      # switching off still works

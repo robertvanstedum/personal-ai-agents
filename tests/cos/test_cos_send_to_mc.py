@@ -1284,12 +1284,12 @@ ITEM = {"author": "robert", "label": "Robert's message", "text": "x", "cut": Fal
 
 @pytest.mark.parametrize("change", [
     {"source": None}, {"origin": "service:telegram"}, {"origin": "service:mc", "source": None}, {"words": " "}, {"words": "x" * 4001},
-    {"attachments": None}, {"attachments": [ITEM] * 4}, {"attachments": [dict(ITEM, author="mc")]}, {"attachments": [dict(ITEM, extra=1)]},
+    {"attachments": None}, {"attachments": [ITEM] * 8}, {"attachments": [dict(ITEM, author="mc")]}, {"attachments": [dict(ITEM, extra=1)]},
     {"attachment": None}, {"delivery_id": "d"},
 ])
 def test_mcs_side_takes_only_a_well_formed_delivery(change):
     assert cos_delivery._clean(GOOD) and cos_delivery._clean(dict(GOOD, origin="service:telegram", source=None))
-    assert cos_delivery._clean(dict(GOOD, attachments=[ITEM] * 3))
+    assert cos_delivery._clean(dict(GOOD, attachments=[ITEM] * 3)) and cos_delivery._clean(dict(GOOD, attachments=[ITEM] * 7))
     assert cos_delivery._clean(dict(GOOD, **change)) is None
 
 
@@ -1592,3 +1592,91 @@ def test_mc_is_free_again_after_any_failure(rig, fault):
     assert (first.get("state") == "sent") == (fault == "turn")
     rig.floor.add_note, rig.receiver.spawn, rig.run, rig.ledger.busy = keep, spawn, run, False
     assert rig.send(SECOND, tid="3")["body"]["state"] == "sent" and rig.replies[-1][1]["outcome"] == "answered"
+
+
+# ── F11 (Pillar 3, 30 Dec 2026): one turn in between lost the subject. Up to three exchanges go, oldest first ──
+ASK_WHY = "Ask MC what would stop this from happening"
+
+
+def _texts(rig):
+    return [i["text"] for i in _sent(rig)["attachments"]]
+
+
+@pytest.mark.parametrize("between, answer", [("Thanks.", "You are welcome."), ("I don't think that will work.", "Why not?"),
+                                               ("Thanks, but that is wrong: the runs are weekly.", "Noted.")])
+def test_the_subject_still_arrives_after_a_turn_in_between(rig, between, answer):
+    rig.turn(POST, tid="1", reply=VIEW)
+    rig.turn(between, tid="3", reply=answer)
+    assert rig.send(ASK_WHY)["status"] == 200
+    assert _texts(rig) == [POST, VIEW, between, answer] and _sent(rig)["words"] == ASK_WHY     # his request unchanged; a correction is never skipped
+
+
+def test_the_rehearsal_sequence_delivers_the_subject_and_no_more_than_three_exchanges(rig):
+    rig.turn("An unrelated older topic", tid="5", reply="Older answer.")
+    rig.turn(POST, tid="1", reply=VIEW)
+    rig.turn("I wonder whether MC has seen this before.", tid="3", reply="He may have.")
+    rig.turn("Don't send it yet.", tid="6", reply="I won't.")
+    assert rig.send(ASK_WHY)["status"] == 200
+    assert _texts(rig) == [POST, VIEW, "I wonder whether MC has seen this before.", "He may have.", "Don't send it yet.", "I won't."]
+
+
+def test_an_explicit_pointer_still_brings_one_exchange(rig):
+    rig.turn(POST, tid="1", reply=VIEW)
+    rig.turn("Thanks.", tid="3", reply="You are welcome.")
+    assert rig.send("Send my last message to MC")["status"] == 200 and _texts(rig) == ["Thanks."]
+
+
+def test_a_self_contained_request_still_carries_nothing(rig):
+    rig.turn(POST, tid="1", reply=VIEW)
+    assert rig.send("Ask MC whether the nightly backup ran on 29 December")["status"] == 200 and _texts(rig) == []
+
+
+def test_asking_again_sends_the_same_selection(rig):
+    rig.turn(POST, tid="1", reply=VIEW)
+    rig.turn("Thanks.", tid="3", reply="You are welcome.")
+    rig.send(ASK_WHY)
+    first = _texts(rig)
+    rig.send(ASK_WHY, tid="7")
+    assert _texts(rig) == first == [POST, VIEW, "Thanks.", "You are welcome."]
+
+
+def test_an_older_exchange_too_long_for_the_budget_stays_out_whole_and_is_told(rig):
+    long_reply = "é" * 2900                                    # 5,800 bytes: with the next exchange it passes the budget
+    rig.turn(POST, tid="1", reply=long_reply)
+    rig.turn("And for the weekly job?", tid="3", reply="ü" * 1500)
+    out = rig.send(ASK_WHY)
+    assert out["status"] == 200 and _texts(rig) == ["And for the weekly job?", "ü" * 1500]
+    assert "too long" in out["body"]["not_attached"]
+
+
+def test_the_largest_multilingual_delivery_fits_mcs_listener(rig):
+    from services.mc_tools.listener import MAX_BODY
+    for n, tid in enumerate(("1", "3", "5")):
+        rig.turn("問" * 800, tid=tid, reply="答" * 800)        # three bytes each, and two per exchange
+    out = rig.send("Ask MC about this: " + "語" * 3900 + ' "quoted"\n')
+    assert out["status"] == 200 and len(rig.posts[-1]) <= MAX_BODY
+    assert out["body"]["attached"] is not None                  # MC's side confirmed what it got
+
+
+def test_his_words_too_large_once_encoded_are_refused_with_the_reason(rig, monkeypatch):
+    monkeypatch.setattr(mc_send, "BODY_MAX", 600)
+    rig.turn(POST, tid="1", reply=VIEW)
+    out = rig.send("Ask MC about this: " + "語" * 300)
+    assert out["status"] == 422 and "too large" in out["body"]["message"] and not rig.posts
+
+
+def test_an_earlier_message_he_said_to_keep_here_is_not_among_the_further_exchanges(rig):
+    rig.turn("My budget is tight this month. Keep this between us.", tid="5", reply="Understood.")
+    rig.turn(POST, tid="1", reply=VIEW)
+    rig.turn("Thanks.", tid="3", reply="You are welcome.")
+    out = rig.send(ASK_WHY)
+    assert out["status"] == 200 and _texts(rig) == [POST, VIEW, "Thanks.", "You are welcome."]
+    assert "keep here" in out["body"]["not_attached"]
+
+
+def test_a_yes_to_her_offer_attaches_each_message_once(rig):
+    rig.turn(POST, tid="1", reply=VIEW)
+    offer = "I don't know whether MC has seen this. Want me to ask Master Craftsman?"
+    rig.turn("I wonder whether MC has seen this before.", tid="3", reply=offer)
+    assert rig.send("Yes")["status"] == 200
+    assert _texts(rig) == [POST, VIEW, offer] and _sent(rig)["words"].startswith("I wonder")
