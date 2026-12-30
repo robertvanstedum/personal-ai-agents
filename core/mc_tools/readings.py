@@ -33,7 +33,9 @@ from .github import API
 SCHEMA = "minimoi-reading/1"
 ROOT = Path(__file__).resolve().parents[2]
 CLASSIFIER = "scripts/ci/classify_release.py"
-DELIVERY_RECORD = Path("/minimoi/docs/delivery/PRODUCTION.json")
+# Production's verified release, where the portal can read it; the docs copy is for a process that mounts the docs.
+DELIVERY_RECORD = Path("/app/runtime/release/delivery.json")
+DELIVERY_RECORD_DOCS = Path("/minimoi/docs/delivery/PRODUCTION.json")
 # Issue 952: staging's delivery record, where each portal can already read it. On staging it is the file the promotion
 # wrote; on production it is inside the health report staging's watchdog sends every hour.
 STAGING_RECORD = Path("/app/runtime/release/staging-delivery.json")
@@ -593,8 +595,8 @@ class Readings:
         record = self._host_record(r, role)
         if record:
             production["host_record"] = record
-            lines.append(f"The production host's own delivery record (written {record['at']}): commit "
-                         f"{_short(record['commit'])}.")
+            lines.append(f"The production host's own delivery record (written {record['at']}): release {record['release']}, "
+                         + (f"commit {_short(record['commit'])}." if record["commit"] else "commit not recorded."))
         r.unseen("what is running on the production host at this moment: containers, health, or a change made by hand")
 
         staging = {"commit": None}
@@ -736,9 +738,17 @@ class Readings:
 
         def read():
             try:
-                doc = json.loads(self.delivery_record.read_text("utf-8"))
-                return {"commit": str(doc["commit"])[:40], "status": _cut(doc.get("status"), 30),
-                        "release": _cut(doc.get("release"), 60), "at": _iso(float(doc["at"]))}
+                try:
+                    raw = self.delivery_record.read_text("utf-8")
+                except FileNotFoundError:
+                    raw = DELIVERY_RECORD_DOCS.read_text("utf-8")
+                doc = json.loads(raw)
+                if doc["format"] != "minimoi.production-delivery/1":
+                    raise ValueError("format")
+                # The writer refuses an unconfirmed release, so a record that exists is a verified one. It leaves the
+                # commit empty when the release's manifest did not match; the tag is then all that is known.
+                return {"commit": str(doc["commit"])[:40] or None, "status": "verified",
+                        "release": _cut(doc["release_tag"], 60), "at": _iso(float(doc["at"]))}
             except (OSError, ValueError, KeyError, TypeError):
                 raise Unread("record_unreadable") from None
         return r.read("production delivery record", read, miss="the host's delivery record")

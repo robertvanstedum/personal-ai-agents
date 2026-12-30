@@ -1,5 +1,6 @@
 """A direct Deeper Dive is written from one Scan. It carries what the Scan established, counts only what was read,
 and says so when its review did not complete. Fakes only: no network, no provider, no database."""
+import hashlib
 import json
 import sys
 import types
@@ -8,7 +9,7 @@ from datetime import datetime
 import pytest
 from flask import Flask
 
-from domains.curator import curator_feedback, research_routes as routes
+from domains.curator import article_reader, article_store, research_routes as routes
 from domains.curator.research import scan_documents
 from domains.curator.research.agent import threads
 from domains.curator.research.dive_render import render_challenger
@@ -17,6 +18,8 @@ from domains.curator.research.scan_catalog import collect_catalog
 from domains.curator.research.scripts import generate_dive as G
 from domains.guild.services.challenger import ChallengerService
 
+URL = "https://example.test/harbor"
+ID = hashlib.md5(URL.encode()).hexdigest()[:5]
 COUNTERPOINT = ("Critics say the harbor authority counted the same berth twice, that the tonnage forecast rests on a "
                 "single shipping line, and that the dredging contract was let without a second bid, which the U.S. "
                 "auditors described in their letter as an avoidable and expensive irregularity.")
@@ -25,10 +28,10 @@ LONG_TITLE = ("Harbor Authority Technical Bulletin on the Sedimentation and Navi
 SCAN = f"""# Harbor dredging resumes
 
 **Source:** Example Wire  
-**URL:** https://example.test/harbor  
+**URL:** {URL}  
 **Published:** 2026-12-28T09:00:00+00:00  
 **Date:** 2026-12-29  
-**Hash ID:** abc12
+**Hash ID:** {ID}
 
 ## Your Interest
 
@@ -60,6 +63,11 @@ The dredger Marlin returned to berth nine on 22 December 2026. The port reopens 
 """
 UNREAD_SCAN = SCAN.replace("the article's own text (4,200 characters)",
                            "the feed's summary only. The article's page could not be read (HTTP 403)")
+
+
+def reading(body=None, reason=""):
+    return article_reader.Reading(ok=True, kind="article", text=body, characters=len(body), url=URL) if body \
+        else article_reader.Reading(ok=False, reason=reason)
 BODY = "The dredger Marlin returned to berth nine on Tuesday, 22 December 2026. " * 5
 POINTS = [{"type": "missing_angle", "description": f"Point {i}", "impact": "high"} for i in range(2)]
 DECIDED = {"decisions": [{"challenge_index": 0, "accepted": True}, {"challenge_index": 1, "accepted": False}],
@@ -91,6 +99,8 @@ def world(tmp_path, monkeypatch):
     data = tmp_path / "data"
     scans = tmp_path / "scans"
     scans.mkdir()
+    monkeypatch.setattr(article_store, "DATA_DIR", tmp_path / "stores")
+    monkeypatch.setattr(article_store, "REPO_ROOT", tmp_path / "stores")
     monkeypatch.setattr(routes, "PATHS", types.SimpleNamespace(config=tmp_path / "none.json"))
     monkeypatch.setattr(routes, "DATA_ROOT", data)
     monkeypatch.setattr(routes, "SCANS_DIR", scans)
@@ -114,13 +124,13 @@ def world(tmp_path, monkeypatch):
     client = app.test_client()
 
     def start(scan=SCAN):
-        (scans / "abc12-harbor.md").write_text(scan)
-        reply = client.post("/api/research/scan-to-dive", json={"hash_id": "abc12"})
+        (scans / f"{ID}-harbor.md").write_text(scan)
+        reply = client.post("/api/research/scan-to-dive", json={"hash_id": ID})
         assert reply.status_code == 200
         topic = reply.json["topic"]
         return topic, (data / "threads" / topic / "sessions" / f"{topic}-001.md").read_text()
 
-    def dive(scan=SCAN, body=(BODY, None), replies=(json.dumps(DECIDED),)):
+    def dive(scan=SCAN, read=None, replies=(json.dumps(DECIDED),)):
         topic, _ = start(scan)
         prompts = {}
 
@@ -128,16 +138,21 @@ def world(tmp_path, monkeypatch):
             prompts[label] = user_prompt
             return f"{label} essay.", 0.06
         monkeypatch.setattr(G, "run_agent", agent)
-        monkeypatch.setattr(curator_feedback, "_article_text", lambda url: body)
+        asked = []
+        monkeypatch.setattr(article_reader, "read_article", lambda article: asked.append(article) or read or reading(BODY))
         review(monkeypatch, list(replies))
         out = data / "dives" / f"{topic}-dive-001.md"
         out.parent.mkdir(parents=True, exist_ok=True)
         monkeypatch.setattr(sys, "argv", ["generate_dive.py", "--topic", topic, "--output-path", str(out)])
-        G.main()
+        try:
+            G.main()
+        except SystemExit as stop:
+            assert stop.code == 1 and prompts == {} and not out.exists()        # refused before any model call
+            return types.SimpleNamespace(topic=topic, asked=asked, dives=out.parent)
         page = client.get(f"/research/dive-result/{out.stem}").get_data(as_text=True)
-        return types.SimpleNamespace(topic=topic, prompts=prompts, text=out.read_text(), page=page, dives=out.parent,
+        return types.SimpleNamespace(topic=topic, asked=asked, prompts=prompts, text=out.read_text(), page=page, dives=out.parent,
                                      sidecar=json.loads(out.with_name(out.stem + "-challenger.json").read_text()))
-    return types.SimpleNamespace(start=start, dive=dive)
+    return types.SimpleNamespace(start=start, dive=dive, client=client, data=data, scans=scans)
 
 
 # ── What the Scan hands over ─────────────────────────────────────────────────
@@ -168,22 +183,6 @@ def test_the_thread_record_counts_the_session_made_from_the_scan(world):
     assert record.session_count == 1 and record.last_session_date == datetime.now().strftime("%Y-%m-%d")
 
 
-def test_a_scan_saves_the_articles_published_date(tmp_path, monkeypatch):
-    monkeypatch.setattr(curator_feedback, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(curator_feedback, "get_anthropic_api_key", lambda: "synthetic-key")
-    monkeypatch.setattr(curator_feedback, "_article_text", lambda url: (BODY, None))
-    reply = types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text="## 1. Finding\n\nDone.")],
-                                  usage=types.SimpleNamespace(input_tokens=1, output_tokens=1))
-    monkeypatch.setattr(curator_feedback, "Anthropic", lambda **kw: types.SimpleNamespace(
-        messages=types.SimpleNamespace(create=lambda **k: reply)))
-    article = {"title": "Harbor", "source": "Wire", "url": "https://example.test/h", "published": "2026-12-28"}
-    _, _, path = curator_feedback.generate_scan("abc12", article, "Why?")
-    parsed = scan_documents.parse_scan(scan_documents.Path(path))
-    assert parsed["metadata"]["published"] == "2026-12-28"
-    # What the Scan writes about its reading is what the session recognises.
-    assert "scan_read: article" in scan_documents.build_session(parsed, "abc12", "t")
-
-
 # ── What the Dive is given and what it says ──────────────────────────────────
 
 def test_both_essay_passes_get_the_article_its_date_and_the_whole_scan(world):
@@ -209,15 +208,52 @@ def test_the_page_says_no_research_was_run(world):
     assert "No research session and no search was run." in dive.prompts["Synthesizer"]
 
 
-def test_when_nothing_was_read_the_dive_claims_no_source(world):
-    dive = world.dive(scan=UNREAD_SCAN, body=("", "HTTP 403"))
-    assert "0 sources read" in dive.text and "no source was read" in dive.text and "[1]" not in dive.text
-    assert "only the feed's summary; say so" in dive.prompts["Synthesizer"]
+def test_an_article_that_cannot_be_read_now_gives_no_dive_even_when_the_scan_read_it(world, capsys):
+    dive = world.dive(read=reading(reason="HTTP 403"))
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == {
+        "refused": True, "message": "Deeper Dive not made: the article could not be read (HTTP 403)."}
+    assert list(dive.dives.glob("*")) == []
 
 
-def test_an_article_that_cannot_be_fetched_again_still_counts_when_the_scan_read_it(world):
-    dive = world.dive(body=("", "Timeout"))
-    assert "1 source read" in dive.text and "could not be fetched again" in dive.prompts["Synthesizer"]
+def test_a_scan_that_did_not_read_leads_to_a_dive_only_on_the_dives_own_reading(world):
+    dive = world.dive(scan=UNREAD_SCAN)
+    assert "1 source read" in dive.text
+    for prompt in dive.prompts.values():
+        assert BODY.strip() in prompt and COUNTERPOINT not in prompt and "its analysis is left out" in prompt
+
+
+def test_the_dive_takes_the_article_from_the_store_and_not_from_the_scan(world, tmp_path):
+    (tmp_path / "stores").mkdir()
+    (tmp_path / "stores/curator_latest.json").write_text(json.dumps(
+        [{"hash_id": ID, "title": "Stored title", "link": URL, "source": "Example Wire", "summary": "S"}]))
+    assert [(a.title, a.store) for a in world.dive().asked] == [("Stored title", "curator_latest")]
+
+
+def test_a_saved_address_that_does_not_fit_the_id_is_refused_without_a_fetch(world, capsys):
+    dive = world.dive(scan=SCAN.replace(URL, "https://elsewhere.test/forged"))
+    assert dive.asked == [] and "address could not be confirmed" in capsys.readouterr().out
+
+
+def test_the_dive_status_shows_the_refusal_and_a_retry_uses_the_same_thread(world, monkeypatch):
+    topic, _ = world.start()
+    log = world.data / "x.log"
+    log.write_text('Loading\n{"refused": true, "message": "Deeper Dive not made: the article could not be read (timed out)."}')
+    monkeypatch.setattr(routes, "PATHS", types.SimpleNamespace(persisted=routes.Path, config=world.data / "none.json"))
+    answer = world.client.get("/api/research/generate-dive/status")
+    assert answer.status_code == 200 and answer.json["failed"] and answer.json["refused"]
+    assert answer.json["error"] == "Deeper Dive not made: the article could not be read (timed out)."
+    assert world.start()[0] == topic
+    (world.data / "dives").mkdir(exist_ok=True)
+    (world.data / f"dives/{topic}-dive-001.md").write_text("# a dive")
+    assert world.start()[0] == f"{topic}-1"
+
+
+def test_a_dive_over_research_leaves_out_a_scan_that_did_not_read():
+    research = {"findings": ["A finding."], "scan": None}
+    scanned = [{"findings": ["x"], "scan": {"read": read}} for read in ("article", "post", "summary", "")]
+    data = {"sessions": [research, *scanned]}
+    assert G.drop_unread_scans(data) == 2
+    assert data["sessions"] == [research, *scanned[:2]]
 
 
 def test_the_index_lists_a_direct_dive_as_direct(world, tmp_path):

@@ -14,6 +14,7 @@ configured or accepted. A missing or refused key shows when a session is started
 not a policy (see the work record)."""
 from __future__ import annotations
 
+import logging
 import os
 import re
 
@@ -194,19 +195,22 @@ def speech(note_request_id):
 WALK_OPENAI_ONLY = "MC voice runs on OpenAI for now."
 
 
-def _walk_openai_voice():
-    """The OpenAI voice the pinned MC card names. The walk cannot speak on Grok yet, and it does not invent a voice."""
+def _walk_card(setting):
+    """The pinned MC card under the owner's own voice choice (core.realtime_voice.partner_voices), as on the direct path. The
+    walk cannot speak on Grok yet, and it does not invent a voice."""
+    from core.realtime_voice.partner_voices import with_choice
     from core.realtime_voice.voice_card import load_pinned
     from .mc_voice_direct import CARD_ROOT
-    card = load_pinned(CARD_ROOT)
+    card = with_choice(load_pinned(CARD_ROOT), setting, "mc")
     if "openai" not in card["named"]:
         raise ValueError("MC voice card does not name an OpenAI voice")
-    return card["voices"]["openai"]
+    return card
 
 
 def _bootstrap_walk(principal, guard, device):
     """A talking session. The model is MC. The server still writes the note. Production never reaches this unless the env says realtime."""
     import uuid
+    from core.realtime_voice.bootstrap import STALE_PROVIDER
     from core.realtime_voice.providers import openai_realtime
     from core.realtime_voice.standards import conversation_turn_detection
     from .mc.voice_calls import voice_calls_of
@@ -218,10 +222,16 @@ def _bootstrap_walk(principal, guard, device):
     asked = body.get("provider") or "openai"
     if asked != "openai":
         return jsonify({"ok": False, "error": WALK_OPENAI_ONLY}), 409
+    from .api import _owner_setting, _partner_settings
+    setting = _owner_setting(cfg().get("services"), principal)
+    seen = body.get("voice_revision")                   # a reconnect sends none: it takes what is saved now
+    if seen is not None and setting and seen != int(setting.get("voice_revision") or 0):
+        return jsonify({"ok": False, "error": STALE_PROVIDER}), 409
     try:
-        voice = _walk_openai_voice()
+        card = _walk_card(setting)
     except (OSError, ValueError):
         return jsonify({"ok": False, "error": "MC voice is not configured."}), 503
+    voice = card["voices"]["openai"]
     session = uuid.uuid4().hex
     conversation = _walk_conversation(body.get("conversation_id"))
     folder = call_record_folder(cfg().get("services"))
@@ -236,7 +246,7 @@ def _bootstrap_walk(principal, guard, device):
             credential = openai_realtime.mint_ephemeral_credential(
                 # A5 (staging, 26 Nov): the walk knew no time; it carries the owner's clock as its briefing, like the direct path.
                 # A new call in the same conversation is told what the last call saved, including a drop that checkpointed.
-                instructions=instructions(briefing=clock_line(),
+                instructions=instructions(briefing=clock_line(), spoken=card,
                                           recent=recent_talk(folder, principal, conversation=conversation, session=session)),
                 voice=voice,
                 turn_detection=conversation_turn_detection("openai"),
@@ -254,8 +264,15 @@ def _bootstrap_walk(principal, guard, device):
     except openai_realtime.OpenAIRealtimeError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 502
     voice_calls_of(cfg().get("services")).record(path="realtime", provider="openai", device=device, session=session)
+    try:
+        store = _partner_settings()
+        if store is not None:
+            store.keep_call(principal, provider="openai", requested_model=credential.get("requested_model"),
+                            served_model=credential.get("served_model"), voice=voice, delivery=card["delivery"])
+    except OSError:                                        # evidence for the menu only: the call goes on
+        logging.getLogger(__name__).warning("mc voice: the last call's evidence was not kept")
     return jsonify({"ok": True, "voice_session_id": session, "voice_path": "realtime",
-                    **credential, "warning_minutes": guard.warning_minutes, "max_minutes": guard.max_minutes})
+                    **credential, "voice": voice, "delivery": card["delivery"], "warning_minutes": guard.warning_minutes, "max_minutes": guard.max_minutes})
 
 
 def _notes_add(**kwargs):
@@ -548,8 +565,8 @@ def walk_deploy_read(*, summary=None, path: str = "/minimoi/docs/delivery/PRODUC
         if summary is not None:
             line = summary()
         else:
-            from . import release_context
-            line = release_context.summary()
+            from . import current_state, feature_environ
+            line = current_state.deploys_line(feature_environ())
         if line:
             parts.append(str(line))
     except Exception:

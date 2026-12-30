@@ -67,12 +67,34 @@ def test_a_confirmed_release_writes_a_readable_record(roots):
     assert len((docs / 'delivery' / 'history.jsonl').read_text().splitlines()) == 2
 
 
+def test_the_portal_keeps_the_last_verified_release_across_a_later_begin_and_failure(roots):
+    status, docs = roots
+    put(status, 'status.json', {**observation(), 'changes': [{'service': 'portal'}]})
+    put(status, 'manifest.json', {**manifest(), 'changed_paths': ['domains/german/a.py'],
+                                  'changed_paths_status': 'first_parent_diff', 'paths_truncated': False})
+    W.write(status, docs, at=1_800_000_000)
+    kept = (status / 'delivery.json').read_bytes()
+    doc = json.loads(kept)
+    went_in = doc.pop('went_in')
+    assert doc == json.loads((docs / 'delivery' / 'PRODUCTION.json').read_text()) and doc['release_tag'] == 'dfa932d6'
+    assert went_in == {'changed_paths': ['domains/german/a.py'], 'changed_paths_status': 'first_parent_diff',
+                       'paths_truncated': False, 'images_changed': ['portal'],
+                       'notes': [{'summary': 'MC reads its GitHub feed again', 'services': ['portal']}]}
+    assert stat.S_IMODE((status / 'delivery.json').stat().st_mode) == 0o644
+    assert sorted(p.name for p in status.iterdir()) == ['delivery.json', 'manifest.json', 'status.json']   # no temporary left
+    for later in ('deployment_in_progress', 'selected_image_check_failed'):
+        put(status, 'status.json', observation(status=later, tag='0123abcd'))
+        with pytest.raises(W.Refused):
+            W.write(status, docs)
+        assert (status / 'delivery.json').read_bytes() == kept
+
+
 def test_an_unconfirmed_release_writes_nothing(roots):
     status, docs = roots
     put(status, 'status.json', observation(status='selected_image_check_failed'))
     with pytest.raises(W.Refused):
         W.write(status, docs)
-    assert not (docs / 'delivery').exists()
+    assert not (docs / 'delivery').exists() and not (status / 'delivery.json').exists()
     assert W.main(['--status-root', str(status), '--docs-root', str(docs)]) == 1
 
 

@@ -36,7 +36,6 @@
       {"id": "app-iotconnect", "path": "/app/iotconnect", "expect": "private"},
       {"id": "api", "path": "/api/watch-check", "expect": "private"},
       {"id": "research", "path": "/research", "expect": "private"},
-      {"id": "deepdive", "path": "/deepdive", "expect": "private"},
       {"id": "guest-briefing", "path": "/guest/briefing", "expect": "private"},
 
       {"id": "preview-index", "path": "/static/preview/index.html", "expect": "gone"},

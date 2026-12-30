@@ -769,3 +769,61 @@ def test_cos_end_settles_the_allowance_from_how_long_the_session_ran(monkeypatch
     now[0] += timedelta(minutes=5)
     assert r.client.post(BASE + f"/session/{sid}/end", headers=OWNER, json={}).status_code == 200
     assert r.budget.status()["reserved_usd"] == 0.10
+
+# ── the owner's named voice and delivery (specs/partner-voices-2026-12-30.md) ─────────────────────────────────────────
+
+CARD = {"openai": "ballad", "xai": "ara"}
+SETTINGS_OWNER = "7"
+
+
+def _with_settings(monkeypatch, tmp_path):
+    from domains.cos.history import History
+    from domains.cos.model_route import settings
+    monkeypatch.setenv("MINIMOI_PARTNER_SETTINGS_DIR", str(tmp_path / "elsewhere"))    # the menu's own file, wherever it is
+    history = History(tmp_path / "history", "dev")
+    return rig.build(monkeypatch, tmp_path, history=history), settings(history)
+
+
+def _begin(r, provider, **body):
+    return r.client.post(BASE + "/bootstrap", headers=OWNER, json={"persona": "chief_of_staff", "provider": provider,
+                                                                  "conversation_id": "owner", **body})
+
+
+@pytest.mark.parametrize("provider,name,other", [("openai", "sage", "xai"), ("xai", "eve", "openai")])
+def test_the_call_the_identity_and_the_answer_use_the_owners_choice(monkeypatch, tmp_path, provider, name, other):
+    r, store = _with_settings(monkeypatch, tmp_path)
+    store.set_voice_choice(SETTINGS_OWNER, 0, name=(provider, name), delivery="accent-british")
+    answer = _begin(r, provider, voice_revision=1)
+    assert answer.status_code == 200, answer.get_json()
+    assert r.mints[-1]["voice"] == name == answer.get_json()["voice"] and answer.get_json()["delivery"] == "accent-british"
+    text = r.mints[-1]["instructions"]
+    assert name in text.lower() and "use a British accent" in text and len(text.encode()) <= 24_000
+    assert store.last_call(SETTINGS_OWNER)["voice"] == name and store.last_call(SETTINGS_OWNER)["delivery"] == "accent-british"
+    assert _begin(r, other).status_code == 200 and r.mints[-1]["voice"] == CARD[other]      # a name never crosses providers
+
+
+def test_a_page_with_an_older_voice_choice_is_refused_before_anything_is_minted(monkeypatch, tmp_path):
+    r, store = _with_settings(monkeypatch, tmp_path)
+    store.set_voice_choice(SETTINGS_OWNER, 0, name=("openai", "sage"))
+    stale = _begin(r, "openai", voice_revision=0)
+    assert stale.status_code == 409 and stale.get_json()["error"] == "voice_changed" and r.mints == []
+    assert _begin(r, "openai").status_code == 200                       # a page from before this change sends none
+
+
+def test_unreadable_settings_leave_the_card_default_and_say_so(monkeypatch, tmp_path):
+    r, store = _with_settings(monkeypatch, tmp_path)
+    from core.partner_settings import PartnerSettings
+    def broken(self, owner):
+        raise OSError("disk")
+    monkeypatch.setattr(PartnerSettings, "get", broken)
+    monkeypatch.setattr(PartnerSettings, "keep_call", broken)
+    answer = _begin(r, "openai", voice_revision=3)
+    assert answer.status_code == 200 and r.mints[-1]["voice"] == CARD["openai"]
+    assert "openai voice choice could not be read, using " + CARD["openai"] in answer.get_json()["voice_notices"]
+
+
+def test_a_withdrawn_name_never_stops_a_call(monkeypatch, tmp_path):
+    r, store = _with_settings(monkeypatch, tmp_path)
+    store.set_voice_choice(SETTINGS_OWNER, 0, name=("openai", "gone"), delivery="gone")
+    answer = _begin(r, "openai", voice_revision=1)
+    assert answer.status_code == 200 and r.mints[-1]["voice"] == CARD["openai"] and "voice_notices" not in answer.get_json()

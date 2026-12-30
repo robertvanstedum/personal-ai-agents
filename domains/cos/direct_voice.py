@@ -176,6 +176,12 @@ def may_start(environ):
     return env.get(INSTALL) == "1"
 
 
+def fixed_voice(environ):
+    """What the menu says where her calls do not run on the direct path, which follows the owner's named voice: "" on it."""
+    from core.realtime_voice.partner_voices import NOT_USED
+    return "" if may_start(environ) else NOT_USED
+
+
 def bounded(rules, card, briefing, memory, continuity, limit=INSTRUCTIONS_MAX_BYTES):
     """Her session text within ``limit`` bytes (§6.3): rules, card, then as DATA her briefing (``briefing(memory)``) and
     continuity. Over it, continuity is cut first (oldest turns first), then memory (its oldest lines first), each marked
@@ -236,6 +242,7 @@ class ChiefOfStaff(DirectVoiceAdapter):
     summary_key = "voice-summary-cos"       # her capped model-gateway key for the summary (Spec 165 §5.4, D22 (a))
     owner_name = OWNER_NAME
     note_max = 4000
+    voice_partner = "cos"
     default_voices = False                  # D2 (a): no fallback to a provider default for a voice her card does not name
     receipts = Receipts(("turn", "operation", "reminder"))
     # kept_in (Gate 2 E N4): Confer reveals a session at its End, and after a reload lists only those needing a look (§6.5,
@@ -255,13 +262,18 @@ class ChiefOfStaff(DirectVoiceAdapter):
         self._files, self._card_root, self._clock = files or (lambda: None), card_root, clock
 
     def saved_voice(self, user_id):
-        """The owner's Voice for CoS, kept by MiniMoi beside her history (#659): the call is minted on it, so her
-        consults (turns on the owner's Voice's model, model_route.for_turn) run on the same provider."""
+        """The owner's Voice for CoS, kept by MiniMoi beside her history (#659): the call is minted on it. Her
+        consults are turns of the chat (model_route.for_turn), on the same provider unless he chose another model for it."""
+        from core.model_routes.menu import bound_voice
+        return bound_voice(self.voice_settings(user_id), user_id, "cos")
+
+    def voice_settings(self, user_id):
+        """The one settings store for CoS (model_route.settings), the menu's own: a second way to find it would let a call
+        run on another file than the one the menu writes."""
         if self._history is None:
             return None
-        from core.model_routes.menu import bound_voice
-        from core.partner_settings import PartnerSettings
-        return bound_voice(PartnerSettings(self._history.root, "cos"), user_id, "cos")
+        from domains.cos.model_route import settings
+        return settings(self._history)
 
     def owner(self):
         uid = resolve_user_id(request)

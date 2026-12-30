@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from domains.curator import curator_server
-from domains.curator import research_routes
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,67 +112,17 @@ def test_feedback_templates_use_current_payload_and_background_scan_routes():
     assert "url:      row.dataset.url" in daily
     assert "/api/research/generate-scan" in daily
     assert "/api/research/generate-scan/status" in daily
-    assert "fetch('/deepdive" not in daily
+    assert "/deepdive" not in daily and "article:" not in daily.split("generate-scan'")[1].split("})")[0]
 
     assert "Create scan →" in library
     assert "/api/research/generate-scan" in library
     assert "/api/research/generate-scan/status" in library
-    assert "fetch(`/deepdive" not in library
-
-
-def test_generate_scan_api_starts_and_reports_background_job(
-    curator_client, tmp_path, monkeypatch
-):
-    research_root = tmp_path / "research-intelligence"
-    scans_dir = tmp_path / "scans"
-    scans_dir.mkdir()
-    state_path = research_root / "data" / "scan_run_state.json"
-
-    class FakeProcess:
-        pid = 4242
-
-        def poll(self):
-            return None
-
-    monkeypatch.setattr(research_routes, "DATA_ROOT", research_root / "data")
-    monkeypatch.setattr(research_routes, "STATE_ROOT", research_root)
-    monkeypatch.setattr(research_routes, "SCANS_DIR", scans_dir)
-    monkeypatch.setattr(research_routes, "_SCAN_STATE_PATH", state_path)
-    monkeypatch.setattr(research_routes, "_scan_proc", None)
-    monkeypatch.setattr(research_routes.subprocess, "Popen", lambda *a, **k: FakeProcess())
-
-    response = curator_client.post("/api/research/generate-scan", json={
-        "hash_id": "abc12",
-        "interest": "Why this matters",
-        "focus": "Primary evidence",
-        "article": {
-            "title": "A current article",
-            "url": "https://example.com/current",
-            "source": "Example",
-            "category": "fiscal",
-        },
-    })
-    assert response.status_code == 200
-    assert response.get_json()["running"] is True
-
-    payload = json.loads(
-        (research_root / "data" / "scan_jobs" / "abc12.json").read_text()
-    )
-    assert payload["article"]["url"] == "https://example.com/current"
-    assert payload["interest"] == "Why this matters"
-
-    running = curator_client.get(
-        "/api/research/generate-scan/status?hash_id=abc12"
-    )
-    assert running.status_code == 200
-    assert running.get_json()["running"] is True
-
-    (scans_dir / "abc12-current-article.md").write_text("# A current article")
-    complete = curator_client.get(
-        "/api/research/generate-scan/status?hash_id=abc12"
-    )
-    assert complete.status_code == 200
-    assert complete.get_json()["view_url"] == "/research/scan/abc12"
+    assert "/deepdive" not in library and "article: diveArticle" not in library
+    # An older Scan that did not read the article is labelled, and does not hide the button for a new one.
+    assert "View scan (not read)" in library and "if (a.hash_id && !a.scan_read)" in library
+    for page in ("briefing_render.py", "curator_latest.html", "curator_briefing.html"):
+        text = (ROOT / "domains/curator" / page).read_text()
+        assert "deepdive?" not in text and "fetch('/api/research/generate-scan'" in text
 
 
 def test_stale_briefing_uses_file_date_instead_of_today(tmp_path, monkeypatch):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import os
 import re
@@ -336,6 +337,14 @@ def delivery(**kw):
                  "promoted": True, "started_at": "2026-12-23T19:29:00Z"}], **kw}
 
 
+def record_writer():
+    spec = importlib.util.spec_from_file_location(
+        "readings_record_writer", Path(__file__).resolve().parents[2] / "scripts/operations/write_production_delivery_record.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class LiveStatus(unittest.TestCase):
     def test_from_staging_it_reports_both_and_how_they_differ(self):
         stub = GitHub()
@@ -356,10 +365,26 @@ class LiveStatus(unittest.TestCase):
 
     def test_production_cannot_see_staging_and_reads_its_own_record(self):
         with tempfile.TemporaryDirectory() as tmp:
-            record = Path(tmp) / "PRODUCTION.json"
-            record.write_text(json.dumps({"at": 1794343034, "commit": DEPLOYED, "status": "deployed", "release": "r1"}))
+            status, docs = Path(tmp) / "release-status", Path(tmp) / "docs"
+            status.mkdir(mode=0o755)
+            docs.mkdir(mode=0o755)
+            source = status / "status.json"
+            source.write_text(json.dumps({"environment": "production", "status": "selected_images_observed",
+                                          "requested_tag": DEPLOYED[:8], "observed_at": "2026-11-10T20:00:00+00:00",
+                                          "selected": ["portal"], "current": {}}))
+            source.chmod(0o644)
+            record_writer().write(status, docs, at=1794343034)          # the real writer's own file, not a guess at it
+            record = status / "delivery.json"
             message, out = readings(GitHub(), facts={"role": "production"}, delivery_record=record).live_status()
-        self.assertEqual(out["production"]["host_record"]["commit"], DEPLOYED)
+            with_commit = {**json.loads(record.read_text()), "commit": DEPLOYED}
+            (docs / "delivery" / "PRODUCTION.json").write_text(json.dumps(with_commit))
+            record.unlink()
+            with mock.patch("core.mc_tools.readings.DELIVERY_RECORD_DOCS", docs / "delivery" / "PRODUCTION.json"):
+                _, fallback = readings(GitHub(), facts={"role": "production"}, delivery_record=record).live_status()
+        self.assertEqual(out["production"]["host_record"], {"commit": None, "status": "verified", "release": DEPLOYED[:8],
+                                                            "at": "2026-11-10T20:37:14Z"})
+        self.assertIn(f"release {DEPLOYED[:8]}, commit not recorded", message)
+        self.assertEqual(fallback["production"]["host_record"]["commit"], DEPLOYED)
         self.assertTrue(any(w.startswith("staging:") for w in out["could_not_see"]))
 
     def test_production_reads_stagings_delivery_record_from_its_health_report(self):

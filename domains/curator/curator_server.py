@@ -183,28 +183,6 @@ def feedback():
         return jsonify(result)
 
 
-@app.route('/deepdive')
-def deepdive():
-    """Trigger deep dive analysis"""
-    hash_id = request.args.get('hash_id', '')
-    interest = request.args.get('interest', '')
-    focus = request.args.get('focus', '')
-    
-    if not hash_id:
-        return jsonify({'success': False, 'message': 'Missing hash_id'}), 400
-    
-    if not interest:
-        return jsonify({'success': False, 'message': 'Missing interest'}), 400
-    
-    print(f"\n🔍 Deep dive requested for article {hash_id}")
-    print(f"   Interest: {interest[:100]}...")
-    if focus:
-        print(f"   Focus: {focus[:100]}...")
-    
-    result = trigger_deepdive(hash_id, interest, focus)
-    return jsonify(result)
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # New library endpoints (from Claude)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -327,13 +305,16 @@ def api_library():
     # ── 3. Resolve deep_dive_url for each article ─────────────────────────────
     # Scan scans/ directory to catch dives not recorded in curator_history.json
     scans_dir = REPO_ROOT / 'interests' / '2026' / 'scans'
+    from domains.curator.research.scan_documents import current_scans, read_record, scan_id
     dive_url_map = {}  # hash_id -> web URL
+    read_ids = set()   # articles whose current Scan read the article; the others can be scanned again
     if scans_dir.exists():
-        for f in scans_dir.glob('*.md'):
-            parts = f.name.split('-', 1)
-            if len(parts) >= 1 and len(parts[0]) == 5:
+        for f in current_scans(scans_dir):
+            if len(scan_id(f)) == 5:
                 # Route to Flask scan view, not the old static HTML
-                dive_url_map[parts[0]] = f'/research/scan/{parts[0]}'
+                dive_url_map[scan_id(f)] = f'/research/scan/{scan_id(f)}'
+                if read_record(f.read_text()):
+                    read_ids.add(scan_id(f))
 
     for art in articles.values():
         hash_id = art.get('hash_id')
@@ -353,6 +334,7 @@ def api_library():
             # Dive file exists on disk but wasn't recorded in history
             dive_url = dive_url_map[hash_id]
         art['deep_dive_url'] = dive_url
+        art['scan_read'] = bool(dive_url) and dive_url.rsplit('/', 1)[-1] in read_ids
 
     # ── 4. Sort: most recently liked/saved first ──────────────────────────────
     result = sorted(
@@ -1325,77 +1307,6 @@ def record_feedback_with_article(action, rank, article_data):
     except Exception as e:
         print(f"❌ Direct feedback write failed: {e}", file=sys.stderr)
         return {'success': False, 'message': 'Could not record that action. Please try again.'}
-
-
-def trigger_deepdive(hash_id, interest, focus=''):
-    """Trigger deep dive analysis for an article"""
-    try:
-        # Use curator_feedback.py bookmark command (which triggers deep dive)
-        cmd = ['python', 'curator_feedback.py', 'bookmark', hash_id]
-        
-        # Run in virtual environment
-        venv_python = REPO_ROOT / 'venv' / 'bin' / 'python'
-        if venv_python.exists():
-            cmd[0] = str(venv_python)
-        
-        # Input: interest reason + optional focus areas
-        input_text = interest + "\n" + focus + "\n"
-        
-        result = subprocess.run(
-            cmd,
-            input=input_text.encode(),
-            capture_output=True,
-            cwd=BASE_DIR,
-            timeout=60  # Deep dives take longer
-        )
-        
-        if result.returncode == 0:
-            output = result.stdout.decode()
-            print(f"Deep dive output:\n{output}")
-            
-            # Extract file path - look for MD path (absolute path)
-            md_match = re.search(r'Saved to:\s+(.+\.md)', output)
-            
-            if md_match:
-                md_full_path = Path(md_match.group(1).strip())
-                html_full_path = Path(str(md_full_path).replace('.md', '.html'))
-                
-                # Convert to relative path for browser
-                html_rel_path = html_full_path.relative_to(BASE_DIR)
-                
-                # Verify HTML file exists
-                if html_full_path.exists():
-                    print(f"✅ Deep dive HTML found: {html_rel_path}")
-                    return {
-                        'success': True,
-                        'message': 'Deep dive complete!',
-                        'html_path': '/' + str(html_rel_path)
-                    }
-                else:
-                    print(f"⚠️  HTML not found at {html_full_path}")
-                    return {
-                        'success': True,
-                        'message': f'Deep dive saved (HTML not generated)'
-                    }
-            else:
-                print(f"⚠️  Could not extract path from output")
-                print(f"Output was: {output[:200]}")
-                return {
-                    'success': True,
-                    'message': 'Deep dive complete (check terminal)'
-                }
-        else:
-            error = result.stderr.decode()
-            print(f"❌ Deep dive error: {error}")
-            return {
-                'success': False,
-                'message': f'Failed: {error[:100]}'
-            }
-    
-    except subprocess.TimeoutExpired:
-        return {'success': False, 'message': 'Timeout (>60s)'}
-    except Exception as e:
-        return {'success': False, 'message': f'Error: {str(e)}'}
 
 
 # ─────────────────────────────────────────────────────────────────────────────

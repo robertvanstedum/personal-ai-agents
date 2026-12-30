@@ -158,18 +158,18 @@ def openai_mint(monkeypatch, session):
 
 def test_openai_voice_asks_for_one_named_model(monkeypatch):
     minted, asked, provider = openai_mint(monkeypatch, {"model": "gpt-realtime-2.1"})
-    assert asked.get("model") == provider._DEFAULT_MODEL == minted["model"]
+    assert asked.get("model") == provider._DEFAULT_MODEL == minted["requested_model"] == minted["served_model"]
 
 
 def test_openai_voice_reports_the_model_the_provider_opened_the_session_on(monkeypatch):
     minted, _, _ = openai_mint(monkeypatch, {"model": "gpt-realtime-2.1-mini"})
-    assert minted["model"] == "gpt-realtime-2.1-mini"
+    assert minted["served_model"] == "gpt-realtime-2.1-mini" and minted["requested_model"] == "gpt-realtime-2.1"
 
 
 @pytest.mark.parametrize("session", [None, {}, {"model": ""}])
 def test_openai_voice_says_unknown_when_the_provider_names_no_model(monkeypatch, session):
-    minted, _, _ = openai_mint(monkeypatch, session)
-    assert minted["model"] in ("unknown", None) or minted.get("served_model") in ("unknown", None) and "served_model" in minted
+    minted, _, provider = openai_mint(monkeypatch, session)
+    assert minted["served_model"] == "unknown" and minted["requested_model"] == provider._DEFAULT_MODEL
 
 
 def xai_mint(monkeypatch, extra):
@@ -184,12 +184,14 @@ def xai_mint(monkeypatch, extra):
 def test_xai_voice_asks_for_an_alias_not_a_version(monkeypatch):
     minted, provider = xai_mint(monkeypatch, {})
     assert provider._DEFAULT_MODEL.endswith("-latest")      # an alias: which version answers is the provider's choice
-    assert minted["model"] == "unknown"
+    assert minted["served_model"] == "unknown"
+    assert minted["requested_model"] == provider._DEFAULT_MODEL      # the browser connects with this one, never "unknown"
+    assert "model" not in minted                                     # one name could not say which of the two it is
 
 
 def test_xai_voice_reports_the_version_the_provider_names(monkeypatch):
-    minted, _ = xai_mint(monkeypatch, {"model": "grok-voice-2026-11"})
-    assert minted["model"] == "grok-voice-2026-11"
+    minted, provider = xai_mint(monkeypatch, {"model": "grok-voice-2026-11"})
+    assert minted["served_model"] == "grok-voice-2026-11" and minted["requested_model"] == provider._DEFAULT_MODEL
 
 
 def test_the_managed_voice_session_refuses_a_model_it_did_not_ask_for():

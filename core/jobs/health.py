@@ -376,17 +376,21 @@ def line(item: dict) -> str:
     return f"[{item['severity']}] {item['name']} ({item['host']}): {how}"
 
 
+def count_words(items: list[dict]) -> str:
+    """How many jobs are off, by severity: "1 needs action, 2 watch", or "all green"."""
+    counts = {s: sum(1 for i in items if i["severity"] == s) for s in (NEEDS_ACTION, WATCH, FINE)}
+    return ", ".join(f"{n} {s}" for s, n in counts.items() if n) or "all green"
+
+
 def words(items: list[dict], *, hosts=(), not_tracked: int = 0, limit: int = 12) -> str:
     """Problems first, short, with durations. All green: one line."""
     if not items:
         text = f"All watched jobs are green on {', '.join(hosts) or 'the hosts reporting'}."
     else:
-        counts = {s: sum(1 for i in items if i["severity"] == s) for s in (NEEDS_ACTION, WATCH, FINE)}
-        head = ", ".join(f"{n} {s}" for s, n in counts.items() if n)
         rows = [line(i) for i in items[:limit]]
         if len(items) > limit:
             rows.append(f"... and {len(items) - limit} more")
-        text = f"{head}.\n" + "\n".join(rows)
+        text = f"{count_words(items)}.\n" + "\n".join(rows)
     if not_tracked:
         text += f"\n{not_tracked} listed jobs write nothing a watchdog can read yet (not watched)."
     return text

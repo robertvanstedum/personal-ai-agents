@@ -113,15 +113,19 @@ def persona_excerpt(release: str | None = None, root: str | None = None) -> str:
     return text[:4000]
 
 
-def instructions(release: str | None = None, root: str | None = None, briefing: str = "", recent: str = "") -> str:
+def instructions(release: str | None = None, root: str | None = None, briefing: str = "", recent: str = "",
+                 spoken: dict | None = None) -> str:
     """Operating rules, then the card, then one walk rule, then this conversation as data.
+
+    ``spoken`` is the card as this call uses it (partner_voices.with_choice): its text and OpenAI voice are then taken
+    from it, so the voice MC names is the one the provider was asked for. Without it the release's own file is read.
 
     The card is not rewritten. Its length line is the only one. Manner lines the card already
     covers are not repeated here.
     """
     voice = "marin"
     try:
-        data = json.loads((_persona_dir(release, root) / "voice.json").read_text(encoding="utf-8"))
+        data = spoken if spoken is not None else json.loads((_persona_dir(release, root) / "voice.json").read_text(encoding="utf-8"))
         card = data.get("card") if isinstance(data, dict) else None
         if not isinstance(card, str) or not card.strip():
             raise ValueError("MC voice card has no text")

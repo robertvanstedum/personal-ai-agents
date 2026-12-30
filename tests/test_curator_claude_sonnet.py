@@ -1,6 +1,5 @@
 """Curator's Sonnet callers after claude-sonnet-4-5 was retired (30 Nov 2026)."""
 import re
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -58,12 +57,14 @@ def test_feedback_tags(monkeypatch):
 
 
 def test_a_declined_scan_saves_nothing(monkeypatch, tmp_path):
-    from domains.curator import curator_feedback as F
+    from domains.curator import article_reader, article_store, curator_feedback as F
+    monkeypatch.setattr(article_reader, "read_article",
+                        lambda article: article_reader.Reading(ok=True, kind="article", text="Read.", characters=5))
     monkeypatch.setattr(F, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(F, "get_anthropic_api_key", lambda: "synthetic")
     monkeypatch.setattr(F, "Anthropic", lambda **kw: _client([], []))
-    article = {"title": "t", "source": "s", "url": "https://example.com/a"}
-    assert F.generate_scan("abc12", article, "interest") == (None, None, None)
+    article = article_store.StoredArticle("abc12", "t", "https://example.com/a", "s", "", "other", "", "curator_latest")
+    assert F.generate_scan(article, "interest") == (None, None, None)
     assert not list(tmp_path.rglob("*.md"))
 
 
@@ -72,14 +73,6 @@ def test_weekly_connections(monkeypatch):
     calls = []
     monkeypatch.setattr(I, "_haiku_client", lambda: _client(_text("ideas"), calls))
     assert I._sonnet("p") == "ideas" and _is_current(calls[0])
-
-
-def test_deep_dive_script(monkeypatch):
-    from domains.curator import curator_deepdive as D
-    calls = []
-    monkeypatch.setattr(D, "get_anthropic_api_key", lambda: "synthetic")
-    monkeypatch.setitem(sys.modules, "anthropic", SimpleNamespace(Anthropic=lambda **kw: _client(_text("analysis"), calls)))
-    assert D.analyze_with_sonnet("p") == "analysis" and _is_current(calls[0])
 
 
 def test_research_observe():

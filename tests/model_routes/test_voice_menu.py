@@ -130,6 +130,7 @@ def test_menu_view_same_shape_for_both_twins(prod, agent):
     assert view["voice"]["selected"] == "xai" and view["revision"] == 2
     assert view["model"]["text"] == "Grok 4.7 · API"
     assert menu_view(prod, agent, {"voice": None, "revision": 0})["model"]["text"] == "GPT-6 Astra · Plan"
+    assert view["model_options"] == []                                   # no conversation named: nothing to choose for
     shown = json.dumps({k: v for k, v in view.items() if k != "model"}) + view["model"]["text"]
     assert "api-xai" not in shown and "plan-openai" not in shown and "gateway" not in shown
 

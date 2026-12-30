@@ -356,16 +356,20 @@ class ConversationStore:
                 c["pinned"] = False
         return self._change(cid, principal, fn)
 
-    def set_route(self, cid, principal, agent: str, route_id: str, expected_revision: int) -> dict:
-        """The owner's model route for this conversation and this agent, applied from its next turn. A stale page
-        (its revision is not the stored one) changes nothing: RouteRevisionConflict."""
+    def set_route(self, cid, principal, agent: str, route_id: str | None, expected_revision: int) -> dict:
+        """The owner's model for this conversation and this agent, applied from its next turn; None goes back to the
+        default. ``chosen`` marks a choice made in the model menu: a stored route_id without it is from an older picker
+        and is never used (picker.owner_conversation). A stale page (its revision is not the stored one) changes
+        nothing: RouteRevisionConflict. The caller checks the route against the catalogue first."""
+        from core.model_routes.picker import with_choice
+
         def fn(c):
             routes = c.setdefault("routes", {})
             current = routes.get(agent) or {}
             revision = int(current.get("revision") or 0)
             if expected_revision != revision:
                 raise RouteRevisionConflict(revision)
-            routes[agent] = {**current, "route_id": route_id, "revision": revision + 1, "selected_at": now_iso()}
+            routes[agent] = with_choice(current, route_id, now_iso())
         return self._change(cid, principal, fn)
 
     def record_route_turn(self, cid, principal, agent: str, receipt: dict) -> dict:

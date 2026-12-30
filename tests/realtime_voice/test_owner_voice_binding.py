@@ -64,7 +64,7 @@ def test_the_call_is_minted_on_the_owners_voice_with_the_cards_voice(rig, voice,
 def test_a_stale_page_asking_for_another_provider_is_refused_and_nothing_is_minted(rig):
     rig.host.saved = "xai"
     answer = _start(rig, provider="openai")
-    assert answer.status_code == 409 and answer.get_json()["error"] == "Voice changed on another device. Reload to use it."
+    assert answer.status_code == 409 and answer.get_json()["error"] == "voice_changed"
     assert rig.mints == []
     assert _start(rig, provider="xai").status_code == 200 and rig.mints == [("xai", "rex")]
 

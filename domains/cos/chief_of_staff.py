@@ -862,6 +862,12 @@ def _catch_up_for(binding: dict):
     return _with_happened(_catch_up().turn())
 
 
+def _current_state_for(owner_text: str) -> str:
+    """What runs where, from the background copy: nothing here waits for another service."""
+    from domains.cos.owner_waiting_client import state_block
+    return state_block(portal=_waiting_copy, owner_text=owner_text)
+
+
 def _with_happened(told, *, keep=True):
     """Central information flow, step 0 (INIT-2026-0038, spec v0.2 section 6): what the development team did since
     Chief of Staff last read goes in front of the catch-up, and moves her place only once she has answered. Reading
@@ -1043,6 +1049,7 @@ def _process_confer_turn(
         recent_chat=_recent_chat,
         said_elsewhere=_said_elsewhere,
         mc_send=_mc_send() if channel == "html_text" else None,
+        current_state=_current_state_for,
     )
     return service.handle(ConferTurnRequest(
         text=text,
