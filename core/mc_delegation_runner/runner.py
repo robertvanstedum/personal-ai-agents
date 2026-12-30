@@ -1486,14 +1486,23 @@ class HostRuntime:
         return self.offline_since is not None
 
     def on_wake(self, gap):
+        """A whole-host sleep was detected (by the contact timer's thread or by the pass itself): note it in the
+        running child's journal, start §5.5 (reason ``wake``) and freeze the child. The wake is noted before its
+        reason is published: the pass runs §5.5 on another thread as soon as it sees the reason, and what it notes
+        (freeze, clock_hold, reconcile) must follow the wake that caused it in the journal, never precede it. The
+        reason is published even if the note cannot be written."""
         with self._lock:
             self.last_gap_s = int(round(gap["gap_s"]))
-            self.reasons.add("wake")
             child = self.child
+        try:
+            if child is not None:
+                child.journal.note("wake", self.at(), **gap)
+        finally:
+            with self._lock:
+                self.reasons.add("wake")
         # R6.6-b: the whole host was suspended; an agent with no event since shows capture_gap until its next one.
         self._census_gap("wake", (self._now() - _timedelta(gap["gap_s"])).isoformat())
         if child is not None:
-            child.journal.note("wake", self.at(), **gap)
             child.freeze("wake")                      # as soon as detected; the rest of §5.5 runs in the pass
 
     def call(self, name, *args, **kwargs):
