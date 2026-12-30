@@ -175,6 +175,7 @@ def mint_ephemeral_credential(
     tool_choice: str | None = None,
     transcription_prompt: str | None = None,
     transcription_vocabulary: tuple[str, ...] | None = None,
+    model: str | None = None,
 ) -> dict:
     """Requests a short-lived client secret from OpenAI, with the session's
     instructions and turn-detection config already attached server-side --
@@ -188,6 +189,9 @@ def mint_ephemeral_credential(
     hint field. German and Portuguese pass a language and neither, and their
     session is as before.
 
+    ``model`` None: this module's default. The caller has checked any other
+    value against capabilities.realtime_models; it is not checked here.
+
     Returns the minimum connection material the browser adapter needs:
     {"client_secret": ..., "expires_at": ..., "model": ...}. Never returns
     the long-lived OPENAI_API_KEY.
@@ -199,7 +203,7 @@ def mint_ephemeral_credential(
 
     session = {
             "type": "realtime",
-            "model": _DEFAULT_MODEL,
+            "model": model or _DEFAULT_MODEL,
             # The completed transcription event then carries token logprobs. The page
             # turns those into a confidence score. No logprobs means no score.
             "include": ["item.input_audio_transcription.logprobs"],
@@ -251,7 +255,7 @@ def mint_ephemeral_credential(
         "provider": "openai",
         "client_secret": client_secret,
         "expires_at": data.get("expires_at"),
-        "requested_model": _DEFAULT_MODEL,     # what the secret was minted for
+        "requested_model": model or _DEFAULT_MODEL,     # what the secret was minted for
         "served_model": served,                # what the answer names, or "unknown": for the record
     }
 

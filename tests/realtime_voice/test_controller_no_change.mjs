@@ -27,6 +27,72 @@ import assert from 'node:assert/strict';
 const PATH = new URL('../../core/realtime_voice/static/realtime-voice-controller.js', import.meta.url);
 const BEFORE = '682906489b0b3f9f02cd3df951da6fbaaef74c2aa49927d5905827ea3b8c7f05';     // 93bf00c6, as German loads it today
 const CONTROLLER = [
+  // 30 Dec 2026, a lesson on several models (specs/realtime-model-switching-2026-12-30.md), taken out first: options only
+  // realtime-lesson.js passes, the model and prior turns in the start body, released(), and new adapter keys.
+  [`import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261230-lesson1";
+import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261230-lesson1";
+`,
+   `import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261230-voice1";
+import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261230-voice1";
+`],
+  [`const CONTINUATION_INSTRUCTION = "Continue naturally in character.";
+// The adapter events a call's measurement counts (realtime-measure.js).
+const MEASURED = ["speech_started", "speech_stopped", "response_started", "response_done"];
+`,
+   `const CONTINUATION_INSTRUCTION = "Continue naturally in character.";
+`],
+  [`    quietCheck = null, onQuiet = null, quietBusy = null,
+    measure = null, clock = null, onCredential = null,
+  }) {
+    // Optional, a lesson on several models (specs/realtime-model-switching-2026-12-30.md); only realtime-lesson.js passes
+    // them, for German and Portuguese. MC and CoS pass none and nothing changes for them.
+    // - measure: a CallMeasure, given to the adapter and to the call's events. It only listens.
+    // - clock {seconds, warned}: what the lesson's earlier calls already used, so the time limit is the lesson's.
+    // - onCredential({requested_model, served_model, voice}): what the server minted, before anything connects.
+    this._measure = measure;
+    this._clock = clock || { seconds: 0, warned: false };
+    this._onCredential = typeof onCredential === "function" ? onCredential : null;
+`,
+   `    quietCheck = null, onQuiet = null, quietBusy = null,
+  }) {
+`],
+  [`  /** True once this call holds nothing: its microphone is stopped and its connection is closed on this side. A provider's
+   *  own end of the session cannot be seen from here. */
+  released() {
+    return ["idle", "ended"].includes(this._state) && (!this._adapter || this._adapter.released());
+  }
+
+  async startSession({ provider, persona, scene, learner_name, conversation_id, model, prior_turns }) {
+`,
+   `  async startSession({ provider, persona, scene, learner_name, conversation_id }) {
+`],
+  [`...(conversation_id ? { conversation_id } : {}),
+          ...(model ? { model } : {}), ...(prior_turns ? { prior_turns } : {}) }),
+        ...(bound`,
+   `...(conversation_id ? { conversation_id } : {}) }),
+        ...(bound`],
+  [`    if (this._onCredential) this._onCredential({ requested_model: bootstrap.requested_model || null,
+      served_model: bootstrap.served_model || null, voice: bootstrap.voice || null });
+
+    this._adapter = bootstrap.provider === "openai" ? new OpenAIWebRTCAdapter() : new XAIWebSocketAdapter();
+    if (this._measure) {
+      this._adapter.measure = this._measure;
+      for (const name of MEASURED) this._adapter.on(name, (event) => this._measure.event(name, event));
+    }
+`,
+   `    this._adapter = bootstrap.provider === "openai" ? new OpenAIWebRTCAdapter() : new XAIWebSocketAdapter();
+`],
+  [`      this._startedAt = Date.now();
+      if (this._clock.warned) this._warned = true;
+      this._startDurationWatch();
+`,
+   `      this._startedAt = Date.now();
+      this._startDurationWatch();
+`],
+  [`      const elapsedSeconds = this._clock.seconds + (Date.now() - this._startedAt) / 1000;
+`,
+   `      const elapsedSeconds = (Date.now() - this._startedAt) / 1000;
+`],
   // 30 Dec 2026, the voice defects (specs/voice-defects-2026-12-30.md), taken out first: an End at any point of a start stops it, a
   // provider error ends the call (no reconnecting state), the served model is the one recorded, new adapter keys.
   [` *   idle -> requesting_mic -> connecting -> active -> ending -> ended
@@ -1147,6 +1213,31 @@ const source = fs.readFileSync(PATH, 'utf8');
 // The adapters: exactly the additions below, nothing else (each taken out, the file is its 93bf00c6 bytes).
 const ADAPTERS = {
   'adapters/xai-websocket-adapter.js': ['afe83aa8aae73e4b47d6eaa920f8893932cf4bf04ee225e0918db06d5db3afbf', [
+  // 30 Dec 2026, a lesson on several models: what a measurement may listen to, and released().
+  [`    this.measure?.microphone(this._micStream, this._audioContext);   // it only listens (realtime-measure.js); MC and CoS set none
+    source.connect(this._processor);
+`,
+   `    source.connect(this._processor);
+`],
+  [`  // Whether nothing of this call is left on this side: the microphone given back and the socket fully closed (3 is
+  // CLOSED; closing takes a round trip). A lesson starts its next call only then.
+  released() {
+    return !this._micStream && (!this._ws || this._ws.readyState === 3);
+  }
+
+  end(reason) {
+    clearTimeout(this._connectTimer);
+`,
+   `  end(reason) {
+    clearTimeout(this._connectTimer);
+`],
+  [`    source.connect(this._audioContext.destination);
+    this.measure?.playing(source, this._audioContext);
+    this._playbackSources.add(source);
+`,
+   `    source.connect(this._audioContext.destination);
+    this._playbackSources.add(source);
+`],
   // 30 Dec 2026, the voice defects (specs/voice-defects-2026-12-30.md), taken out first: it connects with
   // requested_model, plays nothing more of a reply he spoke over, and names a provider error's code.
   [` * auto-truncate assistant audio on interruption -- this adapter stops
@@ -1353,6 +1444,39 @@ const ADAPTERS = {
 `],
   ]],
   'adapters/openai-webrtc-adapter.js': ['dae118fd252add9a80755a363d64ce6b4ef377b004d177e8dc10bba5a3c274a7', [
+  // 30 Dec 2026, a lesson on several models: what a measurement may listen to, and released().
+  [`      this._remoteAudioEl.srcObject = event.streams[0];
+      this.measure?.speaker(event.streams[0]);         // it only listens (realtime-measure.js); MC and CoS set none
+`,
+   `      this._remoteAudioEl.srcObject = event.streams[0];
+`],
+  [`    this._watchMic();
+    this.measure?.microphone(this._micStream);
+
+    this._dc =`,
+   `    this._watchMic();
+
+    this._dc =`],
+  [`      this._micDownSince = (track.muted || track.readyState === "ended") ? this._micDownSince : null;
+      this._watchMic();
+      this.measure?.microphone(stream);
+`,
+   `      this._micDownSince = (track.muted || track.readyState === "ended") ? this._micDownSince : null;
+      this._watchMic();
+`],
+  [`  // Whether nothing of this call is left on this side: no live microphone track and a closed connection. A lesson starts
+  // its next call only then.
+  released() {
+    const live = (this._micStream?.getTracks() || []).some((track) => track.readyState === "live");
+    return !live && (!this._pc || this._pc.connectionState === "closed" || this._pc.signalingState === "closed");
+  }
+
+  end(reason) {
+    this.stopCapture();
+`,
+   `  end(reason) {
+    this.stopCapture();
+`],
   // 30 Dec 2026, the voice defects (specs/voice-defects-2026-12-30.md), taken out first: it asks isCurrent()
   // after every wait of a start.
   [`    // credentials: {client_secret} from the bootstrap response; the secret is already bound to the model asked for.

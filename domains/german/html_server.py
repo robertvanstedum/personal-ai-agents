@@ -20,10 +20,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from core.identity import resolve_user_display_name, resolve_user_id
 from core.photo_store import install_photo_route
 from core.realtime_voice.bootstrap import create_bootstrap_blueprint
+from core.realtime_voice.capabilities import realtime_choices
+from core.realtime_voice.measurements import clean_segments, create_measurements_blueprint, measure_mode
 
 from german_domain import (
     grok_text_on,
     GERMAN_DIR,
+    GERMAN_STATE_DIR,
     DEFAULT_USER,
     get_lesen_pool,
     refresh_lesen_feed,
@@ -193,6 +196,11 @@ app.register_blueprint(create_bootstrap_blueprint(
     locale="de-AT",
     get_persona=_get_realtime_persona,
     is_production=lambda: os.environ.get("MINIMOI_ROLE") != "development",
+    lesson=True,
+))
+# What the page measured about its realtime calls; Portuguese registers the identical route.
+app.register_blueprint(create_measurements_blueprint(
+    domain="german", data_dir=lambda: GERMAN_STATE_DIR, user_id=lambda: _de_numeric_user_id(), is_guest=lambda: _de_is_guest(),
 ))
 
 # Optional photos are stored data, not git; Portuguese installs the identical route.
@@ -339,6 +347,8 @@ def gesprache():
                            whereby_room_url=WHEREBY_ROOM_URL,
                            whereby_host_available=bool(WHEREBY_HOST_URL),
                            realtime_voice_enabled=realtime_voice_enabled,
+                           realtime_choices=realtime_choices("de-AT"),
+                           realtime_measure=measure_mode(),
                            grok_text=grok_text_on(),
                            learner_name=learner_name,
                            is_guest=_de_is_guest(),
@@ -760,6 +770,7 @@ def api_review():
             model=model,
             source=source,
             user_id=user_id,
+            realtime_segments=clean_segments(body.get("realtime_segments")),
         )
         return jsonify({"ok": True, "saved": True, "session_id": session_id, **result})
     except Exception:

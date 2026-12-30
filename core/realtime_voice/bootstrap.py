@@ -26,12 +26,14 @@ from core.identity import resolve_user_display_name, resolve_user_id
 from core.realtime_voice.capabilities import (
     MEMO_MODE,
     ProviderUnavailableError,
+    RealtimeModelError,
     providers_for_mode,
     resolve_memo_provider,
+    resolve_realtime_model,
 )
 from core.realtime_voice import config as rv_config
 from core.realtime_voice.duration_guard import DurationGuard
-from core.realtime_voice.prompt_builder import build_realtime_instructions
+from core.realtime_voice.prompt_builder import InvalidPriorTurns, build_realtime_instructions, prior_turns_text
 from core.realtime_voice.providers import openai_realtime, xai_voice
 from core.realtime_voice.standards import BILINGUAL_TRANSCRIPTION_HINT, conversation_turn_detection
 
@@ -113,7 +115,8 @@ STALE_PROVIDER = "voice_changed"
 
 
 def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_production, local_owner=None, consult_ledger=None,
-                               owner=None, admit=None, page_responses=None, saved_provider=None):
+                               owner=None, admit=None, page_responses=None, saved_provider=None,
+                               lesson=False):
     """
     get_persona: Callable[[str], dict | None] -- domain-owned allow-list.
         Returns {"name", "prompt_txt", "scenes": {key: text}, "voices":
@@ -143,6 +146,11 @@ def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_prod
     saved_provider: Callable[[id], str | None] -- the owner's Voice kept by MiniMoi for this partner (#659: one choice for
         every device). Given and saved, the session is minted on it; a page asking for another provider (a stale page
         after a change on another device) is refused with 409 voice_changed and nothing is minted. None: as before.
+    lesson: True for German and Portuguese (specs/realtime-model-switching-2026-12-30.md): the body may name a ``model``
+        from capabilities.realtime_models (anything else: 400, nothing minted; none: the provider's default) and may carry
+        ``prior_turns``, the lesson so far as {speaker, text} items, which the server bounds and writes into the
+        instructions itself; the answer names the ``voice``. False (MC, CoS): both fields are ignored, as any unknown
+        field always was, and the answer is as before.
     """
     bp = Blueprint(f"realtime_voice_bootstrap_{domain}", __name__)
 
@@ -253,6 +261,19 @@ def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_prod
             _log_outcome(domain, user_id, explicit_provider, None, "invalid_provider")
             return jsonify({"ok": False, "error": str(e)}), 400
 
+        chosen, prior = {}, ""
+        if lesson:
+            try:
+                if body.get("model") is not None:
+                    chosen = {"model": resolve_realtime_model(provider, body["model"])}
+                prior = prior_turns_text(body.get("prior_turns"))
+            except RealtimeModelError as e:
+                _log_outcome(domain, user_id, provider, None, "invalid_model")
+                return jsonify({"ok": False, "error": str(e)}), 400
+            except InvalidPriorTurns as e:
+                _log_outcome(domain, user_id, provider, None, "invalid_prior_turns")
+                return jsonify({"ok": False, "error": str(e)}), 400
+
         paged = page_responses is not None and page_responses(provider) is True
         persona = get_persona(persona_name) if page_responses is None else get_persona(persona_name, actions=paged)
         if persona is None:
@@ -287,6 +308,7 @@ def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_prod
             persona_txt=persona["prompt_txt"],
             scene_text=scene_text,
             learner_name=learner_name,
+            **({"prior_turns": prior} if prior else {}),
         )
         voice = persona.get("voices", {}).get(provider) or _DEFAULT_VOICE[provider]
         turn_detection = _default_turn_detection(provider)
@@ -335,6 +357,7 @@ def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_prod
                         user_id_for_safety_identifier=str(user_id),
                         tools=tools,
                         **transcribe,
+                        **chosen,
                     )
                 else:
                     credential = xai_voice.mint_ephemeral_credential(
@@ -343,6 +366,7 @@ def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_prod
                         turn_detection=turn_detection,
                         transcription_language=transcription_language,
                         tools=tools,
+                        **chosen,
                     )
         except budget_refused as e:
             abandon()
@@ -366,6 +390,7 @@ def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_prod
             **credential,
             **({"voice_notices": list(persona["notices"])} if persona.get("notices") else {}),
             **({"page_responses": True} if paged else {}),
+            **({"voice": voice} if lesson else {}),
             "warning_minutes": guard.warning_minutes,
             "max_minutes": guard.max_minutes,
         })

@@ -447,8 +447,11 @@ def test_german_providers_put_grok_first_unless_the_host_turns_it_off(german_dom
 
 def test_voice_is_untouched_by_the_switch():
     """The Grok Voice choice stays in both domains, and the gateway's voice roles are on Grok."""
+    from core.realtime_voice.capabilities import realtime_choices
     for path in ("domains/german/templates/german_gesprache.html", "domains/portuguese/templates/portuguese_conversas.html"):
-        assert '<option value="xai">Grok Voice</option>' in (ROOT / path).read_text()
+        assert "{% for choice in realtime_choices %}" in (ROOT / path).read_text()     # the server's list, checked here
+    for locale in ("de-AT", "pt-BR"):
+        assert "xai" in {choice["provider"] for choice in realtime_choices(locale, {})}
     config = yaml.safe_load((ROOT / "services/model_gateway/litellm.prod.yaml").read_text())
     served = {m["model_name"]: m["litellm_params"]["model"] for m in config["model_list"]}
     assert served["minimoi-voice-summary"] == served["minimoi-voice-intent"] == "xai/grok-4.3"

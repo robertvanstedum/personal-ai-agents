@@ -87,10 +87,11 @@
                 A persona fala primeiro. A transcrição aparece somente depois do fim.
               </p>
               <div class="realtime-session-controls">
-                <label for="realtime-voice-provider" class="gesprache-model-label">Provedor</label>
+                <label for="realtime-voice-provider" class="gesprache-model-label">Modelo</label>
                 <select id="realtime-voice-provider" class="gesprache-model-select">
-                  <option value="openai" selected>OpenAI Realtime</option>
-                  <option value="xai">Grok Voice</option>
+                  {% for choice in realtime_choices %}
+                  <option value="{{ choice.provider }}:{{ choice.model }}" data-provider="{{ choice.provider }}" data-model="{{ choice.model }}"{% if choice.default and choice.provider == 'openai' %} selected{% endif %}>{{ choice.label }}</option>
+                  {% endfor %}
                 </select>
                 <button class="btn-session-start" id="realtime-voice-start-btn">
                   🎙️ Iniciar sessão
@@ -98,12 +99,18 @@
                 <button class="btn-delivery" id="realtime-voice-end-btn" style="display:none">
                   ⏹ Encerrar
                 </button>
+                <button class="btn-delivery" id="realtime-voice-change-btn" type="button" style="display:none"></button>
               </div>
+              {% if realtime_measure != 'off' %}
+              <label class="realtime-session-note"><input type="checkbox" id="realtime-voice-compare" autocomplete="off"> Comparar modelos: sem análise e sem registro no histórico</label>
+              {% endif %}
+              <div id="realtime-voice-model-note" class="detail-description realtime-session-status" aria-live="polite"></div>
               <div id="realtime-voice-status" class="detail-description realtime-session-status"></div>
               <details id="realtime-transcript" class="prompt-details-block" style="display:none">
                 <summary class="prompt-details-summary">Transcrição</summary>
                 <pre id="realtime-transcript-text" class="prompt-text"></pre>
               </details>
+              <div id="realtime-voice-results" class="realtime-session-note" style="display:none"></div>
             </div>
             <details class="legacy-session-fallback">
               <summary>Sessão anterior como alternativa</summary>
@@ -252,7 +259,7 @@
           <span class="gesprache-session-date">{{ s.date }}</span>
           <span class="gesprache-session-persona">{{ s.persona }}</span>
           <span class="gesprache-session-scene">{{ s.scenario }}</span>
-          <span class="gesprache-session-source">{{ {'ki_sessao':'KI-Sessão','mobile':'Celular','desktop':'Desktop'}.get(s.source, s.source) }}</span>
+          <span class="gesprache-session-source">{{ {'ki_sessao':'KI-Sessão','mobile':'Celular','desktop':'Desktop','realtime_voice':'Tempo real'}.get(s.source, s.source) }}</span>
         </div>
         {% endfor %}
       </div>
@@ -876,6 +883,8 @@ document.body.classList.add('parch-mode');
           scene: session.scene,
           model: session.model,
           source: session.source || 'ki_sessao',
+          // The calls the lesson was made of, one per model used; `model` above is the review model.
+          ...(session.segments ? { realtime_segments: session.segments } : {}),
         }),
       });
       try {
@@ -1410,7 +1419,7 @@ document.body.classList.add('parch-mode');
       if (sessionList && data.saved !== false) {
         const today = new Date().toISOString().slice(0, 10);
         const src = getSelectedSource();
-        const srcLabel = {'ki_sessao':'KI-Sessão','mobile':'Celular','desktop':'Desktop'}[src] || src;
+        const srcLabel = {'ki_sessao':'KI-Sessão','mobile':'Celular','desktop':'Desktop','realtime_voice':'Tempo real'}[src] || src;
         const row = document.createElement('div');
         row.className = 'gesprache-session-row';
         row.innerHTML = `<span class="gesprache-session-date">${today}</span>`
@@ -1574,7 +1583,7 @@ document.body.classList.add('parch-mode');
   });
 
   // ── Refresh sessions on tab focus ────────────────────────────────────────────
-  const SOURCE_LABELS = {'ki_sessao':'KI-Sessão','mobile':'Celular','desktop':'Desktop'};
+  const SOURCE_LABELS = {'ki_sessao':'KI-Sessão','mobile':'Celular','desktop':'Desktop','realtime_voice':'Tempo real'};
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden) return;
     try {
@@ -1716,35 +1725,71 @@ document.getElementById('advance-modal').addEventListener('click', e => {
 // Reads current persona/scene from the DOM rather than this page's own
 // script-level state above -- decoupled on purpose, so this beta wiring
 // can't accidentally break the existing session flow's state.
-import { RealtimeVoiceController } from "./static/realtime-voice/realtime-voice-controller.js?v=20261230-voice1";
+import { RealtimeVoiceController } from "./static/realtime-voice/realtime-voice-controller.js?v=20261230-lesson1";
+import { RealtimeLesson } from "./static/realtime-voice/realtime-lesson.js?v=20261230-lesson1";
+import { LessonView } from "./static/realtime-voice/realtime-lesson-view.js?v=20261230-lesson1";
 
 const startBtn = document.getElementById('realtime-voice-start-btn');
 const endBtn = document.getElementById('realtime-voice-end-btn');
-const providerSelect = document.getElementById('realtime-voice-provider');
 const statusEl = document.getElementById('realtime-voice-status');
 const transcriptWrap = document.getElementById('realtime-transcript');
 const transcriptEl = document.getElementById('realtime-transcript-text');
 const learnerName = {{ learner_name|tojson }};
 
-let controller = null;
+// One lesson at a time, on one model after another if the learner switches (specs/realtime-model-switching-2026-12-30.md).
+let lesson = null;
 let providerError = '';
+
+const seconds = (ms) => (ms === null ? '–' : `${(ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s`);
+const words = {
+  active: (model) => `Ativo: ${model}.`,
+  change: 'Trocar no fim desta fala',
+  cancel: 'Cancelar troca',
+  reconnect: 'A troca reconecta. A aula e a transcrição continuam, e o novo modelo recebe as últimas falas.',
+  restart: 'A troca reconecta. Na comparação, o exercício recomeça do início com o novo modelo.',
+  waiting: (model) => `Em seguida: ${model}, assim que ninguém estiver falando.`,
+  switching: (model) => `Trocando para ${model}. O modelo está ativo quando aparecer aqui como ativo.`,
+  failed: (model, why) => `A troca para ${model} não funcionou (${why}). A aula e tudo o que foi dito continuam guardados.`,
+  resume: (model) => `Continuar com ${model}`,
+  too_many: 'muitos inícios em um minuto, aguarde um pouco',
+  not_released: 'a conversa anterior ainda não foi fechada, aguarde um pouco',
+  timed_out: 'sem conexão em 30 segundos',
+  comparing: 'Comparação: a conversa é medida, mas não é salva, não é analisada e não conta como prática.',
+  measured_heading: 'Medições (tempo de resposta até a reprodução, estimado)',
+  measured: (call) => `${call.label}: ` + (!call.connected ? 'sem conexão' : [
+    call.wait_ms === null ? 'tempo de resposta não medido' : `tempo de resposta ${seconds(call.wait_ms)} (mediana de ${call.measured}, ${call.missed} sem medição)`,
+    `início ${seconds(call.connected_ms)}`, ...(call.switch_ms === null ? [] : [`troca ${seconds(call.switch_ms)}`]),
+  ].join(' · ')),
+  rate: (model) => `Como foi ${model}? Opcional, de 1 (ruim) a 5 (muito bom).`,
+  naturalness: 'Naturalidade', delay: 'Rapidez da resposta', save: 'Salvar', skip: 'Pular', thanks: 'Obrigado, salvo.',
+};
+const view = new LessonView({
+  elements: {
+    select: document.getElementById('realtime-voice-provider'), start: startBtn, end: endBtn,
+    change: document.getElementById('realtime-voice-change-btn'), note: document.getElementById('realtime-voice-model-note'),
+    compare: document.getElementById('realtime-voice-compare'), results: document.getElementById('realtime-voice-results'),
+  },
+  words, storageKey: 'meu-portugues:realtime-model',
+});
 
 function setStatus(text) {
   if (statusEl) statusEl.textContent = text;
 }
 
-async function finalizeAndSave(result) {
+async function finalizeAndSave(result, personaName, scene) {
   // A provider error ended the call: every line below keeps saying so, since the last one is what the learner reads.
   const why = result.partial_reason === 'recoverable_error_no_retry' && providerError
     ? `Erro do provedor: ${providerError}. A conversa foi encerrada e não será reconectada. ` : '';
+  // A comparison run ends here: no transcript, no card, so nothing that could be reviewed, saved or counted.
+  if (result.comparison) {
+    setStatus(why + `Comparação encerrada${result.partial && !why ? ` (${result.partial_reason})` : ''}. Não há transcrição, análise nem registro no histórico.`);
+    return;
+  }
   setStatus(why + (
     result.partial && !why
       ? `Sessão encerrada (parcial: ${result.partial_reason}). Preparando transcrição…`
       : 'Sessão encerrada. Preparando transcrição…'
   ));
-  const personaEl = document.querySelector('.persona-list-item.active');
-  const sceneEl = document.querySelector('.scene-btn.active');
-  const personaName = personaEl ? personaEl.dataset.name : 'Persona';
   const completeTurns = result.turns.filter(t => t.text && t.text.trim());
   const transcriptText = completeTurns.map(t => {
     const speaker = t.speaker === 'user' ? learnerName : personaName;
@@ -1769,12 +1814,13 @@ async function finalizeAndSave(result) {
       id: Date.now(),
       round: 1,
       personaName,
-      scene: sceneEl ? sceneEl.dataset.key.replace(/_/g, ' ') : '',
+      scene,
       turns: completeTurns.filter(t => t.speaker === 'user').length,
       durationMs: Math.round((result.duration_seconds || 0) * 1000),
       transcript: transcriptText,
       model: result.provider === 'xai' ? 'grok' : result.provider,
       source: 'realtime_voice',
+      segments: result.segments,
       feedbackData: null,
     },
   }));
@@ -1782,8 +1828,8 @@ async function finalizeAndSave(result) {
 }
 
 startBtn?.addEventListener('click', async () => {
-  const provider = providerSelect?.value;
-  if (!provider) {
+  const choice = view.choice();
+  if (!choice) {
     setStatus('Selecione um provedor.');
     return;
   }
@@ -1795,18 +1841,30 @@ startBtn?.addEventListener('click', async () => {
   }
   // A new session starts clean (#474): the earlier transcript, paste field and
   // session cards go, so Analisar cannot pick up the previous session.
-  if (window.conversasBeginNewSession && !window.conversasBeginNewSession()) return;
-  if (transcriptWrap) transcriptWrap.style.display = 'none';
-  if (transcriptEl) transcriptEl.textContent = '';
+  // A comparison leaves them alone, since it adds nothing to them.
+  const comparison = view.comparing();
+  if (!comparison && window.conversasBeginNewSession && !window.conversasBeginNewSession()) return;
+  if (!comparison && transcriptWrap) transcriptWrap.style.display = 'none';
+  if (!comparison && transcriptEl) transcriptEl.textContent = '';
 
   providerError = '';
-  const thisController = new RealtimeVoiceController({
+  const personaName = personaEl.dataset.name || 'Persona';
+  const scene = sceneEl.dataset.key.replace(/_/g, ' ');
+  const thisLesson = new RealtimeLesson({
+    Controller: RealtimeVoiceController,
     bootstrapUrl: './api/realtime-voice/bootstrap',
-    onStateChange(state) {
-      setStatus(`Status: ${state}`);
-      startBtn.style.display = (state === 'idle' || state === 'ended') ? '' : 'none';
-      endBtn.style.display = (state === 'idle' || state === 'ended') ? 'none' : '';
+    measurementsUrl: './api/realtime-voice/measurements',
+    measure: {{ realtime_measure|tojson }},
+    comparison,
+    persona: personaEl.dataset.slug,
+    scene: sceneEl.dataset.key,
+    onPhase(phase) {
+      view.show(phase);
+      if (phase.phase === 'starting' && phase.state !== 'idle') setStatus(`Status: ${phase.state}`);
+      if (phase.phase === 'live') setStatus('Status: active');
+      if (phase.phase === 'switching' || phase.phase === 'stopped') setStatus('');
     },
+    onMeasured: (calls) => view.measured(calls),
     onInputState(state) {
       const labels = {
         session_ready: 'Provedor pronto — conectando o microfone …',
@@ -1829,25 +1887,23 @@ startBtn?.addEventListener('click', async () => {
     onProviderError(info) {
       providerError = info.detail || info.reason;
     },
-    // A late finalize from an earlier controller must not land in this
-    // session's view (#474).
-    onFinalize: (result) => { if (controller === thisController) return finalizeAndSave(result); },
+    // Once for the whole lesson, with the turns of every call. A late one from an earlier lesson must not land in this
+    // lesson's view (#474).
+    onFinish: (result) => { if (lesson === thisLesson) return finalizeAndSave(result, personaName, scene); },
   });
-  controller = thisController;
+  lesson = thisLesson;
+  view.follow(thisLesson);
+  view.measured([]);
 
   setStatus('Conectando…');
-  await controller.startSession({
-    provider,
-    persona: personaEl.dataset.slug,
-    scene: sceneEl.dataset.key,
-  });
+  await thisLesson.start(choice);
 });
 
 endBtn?.addEventListener('click', () => {
-  controller?.endSession('user_ended');
+  lesson?.end('user_ended');
 });
-// Leaving the page ends the call at any point, also while it is still connecting.
-window.addEventListener('pagehide', () => controller?.endSession('page_closed'));
+// Leaving the page ends the lesson at any point, also while a call is still connecting.
+window.addEventListener('pagehide', () => lesson?.end('page_closed'));
 </script>
 {% endif %}
 {% endblock %}

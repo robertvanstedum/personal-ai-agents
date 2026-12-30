@@ -83,6 +83,7 @@ export class OpenAIWebRTCAdapter {
     this._pc.addEventListener?.("iceconnectionstatechange", () => this._diag("ice", { state: this._pc?.iceConnectionState }));
     this._pc.ontrack = (event) => {
       this._remoteAudioEl.srcObject = event.streams[0];
+      this.measure?.speaker(event.streams[0]);         // it only listens (realtime-measure.js); MC and CoS set none
       this._watchAudio();
       this._remoteAudioEl.addEventListener("playing", () => {
         this._emit("playback_started", {});
@@ -103,6 +104,7 @@ export class OpenAIWebRTCAdapter {
       this._pc.addTrack(track, this._micStream);
     }
     this._watchMic();
+    this.measure?.microphone(this._micStream);
 
     this._dc = this._pc.createDataChannel("oai-events");
     this._dc.addEventListener("message", (event) => this._handleServerEvent(JSON.parse(event.data)));
@@ -313,6 +315,7 @@ export class OpenAIWebRTCAdapter {
       try { old.stop(); } catch (_) { /* already ended */ }
       this._micDownSince = (track.muted || track.readyState === "ended") ? this._micDownSince : null;
       this._watchMic();
+      this.measure?.microphone(stream);
       this._diag("mic", { state: "recovered" });
     } catch (err) {
       if (stream) for (const t of stream.getTracks()) t.stop();
@@ -342,6 +345,13 @@ export class OpenAIWebRTCAdapter {
     try {
       Promise.resolve(el.play?.()).catch((err) => this._diag("audio", { state: "resume_failed", error: String(err?.name || err).slice(0, 60) }));
     } catch (err) { this._diag("audio", { state: "resume_failed", error: String(err?.name || err).slice(0, 60) }); }
+  }
+
+  // Whether nothing of this call is left on this side: no live microphone track and a closed connection. A lesson starts
+  // its next call only then.
+  released() {
+    const live = (this._micStream?.getTracks() || []).some((track) => track.readyState === "live");
+    return !live && (!this._pc || this._pc.connectionState === "closed" || this._pc.signalingState === "closed");
   }
 
   end(reason) {

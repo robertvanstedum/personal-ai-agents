@@ -125,7 +125,7 @@ def test_german_dev_ui_makes_realtime_primary(monkeypatch, german_client):
     # the portal's /app/german proxy prefix, leaving the Start button inert.
     assert (
         'from "./static/realtime-voice/realtime-voice-controller.js'
-        '?v=20261230-voice1"' in page
+        '?v=20261230-lesson1"' in page
     )
     assert "bootstrapUrl: './api/realtime-voice/bootstrap'" in page
     assert "source: session.source || 'ki_sitzung'" in page
@@ -155,7 +155,7 @@ def test_portuguese_dev_ui_makes_realtime_primary(monkeypatch, portuguese_client
     assert "realtime-transcript" in page
     assert (
         'from "./static/realtime-voice/realtime-voice-controller.js'
-        '?v=20261230-voice1"' in page
+        '?v=20261230-lesson1"' in page
     )
     assert "bootstrapUrl: './api/realtime-voice/bootstrap'" in page
     assert "source: session.source || 'ki_sessao'" in page
@@ -227,6 +227,6 @@ def test_both_language_pages_say_a_provider_error_plainly(template, words):
     page = (Path(__file__).resolve().parents[1] / template).read_text(encoding="utf-8")
     assert "onProviderError(info) {" in page and words in page
     assert "partial_reason === 'recoverable_error_no_retry' && providerError" in page
-    assert page.count("setStatus(why + ") == 2 and page.count("why + 'Trans") == 2
+    assert page.count("setStatus(why + ") == 3 and page.count("why + 'Trans") == 2
     assert "not_transcribed:" in page and "'reconnecting'" not in page
-    assert "addEventListener('pagehide', () => controller?.endSession('page_closed'))" in page
+    assert "addEventListener('pagehide', () => lesson?.end('page_closed'))" in page

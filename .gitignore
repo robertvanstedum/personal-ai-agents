@@ -201,6 +201,10 @@ data/guild/private/
 data/guild/career_opportunities.json
 domains/guild/data/network_companies.json
 domains/german/data/sessions/
+# What the language pages measured about realtime calls (specs/realtime-model-switching-2026-12-30.md)
+domains/german/data/realtime_measurements/
+domains/german/realtime_measurements/
+domains/portuguese/data/realtime_measurements/
 domains/german/data/transcripts/
 domains/german/data/writing_sessions/
 domains/german/data/config/writing_sessions.json

@@ -29,8 +29,8 @@
 // for each response's first audio (audio_started; the v3 fix round, review M2), and OpenAI's for the page's lines as system
 // items (the v3 live check, fault 1): new keys so browsers fetch them (Spec 165 §4.3, §5.1, §5.3; review FR N3, V R2-M1;
 // v0.3 G3; the C2 binding pass).
-import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261230-voice1";
-import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261230-voice1";
+import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261230-lesson1";
+import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261230-lesson1";
 
 // Keeps the phone's screen on while a voice call is live (owner's walk tests, 4 Dec 2026: on an iPhone a sleeping screen
 // suspends the page, the microphone stops and the call is lost; only the MC walk held a wake lock, and production's
@@ -84,6 +84,8 @@ const ScreenAwake = {
 };
 
 const CONTINUATION_INSTRUCTION = "Continue naturally in character.";
+// The adapter events a call's measurement counts (realtime-measure.js).
+const MEASURED = ["speech_started", "speech_stopped", "response_started", "response_done"];
 // The page's own responses (Spec 165 §5.1 as amended for Robert's C2 decision, 28 Oct 2026: "tie by construction"): a page
 // request whose response has not started in this long is let go; so is a started one that has shown no sign of life (no
 // output of any response) in RESPONSE_IDLE_MS, or has not finished in RESPONSE_TTL_MS. A bound only lets a request go (its
@@ -180,7 +182,16 @@ export class RealtimeVoiceController {
     managedBootstrap = null, requestHeaders = null, includeTranscriptAfterEnd = true,
     onDiagnostic = null,
     quietCheck = null, onQuiet = null, quietBusy = null,
+    measure = null, clock = null, onCredential = null,
   }) {
+    // Optional, a lesson on several models (specs/realtime-model-switching-2026-12-30.md); only realtime-lesson.js passes
+    // them, for German and Portuguese. MC and CoS pass none and nothing changes for them.
+    // - measure: a CallMeasure, given to the adapter and to the call's events. It only listens.
+    // - clock {seconds, warned}: what the lesson's earlier calls already used, so the time limit is the lesson's.
+    // - onCredential({requested_model, served_model, voice}): what the server minted, before anything connects.
+    this._measure = measure;
+    this._clock = clock || { seconds: 0, warned: false };
+    this._onCredential = typeof onCredential === "function" ? onCredential : null;
     this._bootstrapUrl = bootstrapUrl;
     this._managedBootstrap = managedBootstrap;
     this._requestHeaders = requestHeaders || (() => ({}));
@@ -292,7 +303,13 @@ export class RealtimeVoiceController {
     this._onStateChange(state);
   }
 
-  async startSession({ provider, persona, scene, learner_name, conversation_id }) {
+  /** True once this call holds nothing: its microphone is stopped and its connection is closed on this side. A provider's
+   *  own end of the session cannot be seen from here. */
+  released() {
+    return ["idle", "ended"].includes(this._state) && (!this._adapter || this._adapter.released());
+  }
+
+  async startSession({ provider, persona, scene, learner_name, conversation_id, model, prior_turns }) {
     if (this._managedBootstrap && !["idle", "ended"].includes(this._state)) return;
     this._endingPromise = null;
     this._managedCreate = null;
@@ -314,7 +331,8 @@ export class RealtimeVoiceController {
         // A host that guards its bootstrap (MC on the Guild: CSRF, record mode) passes requestHeaders and names
         // its conversation; German and Portuguese pass neither, so their request is unchanged.
         headers: { "Content-Type": "application/json", ...this._requestHeaders() },
-        body: JSON.stringify({ provider, persona, scene, learner_name, ...(conversation_id ? { conversation_id } : {}) }),
+        body: JSON.stringify({ provider, persona, scene, learner_name, ...(conversation_id ? { conversation_id } : {}),
+          ...(model ? { model } : {}), ...(prior_turns ? { prior_turns } : {}) }),
         ...(bound ? { signal: bound.signal } : {}),
       });
     } catch (err) {
@@ -387,7 +405,14 @@ export class RealtimeVoiceController {
     this._onSessionInfo({provider: bootstrap.provider, model: bootstrap.served_model, voice_session_id: bootstrap.voice_session_id || null,
       voice_notices: Array.isArray(bootstrap.voice_notices) ? bootstrap.voice_notices.slice() : []});
 
+    if (this._onCredential) this._onCredential({ requested_model: bootstrap.requested_model || null,
+      served_model: bootstrap.served_model || null, voice: bootstrap.voice || null });
+
     this._adapter = bootstrap.provider === "openai" ? new OpenAIWebRTCAdapter() : new XAIWebSocketAdapter();
+    if (this._measure) {
+      this._adapter.measure = this._measure;
+      for (const name of MEASURED) this._adapter.on(name, (event) => this._measure.event(name, event));
+    }
     this._wireAdapterEvents();
     this._adapter.on("session_identity", event => { if (generation === this._generation) this._sessionId = event.session_id; });
 
@@ -438,6 +463,7 @@ export class RealtimeVoiceController {
     on("connected", () => {
       this._setState("active");
       this._startedAt = Date.now();
+      if (this._clock.warned) this._warned = true;
       this._startDurationWatch();
       if (this._openingInstruction && !this._managedBootstrap) {
         this._ask(null, (tag) => this._instruct(this._openingInstruction, tag));
@@ -554,7 +580,7 @@ export class RealtimeVoiceController {
 
   _startDurationWatch() {
     this._durationTimer = setInterval(() => {
-      const elapsedSeconds = (Date.now() - this._startedAt) / 1000;
+      const elapsedSeconds = this._clock.seconds + (Date.now() - this._startedAt) / 1000;
       const elapsedMinutes = elapsedSeconds / 60;
       if (elapsedMinutes >= this._maxMinutes) {
         this._onStop(elapsedSeconds);

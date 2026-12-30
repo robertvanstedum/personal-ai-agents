@@ -153,6 +153,7 @@ export class XAIWebSocketAdapter {
       this._sessionReady && this._ws?.readyState === WebSocket.OPEN &&
         this._ws.send(JSON.stringify({ type: "input_audio_buffer.append", audio: base64 }));
     };
+    this.measure?.microphone(this._micStream, this._audioContext);   // it only listens (realtime-measure.js); MC and CoS set none
     source.connect(this._processor);
     this._processor.connect(this._audioContext.destination);
   }
@@ -168,6 +169,12 @@ export class XAIWebSocketAdapter {
 
   unmute() {
     this._muted = false;
+  }
+
+  // Whether nothing of this call is left on this side: the microphone given back and the socket fully closed (3 is
+  // CLOSED; closing takes a round trip). A lesson starts its next call only then.
+  released() {
+    return !this._micStream && (!this._ws || this._ws.readyState === 3);
   }
 
   end(reason) {
@@ -372,6 +379,7 @@ export class XAIWebSocketAdapter {
     const source = this._audioContext.createBufferSource();
     source.buffer = buffer;
     source.connect(this._audioContext.destination);
+    this.measure?.playing(source, this._audioContext);
     this._playbackSources.add(source);
     if (this._playbackSources.size === 1) this._emit("playback_started", {});
     const [key, owner] = this._response(responseId);

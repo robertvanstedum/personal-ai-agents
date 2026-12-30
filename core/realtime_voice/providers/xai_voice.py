@@ -39,6 +39,7 @@ def mint_ephemeral_credential(
     transcription_language: str | None,
     tools: list[dict] | None = None,
     tool_choice: str | None = None,
+    model: str | None = None,
 ) -> dict:
     """Requests a short-lived token from xAI. Returns the minimum
     connection material the browser adapter needs, plus the session config
@@ -49,6 +50,8 @@ def mint_ephemeral_credential(
     ``requested_model`` is what the browser connects with: always a real id.
     ``served_model`` is for the record: the model the token answer names, or
     "unknown" where it names none. Never connect with it.
+    ``model`` None: this module's default. The caller has checked any other
+    value against capabilities.realtime_models; it is not checked here.
 
     ``transcription_language`` None (a bilingual card, Spec 165 D19): no
     language hint is sent, so xAI transcribes the language spoken (its
@@ -103,7 +106,7 @@ def mint_ephemeral_credential(
         "provider": "xai",
         "ephemeral_token": token,
         "expires_after_seconds": _TOKEN_EXPIRES_AFTER_SECONDS,
-        "requested_model": _DEFAULT_MODEL,
+        "requested_model": model or _DEFAULT_MODEL,
         "served_model": served,
         "session_config": session_config,
     }
