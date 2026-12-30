@@ -18,9 +18,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from core.decision_memory import opening
-from .told import _presence, _quoted, clock, name, said
+from .told import _presence, _quoted, clock, name, said, writer
 
-REF = re.compile(r"^o-(?:([1-9][0-9]{0,11})|(unshown))$")
+REF = re.compile(r"^o-(?:([1-9][0-9]{0,11})|(unshown|open))$")
 PAGE_CHARS = 12000
 LISTED = 20
 LIST_EXCERPT = 300
@@ -39,7 +39,7 @@ class Pending:
 
 
 def parse(reference):
-    """Return a number, literal recall phrase or unshown selector. Other references stay on their own path."""
+    """Return a number, literal recall phrase, or which list ("unshown", "open"). Other references stay on their own path."""
     if isinstance(reference, str) and re.fullmatch(r"o-follow:[1-9][0-9]{0,11}", reference):
         return Follow(int(reference[9:])), False
     if reference == "o-pending":
@@ -52,7 +52,7 @@ def parse(reference):
             return phrase, False
         return None
     m = REF.match(reference) if isinstance(reference, str) else None
-    return None if m is None else (int(m.group(1)) if m.group(1) else None, bool(m.group(2)))
+    return None if m is None else (int(m.group(1)) if m.group(1) else None, m.group(2) or False)
 
 
 def _head(row, now) -> str:
@@ -231,12 +231,14 @@ def one(record, reader, number, offset=0, now=None) -> tuple[list[str], dict]:
     if isinstance(number, (str, Follow, Pending)):
         return recall(record, reader, number, offset, now)
     now = now or datetime.now(timezone.utc)
-    row = record.one(reader, number)
+    row = record.one(reader, number, page=offset // PAGE_CHARS + 1)
     if row is None:
         raise LookupError
     own, body = row["relations"], row["body"]
     lines = [_head(row, now)]
-    facts = {"occurrence": row["no"], "source": row["source"], "characters": row["body_chars"], "whole": row["whole"],
+    if writer(row):
+        lines.append(f"Authorship: {writer(row)}.")
+    facts = {"writer": (row.get("wrote") or {}).get("state", "not_checked"), "occurrence": row["no"], "source": row["source"], "characters": row["body_chars"], "whole": row["whole"],
              "sha256": row["body_sha256"], "shown_from": offset, "complete_in_reply": False}
     if row["source"] == "exchange" and offset == 0:
         if own.get("request"):
@@ -316,6 +318,14 @@ def one(record, reader, number, offset=0, now=None) -> tuple[list[str], dict]:
     return lines, facts
 
 
+def listed(record, reader, which, start=1, now=None, *, on_delivery=None, preview=False) -> tuple[list[str], dict]:
+    """The list a reference names: what was never shown (o-unshown), or what is waiting for a result (o-open)."""
+    if which == "open":
+        from core.cube import where
+        return where.listed(record, reader, start, now)
+    return unshown(record, reader, now=now, on_delivery=on_delivery, preview=preview)
+
+
 def unshown(record, reader, start=1, now=None, *, on_delivery=None, preview=False) -> tuple[list[str], dict]:
     """List unshown items. The host can defer marking them until it rechecks the live turn."""
     now = now or datetime.now(timezone.utc)
@@ -323,7 +333,7 @@ def unshown(record, reader, start=1, now=None, *, on_delivery=None, preview=Fals
     rows = waiting["rows"][max(start, 1) - 1:max(start, 1) - 1 + LISTED]
     lines = [f"Arrived and not shown to you before: {waiting['total']}, newest first."]
     for position, r in enumerate(rows, max(start, 1)):
-        lines.append(f"{position}. {_head(r, now)[:-1]}{_quoted(r, LIST_EXCERPT)}")
+        lines.append(f"{position}. {_head(r, now)[:-1]}{f' [{writer(r)}]' if writer(r) else ''}{_quoted(r, LIST_EXCERPT)}")
     if not rows:
         lines.append("Nothing at that position." if waiting["total"] else "Nothing is waiting.")
     numbers = [r["no"] for r in rows]

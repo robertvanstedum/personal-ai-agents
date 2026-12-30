@@ -181,7 +181,7 @@ def occurrence(note, start=1, now=None, *, preview=False):
     def read():
         record = occurrences.record()
         try:
-            return reading.unshown(record, "mc", preview=preview) if listing else reading.one(record, "mc", number, max(start - 1, 0))
+            return reading.listed(record, "mc", listing, start, preview=preview) if listing else reading.one(record, "mc", number, max(start - 1, 0))
         except LookupError:
             return "missing"
     got = r.read("the record of what happened", read)
@@ -194,5 +194,5 @@ def occurrence(note, start=1, now=None, *, preview=False):
     if facts.get("preview_only"):
         total = len(facts["listed"]) if start == 1 and not facts["more"] else None
     else:
-        total = facts.get("waiting", 1)
+        total = facts["open"] if "open" in facts else facts.get("waiting", 1)
     return r.done(lines, asked={"note": note}, total=total, **facts)

@@ -1,0 +1,178 @@
+"""What happens on the server, brought into the record by the server (INIT-2026-0038, cube Phase 1 slice 2).
+
+Releases, job health, backups and guarded effects used to reach a partner only through a live look-up. Here each becomes
+an occurrence like any other, with the Mac asleep and no session open. No model, no network: it reads the files the
+deploys and the watchdogs leave on this host, and the work threads.
+
+    release   the deploy's observation file, once it has finished (scripts/operations/release_status.py)
+    job       a job that comes to need action, and its return (core/jobs/health.py). Nothing on the way there.
+    backup    each completed backup, kept and openable and never handed as news: a backup that fails is a job's news
+    guard     a guarded effect done, failed, held or expired (work threads)
+
+Every producer is read apart: one that cannot be read is logged, is not marked as heard from, and stops no other. Being
+marked says "I looked and could read", so a silent one shows in the status. Off unless MINIMOI_CUBE_PRODUCERS=1.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+FLAG = "MINIMOI_CUBE_PRODUCERS"
+RELEASE_DIR = "/app/runtime/release"                       # the portal's read-only mounts (docker-compose.prod.yml)
+HEALTH_DIR = "/app/runtime/mc-observations/health"
+EVERY_S = 30
+GUARD_EVERY_S = 60
+GUARD_WORKS = 40                                           # the most recent works looked at
+SETTLED = ("done", "failed", "held", "expired")
+AUTHOR = "platform"
+_log = logging.getLogger("cube.producers")
+
+
+def enabled(environ=None) -> bool:
+    from core import occurrences
+    env = os.environ if environ is None else environ
+    return env.get(FLAG) == "1" and occurrences.enabled(env)
+
+
+def _time(value):
+    try:
+        at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return at.astimezone(timezone.utc) if at.tzinfo else None
+    except ValueError:
+        return None
+
+
+def _bring(record, source, source_id, revision, sort, words, at, pointer, relations, **more) -> int:
+    """One item, if this record does not hold it at this revision. Asked first: the same files are read every half
+    minute, and a later release may word an old fact differently, which is no conflict."""
+    if record.has(source, source_id, revision):
+        return 0
+    return record.ingest(source, source_id, revision, sort, author=AUTHOR, happened_at=at, body=words, pointer=pointer,
+                         relations=relations, **more)["state"] == "recorded"
+
+
+def release(record, folder=RELEASE_DIR) -> int:
+    """The last finished deploy here. One under way is not an event yet; the next look finds it finished."""
+    path = Path(folder) / "status.json"
+    if path.stat().st_size > 65536:
+        raise ValueError("release_status_too_large")
+    doc = json.loads(path.read_text("utf-8"))
+    at, result = _time(doc.get("observed_at")), doc.get("status")
+    if at is None or result == "deployment_in_progress":
+        return 0
+    if result not in ("selected_images_observed", "selected_image_check_failed"):
+        raise ValueError("release_status_unknown")
+    manifest = doc.get("manifest") if isinstance(doc.get("manifest"), dict) else {}
+    tag, where, services = str(doc.get("requested_tag")), str(doc.get("environment")), [str(s) for s in doc.get("selected") or []]
+    words = (f"Release {tag} on {where}: " + ("the selected containers are running it." if result == "selected_images_observed"
+             else "THE CHECK FAILED: not every selected container is running it.") + f" Containers: {', '.join(services)}.")
+    if isinstance(manifest.get("subject"), str) and manifest["subject"]:
+        words += f"\nCommit: {manifest['subject'][:300]}"
+    return _bring(record, "release", f"{where}:{tag}", at.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "release", words, at,
+                  "the host's release status file", {"environment": where, "tag": tag, "result": result, "containers": services})
+
+
+def _reports(folder):
+    """Every host's readable report. None at all is a failure: the watchdogs write at least one."""
+    from core.jobs import health
+    found = [health.read_report(folder, p.name[len("health-"):-len(".json")]) for p in sorted(Path(folder).glob("health-*.json"))]
+    if not any(found):
+        raise ValueError("no_health_report")
+    return [r for r in found if r]
+
+
+def job(record, folder=HEALTH_DIR) -> int:
+    """A job's change into or out of "needs action". The first time a host is seen, only what needs action is written."""
+    from core.jobs import health
+    added = 0
+    for report in _reports(folder):
+        host, at = report["host"], _time(report["checked_at"])
+        last = record.latest("job", f"{host}:")
+        for item in report["items"]:
+            bad, key = health.severity(item) == health.NEEDS_ACTION, f"{host}:{item['id']}"
+            was = (last.get(key) or {}).get("needs_action", False)
+            if bad == was or item.get("code") == "not_tracked":
+                continue
+            how = health.HOW.get(item.get("code"), item.get("code"))
+            words = f"Job {item.get('name') or item['id']} on {host} " + (f"needs action: {how}." if bad else f"is no longer needing action: {how}.")
+            if bad and item.get("off_since"):
+                words += f" Off since {item['off_since']}."
+            added += _bring(record, "job", key, report["checked_at"], "job health", words, at, f"{host}'s watchdog report",
+                            {"needs_action": bad, "code": item.get("code"), "host": host})
+    return added
+
+
+def backup(record, folder=HEALTH_DIR) -> int:
+    added = 0
+    for report in _reports(folder):
+        for item in report["items"]:
+            at = _time(item.get("evidence_at"))
+            if "backup" not in item["id"] or item.get("code") != "ok" or at is None:
+                continue
+            added += _bring(record, "backup", f"{report['host']}:{item['id']}", item["evidence_at"], "backup result",
+                            f"{item.get('name') or item['id']} on {report['host']} completed.", at,
+                            f"{report['host']}'s watchdog report", {"host": report["host"], "job": item["id"]}, baseline=True)
+    return added
+
+
+def guard(record, threads, owner) -> int:
+    """Effects behind the work threads' guard that have settled, or whose result is unknown (held). The guard does not
+    say when: the time is this record's. What had settled before the first complete look is history, not news."""
+    added, history = 0, "producer:guard" not in record.sources()
+    for work in threads.works(owner, GUARD_WORKS):
+        for e in threads.effects(work["work"], owner):
+            if e["state"] not in SETTLED:
+                continue
+            what = f"Merge {e['target']}" if e.get("kind", "merge") == "merge" else "An action the owner does by hand"
+            word = {"done": "was carried out", "failed": "FAILED", "held": "has NO CONFIRMED RESULT",
+                    "expired": "was approved and never started; the approval has lapsed"}[e["state"]]
+            added += _bring(record, "guard", f"{work['work']}:{e['no']}", e["state"], "guard result",
+                            f"{what}: {word}. Work {work.get('ref') or ''}, proposal {e['no']}.", None,
+                            f"work thread {work.get('ref') or work['work']}",
+                            {"thread": work.get("ref") or "", "state": e["state"], "proposed_by": e.get("proposed_by") or ""},
+                            baseline=history)
+    return added
+
+
+def look(record, producers) -> dict:
+    """One pass: {name: rows added, or None when it could not be read}."""
+    out = {}
+    for name, produce in producers.items():
+        try:
+            out[name] = int(produce(record))
+            record.heard("producer:" + name)
+        except Exception as exc:
+            out[name] = None
+            _log.warning("cube: %s was not brought in (%s)", name, type(exc).__name__)
+    return out
+
+
+def start(environ=None, *, threads=None, owner="", every_s=EVERY_S, wait=time.sleep):
+    """The portal's own thread for this. Several portal processes may each run one: an item is recorded once whoever
+    is first. Returns the thread, or None when switched off or the record is not ready."""
+    from core import occurrences
+    if not enabled(environ):
+        return None
+
+    def run():
+        turn = 0
+        while True:
+            try:
+                record = occurrences.record()
+                if record.producers_ready():
+                    todo = {"release": release, "job": job, "backup": backup}
+                    if threads is not None and turn % max(1, GUARD_EVERY_S // every_s) == 0:
+                        todo["guard"] = lambda r: guard(r, threads(), owner)
+                    look(record, todo)
+            except Exception as exc:
+                _log.warning("cube: producers' pass failed (%s)", type(exc).__name__)
+            turn += 1
+            wait(every_s)
+    thread = threading.Thread(target=run, name="cube-producers", daemon=True)
+    thread.start()
+    return thread

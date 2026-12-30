@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from datetime import datetime, timezone
 
 from flask import current_app, g, jsonify, request, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -2153,7 +2154,13 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         DISPATCHED.forget(request_id)
         raise
     events = notice_plan.events(events)
-    events = _with_route_receipt(events, route, turn_id, _route_recorder(conversations, conv, principal), note.get("id"))
+    ended, turn_started = {}, datetime.now(timezone.utc)      # what the turn record needs, known only as the reply ends
+    keep_route = _route_recorder(conversations, conv, principal)
+
+    def routed(sent, of, served, through=None):
+        ended.update(route=sent, served=served)
+        keep_route(sent, of, served, through)
+    events = _with_route_receipt(events, route, turn_id, routed, note.get("id"))
     if observe is not None:
         events = observe(events)
     turns = turn_log_of(services)
@@ -2173,14 +2180,27 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
 
     def answered():                              # the reply is complete and kept
         record()
+        ended["whole"] = True
         mark()
+
+    def over(status, failure_class, kind, dispatched, acknowledged, **kept):     # once, however the turn ended
+        if ledger_turn is not None:
+            ledger_turn.finish_stream(status, failure_class, kind, dispatched, acknowledged, **kept)
+        if dispatched:
+            word = ("answered" if ended.get("whole") else "cut_off") if status == "answered" else "stopped" if status == "stopped" else "failed"
+            _keep_turn(agent_state, conv, turn_id, turn_started, ended.get("route") or route, ended.get("served"), word,
+                       ended.get("reply") if status == "answered" else None)
+
+    def guarded(text):
+        ended["reply"] = see(guard_card_claims(environ, principal, name_saved_files(text, environ, principal, conv["id"])))
+        return ended["reply"]
     mirror_warnings = []
     hook = make_hook(services, conv, principal, note, note_id, attachment_ids, warnings=mirror_warnings)
     run = StreamRun(StreamContext(
         turn_id=turn_id, principal=principal, backend=services.mc, events=events, floor=floor, reply_key=reply_key,
         job_hook=hook,
         mirror_warning=next(iter(mirror_warnings), None),
-        guard=lambda text: see(guard_card_claims(environ, principal, name_saved_files(text, environ, principal, conv["id"]))),
+        guard=guarded,
         saved_files=lambda: [name for _op, name in saved_in_chat(environ, principal, conv["id"], ledger_id)] if ledger_id else [],
         context={"area": ctx.get("area"), "item_ref": ctx.get("item_ref"), "page": ctx.get("page")},
         paired_stream=isinstance(slot, tuple), release=lambda: _mc_release(slot), request_id=request_id, turn_log=turns, mc_health=services.mc_health,
@@ -2193,7 +2213,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         on_stop=tools_binding.revoke,
         typed_claim=(getattr(ledger_turn, "entry", None) or {}).get("id") if ctx.get("page") != "voice" else None,
         preserve_partial=(lambda visible: send_now.preserve(floor, note_id, visible)) if send_now.enabled() else None,
-        on_end=ledger_turn.finish_stream if ledger_turn is not None else None,
+        on_end=over,
         on_answered=answered,
         capture=(capturer(turn_id=turn_id, conversation_id=conv.get("id"), note=note, note_id=note_id,
                           user_text=sent_text, backend_kind=getattr(services.mc, "kind", None)) if capture else None)))
@@ -3348,7 +3368,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                           route_notice=_route_notice(conversations, conv, principal, floor, reply_key, route, notice_plan=notice_plan))
         _mc_log().info("mc turn %s start backend=%s files=%d", turn_id, services.mc.kind, len(files.report) if files else 0)
         _files_recorder(conversations, conv, principal, note_id, files)()
-        started = time.monotonic()
+        started, turn_started = time.monotonic(), datetime.now(timezone.utc)
         if ledger_turn is not None:
             ledger_turn.mark_started()                  # from here the outcome can only be answered, failed or unknown
         tools = _tool_binder(services, ledger_turn, conv, principal, note_id, outside)
@@ -3478,6 +3498,10 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         from .mc_tools_wiring import guard_card_claims
         guarded = guard_card_claims(feature_environ(), principal, result.text)
         result = TurnResult("answered", result.backend_kind, text=guarded, usage=result.usage, trace=result.trace)
+    ran = result.trace or {}
+    _keep_turn(agent_state, conv, turn_id, turn_started, ran.get("route") or route, ran.get("served"),
+               "failed" if result.status != "answered" else "answered" if ran.get("finish_reason", "stop") == "stop" else "cut_off",
+               result.text if result.status == "answered" else None)
     if result.status == "answered":
         try:
             # The model packet is deliberately not kept as conversational prose. The verified
@@ -3685,6 +3709,18 @@ class _WithHappened:
             self._state.mark()
         if self._happened is not None:
             self._happened.mark()
+
+
+def _keep_turn(state, conv, turn_id, started, route, served, outcome, reply):
+    """The cube's turn record (INIT-2026-0038, slice 4). Never an unfiled chat; after the turn, and never in its way."""
+    if state is None or not conv or conv.get("unfiled") or conv.get("record_mode", "on_record") != "on_record":
+        return
+    from core.cube import turns
+
+    def model(of):
+        return f"{of['provider']}/{of['model']}" if of and of.get("provider") and of.get("model") else None
+    turns.keep(state, turn_id=turn_id, conversation=conv["id"], started_at=started, outcome=outcome,
+               model_requested=model(route), model_served=model(served), reply=reply)
 
 
 def _hear_marks(conv, principal, note, note_id):

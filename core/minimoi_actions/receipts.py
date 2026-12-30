@@ -21,6 +21,8 @@ import re
 import secrets
 from uuid import UUID, uuid4
 
+from core import stop as _stop
+
 from .context import ActionContext, ActionContractError, _identifier, served_action_environment
 from .requests import ToolRequest
 
@@ -200,12 +202,20 @@ class ReceiptStore:
             row, _ = self._row(cur, scope)
             return self._public(row)
 
+    @staticmethod
+    def _not_stopped(scope, worker_id):
+        """A stop bars a new effect here, at its claim and again as it goes out. Reconciling and finishing stay open."""
+        barred = _stop.reason(work=(scope[2],), seat=(scope[0], worker_id))
+        if barred is not None:
+            raise ActionContractError(barred)
+
     def claim(self, conn, principal, environment, operation_id, worker_id, *, mode='execute', seconds=30, authority=None):
         scope = _scope(principal, environment, operation_id)
         if (not _identifier(worker_id) or mode not in ('execute', 'reconcile')
                 or type(seconds) is not int or not 1 <= seconds <= 30):
             raise ActionContractError('receipt_claim_invalid')
         if mode == 'execute':
+            self._not_stopped(scope, worker_id)
             self._authorize(conn,scope,authority)  # grant before receipt lock
         with _cursor(conn) as cur:
             row, now = self._row(cur, scope)
@@ -250,6 +260,7 @@ class ReceiptStore:
             raise ActionContractError('receipt_lease_invalid')
         if lease.mode != 'execute':
             raise ActionContractError('receipt_dispatch_refused')
+        self._not_stopped((lease.principal_id,lease.environment,lease.operation_id), lease.worker_id)
         self._authorize(conn,(lease.principal_id,lease.environment,lease.operation_id),authority)
         with _cursor(conn) as cur:
             scope, row = self._leased(cur, lease)

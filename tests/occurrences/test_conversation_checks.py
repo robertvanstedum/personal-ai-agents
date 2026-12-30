@@ -23,7 +23,7 @@ def test_only_delivered_words_on_each_page(reader, source, monkeypatch):
     calls = []
 
     class Record:
-        def one(self, actor, number):
+        def one(self, actor, number, page=1):
             calls.append((actor, number))
             return dict(row(7, source=source, body=body), body=body)
 
@@ -63,7 +63,7 @@ def test_negation_is_only_a_location_and_repeats_are_bounded():
 
 def test_missing_original_produces_no_questions():
     class Record:
-        def one(self, actor, number):
+        def one(self, actor, number, page=1):
             return None
 
     with pytest.raises(LookupError):
@@ -82,7 +82,7 @@ def test_missing_original_produces_no_questions():
 ], ids=["joint", "negated", "owner-only", "substring", "decision-only", "exchange", "separate-pages"])
 def test_decision_note_is_a_question_only(reader, source, body, shown):
     class Record:
-        def one(self, actor, number):
+        def one(self, actor, number, page=1):
             return dict(row(7, source=source, body=body), body=body)
 
     lines, facts = reading.one(Record(), reader, 7)

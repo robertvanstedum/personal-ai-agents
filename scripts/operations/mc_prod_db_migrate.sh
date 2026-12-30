@@ -90,6 +90,18 @@ MIGRATIONS=(
   # record both partners read. Both only add; both before the Mac's sync is told to send exchanges whole.
   core/supervision/sql/005_exchanges_whole.sql
   core/occurrences/sql/001_occurrences.sql
+  # Pillar 2 cube, slice 1: who wrote each occurrence, beside the record. Only adds; after 001, whose table it names.
+  core/occurrences/sql/002_callers.sql
+  # Slice 2: the server's own events. Widens two of 001's lists and adds two tables; after 001.
+  core/occurrences/sql/003_producers.sql
+  # Slices 2b and 5: what is owed, and the dated status. Only adds; after 003, whose expected_sources the status reads.
+  core/occurrences/sql/004_obligations_and_status.sql
+  # Slice 6: warnings and incidents. Only adds.
+  core/occurrences/sql/005_warnings.sql
+  # Slice 3: who opened which original. Only adds.
+  core/occurrences/sql/006_read_audit.sql
+  # Slice 4: one row for each partner turn. Only adds.
+  core/occurrences/sql/007_turn_records.sql
   # The partnership worker's: after everything else, 002 then 003 (DispatcherStore needs 002's columns).
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql

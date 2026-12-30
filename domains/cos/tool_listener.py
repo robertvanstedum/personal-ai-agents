@@ -86,7 +86,8 @@ def _occurrence(wanted, offset, on_delivery=None, *, preview=False):
     number, listing = wanted
     try:
         record = occurrences.record()
-        lines, facts = (reading.unshown(record, "cos", on_delivery=on_delivery, preview=preview) if listing else
+        lines, facts = (reading.listed(record, "cos", listing, offset if type(offset) is int else 1,
+                                       on_delivery=on_delivery, preview=preview) if listing else
                         reading.one(record, "cos", number, offset if type(offset) is int and offset > 0 else 0))
     except LookupError:
         if on_delivery is not None:

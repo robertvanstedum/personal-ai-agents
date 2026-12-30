@@ -9,6 +9,7 @@ Configuration (key, environment and nonce file, or every signed write is refused
   COS_OWNER_ASSERTION_KEY_FILE      the portal's key, one line ``<kid>:<secret>``: may sign owner:<id> for any gated
                                     write, and service:mc for /chat and MC's reply path only
   COS_TELEGRAM_ASSERTION_KEY_FILE   optional, the Telegram bot's own key: may sign service:telegram for /chat only
+  COS_EVENT_ASSERTION_KEY_FILE      optional, the Design/Dev agent's own key: may sign service:design-dev for /event only
   COS_OWNER_ASSERTION_ENV           the environment name both sign for (dev, staging, production)
   COS_OWNER_ASSERTION_NONCE_FILE    SQLite file for spent nonces (the CoS data volume)
 Each key may sign only the subjects and paths mapped to it here, on the server (F2 design v0.3 D4): a valid MAC from
@@ -28,6 +29,7 @@ AUDIENCE = "cos-owner"
 HEADER = "X-Portal-Owner-Assertion"
 SUBJECT_PREFIX = "owner:"
 SERVICE_PREFIX = "service:"
+EVENT_SUBJECT = "service:design-dev"             # Guild's Design/Dev agent (domains/guild/agents/dev_agent.py)
 MC_REPLY_PATH = "/internal/cos/v1/mc-reply"      # MC's answer to a send through CoS (domains/cos/mc_send.py)
 
 
@@ -40,10 +42,15 @@ def _telegram_may(subject, path):
     return subject == "service:telegram" and path == "/chat"
 
 
+def _event_may(subject, path):
+    return subject == EVENT_SUBJECT and path == "/event"
+
+
 def _config(environ):
-    """({kid: (key, may)}, env, spend). Two keys with the same kid are a configuration error: neither is used."""
+    """({kid: (key, may)}, env, spend). Any two keys with the same kid are a configuration error: neither is used."""
     keys = {}
-    for name, may in (("COS_OWNER_ASSERTION_KEY_FILE", _portal_may), ("COS_TELEGRAM_ASSERTION_KEY_FILE", _telegram_may)):
+    for name, may in (("COS_OWNER_ASSERTION_KEY_FILE", _portal_may), ("COS_TELEGRAM_ASSERTION_KEY_FILE", _telegram_may),
+                      ("COS_EVENT_ASSERTION_KEY_FILE", _event_may)):
         key = PA.load_key(environ.get(name))
         if key is None:
             continue

@@ -887,7 +887,32 @@ def _with_happened(told, *, keep=True):
             happened.settle(arrived)
         if told is not None:
             told.settle(arrived)
-    return Told("\n\n".join(part for part in (happened.text, told.text if told is not None else "") if part), settle)
+    both = Told("\n\n".join(part for part in (happened.text, told.text if told is not None else "") if part), settle)
+    both.happened = happened                    # what the turn record reads (core/cube/turns.py)
+    return both
+
+
+def _keep_turn(state, binding, started, *, result=None, turn_id=None, conversation_id="owner") -> None:
+    """The cube's turn record (INIT-2026-0038, slice 4). Never a Private or test chat, nor one whose record cannot be read."""
+    from core.cube import turns
+    if state is None or not turns.enabled(turns.TURNS):
+        return
+    try:
+        ref = (binding or {}).get("history")
+        chat = ref.get("conversation_id") if isinstance(ref, dict) else None
+        if chat:
+            kept = _history.conversation(chat) if _history is not None else None
+            if not isinstance(kept, dict) or kept.get("private") or kept.get("uat"):
+                return
+        if result is None and not turn_id:
+            return
+        turns.keep(state, turn_id=result.turn_id if result else turn_id, conversation=chat or conversation_id, started_at=started,
+                   outcome="failed" if result is None else "cut_off" if result.output_limit_reached else "answered",
+                   model_requested=result and result.configured_primary, model_served=(f"{result.served_provider}/{result.model_label}"      # without a provider the label is only the setting
+                                 if result and result.served_provider else None),
+                   reply=result and result.reply)
+    except Exception as exc:
+        log.warning("the turn record was not kept (%s)", type(exc).__name__)
 
 
 def _mc_answers_for(binding: dict) -> str:
@@ -1034,6 +1059,11 @@ def _process_confer_turn(
         if getattr(_backend, "supports_routing_receipts", False)
         else None
     )
+    brought, started = [], datetime.now(timezone.utc)
+
+    def catch_up(of):
+        brought.append(_catch_up_for(of))
+        return brought[-1]
     service = ConferTurnService(
         call_backend=call_backend,
         build_context=_build_confer_context,
@@ -1044,25 +1074,30 @@ def _process_confer_turn(
         get_routing_receipt=receipt_resolver,
         save_reminder=_save_reminder,
         workspace_note=_workspace_note(),
-        catch_up=_catch_up_for,
+        catch_up=catch_up,
         mc_answers=_mc_answers_for,
         recent_chat=_recent_chat,
         said_elsewhere=_said_elsewhere,
         mc_send=_mc_send() if channel == "html_text" else None,
         current_state=_current_state_for,
     )
-    return service.handle(ConferTurnRequest(
-        text=text,
-        channel=channel,
-        conversation_id=conversation_id,
-        request_id=request_id,
-        on_dispatch=on_dispatch,
-        turn_id=turn_id,
-        meeting_context=meeting_context,
-        meeting_scope=meeting_scope,
-        binding=binding,
-        conversation=conversation,
-    ))
+    result = None
+    try:
+        result = service.handle(ConferTurnRequest(
+            text=text,
+            channel=channel,
+            conversation_id=conversation_id,
+            request_id=request_id,
+            on_dispatch=on_dispatch,
+            turn_id=turn_id,
+            meeting_context=meeting_context,
+            meeting_scope=meeting_scope,
+            binding=binding,
+            conversation=conversation,
+        ))
+        return result
+    finally:
+        _keep_turn(brought[-1] if brought else None, binding, started, result=result, turn_id=turn_id, conversation_id=conversation_id)
 
 
 def _request_binding() -> dict | None:
@@ -1844,12 +1879,11 @@ app.register_blueprint(_in_flight_blueprint(
 #   - /internal/...: authenticated by their own service tokens (store, cos-actions, guildhall, gateway receipt);
 #   - voice (managed, direct) and In flight: their own guards check the same assertion and answer in their own words;
 #   - /chat also admits Master Craftsman's CoS client, which the portal signs as service:mc;
-#   - /event is still unauthenticated (Guild agents' notices; their own container has no key yet): a recorded
-#     follow-up, not a decision that it is safe.
+#   - /event admits only Guild's Design/Dev agent, signed with its own key (COS_EVENT_ASSERTION_KEY_FILE). With no key
+#     set up it is closed, and that agent writes its notice to the agenda file instead.
 from domains.cos.owner_assertion import SUBJECT_PREFIX as _OWNER_SUBJECT, verified_subject as _verified_subject
 _SELF_GATED_WRITES = ("/api/realtime-voice/managed/", "/api/realtime-voice/direct/", "/ui/api/in-flight/")
-_UNSIGNED_EVENT_FOLLOW_UP = "/event"
-_SERVICE_WRITES = {"/chat": {"service:mc", "service:telegram"}}   # each key may sign only its own (owner_assertion)
+_SERVICE_WRITES = {"/chat": {"service:mc", "service:telegram"}, "/event": {"service:design-dev"}}   # each key may sign only its own (owner_assertion)
 _WRITE_BODY_CAPS = {"/ui/upload": cos_files.MAX_UPLOAD_BYTES + 1_000_000, "/ui/transcribe": 26_000_000}
 
 
@@ -1858,8 +1892,7 @@ def _signed_writes_only():
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return None
     path = request.path
-    if (path.startswith("/internal/") or path.startswith(_SELF_GATED_WRITES)
-            or path == _UNSIGNED_EVENT_FOLLOW_UP):
+    if path.startswith("/internal/") or path.startswith(_SELF_GATED_WRITES):
         return None
     subject = _verified_subject(max_body=_WRITE_BODY_CAPS.get(path, 1_000_000))
     if subject is not None and subject.startswith(_OWNER_SUBJECT):

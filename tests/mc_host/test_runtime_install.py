@@ -75,7 +75,7 @@ def _sandbox(tmp):
     (bin_ / "launchctl").write_text(LAUNCHCTL)
     for n in ("security", "launchctl"):
         (bin_ / n).chmod(0o755)
-    archive = _git("archive", "HEAD", "core/__init__.py", "core/canonical_json.py", "core/mc_delegation_runner",
+    archive = _git("archive", "HEAD", "core/__init__.py", "core/canonical_json.py", "core/stop.py", "core/mc_delegation_runner",
                    "core/mc_delegation_dispatcher").stdout
     repo.mkdir()
     subprocess.run(["tar", "-x", "-C", str(repo)], input=archive, check=True)
@@ -139,8 +139,9 @@ def test_productions_invocation_differs_from_before_only_by_the_build_arguments(
         "<string>--publish-repo</string><string>robertvanstedum/personal-ai-agents</string>",
         "<string>--publish-credential</string><string>gh</string>"}
     bundles = {k: _tree(v / "home" / "minimoi-runtime" / "runner-prod" / "bundle") for k, v in runs.items()}
-    # INIT-0024 (7 Dec 2026): the dispatcher package imports core/canonical_json.py, so the bundle holds it, and only it, more.
-    assert set(bundles["now"]) - set(bundles["before"]) == {"core/canonical_json.py"}
+    # INIT-0024 (7 Dec 2026): the dispatcher package imports core/canonical_json.py, so the bundle holds it.
+    # INIT-2026-0038 (30 Dec 2026): it also imports core/stop.py. These two, and nothing else, more.
+    assert set(bundles["now"]) - set(bundles["before"]) == {"core/canonical_json.py", "core/stop.py"}
     assert bundles["before"].items() <= bundles["now"].items() and "run_runner.py" in bundles["now"]
     assert not any(p.startswith("core/minimoi_actions") for p in bundles["now"])
     calls = {k: (v / "calls.log").read_text() for k, v in runs.items()}

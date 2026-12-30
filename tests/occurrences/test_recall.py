@@ -182,14 +182,15 @@ def test_follow_exact_continuation_through_both_tools(monkeypatch, reader, body)
     from tests.occurrences.test_occurrences import row
 
     class Record:
-        def one(self, actor, number):
+        def one(self, actor, number, page=1):
             assert actor == reader and number == 7
+            opened.append(page)
             return dict(row(7, body=body), body=body)
 
     monkeypatch.setattr(occurrences, "enabled", lambda: True)
     monkeypatch.setattr(occurrences, "record", lambda: Record())
     cursor = {}
-    pieces = []
+    pieces, opened, expected = [], [], []
     for page in range(4):
         if reader == "mc":
             message, facts = agent_notes_read.occurrence("o-7", **cursor)
@@ -202,12 +203,14 @@ def test_follow_exact_continuation_through_both_tools(monkeypatch, reader, body)
         piece = body[facts["shown_from"]:facts["shown_to"]]
         assert piece and piece in message
         pieces.append(piece)
+        expected.append(facts["shown_from"] // reading.PAGE_CHARS + 1)
         cursor = facts.get("continuation")
         if not cursor:
             break
         key = "start" if reader == "mc" else "offset"
         assert f"with {key} {cursor[key]}." in message
     assert "".join(pieces) == body
+    assert opened == expected and opened[0] == 1                     # the part on the audit row is the part that was read
 
 
 def test_no_cursor_beyond_tool_range():

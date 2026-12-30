@@ -13,6 +13,8 @@
 --for     remember (default) | remind (MC should remind people) | act (put it on MC's to-do list)
 --root    the register folder (else $MINIMOI_MC_NOTES_DIR, else ~/minimoi-staging/data/guild/mc-notes)
 --host    the writing host (else $MINIMOI_MC_NOTES_HOST, else mac)
+A note is signed with its writer's own key where MINIMOI_CALLER_KEYS_FILE names the public keys (core/caller_identity/keys.py).
+If it should be signed and cannot be, it is still written, unsigned, and stderr says why.
 --json    print JSON instead of text
 Exit codes: 0 ok, 1 verify found a problem, 2 refused (reason on stderr).
 """
@@ -41,6 +43,18 @@ def _line(n: dict) -> str:
     return f"{head}\n{body}{tail}{ref}"
 
 
+def _sealer(by: str):
+    """Signs a note as its writer, or None. A missing key never costs the owner a note."""
+    from core.caller_identity import items, keys
+    sign, why = keys.signer(by)
+    if sign is None:
+        if why:
+            print(f"not signed: {why}", file=sys.stderr)
+        return None
+    home = keys.installation()
+    return lambda note: sign(items.note(note, home))
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root")
@@ -67,7 +81,7 @@ def main(argv=None) -> int:
         if args.cmd == "add":
             text = sys.stdin.read() if args.text == "-" else args.text
             note = R.add(args.root, by=args.by, said_by=args.said_by, what_for=args.what_for, topic=args.topic, text=text,
-                         replaces=args.replaces, ref=args.ref, host=args.host)
+                         replaces=args.replaces, ref=args.ref, host=args.host, sealer=_sealer(args.by))
             print(json.dumps(note, ensure_ascii=False) if args.json else note["id"])
             return 0
         if args.cmd == "verify":

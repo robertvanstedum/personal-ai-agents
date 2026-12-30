@@ -29,6 +29,8 @@ HEAD = ("[From the platform, not Robert's words. What the development team did s
         "author, and nothing here approves anything.]")
 RULE = ("When Robert comes from a talk with a builder, go by this record: say what happened, with its time. Where you saw "
         "only an excerpt, say so or read it whole first. Do not recite the list unasked.")
+WRITERS = ("Where the writer is not proved, say who it is said to be from, not that they wrote it. An item with no such mark "
+           "was not checked.")
 END = {"mc": "[End of what happened]", "cos": "[End of what happened. Robert's message follows]"}
 HINTS = {
     "mc": "To read one whole: minimoi_agent_notes with note set to its reference, such as {ref}. With note o-unshown it "
@@ -84,6 +86,20 @@ def _quoted(row, room=EXCERPT) -> str:
     return f": “{words}” ({mark})"
 
 
+def writer(row) -> str:
+    """How far it is proved that the named writer wrote it. Empty when nothing was checked."""
+    wrote = row.get("wrote")
+    if not wrote:
+        return ""
+    return {"verified": "signed by its writer",
+            "relayed": f"passed on by {name(wrote['caller'])}, writer not proved",
+            "claimed": "unsigned, writer not proved"}[wrote["state"]]
+
+
+def _marked(row) -> str:
+    return f" [{writer(row)}]" if writer(row) else ""
+
+
 def _exchange(rows, now) -> str:
     """One request with what was said on it, oldest first, on one line."""
     rows = sorted(rows, key=lambda r: (r["happened_at"] or r["arrived_at"], r["no"]))
@@ -92,7 +108,7 @@ def _exchange(rows, now) -> str:
     for r in rows:
         entry = r["relations"].get("entry", "message").replace("_", " ")
         who = f"{name(r['author'])} to {name(r['recipient'])}" if entry == "ask" else name(r["author"])
-        parts.append(f"{_times(r, now)} {who}, {entry} (o-{r['no']})" + ("" if entry == "receipt" else _quoted(r)))
+        parts.append(f"{_times(r, now)} {who}, {entry} (o-{r['no']}){_marked(r)}" + ("" if entry == "receipt" else _quoted(r)))
     return f"- request {request}: " + "; ".join(parts)
 
 
@@ -100,8 +116,13 @@ def _note(row, now) -> str:
     own = row["relations"]
     word = ("" if own.get("said_by") in (None, row["author"]) else f" on the word of {name(own['said_by'])}")
     topic = said(own.get("topic"), 80)[0]
-    return (f"- {_times(row, now)} note by {name(row['author'])}{word} (o-{row['no']})"
+    return (f"- {_times(row, now)} note by {name(row['author'])}{word} (o-{row['no']}){_marked(row)}"
             + (f", topic “{topic}”" if topic else "") + _quoted(row))
+
+
+def _event(row, now) -> str:
+    """What the platform itself recorded (producers.py): a release, a job, a guarded action."""
+    return f"- {_times(row, now)} {said(row['sort'], 40)[0]}, recorded by the platform (o-{row['no']})" + _quoted(row)
 
 
 def _file(row, now) -> str:
@@ -157,6 +178,7 @@ def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
     advice = ("Open an exchange for related references. A receipt means pickup. A result can report a blocker. "
               "Check what changed and propose the next step.")
     has_exchange = False
+    writers = len(WRITERS) + 1 if any(r.get("wrote") for r in rows) else 0
     for key in order:
         group = groups[key]
         if key[0] == "file":
@@ -164,8 +186,9 @@ def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
                 continue
             line = _file(group[0], now)
         else:
-            line = _exchange(group, now) if key[0] == "exchange" else _note(group[0], now)
-        reserve = len(advice) + 1 if has_exchange or key[0] == "exchange" else 0
+            line = (_exchange(group, now) if key[0] == "exchange" else
+                    _note(group[0], now) if key[0] == "note" else _event(group[0], now))
+        reserve = (len(advice) + 1 if has_exchange or key[0] == "exchange" else 0) + writers
         # A long first exchange must leave space for its guidance. Only mark the rows that fit.
         if not lines and key[0] == "exchange" and len(line) > MAX_CHARS - 900 - reserve:
             low, high = 1, len(group)
@@ -192,6 +215,8 @@ def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
     out = [HEAD, f"Read at {now:%H:%M} UTC on {now:%d %B %Y}. " + _presence(sources, now), *reversed(lines)]
     if left > 0:
         out.append(f"{left} more arrived and were not shown here, the oldest at {clock(waiting['oldest'], now)} UTC.")
+    if writers:
+        out.append(WRITERS)
     if has_exchange:
         out.append(advice)
     out += [HINTS[reader].format(ref=f"o-{shown[0]}" if shown else "o-1"), RULE, END[reader]]
@@ -204,6 +229,50 @@ def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
     return block, shown
 
 
+def _registry(record, environ):
+    """This host's public keys, or None when no key file is configured here: then nothing is checked, as before. A key
+    file that is configured and cannot be used, or a missing migration, raises: items then wait and nothing is taken
+    in unchecked."""
+    from core.caller_identity import keys
+    known = keys.registry(environ)
+    if known is None:
+        return None
+    if not record.callers_ready():
+        raise RuntimeError("migration 002 is not applied")
+    return known
+
+
+def note_judge(record, environ=None):
+    """Who wrote a note of the register, or None (``_registry``)."""
+    known = _registry(record, environ)
+    if known is None:
+        return None
+    from core.caller_identity import check, items
+    return lambda note: check(known, items.note(note, known.installation), note.get("seal"))
+
+
+def exchange_judge(record, environ=None):
+    """Who wrote a stored exchange of the request ledger, or None (``_registry``). A row stored cut, before exchanges
+    came whole, has no digest of the original: it is judged on the words it holds, and it can only be a claim.
+    The digest came with the row, so words that travelled whole are measured again here before the seal is asked."""
+    known = _registry(record, environ)
+    if known is None:
+        return None
+    from hashlib import sha256
+    from core.caller_identity import REFUSED, Verdict, check, items
+
+    def judge(row):
+        rel, measured = row["rel"] or {}, sha256(row["text"].encode("utf-8", "replace")).hexdigest()
+        if row["sha256"] is not None and not row["cut"] and row["sha256"] != measured:
+            return Verdict(REFUSED, reason="words_changed")
+        return check(known, items.exchange(
+            request_id=row["request_id"], event_id=row["event_key"].split(":", 1)[1], kind=row["kind"], actor=row["actor"],
+            to=row["recipient"], at=row["at"].astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            sha256=row["sha256"] or measured, thread=rel.get("thread"), review_by=rel.get("review_by"),
+            installation=known.installation), rel.get("seal"))
+    return judge
+
+
 def refresh(record, *, notes_root=None, working_root=None, every_s=20.0, clock_s=time.monotonic) -> None:
     """Bring this record up to what the host holds: stored exchanges, the note copy, the working-files index. Each
     source is skipped when this process cannot reach it; another process that can will bring it. At most once in
@@ -213,13 +282,13 @@ def refresh(record, *, notes_root=None, working_root=None, every_s=20.0, clock_s
         return
     _refreshed[key] = clock_s()
     try:
-        record.ingest_exchanges()
+        record.ingest_exchanges(judge=exchange_judge(record))
     except Exception as exc:
         _log.warning("occurrences: exchanges not brought in (%s)", type(exc).__name__)
     if notes_root is not None:
         try:
             from core.mc_notes import register
-            record.ingest_notes(register.all_notes(str(notes_root)))
+            record.ingest_notes(register.all_notes(str(notes_root)), judge=note_judge(record))
         except Exception as exc:
             _log.warning("occurrences: notes not brought in (%s)", type(exc).__name__)
     if working_root is not None:
@@ -253,6 +322,11 @@ def turn(reader, *, environ=None, notes_root=None, working_root=None, record=Non
     """This partner's block for the turn that is starting, or None: switched off, nothing new, or not readable."""
     if record is None and not enabled(environ):
         return None
+    if record is None:
+        from core import cube
+        from core.cube import where
+        if cube.enabled(where.WHERE, environ):       # how things stand in front of what happened (the cube, slice 3)
+            return where.turn(reader, notes_root=notes_root, working_root=working_root, now=now)
     try:
         record = record or open_record()
         if not record.ready():

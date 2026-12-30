@@ -494,6 +494,8 @@ def main():
         sup.loops.start()
         log.info("authority timers up: liveness, sweeper and its watch")
     log.info("supervisor up: check-in every %s min", sup.every // 60)
+    from core.cube import passes
+    passes.start()                                  # what is owed and whether all is well; nothing while its switches are off
     backoff = 5
     try:
         while not _stop:

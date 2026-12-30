@@ -21,7 +21,7 @@ def test_jump_uses_visible_record_and_preserves_original(monkeypatch, reader, so
     calls = []
 
     class Record:
-        def one(self, actor, number):
+        def one(self, actor, number, page=1):
             calls.append((actor, number))
             return dict(row(7, source=source, body=body), body=body)
 
