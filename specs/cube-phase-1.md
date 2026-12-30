@@ -126,3 +126,34 @@ unreadable. Anything else is "cannot say".
 
 **Limits.** Partners read it at their next turn; nothing wakes them. An ask past its review time counts as a known fault,
 so it reaches the owner at once.
+
+## Slice 7 · Stop
+
+`core/stop.py` (one file, so the runner bundles can carry it); the command is `scripts/operations/stop.py`. One JSON file on the host, named by `MINIMOI_STOP_FILE`,
+is the authority. It needs no database, survives a reboot, and is read again each time something asks.
+
+A stop names the whole installation, one piece of work, or one seat (an agent or a runner). It is asked:
+
+| Where | What it bars |
+|---|---|
+| `ReceiptStore.claim` and `dispatch` | A partner action, at its claim and again as it goes out |
+| The delegation dispatcher's `claim` and new effects | A delegated job, and each effect a running job starts |
+| `work_threads.effect_claim` and `effect_start` | A merge, when it is handed out and again just before it runs |
+| The work threads' pass | Asks to the builders. With a stop of the whole installation, none goes out |
+
+A stop also ends running delegated jobs: their runner is told so when it asks. Results, reconciling, cancelling and status
+stay open.
+
+**Fails closed.** A file that is missing or not understood bars all new work, and ends none that is running. A stop that
+cannot be written, on a full disk for one, moves the file aside, which has the same effect, and says so.
+
+**Never says "stopped" too early.** `stop.standing` says "cancellation pending" while anything sent out has no result.
+
+**Switching on.** `stop.py --file F create`, mount the FOLDER that holds it read-only (a mounted single file would not see
+a replaced one), then `MINIMOI_STOP_FILE` on the portal, Master Craftsman's tools and the delegation authority.
+
+**Limits.**
+- An ask a builder already holds is not recalled.
+- A merge that has started cannot be called back, and `standing` names merges as not read.
+- Supervision decisions and the task service do not ask yet. Neither carries out an effect itself.
+- One file is the only authority. There is no copy in the database, so the two can never disagree.

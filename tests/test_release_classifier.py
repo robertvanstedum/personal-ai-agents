@@ -235,6 +235,10 @@ BACKEND_IMPORT_EXPECTED = {
     # MC's live-status reading checks staging's delivery record with core.jobs.health (issue 952). It is loaded by the
     # portal only, which any core/jobs change rebuilds.
     "core/mc_tools/readings.py": ("core.jobs.health",),
+    # The cube (INIT-2026-0038): job reports become events, and the outside signal's address. Both run in the portal image
+    # only (the portal and the supervisor), which any core/jobs change rebuilds.
+    "core/occurrences/producers.py": ("core.jobs.health",),
+    "core/cube/warn.py": ("core.jobs.deadman",),
     "core/meeting_care.py": ("utils.credential_scrub",),   # read by the portal and cos-scheduler, which that file rebuilds
     "core/morning/record.py": ("utils.credential_scrub",),   # in the portal image, which any utils change rebuilds
     # Pure Board text policy moved from the portal; all classified Guild consumers ship utils.

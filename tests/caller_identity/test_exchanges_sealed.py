@@ -75,6 +75,22 @@ class Ledger(unittest.TestCase):
         for due, state in (("20261231T180000Z", "verified"), ("20270131T180000Z", "refused"), (None, "refused")):
             self.assertEqual(check(known, items.exchange(review_by=due, **item), ask["rel"]["seal"]).state, state)
 
+    def test_the_ledger_works_where_only_its_own_folder_is_installed(self):
+        """install_grok_responder_dev.sh copies core/__init__.py and core/agent_requests, nothing else of core."""
+        import shutil
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as app:
+            os.makedirs(app + "/core/agent_requests")
+            shutil.copy(ROOT / "core/__init__.py", app + "/core/")
+            for path in (ROOT / "core/agent_requests").glob("*.py"):
+                shutil.copy(path, app + "/core/agent_requests/")
+            probe = ("import sys; sys.path.insert(0, sys.argv[1])\n"
+                     "from core.agent_requests import ledger\n"
+                     "assert ledger._sealed({'a': 1}, actor='grok', words='x') == {'a': 1}\n")
+            out = subprocess.run([sys.executable, "-I", "-c", probe, app], capture_output=True, text=True, cwd=app, env={})
+        self.assertEqual(out.returncode, 0, out.stderr[-1500:])
+
     def test_with_no_key_file_the_ledger_is_as_before(self):
         with mock.patch.dict(os.environ):
             os.environ.pop(keys.FILE, None)

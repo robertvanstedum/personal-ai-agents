@@ -155,6 +155,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
 
+from core import stop as _halt
 from core.mc_delegation_dispatcher import cards as card_mod, snapshot as snap
 from core.mc_delegation_runner import census as census_mod, envelope as env_mod
 
@@ -1154,8 +1155,11 @@ class DispatcherStore:
 
     def claim(self, runner_id, capabilities, *, protocol=1, claim_id=None, held=None):
         if self._protocol(protocol, (claim_id, held)):
+            barred = _halt.reason(seat=(runner_id,))      # a stop: this runner is given nothing new
+            if barred is not None:
+                return {"state": "refused", "code": barred} if claim_id is not None else None
             return self._claim_v2(runner_id, capabilities, claim_id, held)
-        actors = list(capabilities.get("cost_enforced_actors") or [])
+        actors = [a for a in capabilities.get("cost_enforced_actors") or [] if _halt.reason(seat=(runner_id, a)) is None]
         scopes = list(capabilities.get("scopes") or [])
         repos = list(capabilities.get("repositories") or [])
         if not actors or not scopes or not repos:
@@ -1220,7 +1224,14 @@ class DispatcherStore:
                 row = self._current(cur, request_id, generation, lock=False)
             # Only the owner's Stop reads as cancelled. A lost claim is found by renew() and ends lease_lost, so it is
             # never recorded as a Stop that was not pressed (independent review P3-d).
-            return row is not None and bool(row["cancel_requested"])
+            return row is not None and (bool(row["cancel_requested"]) or self._stop_reached(row))
+
+    @staticmethod
+    def _stop_reached(row) -> bool:
+        """A stop that names this job, its agent, its runner or everything also ends it. A stop file that cannot be read
+        bars new work only: running work is never killed on a guess."""
+        return _halt.reason(work=(row["job_id"], row["request_id"], row.get("card_id")),
+                            seat=(row["actor"], row["runner_id"])) not in (None, _halt.UNREADABLE)
 
     def renew(self, request_id, generation, *, protocol=1, runner_id=None) -> bool:
         if self._protocol(protocol, (runner_id,)):
@@ -3444,6 +3455,8 @@ class DispatcherStore:
             code = self._owner_refusal(row, generation, runner_id)
             if code is None and row["cancel_requested"]:
                 code = "cancel_requested"
+            if code is None:
+                code = _halt.reason(work=(row["job_id"], row["request_id"], row.get("card_id")), seat=(row["actor"], runner_id))
             if code is None:
                 code = self._grant_refusal(cur, row)          # the item's own grant: a revocation refuses at once
             if code is None and (row["reservation"] or {}).get("unit") == "usd":

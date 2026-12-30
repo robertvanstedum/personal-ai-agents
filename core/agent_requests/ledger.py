@@ -225,9 +225,9 @@ def notice(request: dict) -> str:
 def _sealed(entry: dict, **item) -> dict:
     """``entry`` with its writer's seal (core/caller_identity), where this process is set up to sign as that writer.
     Anywhere else the entry is returned as it is: a missing key never stops or changes a ledger command."""
+    if not os.environ.get("MINIMOI_CALLER_KEYS_FILE"):    # asked before the import: a connection installed with this
+        return entry                                      # folder alone (the Grok responder) has no core/caller_identity
     from core.caller_identity import items, keys
-    if not os.environ.get(keys.FILE):
-        return entry
     sign, _why = keys.signer(item["actor"])
     if sign is None:
         return entry

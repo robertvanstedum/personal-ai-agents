@@ -5,11 +5,14 @@ DUP-4 at unit level. Opt-in: a disposable mc12_test_* database (tests/minimoi_ac
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import json
+import os
 from pathlib import Path
 import sys
+import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +21,7 @@ sys.path.insert(0, str(ROOT / "tests" / "minimoi_actions"))
 
 from postgres_fixture_support import DSN, PostgresFixture  # noqa: E402
 
+from core import stop  # noqa: E402
 from core.mc_delegation_dispatcher import production  # noqa: E402
 from core.mc_delegation_dispatcher.store import (Authority, AuthorityRefused, DispatcherStore,  # noqa: E402
                                                  item_subject_digest, parse_at)
@@ -136,6 +140,32 @@ class DispatcherV2(PostgresFixture, unittest.TestCase):
             return self.claim(r)
         with ThreadPoolExecutor(len(runners)) as pool:
             return list(pool.map(go, runners))
+
+    # ── stop (cube slice 7) ──
+    def test_a_stop_hands_out_nothing_new_and_ends_what_runs_but_a_lost_file_ends_nothing(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {stop.FILE: folder + "/stops.json"}):
+            path = os.environ[stop.FILE]
+            stop.create(path)
+            self.beat()
+            first = self.item()
+            self.item()
+            running = self.claim()["envelope"]
+            self.assertEqual(running["request_id"], str(self.row(first)["request_id"]))
+            asked = lambda: self.store.cancel_requested(running["request_id"], running["generation"], protocol=2)  # noqa: E731
+            self.assertFalse(asked())
+            for kind, ident in (("installation", ""), ("seat", "mac-a")):
+                stop.put(path, kind, ident, "owner")
+                self.assertIsNone(self.claim())
+                self.assertEqual(self.store.claim("mac-a", CAPS, protocol=2, claim_id=str(uuid4()), held=[]),
+                                 {"state": "refused", "code": "stopped_" + kind})
+                self.assertTrue(asked())
+                stop.lift(path, kind, ident, "owner")
+            stop.put(path, "work", first, "owner")
+            self.assertTrue(asked())
+            stop.lift(path, "work", first, "owner")
+            os.remove(path)
+            self.assertIsNone(self.claim())                                   # nothing new on a guess
+            self.assertFalse(asked())                                         # and nothing killed on one
 
     # ── the migration ──
     def test_migration_is_additive_and_idempotent(self):
