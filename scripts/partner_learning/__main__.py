@@ -1,5 +1,6 @@
 """Run a local partner exercise. See specs/partner-learning-p2.md, specs/partner-corrections-p2.md,
 specs/partner-tutor-p2.md, specs/partner-transfer-p2.md, specs/partner-competence-p2.md and specs/partner-recovery-p2.md.
+Decision comparison follows specs/partner-decision-trace-p2.md.
 """
 import argparse
 import json
@@ -11,7 +12,7 @@ import sqlite3
 import fcntl
 from datetime import datetime, timezone
 
-from . import competence, corrections, recovery, tutor, transfer
+from . import competence, corrections, recovery, trace, tutor, transfer
 from .opening import opening
 from .continuity import comparison, form, validate
 from .assessment import ROLES, PHASES, template, required, assess, report, policy
@@ -383,6 +384,14 @@ def main():
     sub.add_argument("--include-reply", action="store_true")
     sub.add_argument("reference", type=Path)
     sub.add_argument("edition", type=Path)
+    sub = subs.add_parser("decision-trace")
+    sub.add_argument("role", choices=ROLES)
+    sub.add_argument("decision_id")
+    sub.add_argument("decision_time")
+    sub.add_argument("review_time")
+    sub.add_argument("events", type=Path)
+    sub.add_argument("--permitted", action="store_true", required=True,
+                     help="Confirm current permission to assess the selected work records for this reader")
     sub = subs.add_parser("reconcile")
     sub.add_argument("role", choices=ROLES)
     sub.add_argument("cutoff")
@@ -536,6 +545,11 @@ def _run(root, args):
         view = opening(read(args.edition), args.role, reference, sheet, args.cutoff,
                        include_reply=args.include_reply, source=read(args.source) if args.source else None)
         save(root / f"opening-{args.role}-{stamp}.json", view)
+    elif args.command == "decision-trace":
+        data, summary = trace.compare(load(args.events), args.role, args.decision_id,
+                                      args.decision_time, args.review_time)
+        save(root / f"trace-{args.role}-{stamp}.json", data)
+        save(root / f"trace-{args.role}-{stamp}.md", summary)
     elif args.command == "reconcile":
         evidence = read(args.events)
         view = reconcile(json.loads(evidence), args.role, args.cutoff)
