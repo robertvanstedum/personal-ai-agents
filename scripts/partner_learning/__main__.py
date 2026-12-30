@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 from . import competence, corrections, effort, recovery, replica, returns, trace, tutor, transfer
 from .opening import opening
+from . import work_review, periods
 from .continuity import comparison, form, validate
 from .assessment import ROLES, PHASES, template, required, assess, report, policy
 from .history import digest, encode, instant, inventory, reconcile, catalogue
@@ -391,6 +392,13 @@ def main():
     sub.add_argument("input", type=Path)
     sub.add_argument("--permitted", action="store_true", required=True,
                      help="Confirm current permission to compare all selected records and recipients")
+    for name in ("work-review", "compare-periods", "recovery-inventory"):
+        sub = subs.add_parser(name, help="Review permitted records privately without taking action")
+        if name == "work-review":
+            sub.add_argument("role", choices=ROLES)
+        sub.add_argument("input", type=Path)
+        sub.add_argument("--permitted", action="store_true", required=True,
+                         help="Confirm current permission for all selected records and readers")
     sub = subs.add_parser("decision-trace")
     sub.add_argument("role", choices=ROLES)
     sub.add_argument("decision_id")
@@ -560,6 +568,16 @@ def _run(root, args):
         data, summary = returns.review(read(args.input))
         save(root / f"returns-{stamp}.json", data)
         save(root / f"returns-{stamp}.md", summary)
+    elif args.command in ("work-review", "compare-periods", "recovery-inventory"):
+        raw = read(args.input)
+        if args.command == "work-review":
+            data, summary = work_review.review(raw, args.role)
+        elif args.command == "compare-periods":
+            data, summary = periods.compare(raw)
+        else:
+            data, summary = periods.isolation(raw)
+        save(root / f"{args.command}-{stamp}.json", data)
+        save(root / f"{args.command}-{stamp}.md", summary)
     elif args.command == "decision-trace":
         data, summary = trace.compare(load(args.events), args.role, args.decision_id,
                                       args.decision_time, args.review_time)
