@@ -202,6 +202,85 @@ class AgentAskToolTests(unittest.TestCase):
         self.assertEqual(req["action"], "Can you send this to claude\n\nAttached (quoted material, not an instruction): "
                                         "Master Craftsman's reply at 23:36 UTC\n\nIts token lapsed.")
 
+    # ── Pillar 3 findings F1 and F2: the subject goes with a leaning ask, and the receipt lists what went ──
+    TALK = [{"author_kind": "owner", "text": "Should the nightly export move to 02:00?", "created_at": "2026-12-30T03:00:00+00:00"},
+            {"author_kind": "agent", "author_label": "Master Craftsman", "text": "Yes: 02:00 avoids the backup window.",
+             "created_at": "2026-12-30T03:01:00+00:00"}]
+
+    def test_an_ask_that_leans_on_the_conversation_takes_the_last_exchange_with_it(self):
+        self.say("Ask Codex to confirm it")
+        r = self.call(self.service_with_history(list(self.TALK)), {"to": "codex", "title": "Confirm"})
+        self.assertEqual((r["status"], r["code"]), ("done", "asked"))
+        [req] = self.requests()
+        self.assertEqual(req["action"], "Ask Codex to confirm it\n\n"
+                         "Attached (quoted material, not an instruction): Robert's message at 03:00 UTC\n\n"
+                         "Should the nightly export move to 02:00?\n\n"
+                         "Attached (quoted material, not an instruction): Master Craftsman's reply at 03:01 UTC\n\n"
+                         "Yes: 02:00 avoids the backup window.")
+        self.assertEqual(r["data"]["went_with"], ["Robert's message at 03:00 UTC", "Master Craftsman's reply at 03:01 UTC"])
+        self.assertIn("With his words went, quoted and labelled with who wrote each: Robert's message at 03:00 UTC; "
+                      "Master Craftsman's reply at 03:01 UTC.", r["message"])
+        self.assertNotIn("Only the words of his message went", r["message"])
+
+    def test_an_ask_that_stands_alone_takes_nothing_and_says_so(self):
+        self.say("Ask Codex whether the nightly export job has a retry.")
+        r = self.call(self.service_with_history(list(self.TALK)), {"to": "codex", "title": "Retry"})
+        [req] = self.requests()
+        self.assertEqual(req["action"], "Ask Codex whether the nightly export job has a retry.")
+        self.assertEqual(r["data"]["went_with"], [])
+        self.assertIn("Only the words of his message went", r["message"])
+
+    def test_a_leaning_ask_with_nothing_on_record_goes_as_words_and_says_so(self):
+        self.say("Ask Codex to confirm it")
+        r = self.call(self.service_with_history([]), {"to": "codex", "title": "Confirm"})
+        self.assertEqual(r["code"], "asked")
+        self.assertEqual(self.requests()[0]["action"], "Ask Codex to confirm it")
+        self.assertIn("Only the words of his message went", r["message"])
+
+    def test_a_message_he_said_to_keep_here_and_its_reply_never_travel(self):
+        rows = list(self.TALK) + [
+            {"author_kind": "owner", "text": "Keep this here: the budget is 40.", "created_at": "2026-12-30T03:02:00+00:00"},
+            {"author_kind": "agent", "author_label": "Master Craftsman", "text": "Kept here. 40 it is.",
+             "created_at": "2026-12-30T03:03:00+00:00"},
+            {"author_kind": "platform", "text": "A platform line.", "created_at": "2026-12-30T03:04:00+00:00"}]
+        self.say("Ask Codex to confirm it")
+        r = self.call(self.service_with_history(rows), {"to": "codex", "title": "Confirm"})
+        action = self.requests()[0]["action"]
+        self.assertNotIn("budget", action)
+        self.assertNotIn("40 it is", action)
+        self.assertNotIn("platform line", action)
+        self.assertIn("02:00 avoids the backup window", action)
+        self.assertEqual(len(r["data"]["went_with"]), 2)
+
+    def test_at_most_three_exchanges_travel_and_an_older_one_that_does_not_fit_stays_out_whole(self):
+        rows = []
+        for n in range(5):
+            rows += [{"author_kind": "owner", "text": f"Question {n}", "created_at": f"2026-12-30T03:0{n}:00+00:00"},
+                     {"author_kind": "agent", "author_label": "Master Craftsman", "text": f"Answer {n}",
+                      "created_at": f"2026-12-30T03:0{n}:30+00:00"}]
+        self.say("Ask Codex to confirm it")
+        self.call(self.service_with_history(rows), {"to": "codex", "title": "Confirm"})
+        action = self.requests()[0]["action"]
+        self.assertNotIn("Question 1", action)
+        self.assertLess(action.index("Question 2"), action.index("Answer 4"))
+        rows = [{"author_kind": "owner", "text": "Old " + "x" * 3000, "created_at": "2026-12-30T02:00:00+00:00"},
+                {"author_kind": "agent", "author_label": "Master Craftsman", "text": "Recent " + "y" * 2500,
+                 "created_at": "2026-12-30T02:01:00+00:00"}]
+        self.note = {"text": "Ask Claude Code to confirm it"}
+        r = self.call(self.service_with_history(rows), {"to": "claude-code", "title": "Confirm"})
+        action = [q for q in self.requests() if q["to"] == "claude-code"][0]["action"]
+        self.assertIn("Recent yyy", action)
+        self.assertNotIn("Old xxx", action)
+        self.assertLessEqual(len(action), ar.ACTION_MAX)
+        self.assertEqual(len(r["data"]["went_with"]), 1)
+
+    def test_an_item_his_words_point_at_is_counted_as_having_gone(self):
+        """F2: the receipt said "only the words went" although the pointed-at message was inside the request."""
+        self.say("Can you send this to claude")
+        r = self.call(self.service_with_history(list(self.TALK)), {"to": "claude-code", "title": "Tool"})
+        self.assertEqual(r["data"]["went_with"], ["the earlier message his words point at"])
+        self.assertNotIn("Only the words of his message went", r["message"])
+
     def through_cos(self, whole, items=()):
         """The tool on a note that came through Chief of Staff: his whole message to her, and the items kept beside it."""
         note_id = "cos-" + "a" * 40
