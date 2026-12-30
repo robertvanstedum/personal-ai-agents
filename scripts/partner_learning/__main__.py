@@ -206,9 +206,8 @@ def coach(root, edition):
     """Create private tutor notes, isolated role feedback and a dated receipt after both reviews."""
     reviews = teaching_inputs(root)
     for a, review, result in results(root):
-        if a["phase"] == "first" and policy(a) and (
-                any(flag != "no" for flag in review["critical"].values()) or
-                (result["score"] is None and not result["coaching"])):
+        # Mixed feedback can be usable even without a score. A separate unobserved finding still holds the lesson.
+        if a["phase"] == "first" and policy(a) and tutor.lesson_state(review, result) != "ready":
             raise ValueError("resolve evidence or critical findings before coaching")
     hashes = load(root / "edition.json")["hashes"]
     parts = []
