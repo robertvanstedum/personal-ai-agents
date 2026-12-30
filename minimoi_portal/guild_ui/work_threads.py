@@ -354,9 +354,12 @@ def ask(svc, conv, note, note_id, to, attachment=None, files=None, request_kind=
     def no(who, error, ok=False):
         made.append({"request_id": None, "to": who, "ok": ok, "error": error, "thread": True})
 
+    from .agent_availability import refusal as unavailable       # F4: the same reading the ledger route uses
     for who in dict.fromkeys(to):
         if release.refusal(who):
             no(who, release.refusal(who))
+        elif unavailable(who, svc.root, NAMES):
+            no(who, unavailable(who, svc.root, NAMES))
         elif work_delegation.refusal():
             no(who, work_delegation.refusal())
         elif request_kind == "work" and not work_on():
@@ -1495,10 +1498,14 @@ def presence(svc, asks=()):
         current = _inspect_request(svc.root, request_id(a["work"], a["no"], a["target"]))
         if current and _open(current[1]) and current[1]["stage"] in ("acknowledged", "working"):
             answering.add(a["target"])
+    from .agent_availability import unavailable
+    gone = unavailable(svc.root)
     for who in AGENTS:
         age = ar.armed_age(svc.root, who)
         if release.refusal(who):
             state = "disabled for staging 1.3"
+        elif who in gone:                      # F4: recorded as unable to take work, whatever its connection shows
+            state = f"cannot take work until {gone[who][0]} ({gone[who][1]})"
         elif svc.listening(who):
             state = "answering a question" if who in answering else "connected"
         elif age is None:
