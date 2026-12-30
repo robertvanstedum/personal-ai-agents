@@ -295,12 +295,16 @@ Write directly - no preamble."""
         
         output_path = output_dir / f"{hash_id}-{slug}.md"
         
+        # A Dive started from this Scan learns the article's date from here.
+        published = str(article_data.get('published') or '').strip()
+        published_line = f"**Published:** {published}  \n" if published else ''
+
         # Build markdown document
         markdown = f"""# {article_data['title']}
 
 **Source:** {article_data['source']}  
 **URL:** {article_data['url']}  
-**Date:** {today}  
+{published_line}**Date:** {today}  
 **Hash ID:** {hash_id}
 
 ## Your Interest

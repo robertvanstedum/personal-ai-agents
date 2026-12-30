@@ -2,13 +2,23 @@
 import re as _re
 import html as _html_lib
 
+def review_incomplete(ch: dict) -> bool:
+    """True when the challenger review of a dive did not finish. Records written before the flag existed show it
+    by points that were neither accepted nor rejected, which a finished review never leaves."""
+    if 'review_complete' in ch:
+        return not ch['review_complete']
+    return bool(ch.get('challenge_points')) and not ch.get('accepted_count') and not ch.get('rejected_count')
+
+
 def render_challenger(ch: dict) -> str:
     """Build the challenger process section HTML for a dive page.
     Returns empty string when show_process is false or challenger is disabled.
+    An unfinished review is headed as such, and its points carry no verdict.
     """
     if not ch.get('show_process') or not ch.get('enabled'):
         return ''
 
+    unfinished      = review_incomplete(ch)
     points          = ch.get('challenge_points', [])
     accepted_count  = _html_lib.escape(str(ch.get('accepted_count', 0)))
     rejected_count  = _html_lib.escape(str(ch.get('rejected_count', 0)))
@@ -27,7 +37,7 @@ def render_challenger(ch: dict) -> str:
         accepted     = p.get('accepted', False)
         border_color = '#C68A5E' if accepted else '#888'
         label_color  = '#C68A5E' if accepted else '#888'
-        mark         = '✓' if accepted else '✗'
+        mark         = 'Not decided:' if unfinished else '✓' if accepted else '✗'
         ptype        = _html_lib.escape(p.get('type', '').replace('_', ' '))
         desc         = _html_lib.escape(p.get('description', ''))
         impact_note  = ' · high impact' if p.get('impact') == 'high' else ''
@@ -45,15 +55,22 @@ def render_challenger(ch: dict) -> str:
         if key_change else ''
     )
 
+    if unfinished:
+        heading = 'Challenger review did not complete'
+        counts  = f'({len(points)} points raised · none decided · the text above is the first draft)'
+    else:
+        heading = 'Challenger review'
+        counts  = f'({len(points)} points · {accepted_count} accepted · {rejected_count} rejected)'
+
     return (
         '<div class="challenger-process" '
         'style="margin-top:2rem;border-top:1px solid #C68A5E44;">\n'
         '  <details>\n'
         '    <summary style="cursor:pointer;padding:0.75rem 0;color:#C68A5E;'
         'font-size:0.85rem;letter-spacing:0.05em;text-transform:uppercase;">\n'
-        f'      Challenger review\n'
+        f'      {heading}\n'
         f'      <span style="color:#888;font-weight:normal;text-transform:none;letter-spacing:0;">'
-        f'({len(points)} points · {accepted_count} accepted · {rejected_count} rejected)'
+        f'{counts}'
         f'</span>\n'
         '    </summary>\n'
         '    <div style="padding:0.75rem 0 1rem 0;font-size:0.9rem;line-height:1.6;">\n'

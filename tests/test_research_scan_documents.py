@@ -48,13 +48,13 @@ def test_directions_are_ordered_unique_and_bounded(operations):
     assert targets == ['Interest', 'Focus'] + [f'Question {i}?' for i in range(4)]
 
 
-def test_session_bounds_findings_and_sources_but_preserves_reviewed_count(operations):
+def test_session_bounds_findings_keeps_every_source_and_counts_none_as_read(operations):
     dd = {'title': 'Title', 'analysis_html': ''.join(f'<h3>{i}. Heading</h3><p>A sufficiently long synthetic paragraph provides the evidence for finding {i}.</p>' for i in range(1, 9)),
           'bibliography': [{'title': f'Source {i}', 'url': f'https://example.test/{i}'} for i in range(12)]}
     session = operations('build_session')(dd, 'abc12', 'topic')
-    assert 'sources_reviewed: 12' in session
+    assert 'sources_reviewed: 0' in session and 'reading_suggested: 12' in session
     assert '- 5. Heading:' in session and '- 6. Heading:' not in session
-    assert '[10] example.test.' in session and '[11]' not in session
+    assert '[10] example.test.' in session and '[12] example.test.' in session
 
 
 def test_route_exports_retain_the_shared_operations():
