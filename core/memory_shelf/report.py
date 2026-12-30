@@ -42,7 +42,7 @@ ROLES = ("human", "assistant", "system", "coordination")
 MANUAL_PROVIDERS = frozenset({"claude-ai", "grok", "chatgpt", "paste"})
 LABELS = {"claude-code": "Claude Code", "codex": "Codex", "rooms": "Rooms", "claude-ai": "Claude.ai export",
           "grok": "Grok export", "chatgpt": "ChatGPT export", "paste": "Pastes", "minimoi-mc": "Master Craftsman",
-          "minimoi-cos": "Chief of Staff"}
+          "minimoi-cos": "Chief of Staff", "grok-build": "Grok Build"}
 STATES = ("current", "watch", "off", "unknown")
 _SAFE = re.compile(r"^[A-Za-z0-9_:.+\- ]{0,100}$")
 _TOKEN = re.compile(r"[^A-Za-z0-9_:.+-]")

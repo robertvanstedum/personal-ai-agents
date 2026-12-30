@@ -129,14 +129,14 @@ def with_time(attrs: dict | None, at: str | None) -> dict | None:
 # misattribution, it is only dated by its start, and holding it would drop every record whose source is gone (Claude Code
 # prunes old session files) from retrieval for good.
 NORMALIZER_VERSION = {"claude-code": 3, "codex": 5, "rooms": 1, "claude-ai": 3, "grok": 2, "chatgpt": 2, "paste": 1, "minimoi-mc": 2,
-                      "minimoi-cos": 1}
+                      "minimoi-cos": 1, "grok-build": 1}
 DEFAULT_NORMALIZER = 1                      # a record or state entry written before versions existed
 # The lowest normalizer version whose current editions are fit for retrieval (read by core/memory_index/policy.py). A record
 # below it is held (awaiting_reprocess) and never indexed, so legacy misattributed text cannot reach retrieval. Owned here:
 # bump it when a parser change makes older editions unfit (Claude Code 2: human origin; Codex 3: approval traffic and
 # handoffs typed; Claude.ai 2: attachment text out of the dialogue). An unknown provider is not in the table: held.
 RETRIEVAL_MIN_NORMALIZER = {"claude-code": 2, "codex": 3, "claude-ai": 2, "grok": 1, "chatgpt": 1, "paste": 1, "rooms": 1, "canary": 1,
-                            "minimoi-mc": 1, "minimoi-cos": 1}
+                            "minimoi-mc": 1, "minimoi-cos": 1, "grok-build": 1}
 
 
 @dataclass(frozen=True)
