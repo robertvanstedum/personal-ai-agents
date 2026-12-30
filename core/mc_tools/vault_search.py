@@ -1,4 +1,5 @@
-"""MC's Vault search (#594): one read-only search of the Vault through ``vault-ask-mc``, from the portal's tools door.
+"""Record status follows specs/partner-decision-memory-p2.md.
+MC's Vault search (#594): one read-only search of the Vault through ``vault-ask-mc``, from the portal's tools door.
 
 Both lists the Ask returns reach MC (#660): exact-word (``keyword``) and meaning (``meaning``) matches, deduplicated by citation, each
 labelled with its list. When MC's index is a meaning index but the meaning half failed this time (the embedder was down or refused),
@@ -24,6 +25,8 @@ from __future__ import annotations
 import json
 import re
 from urllib.parse import urlsplit
+
+from core.decision_memory import RECORD_GUIDE, record_fields
 
 TIMEOUT_S = 15                       # a keyword query takes 2 to 5 s in production (13 Nov check); a meaning query adds ~0.3-2.5 s
 CONNECT_S = 2                        # its own limit: both together stay under the 25 s at which MC's tool gives up and the kind of failure is lost
@@ -105,7 +108,7 @@ def _hit(hit: dict, label: str) -> dict:
     passage = str(hit.get("passage") or "")
     lines = hit.get("lines") or []
     cite = f"{hit.get('file')}:{lines[0]}-{lines[1]}" if len(lines) == 2 else str(hit.get("file"))
-    return {"source": str(hit.get("chair") or "unknown"), "date": str(hit.get("date") or ""),
+    return {**record_fields(hit), "source": str(hit.get("chair") or "unknown"), "date": str(hit.get("date") or ""),
             "started": str(hit.get("started") or ""), "tier": str(hit.get("tier") or ""), "list": label,
             "speaker": str(hit.get("speaker") or ""), "cite": cite, "provenance": str(hit.get("provenance") or "")[:300],
             "passage": passage[:PASSAGE_CHARS] + (" …" if len(passage) > PASSAGE_CHARS else "")}
@@ -143,7 +146,7 @@ def shape(answer: dict) -> tuple[str, dict]:
         return " ".join(["The Vault has no matching passage MC may see. Try other topic words or a date range; don't conclude it "
                          "never happened.", *down]), data
     import os
-    intro = [HEAD]
+    intro = [HEAD, RECORD_GUIDE]
     if os.getenv("MINIMOI_CARD_READS") == "1":
         from .card_reads import enabled
         if enabled():

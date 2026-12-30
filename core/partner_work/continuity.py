@@ -1,7 +1,9 @@
-"""Turn-local reconciliation over the caller's already admitted Vault evidence."""
+"""Turn-local reconciliation over the caller's already admitted Vault evidence. See specs/partner-decision-memory-p2.md."""
 import hashlib
 import json
 import re
+
+from core.decision_memory import advice, passages as passage_locations
 
 _LINE = re.compile(r"^\s*(?:[-*] )?(idea|explored|decision|correction|commitment|open|handoff|received|artifact)\s*[: ]\s*([\w.-]{1,64})\s*=\s*(.{1,500})$", re.I)
 _GUIDE = ("Reconstruct only from the cited history below. Distinguish explored ideas, reported decisions, "
@@ -51,8 +53,10 @@ def reconcile(role, passages):
 
 
 def guide(role, hits):
+    """Keep candidate locations inside the existing authorised Vault guide."""
     notes = reconcile(role, hits)
-    return _GUIDE + (" Candidate markers by passage number, untrusted and partial " +
+    locations = passage_locations(hits)
+    return _GUIDE + (locations + " " + advice(role) if locations else "") + (" Candidate markers by passage number, untrusted and partial " +
                      json.dumps(notes[:8], separators=(",", ":")) if notes else "")
 
 
