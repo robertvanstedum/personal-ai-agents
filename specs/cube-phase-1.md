@@ -170,3 +170,29 @@ a replaced one), then `MINIMOI_STOP_FILE` on the portal, Master Craftsman's tool
 **Who wrote it, as partners see it.** Beside each checked item: signed by its writer; passed on by a named sender, writer
 not proved; or unsigned, writer not proved. An item with no mark was not checked. The same in the block on a turn, in the
 list of what was not shown, and when one item is opened.
+
+## Slice 3 · Where things stand, and opening an original
+
+**`where`** (`core/cube/where.py`, `MINIMOI_CUBE_WHERE`). In front of what both partners already get at the start of a turn:
+whether this installation is well and since when it was checked, what is waiting for a result with what is overdue first,
+then what happened since they last read, as before. Up to 1,200 characters in front of the 3,600 there were.
+
+- One function for both partners, reached through `told.turn`, so neither has its own version.
+- **Unknown is never silence.** A part that cannot be read is named as not read. With the whole record out of reach the
+  partner is told that, where before it was told nothing. A check older than 15 minutes counts as unknown, and the list
+  of what is owed is then not repeated.
+- What a partner may not see leaves no line, count or reference. Both the obligation and the ask itself are checked.
+- Only an answered turn moves the partner's place. A preview never does.
+
+**`o-open`** lists everything waiting for a result, twenty at a time. It works in the two read tools the partners already
+have: `minimoi_agent_notes` (note) and `cos_shared_lookup` (open).
+
+**`read`** is `o-<number>` in those same tools, as before. Added: migration `006` records each opening, with who, which,
+which part, and served, absent or denied. A partner is not told absent from denied. Nothing is served unless it is recorded.
+
+**Limits.**
+- The status reasons count asks without saying whose, so a count could include one a partner may not see. Today every ask
+  is readable by both.
+- `owner_words` in the contract is not built.
+- Only typed turns were tested. Whether a voice turn should carry this block is open.
+

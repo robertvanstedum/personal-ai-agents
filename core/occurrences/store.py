@@ -338,9 +338,9 @@ class Occurrences:
             return cur.rowcount
         return self._run(q)
 
-    def one(self, reader, no) -> dict | None:
+    def one(self, reader, no, page=1) -> dict | None:
         """One occurrence whole, for a partner allowed to see it, and the fact that it opened it. None: not there, or
-        not this partner's to see; the two are not told apart."""
+        not this partner's to see; the partner is not told which, and guild.read_audit is (where migration 006 is)."""
         _reader(reader)
 
         def q(cur):
@@ -350,5 +350,10 @@ class Occurrences:
             if row is not None:
                 cur.execute("INSERT INTO guild.occurrence_opened (reader, no) VALUES (%s, %s)", (reader, no))
                 self._with_writer(cur, [row])
+            cur.execute("SELECT to_regclass('guild.read_audit') IS NOT NULL AS there")
+            if cur.fetchone()["there"]:              # in the same transaction: nothing is served that is not on record
+                cur.execute("""INSERT INTO guild.read_audit (reader, ref, page, outcome) VALUES (%(r)s, 'o-' || %(no)s, %(page)s,
+                    CASE WHEN %(got)s THEN 'served' WHEN EXISTS (SELECT 1 FROM guild.occurrences WHERE no = %(no)s)
+                         THEN 'denied' ELSE 'absent' END)""", {"r": reader, "no": no, "page": page, "got": row is not None})
             return row
         return self._run(q)

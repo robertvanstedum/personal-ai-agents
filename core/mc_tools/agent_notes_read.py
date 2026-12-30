@@ -35,7 +35,7 @@ def check(args) -> dict:
     if "note" in args:
         from core.occurrences.reading import parse as occurrence_reference
         if occurrence_reference(args["note"]) is not None and set(args) <= {"note", "start"}:
-            # "o-<number>" or "o-unshown": the record of what happened; start is where to read a long one from
+            # "o-<number>", "o-unshown" or "o-open": the record of what happened; start is where to read a long one from
             return {"note": args["note"], "start": args.get("start", 1)}
         if len(args) > 1:
             raise Refused("tool_arguments_invalid", "With note, give nothing else. Nothing was read.")
@@ -181,7 +181,7 @@ def occurrence(note, start=1, now=None):
     def read():
         record = occurrences.record()
         try:
-            return reading.unshown(record, "mc") if listing else reading.one(record, "mc", number, max(start - 1, 0))
+            return reading.listed(record, "mc", listing, start) if listing else reading.one(record, "mc", number, max(start - 1, 0))
         except LookupError:
             return "missing"
     got = r.read("the record of what happened", read)

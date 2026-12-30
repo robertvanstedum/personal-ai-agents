@@ -155,13 +155,13 @@ class TheBlock(unittest.TestCase):
 class ReadingWhole(unittest.TestCase):
     def test_references(self):
         self.assertEqual(reading.parse("o-1203"), (1203, False))
-        self.assertEqual(reading.parse("o-unshown"), (None, True))
+        self.assertEqual(reading.parse("o-unshown"), (None, "unshown"))
         for other in ("n-20261224T100000Z-1a2b3c", "o-0", "o-", "o-12x", "initiatives/o-1", None, 7):
             self.assertIsNone(reading.parse(other))
 
     def one(self, body, whole=True, chars=None, offset=0):
         class Record:
-            def one(self, reader, number):
+            def one(self, reader, number, page=1):
                 return dict(row(number, body=body, chars=chars, whole=whole, request=RID, entry="ask"), body=body)
         return reading.one(Record(), "mc", 7, offset, NOW)
 
@@ -184,7 +184,7 @@ class ReadingWhole(unittest.TestCase):
 
     def test_not_there_or_not_yours_is_one_answer(self):
         class Record:
-            def one(self, reader, number):
+            def one(self, reader, number, page=1):
                 return None
         with self.assertRaises(LookupError):
             reading.one(Record(), "cos", 9)

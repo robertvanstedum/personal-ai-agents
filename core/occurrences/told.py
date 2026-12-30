@@ -268,6 +268,11 @@ def turn(reader, *, environ=None, notes_root=None, working_root=None, record=Non
     """This partner's block for the turn that is starting, or None: switched off, nothing new, or not readable."""
     if record is None and not enabled(environ):
         return None
+    if record is None:
+        from core import cube
+        from core.cube import where
+        if cube.enabled(where.WHERE, environ):       # how things stand in front of what happened (the cube, slice 3)
+            return where.turn(reader, notes_root=notes_root, working_root=working_root, now=now)
     try:
         record = record or open_record()
         if not record.ready():

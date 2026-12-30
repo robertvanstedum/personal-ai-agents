@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from .told import clock, name, said, writer
 
-REF = re.compile(r"^o-(?:([1-9][0-9]{0,11})|(unshown))$")
+REF = re.compile(r"^o-(?:([1-9][0-9]{0,11})|(unshown|open))$")
 PAGE_CHARS = 12000
 LISTED = 20
 LIST_EXCERPT = 300
@@ -23,9 +23,9 @@ NOT_HERE = "There is no such occurrence for you in this record. Take the referen
 
 
 def parse(reference):
-    """(number or None, True for the unshown list), or None when this is not an occurrence reference."""
+    """(number or None, which list: False, "unshown" or "open"), or None when this is not an occurrence reference."""
     m = REF.match(reference) if isinstance(reference, str) else None
-    return None if m is None else (int(m.group(1)) if m.group(1) else None, bool(m.group(2)))
+    return None if m is None else (int(m.group(1)) if m.group(1) else None, m.group(2) or False)
 
 
 def _head(row, now) -> str:
@@ -45,7 +45,7 @@ def _head(row, now) -> str:
 def one(record, reader, number, offset=0, now=None) -> tuple[list[str], dict]:
     """The lines for one occurrence and its facts. Raises LookupError when it is not there for this partner."""
     now = now or datetime.now(timezone.utc)
-    row = record.one(reader, number)
+    row = record.one(reader, number, page=offset // PAGE_CHARS + 1)
     if row is None:
         raise LookupError
     own, body = row["relations"], row["body"]
@@ -82,6 +82,14 @@ def one(record, reader, number, offset=0, now=None) -> tuple[list[str], dict]:
                      f"{said(row['pointer'], 200)[0]}: say that it was not read.)")
     facts["shown_to"] = end
     return lines, facts
+
+
+def listed(record, reader, which, start=1, now=None) -> tuple[list[str], dict]:
+    """The list a reference names: what was never shown (o-unshown), or what is waiting for a result (o-open)."""
+    if which == "open":
+        from core.cube import where
+        return where.listed(record, reader, start, now)
+    return unshown(record, reader, now=now)
 
 
 def unshown(record, reader, start=1, now=None) -> tuple[list[str], dict]:
