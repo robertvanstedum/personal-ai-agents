@@ -195,3 +195,72 @@ def test_a_withdrawn_default_does_not_stop_a_turn(host):
     _send(host, 1, cid)
     assert _route_sent(host.runtime) == SOL
     assert "Key withdrawn" in _menu(host, cid)["partner_default"]["note"]
+
+
+# ── The named voice and the delivery for MC's calls (specs/partner-voices-2026-12-30.md) ──
+
+def _sound(host, seen, cid=None, **choice):
+    return host.browser.post(f"{API}/mc/partner-settings", headers=write_headers(host.token),
+                            json=keyed(voice_revision=seen, conversation=cid, **choice))
+
+
+def test_a_named_voice_and_a_delivery_never_change_the_model_or_the_provider(host, monkeypatch):
+    cid = _conversation_of(host.browser, _send(host, 0))
+    assert _default(host, GROK_46, 0, cid).status_code == 200 and _model(host, cid, GROK, 0).status_code == 200
+    from core.model_routes import menu as shared
+    def refuse(*_a, **_k):
+        raise AssertionError("a voice name or delivery derived a chat model")
+    monkeypatch.setattr(shared, "check_choice", refuse)
+    before = _menu(host, cid)
+    seen = 0
+    for provider, names in (("openai", ("sage", "echo", None)), ("xai", ("eve", None))):
+        for name in names:
+            for delivery in ("slower", "accent-british", None):
+                saved = _sound(host, seen, cid, voice_name=name, provider=provider, delivery=delivery).get_json()
+                seen += 1
+                assert saved["result"] == "voice_choice_saved" and saved["voice_choice"]["revision"] == seen
+                for key in ("model", "model_revision", "model_options", "partner_default", "voice", "revision"):
+                    assert saved[key] == before[key], (provider, name, delivery, key)
+    _send(host, 1, cid)
+    assert _route_sent(host.runtime) == GROK
+    _send(host, 2, _new_conv(host.browser, host.token))
+    assert _route_sent(host.runtime) == GROK_46
+
+
+def test_voice_name_refusals_change_nothing(host):
+    cid = _new_conv(host.browser, host.token)
+    for choice, status, error in (({"voice_name": "ballad", "provider": "openai"}, 409, "voice_name_reserved"),
+                                  ({"voice_name": "ara", "provider": "xai"}, 409, "voice_name_reserved"),
+                                  ({"voice_name": "eve", "provider": "openai"}, 409, "voice_name_unknown"),
+                                  ({"delivery": "shouting"}, 409, "delivery_unknown"),
+                                  ({"voice_name": "sage"}, 422, "invalid"),
+                                  ({"voice_name": 7, "provider": "openai"}, 422, "invalid"),
+                                  ({"delivery": "slower", "model": None}, 422, "invalid")):
+        r = _sound(host, 0, cid, **choice)
+        assert (r.status_code, r.get_json()["error"]) == (status, error), choice
+    assert _sound(host, "0", cid, delivery="slower").status_code == 422
+    assert _menu(host, cid)["voice_choice"]["revision"] == 0
+    assert _sound(host, 0, cid, delivery="slower").status_code == 200
+    stale = _sound(host, 0, cid, delivery="brisk")
+    assert (stale.status_code, stale.get_json()["error"], stale.get_json()["revision"]) == (409, "voice_choice_changed", 1)
+
+
+def test_a_body_naming_a_voice_is_still_a_voice_change(host):
+    r = host.browser.post(f"{API}/mc/partner-settings", headers=write_headers(host.token),
+                          json=keyed(voice="xai", revision=0, voice_name="eve", provider="xai", voice_revision=0)).get_json()
+    assert r["result"] == "voice_selected" and r["voice_choice"]["revision"] == 0
+
+
+def test_the_menu_offers_the_shown_providers_names_and_the_walks_only_provider(host, monkeypatch):
+    cid = _new_conv(host.browser, host.token)
+    monkeypatch.delenv("MINIMOI_MC_VOICE_PATH", raising=False)
+    view = _menu(host, cid)["voice_choice"]
+    assert view["provider"] == "openai" and view["names"][0]["text"] == "Card default: Marin"
+    assert "do not change them" in view["note"]                          # this host's calls are the older relayed ones
+    assert _sound(host, 0, cid, voice_name="sage", provider="openai").status_code == 200
+    grok = _voice(host.browser, host.token, "xai", 0, conversation=cid).get_json()["voice_choice"]
+    assert grok["provider"] == "xai" and grok["names"][0]["selected"] and "OpenAI keeps Sage." in grok["note"]
+    monkeypatch.setenv("MINIMOI_MC_VOICE_PATH", "realtime")
+    walk = _menu(host, cid)["voice_choice"]
+    assert walk["provider"] == "openai" and next(n for n in walk["names"] if n["selected"])["id"] == "sage"
+    assert "stay on OpenAI" in walk["note"]

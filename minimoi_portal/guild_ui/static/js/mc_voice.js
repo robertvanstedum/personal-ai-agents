@@ -328,6 +328,7 @@ export function initMcVoice(page) {
         setPhase: (phase) => { if (current()) setPhase(phase); },
         saved: showWalkTranscript,
         conversationId: () => page.conversation?.id,
+        voiceRevision: $('[data-partner-voice]')?.dataset?.voiceRevision,
         paint: (role, text) => { if (current()) paintSpoken(role, text); },
         onLost: () => { if (current()) stop('connection_lost', { quiet: true }); },   // 4 Dec: gave up reconnecting
         quiet: quietCheck,                                                         // #799: asks after a long quiet, then ends
@@ -420,7 +421,7 @@ export function initMcVoice(page) {
         setInterval:(fn,ms)=>window.setInterval(fn,ms),clearInterval:(t)=>window.clearInterval(t)});
       handle={stop:reason=>s.end(reason)};
       controller=handle;directSession=mineSession=s;
-      await s.start(selector?.value||direct.default_provider);
+      await s.start(selector?.value||direct.default_provider,selector?.dataset?.voiceRevision);
     } catch (_) {if(current()){stop('failed',{quiet:true});say('Voice unavailable: the voice page could not load. Typing still works.',{loud:true,error:true});}}
     finally {if(current())starting=false;if(!busy()&&selector){selector.disabled=false;delete selector.dataset.callLive;}}
   }

@@ -313,6 +313,7 @@ def _call_just_started(floor) -> bool:
 
 class _MasterCraftsman(DirectVoiceAdapter):
     person = PERSON
+    voice_partner = "mc"
     note_max = NOTE_MAX
     receipts = reveal.RECEIPTS
     store = _FloorStore()
@@ -343,8 +344,12 @@ class _MasterCraftsman(DirectVoiceAdapter):
         """The owner's Voice for MC, kept by MiniMoi (#659): the call is minted on it. Its consults are MC turns of
         the conversation (api._route_snapshot), on the same provider unless he chose another model for it."""
         from core.model_routes.menu import bound_voice
+        return bound_voice(self.voice_settings(user_id), user_id, "mc")
+
+    def voice_settings(self, user_id):
+        """The one settings store for MC (api._partner_settings), the menu's own."""
         from .api import _partner_settings
-        return bound_voice(_partner_settings(self.config.get("services")), user_id, "mc")
+        return _partner_settings(self.config.get("services"))
 
     def owner(self):
         user = self.config["current_user"]() or {}

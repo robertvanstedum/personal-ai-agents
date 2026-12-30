@@ -19,6 +19,9 @@ function rig(answers, extra = {}) {
   const model = el({ children: [], replaceChildren(...nodes) { this.children = nodes; } });
   const parts = { '[data-partner-voice-row]': el(), '[data-partner-voice]': select, '[data-partner-model-row]': el(),
     '[data-partner-model]': model, '[data-partner-model-detail]': el(), '[data-partner-last]': el(), '[data-partner-note]': el(), '[data-partner-voice-lock]': el(),
+    '[data-partner-names-row]': el(), '[data-partner-names-detail]': el(), '[data-partner-call]': el(),
+    '[data-partner-voice-name]': el({ replaceChildren(...nodes) { this.children = nodes; } }),
+    '[data-partner-delivery]': el({ replaceChildren(...nodes) { this.children = nodes; } }),
     '[data-partner-default-row]': el(), '[data-partner-default-set]': el(), '[data-partner-default-clear]': el(), '[data-partner-default-detail]': el() };
   const root = { ownerDocument: doc, querySelector: (s) => (extra.without && s.includes(extra.without) ? null : parts[s] || null) };
   const calls = [], voices = [];
@@ -140,6 +143,65 @@ for (const partner of ['mc', 'cos']) { // a model is chosen for this conversatio
   assert.equal(r.calls[2].body.model, null);
   assert.equal(r.calls[2].body.model_revision, 1);
   assert.equal(r.model.value, '');
+}
+
+// The voice name and the delivery for calls (specs/partner-voices-2026-12-30.md).
+const sound = (partner, name, delivery, revision, more = {}) => view(partner, 'openai', { voice_choice: { provider: 'openai', revision,
+  names: [{ id: null, text: 'Card default: Marin', available: true, reason: null, selected: !name, detail: '' },
+    { id: 'sage', text: 'Sage', available: true, reason: null, selected: name === 'sage', detail: 'Male or female is not recorded for this voice.' },
+    { id: 'ballad', text: 'Ballad · masculine', available: false, reason: "Chief of Staff's own voice", selected: false, detail: '' }],
+  deliveries: [{ id: null, text: 'As the voice card says', selected: !delivery }, { id: 'slower', text: 'Slower', selected: delivery === 'slower' }],
+  note: '' }, last_call: { text: '', at: null }, ...more });
+
+for (const partner of ['mc', 'cos']) { // each is saved alone, with the revision seen, and the voice code finds that revision
+  const r = rig([ok(sound(partner, null, null, 0)), ok(sound(partner, 'sage', null, 1)), ok(sound(partner, 'sage', 'slower', 2)),
+    ok(sound(partner, null, 'slower', 3, { last_call: { text: 'Last call: OpenAI, m, voice Sage · API', at: '2026-12-30T12:00:00Z' } }))]);
+  const name = r.parts['[data-partner-voice-name]'], delivery = r.parts['[data-partner-delivery]'];
+  await r.menu.load();
+  assert.equal(r.parts['[data-partner-names-row]'].hidden, false);
+  assert.deepEqual(name.children.map((o) => [o.value, o.disabled]), [['', false], ['sage', false], ['ballad', true]]);
+  assert.equal(name.children[2].textContent, "Ballad · masculine · not available: Chief of Staff's own voice");
+  assert.equal(r.select.dataset.voiceRevision, '0');
+  assert.equal(r.parts['[data-partner-call]'].hidden, true);
+  name.value = 'sage';
+  await name.fire('change');
+  assert.deepEqual(r.calls[1].body, { voice_name: 'sage', provider: 'openai', voice_revision: 0, conversation: 'c-1', idempotency_key: 'pm-key-0001' });
+  assert.equal(r.parts['[data-partner-note]'].textContent, 'Applies from your next call.');
+  assert.equal(r.parts['[data-partner-names-detail]'].textContent, 'Male or female is not recorded for this voice.');
+  delivery.value = 'slower';
+  await delivery.fire('change');
+  assert.deepEqual(r.calls[2].body, { delivery: 'slower', voice_revision: 1, conversation: 'c-1', idempotency_key: 'pm-key-0001' });
+  assert.equal(r.select.dataset.voiceRevision, '2');
+  name.value = '';
+  await name.fire('change');
+  assert.equal(r.calls[3].body.voice_name, null);
+  assert.match(r.parts['[data-partner-call]'].textContent, /^Last call: OpenAI, m, voice Sage · API, /);
+  assert.equal(r.select.value, 'openai');
+}
+
+{ // a refusal or a change elsewhere: the server's words, then the saved choice; a live call holds both; an older page has neither
+  const r = rig([ok(sound('mc', null, null, 0)), { ok: false, status: 409, body: { error: 'voice_choice_changed', message: 'Changed elsewhere.' } },
+    ok(sound('mc', 'sage', null, 1)), { ok: false, status: 503, body: {} }, ok(sound('mc', 'sage', null, 1))]);
+  const name = r.parts['[data-partner-voice-name]'], delivery = r.parts['[data-partner-delivery]'];
+  await r.menu.load();
+  delivery.value = 'slower';
+  await delivery.fire('change');
+  assert.equal(r.calls[2].method, 'GET');
+  assert.equal(name.value, 'sage');
+  assert.equal(delivery.value, '');
+  name.value = '';
+  await name.fire('change');
+  assert.equal(name.value, 'sage');                                    // not saved: back to what the server last gave
+  assert.equal(r.parts['[data-partner-note]'].textContent, 'The voice name and delivery could not be changed. Nothing changed.');
+  r.select.dataset.callLive = 'true';
+  r.menu.paintLock();
+  assert.deepEqual([name.disabled, delivery.disabled], [true, true]);
+  delete r.select.dataset.callLive;
+  r.menu.setBusy(false);
+  assert.deepEqual([name.disabled, delivery.disabled], [false, false]);
+  const old = rig([ok(sound('cos', null, null, 0))], { without: 'name' });
+  await old.menu.load();
+  assert.equal(old.select.disabled, false);
 }
 
 { // changed on another device: the server's words, then its choice

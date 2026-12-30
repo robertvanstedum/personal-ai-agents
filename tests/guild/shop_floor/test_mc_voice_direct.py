@@ -1449,3 +1449,62 @@ def test_566_a_turn_the_line_gives_up_on_is_said_plainly_and_nothing_was_sent(re
     result = call(r, sid, words="Check with CoS.").get_json()
     assert result["outcome"] == "not_done" and result["error"] == "busy" and result["spoken"] == getattr(direct, "STILL_BUSY", None)
     assert r.turns == [] and calls                               # never sent; refused before anything ran each time
+
+# ── the owner's named voice and delivery (specs/partner-voices-2026-12-30.md) ─────────────────────────────────────────
+
+CARD = {"openai": "marin", "xai": "leo"}
+
+
+def _with_settings(monkeypatch, tmp_path):
+    from core.partner_settings import PartnerSettings
+    r = build(monkeypatch, tmp_path, dict(ON))
+    monkeypatch.setattr("core.realtime_voice.bootstrap.xai_voice.mint_ephemeral_credential", lambda **kw: r.mints.append(kw) or {
+        "provider": "xai", "ephemeral_token": "xai_synthetic", "expires_after_seconds": 300, "model": "m", "session_config": {}})
+    store = PartnerSettings(tmp_path / "settings", "mc")
+    monkeypatch.setattr(api, "_partner_settings", lambda services=None: store)
+    return r, store
+
+
+def _begin(r, provider, **body):
+    return r.client.post(BASE + "/bootstrap", headers=r.headers, json={"persona": "master_craftsman", "provider": provider,
+                                                                  "conversation_id": CID, **body})
+
+
+@pytest.mark.parametrize("provider,name,other", [("openai", "sage", "xai"), ("xai", "eve", "openai")])
+def test_the_call_the_identity_and_the_answer_use_the_owners_choice(monkeypatch, tmp_path, provider, name, other):
+    r, store = _with_settings(monkeypatch, tmp_path)
+    store.set_voice_choice("robert", 0, name=(provider, name), delivery="accent-british")
+    answer = _begin(r, provider, voice_revision=1)
+    assert answer.status_code == 200, answer.get_json()
+    assert r.mints[-1]["voice"] == name == answer.get_json()["voice"] and answer.get_json()["delivery"] == "accent-british"
+    text = r.mints[-1]["instructions"]
+    assert name in text.lower() and "use a British accent" in text and len(text.encode()) <= 24_000
+    assert store.last_call("robert")["voice"] == name and store.last_call("robert")["delivery"] == "accent-british"
+    assert _begin(r, other).status_code == 200 and r.mints[-1]["voice"] == CARD[other]      # a name never crosses providers
+
+
+def test_a_page_with_an_older_voice_choice_is_refused_before_anything_is_minted(monkeypatch, tmp_path):
+    r, store = _with_settings(monkeypatch, tmp_path)
+    store.set_voice_choice("robert", 0, name=("openai", "sage"))
+    stale = _begin(r, "openai", voice_revision=0)
+    assert stale.status_code == 409 and stale.get_json()["error"] == "voice_changed" and r.mints == []
+    assert _begin(r, "openai").status_code == 200                       # a page from before this change sends none
+
+
+def test_unreadable_settings_leave_the_card_default_and_say_so(monkeypatch, tmp_path):
+    r, store = _with_settings(monkeypatch, tmp_path)
+    from core.partner_settings import PartnerSettings
+    def broken(self, owner):
+        raise OSError("disk")
+    monkeypatch.setattr(PartnerSettings, "get", broken)
+    monkeypatch.setattr(PartnerSettings, "keep_call", broken)
+    answer = _begin(r, "openai", voice_revision=3)
+    assert answer.status_code == 200 and r.mints[-1]["voice"] == CARD["openai"]
+    assert "openai voice choice could not be read, using " + CARD["openai"] in answer.get_json()["voice_notices"]
+
+
+def test_a_withdrawn_name_never_stops_a_call(monkeypatch, tmp_path):
+    r, store = _with_settings(monkeypatch, tmp_path)
+    store.set_voice_choice("robert", 0, name=("openai", "gone"), delivery="gone")
+    answer = _begin(r, "openai", voice_revision=1)
+    assert answer.status_code == 200 and r.mints[-1]["voice"] == CARD["openai"] and "voice_notices" not in answer.get_json()

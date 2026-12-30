@@ -27,7 +27,22 @@ import assert from 'node:assert/strict';
 const PATH = new URL('../../core/realtime_voice/static/realtime-voice-controller.js', import.meta.url);
 const BEFORE = '682906489b0b3f9f02cd3df951da6fbaaef74c2aa49927d5905827ea3b8c7f05';     // 93bf00c6, as German loads it today
 const CONTROLLER = [
-  // 30 Dec 2026, a lesson on several models (specs/realtime-model-switching-2026-12-30.md), taken out first: options only
+  // 30 Dec 2026, a partner's named voice (specs/partner-voices-2026-12-30.md), taken out first: the start body may carry the
+  // voice_revision MC's and CoS's pages pass. German and Portuguese pass none, so their body is unchanged.
+  [`    // them, for German and Portuguese. MC and CoS pass onCredential alone, to say which voice speaks.
+`,
+   `    // them, for German and Portuguese. MC and CoS pass none and nothing changes for them.
+`],
+  [`conversation_id, model, prior_turns, voice_revision }) {
+`,
+   `conversation_id, model, prior_turns }) {
+`],
+  [`...(prior_turns ? { prior_turns } : {}),
+          ...(Number.isInteger(voice_revision) ? { voice_revision } : {}) }),
+`,
+   `...(prior_turns ? { prior_turns } : {}) }),
+`],
+  // 30 Dec 2026, a lesson on several models (specs/realtime-model-switching-2026-12-30.md), taken out next: options only
   // realtime-lesson.js passes, the model and prior turns in the start body, released(), and new adapter keys.
   [`import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261230-lesson1";
 import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261230-lesson1";

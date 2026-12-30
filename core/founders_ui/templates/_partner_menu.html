@@ -1,12 +1,18 @@
 {#- The one ⋯ menu body for Master Craftsman and Chief of Staff (#661): the same controls, order and words on both pages,
     in MC's look. Dictate and Private are the page's own buttons (their handlers stay the page's), passed in and placed
-    here. Voice, Model, the Last-answer line and the footnote belong to partner-menu.js, which reads and saves the owner's
-    choices on the server (partner-settings): the Voice for every conversation, the Model for the one shown, and the
-    default Model for every conversation of this partner without its own. The options and all model words come from the server, never from this file. -#}
+    here. The rest belongs to partner-menu.js, which reads and saves the owner's choices on the server (partner-settings):
+    the Voice for every conversation; how this partner's calls sound (the named voice and the delivery,
+    specs/partner-voices-2026-12-30.md); the Model for the conversation shown; and the default Model for every conversation
+    of this partner without its own. The options and all their words come from the server, never from this file. -#}
 {% macro partner_menu(partner, dictate='', private='') -%}
 <div class="partner-menu" data-partner-menu data-partner="{{ partner }}">
   {{ dictate }}
   <label class="partner-menu-voice" data-partner-voice-row hidden><span>Voice</span> <select data-partner-voice aria-label="Voice"><option value="openai">OpenAI</option><option value="xai">Grok</option></select> <small class="partner-menu-lock" data-partner-voice-lock hidden>Locked during a call</small></label>
+  <div class="partner-menu-model partner-menu-names" data-partner-names-row hidden>
+    <label><span>Voice name</span> <select data-partner-voice-name aria-label="Voice name for calls" disabled></select></label>
+    <label><span>Delivery</span> <select data-partner-delivery aria-label="Delivery for calls" disabled></select></label>
+    <p class="partner-menu-model-detail" data-partner-names-detail aria-live="polite" hidden></p>
+  </div>
   <div class="partner-menu-model" data-partner-model-row hidden>
     <label><span>Model</span> <select data-partner-model aria-label="Model for this conversation" disabled></select></label>
     <p class="partner-menu-model-detail" data-partner-model-detail aria-live="polite" hidden></p>
@@ -17,6 +23,7 @@
   </div>
   {{ private }}
   <p class="partner-menu-last" data-partner-last aria-live="polite" hidden></p>
+  <p class="partner-menu-last" data-partner-call aria-live="polite" hidden></p>
   {#- Phone notifications (#787), the same for both twins: core/founders_ui/static/phone-push.js shows it only while the
       portal has push on, with this device's state and its few buttons. #}
   <div class="partner-menu-push" data-push-control hidden>

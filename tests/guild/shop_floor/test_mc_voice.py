@@ -355,3 +355,33 @@ def test_capabilities_carry_the_quiet_check_times(turned, provider, monkeypatch)
     assert client.get(f"{API}/mc/voice/capabilities").get_json()["quiet_check"]["ask_seconds"] == 90
     monkeypatch.setenv("MINIMOI_VOICE_QUIET_ASK_SECONDS", "0")
     assert client.get(f"{API}/mc/voice/capabilities").get_json()["quiet_check"] is None
+
+
+def test_the_walk_speaks_with_the_owners_named_voice_and_delivery(turned, provider, monkeypatch):
+    """specs/partner-voices-2026-12-30.md: the walk uses the same choice as the direct path. It runs on OpenAI, so a Grok name
+    never reaches it, and a page showing an older choice opens nothing."""
+    from core.realtime_voice.providers import openai_realtime
+    from minimoi_portal.guild_ui import api
+    _on(monkeypatch)
+    monkeypatch.setenv("MINIMOI_MC_VOICE_PATH", "realtime")
+    minted = []
+    monkeypatch.setattr(openai_realtime, "mint_ephemeral_credential", lambda **kw: minted.append(kw) or {
+        "ok": True, "provider": "openai", "client_secret": "ek", "expires_at": 1, "model": "stand-in",
+        "requested_model": "asked", "served_model": "served"})
+    client = turned.owner()
+    headers = write_headers(turned.csrf(client))
+    settings = f"{API}/mc/partner-settings"
+    assert client.post(settings, headers=headers, json={"voice_name": "eve", "provider": "xai", "voice_revision": 0,
+                                                        "idempotency_key": "k" * 12}).status_code == 200
+    first = client.post(f"{API}/mc/voice/bootstrap", json={"provider": "openai", "voice_revision": 1}, headers=headers)
+    assert first.status_code == 200 and minted[-1]["voice"] == "marin" == first.get_json()["voice"]
+    assert client.post(settings, headers=headers, json={"voice_name": "sage", "provider": "openai", "delivery": "slower",
+                                                        "voice_revision": 1, "idempotency_key": "m" * 12}).status_code == 200
+    stale = client.post(f"{API}/mc/voice/bootstrap", json={"provider": "openai", "voice_revision": 1}, headers=headers)
+    assert stale.status_code == 409 and stale.get_json()["error"] == "voice_changed" and len(minted) == 1
+    ok = client.post(f"{API}/mc/voice/bootstrap", json={"provider": "openai", "voice_revision": 2}, headers=headers).get_json()
+    assert (minted[-1]["voice"], ok["voice"], ok["delivery"]) == ("sage", "sage", "slower")
+    text = minted[-1]["instructions"]
+    assert "sage" in text.lower() and "Speak a little more slowly than usual" in text and "marin" not in text.lower()
+    assert len(text.encode()) <= 24_000
+    assert client.get(settings).get_json()["last_call"]["text"] == "Last call: OpenAI, served, voice Sage, delivery Slower · API"

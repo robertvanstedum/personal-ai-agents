@@ -229,6 +229,21 @@ for (const partner of ['Master Craftsman', 'Chief of Staff']) {
   assert.deepEqual(await start(), ['Voice is not available in this mode.'], partner);
   assert.equal(reads, 1, partner);
   assert.deepEqual(asked, ['openai', 'xai'], `${partner}: the next start uses the saved provider`);
+
+  // The voice name and delivery this page shows go with the start, and the page says which voice the server minted.
+  const starts = [], notices = [];
+  class Named extends Controller {
+    async startSession(args) { starts.push(args); this.o.onSessionInfo({ provider: args.provider, voice_session_id: 'vs-1', voice_notices: [] });
+      this.o.onCredential({ requested_model: 'm', served_model: 'm', voice: 'sage' }); }
+  }
+  const session = () => Direct.directVoice({ page: { conversation: { id: 'c-1' } }, direct: { person: { name: partner }, default_provider: 'openai', bootstrap_url: '/b' },
+    ui: { say() {}, phase() {}, live() {}, elapsed() {}, notice: (t) => notices.push(t), propose() {}, ended() {} }, headers: () => ({}), fetch: globalThis.fetch,
+    loadController: async () => ({ RealtimeVoiceController: Named }) });
+  await session().start('openai', '4');
+  await session().start('openai');
+  assert.equal(starts[0].voice_revision, 4, partner);
+  assert.equal('voice_revision' in starts[1], false, `${partner}: a page that shows none sends none`);
+  assert.equal(notices.at(-1), 'Speaking as Sage.', partner);
   n++;
 }
 // The direct call's ended line says a provider error ended it, and that what was said is kept.

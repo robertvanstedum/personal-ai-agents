@@ -1396,7 +1396,11 @@ export function directVoice(d) {
     Promise.resolve(postJson(at(direct.client_url), { ...diag, ua }, { timeoutMs: CONTROL_POST_MS })).catch(() => {});
   }
 
-  async function start(chosen) {
+  // ``seen``: the revision of the owner's voice name and delivery the menu on this page shows (the shared menu's
+  // data-voice-revision). The server refuses a start from a page that shows an older choice.
+  async function start(chosen, seen = null) {
+    const revision = /^\d+$/.test(String(seen ?? '')) ? Number(seen) : null;
+    let noticed = '';
     cid = page.conversation?.id || null;
     provider = chosen || direct.default_provider;
     if (!cid) { failed = true; ui.ended(words.noConversation, { error: true }); return false; }
@@ -1441,7 +1445,13 @@ export function directVoice(d) {
         // Whether the page makes every response (the bootstrap's page_responses: OpenAI), as the capabilities say it.
         owned = direct.page_responses && typeof direct.page_responses === 'object' ? direct.page_responses[chosen] === true
           : chosen === 'openai';
-        ui.notice(noticeWords(info?.voice_notices, chosen));
+        noticed = noticeWords(info?.voice_notices, chosen);
+        ui.notice(noticed);
+      },
+      // The voice the server minted this call with, not what the menu shows.
+      onCredential: (info) => {
+        if (finalized || typeof info?.voice !== 'string' || !info.voice) return;
+        ui.notice([`Speaking as ${info.voice.slice(0, 1).toUpperCase()}${info.voice.slice(1)}.`, noticed].filter(Boolean).join(' '));
       },
       onStateChange: (state) => {
         if (state === 'active' && finalized) { c.endSession('user_ended'); return; }
@@ -1477,7 +1487,7 @@ export function directVoice(d) {
       onFatalError: (info) => {
         if (finalized) return;                     // a start already ended (Gate 2 Q S3): its late failure says nothing
         failed = true;
-        // A stale page: the saved Voice is another provider than this menu shows. The shared menu (partner-menu.js, MC's and
+        // A stale page: the saved Voice, its name or its delivery is another than this menu shows. The shared menu (partner-menu.js, MC's and
         // Chief of Staff's) hears this and reads the saved choice again, so the next start uses it.
         if (info?.reason === 'bootstrap_rejected' && info.detail === 'voice_changed' && typeof document !== 'undefined') {
           document.dispatchEvent?.(new CustomEvent('partner:settings-stale'));
@@ -1500,7 +1510,8 @@ export function directVoice(d) {
       },
       onFinalize: (result) => finalize(result),
     });
-    await c.startSession({ provider, persona: direct.persona, scene: '', conversation_id: cid });
+    await c.startSession({ provider, persona: direct.persona, scene: '', conversation_id: cid,
+      ...(revision === null ? {} : { voice_revision: revision }) });
     return true;
   }
 

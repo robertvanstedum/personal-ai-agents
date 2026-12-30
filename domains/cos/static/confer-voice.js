@@ -597,7 +597,7 @@ export function conferVoice(d) {
     });
     s = mine; paint();
     try {
-      await mine.start(provider);
+      await mine.start(provider, select.dataset?.voiceRevision);
     } catch (e) {
       if (s === mine) { s = null; release(); say(START_FAILED, { error: true }); }
     } finally { starting = false; paint(); }

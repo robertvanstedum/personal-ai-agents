@@ -185,7 +185,7 @@ export class RealtimeVoiceController {
     measure = null, clock = null, onCredential = null,
   }) {
     // Optional, a lesson on several models (specs/realtime-model-switching-2026-12-30.md); only realtime-lesson.js passes
-    // them, for German and Portuguese. MC and CoS pass none and nothing changes for them.
+    // them, for German and Portuguese. MC and CoS pass onCredential alone, to say which voice speaks.
     // - measure: a CallMeasure, given to the adapter and to the call's events. It only listens.
     // - clock {seconds, warned}: what the lesson's earlier calls already used, so the time limit is the lesson's.
     // - onCredential({requested_model, served_model, voice}): what the server minted, before anything connects.
@@ -309,7 +309,7 @@ export class RealtimeVoiceController {
     return ["idle", "ended"].includes(this._state) && (!this._adapter || this._adapter.released());
   }
 
-  async startSession({ provider, persona, scene, learner_name, conversation_id, model, prior_turns }) {
+  async startSession({ provider, persona, scene, learner_name, conversation_id, model, prior_turns, voice_revision }) {
     if (this._managedBootstrap && !["idle", "ended"].includes(this._state)) return;
     this._endingPromise = null;
     this._managedCreate = null;
@@ -332,7 +332,8 @@ export class RealtimeVoiceController {
         // its conversation; German and Portuguese pass neither, so their request is unchanged.
         headers: { "Content-Type": "application/json", ...this._requestHeaders() },
         body: JSON.stringify({ provider, persona, scene, learner_name, ...(conversation_id ? { conversation_id } : {}),
-          ...(model ? { model } : {}), ...(prior_turns ? { prior_turns } : {}) }),
+          ...(model ? { model } : {}), ...(prior_turns ? { prior_turns } : {}),
+          ...(Number.isInteger(voice_revision) ? { voice_revision } : {}) }),
         ...(bound ? { signal: bound.signal } : {}),
       });
     } catch (err) {

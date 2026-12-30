@@ -2866,7 +2866,46 @@ def _menu(catalogue, setting, cid):
     agent = _route_agent()                    # None: this backend's turns take no route, so no choice may be offered
     selection = _menu_selection(agent or "mc", cid)
     return menu_view(catalogue, agent or "mc", setting, (selection or {}).get("last_turn"),
-                     selection=selection if agent else None)
+                     selection=selection if agent else None, **_menu_voices(setting))
+
+
+def _menu_voices(setting):
+    """What the menu's named voices need: MC's pinned card, and how calls run on this host. {} (no such rows) when the card
+    cannot be read; calls then refuse too. The walk speaks on OpenAI whatever the Voice, so it shows OpenAI's names."""
+    from core.realtime_voice.partner_voices import NOT_USED, WALK
+    from core.realtime_voice.voice_card import load_pinned
+    from .mc_voice_direct import CARD_ROOT, voice_path
+    try:
+        card = load_pinned(CARD_ROOT)
+    except (OSError, ValueError):
+        return {}
+    last_call = _partner_settings().last_call(_principal())
+    if voice_path(os.environ) == "realtime":
+        return {"card": card, "call_provider": "openai", "calls": WALK if setting.get("voice") == "xai" else "", "last_call": last_call}
+    return {"card": card, "calls": "" if cfg().get("mc_direct_voice") else NOT_USED, "last_call": last_call}
+
+
+def _voice_name_choose(settings, body):
+    """The owner's named voice for one provider, his delivery, or both, for MC's next call (core.model_routes.menu.
+    choose_voice_name). Changes no model, no conversation, not the Voice and not the other partner."""
+    from core.model_routes.menu import catalogue_or_none, choose_voice_name
+    from core.partner_settings import VoiceChoiceConflict
+    from core.realtime_voice.partner_voices import VoiceChoiceRefused
+    try:
+        try:
+            saved = choose_voice_name(settings, _principal(), "mc", body)
+        except VoiceChoiceRefused as exc:
+            return json_error(exc.code, exc.message, 409)
+        except VoiceChoiceConflict as exc:
+            return json_error("voice_choice_changed", "The voice name or delivery changed on another device. Showing it now.",
+                              409, revision=exc.revision)
+        except ValueError:
+            return json_error("invalid", "Choose a voice name or a delivery from the list, with the revision the page saw.", 422)
+        return jsonify({"result": "voice_choice_saved", **_menu(catalogue_or_none(), saved, body.get("conversation")),
+                        "observed_at": now_iso()})
+    except (OSError, ValueError):
+        _mc_log().exception("partner settings: the voice name or delivery could not be saved")
+        return json_error("unavailable", "The voice name or delivery could not be saved. Nothing changed.", 503)
 
 
 def _model_choose(settings, body):
@@ -2936,11 +2975,12 @@ def _default_model_choose(settings, body):
 
 @owner_api
 def partner_settings_choose():
-    """One choice per request. ``voice`` with ``revision``: the owner's Voice, for every conversation. ``model`` with
+    """One choice per request. ``voice`` with ``revision``: the owner's Voice, for every conversation. ``voice_name`` with
+    ``provider``, ``delivery``, or both, with ``voice_revision``: how MC's calls sound (_voice_name_choose). ``model`` with
     ``model_revision`` and ``conversation``: that conversation's model (_model_choose).
     ``default_model`` with ``default_model_revision``: the default for every conversation without its own
     (_default_model_choose). A body naming a voice is a Voice change; its other fields are ignored."""
-    from core.model_routes.menu import VoiceUnavailable, catalogue_or_none, choose
+    from core.model_routes.menu import VoiceUnavailable, catalogue_or_none, choose, names_voice_choice
     from core.partner_settings import SettingsConflict
     refusal, body = _write_body()
     if refusal is not None:
@@ -2948,6 +2988,8 @@ def partner_settings_choose():
     settings = _partner_settings()
     if settings is None:
         return json_error("unavailable", "Settings are not available here. Nothing changed.", 503)
+    if names_voice_choice(body):
+        return _voice_name_choose(settings, body)
     if "default_model" in body and "voice" not in body:
         return _default_model_choose(settings, body)
     if "model" in body and "voice" not in body:

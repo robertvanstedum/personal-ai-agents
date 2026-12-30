@@ -14,11 +14,13 @@ fs.mkdirSync(path.join(dir, 'mc/voice/static'), { recursive: true });
 fs.writeFileSync(path.join(dir, 'mc/voice/static/realtime-voice-controller.js'), `
 let n = 0;
 export class RealtimeVoiceController {
-  constructor(hooks) { this.hooks = hooks; this.spoken = []; this.ended = []; globalThis.__controllers.push(this); }
+  constructor(hooks) { if (globalThis.__refuse) hooks = { ...hooks, onSessionInfo: null, onStateChange: () => hooks.onFatalError(globalThis.__refuse) };
+    this.hooks = hooks; this.spoken = []; this.ended = []; globalThis.__controllers.push(this); }
   async startSession(opts) {
     this.opts = opts; n += 1;
     this.hooks.onStateChange?.('connecting');
     this.hooks.onSessionInfo?.({ voice_session_id: 'vs-' + n });
+    if (globalThis.__voice) this.hooks.onCredential?.({ voice: globalThis.__voice });
     this.hooks.onStateChange?.('active');
   }
   speak(line) { this.spoken.push(line); }
@@ -38,12 +40,12 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 const realTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms) => realTimeout(fn, Math.min(ms, 5));     // the 4 s wait for End, shortened for the test
 
-function walk() {
+function walk(extra = {}) {
   const said = []; let lost = 0;
   const started = startMcWalk({
     api: pathToFileURL(dir).href, headers: () => ({}), current: () => true,
     say: (t) => said.push(t), setPhase: () => {}, saved: () => {}, conversationId: 'conv-1', paint: () => {},
-    onLost: () => { lost += 1; },
+    onLost: () => { lost += 1; }, ...extra,
   });
   return { started, said, lost: () => lost };
 }
@@ -75,6 +77,33 @@ function walk() {
   assert.equal(globalThis.__controllers.length, 2, 'End is never followed by a reconnect');
   assert.deepEqual(second.ended, ['user_ended']);
   assert.equal(w.lost(), 0);
+}
+
+// The first start sends the voice choice the menu shows and says which voice speaks; a reconnect sends none, so a change made
+// meanwhile never ends the walk (specs/partner-voices-2026-12-30.md).
+{
+  globalThis.__controllers.length = 0; posts.length = 0; globalThis.__voice = 'sage';
+  const w = walk({ voiceRevision: '3' });
+  const handle = await w.started;
+  assert.ok(w.said.includes('Speaking as Sage. Listening…'));
+  globalThis.__controllers[0].drop();
+  await settle(); await settle();
+  assert.deepEqual(globalThis.__controllers.map((c) => c.opts.voice_revision), [3, undefined]);
+  handle.stop('user_ended');
+  await settle();
+  delete globalThis.__voice;
+}
+
+// A page with an older choice: nothing starts, the plain words, and the shared menu is told to read again.
+{
+  globalThis.__controllers.length = 0; posts.length = 0;
+  globalThis.__refuse = { reason: 'bootstrap_rejected', status: 409, detail: 'voice_changed' };
+  const told = [];
+  globalThis.document.dispatchEvent = (e) => told.push(e.type);
+  const w = walk({ voiceRevision: '0' });
+  await assert.rejects(w.started, /changed in another tab\. The menu has been refreshed; start again/);
+  assert.deepEqual([...new Set(told)], ['partner:settings-stale']);
+  delete globalThis.__refuse;
 }
 
 // Three drops are reconnected; the fourth stops the call, says so, and tells the page.

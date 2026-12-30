@@ -116,7 +116,7 @@ STALE_PROVIDER = "voice_changed"
 
 def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_production, local_owner=None, consult_ledger=None,
                                owner=None, admit=None, page_responses=None, saved_provider=None,
-                               lesson=False):
+                               voice_revision=None, on_started=None, lesson=False):
     """
     get_persona: Callable[[str], dict | None] -- domain-owned allow-list.
         Returns {"name", "prompt_txt", "scenes": {key: text}, "voices":
@@ -146,6 +146,11 @@ def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_prod
     saved_provider: Callable[[id], str | None] -- the owner's Voice kept by MiniMoi for this partner (#659: one choice for
         every device). Given and saved, the session is minted on it; a page asking for another provider (a stale page
         after a change on another device) is refused with 409 voice_changed and nothing is minted. None: as before.
+    voice_revision: Callable[[id], int | None] -- the revision of the owner's named voice and delivery (MC, CoS;
+        core.partner_settings). A page that sends the ``voice_revision`` it saw and saw another is refused like a stale
+        provider, before anything is minted. A page that sends none is served the saved choice. None: not compared.
+    on_started: Callable[[id, dict], None] -- told what a started call was minted with: provider, requested_model,
+        served_model, voice, delivery. It must not raise. None: nothing is told.
     lesson: True for German and Portuguese (specs/realtime-model-switching-2026-12-30.md): the body may name a ``model``
         from capabilities.realtime_models (anything else: 400, nothing minted; none: the provider's default) and may carry
         ``prior_turns``, the lesson so far as {speaker, text} items, which the server bounds and writes into the
@@ -250,6 +255,11 @@ def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_prod
                 _log_outcome(domain, user_id, explicit_provider, None, "stale_provider")
                 return jsonify({"ok": False, "error": STALE_PROVIDER, "provider": saved}), 409
             explicit_provider, dev_override = saved, None
+        if voice_revision is not None and body.get("voice_revision") is not None:
+            now = voice_revision(user_id)
+            if now is not None and body["voice_revision"] != now:
+                _log_outcome(domain, user_id, explicit_provider, None, "stale_voice")
+                return jsonify({"ok": False, "error": STALE_PROVIDER, "provider": saved}), 409
         try:
             provider = rv_config.resolve_provider(
                 explicit=explicit_provider,
@@ -384,13 +394,18 @@ def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_prod
         guard = DurationGuard()
         if not early:
             voice_session_id = consult_ledger.issue(user_id) if consult_ledger is not None else None
+        delivery = persona.get("delivery")          # only a partner's effective card carries one (partner_voices.with_choice)
+        if on_started is not None:
+            on_started(user_id, {"provider": provider, "requested_model": credential.get("requested_model"),
+                                 "served_model": credential.get("served_model"), "voice": voice, "delivery": delivery or "card"})
         return jsonify({
             "ok": True,
             "voice_session_id": voice_session_id,
             **credential,
             **({"voice_notices": list(persona["notices"])} if persona.get("notices") else {}),
             **({"page_responses": True} if paged else {}),
-            **({"voice": voice} if lesson else {}),
+            **({"voice": voice} if lesson or delivery else {}),
+            **({"delivery": delivery} if delivery else {}),
             "warning_minutes": guard.warning_minutes,
             "max_minutes": guard.max_minutes,
         })
