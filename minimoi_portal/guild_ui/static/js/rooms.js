@@ -1574,6 +1574,10 @@ async function loadAgents() {
     const toggle = el('button', {type:'button', class:'rm-btn'}, on ? 'Switch off' : 'Approve');
     const brief = el('textarea', {'aria-label': `${a.label} standing brief`, rows:'3', maxlength:'8000'});
     brief.value = a.brief || '';
+    // Issue 1042: where no installer can complete the setup, approving would only cut the agent off. Not offered.
+    const noInstaller = !on && a.can_install === false;
+    toggle.disabled = noInstaller;
+    if (noInstaller) toggle.title = 'Not available here: no installer on this host can complete the setup.';
     toggle.addEventListener('click', async () => {
       toggle.disabled = true;
       const changed = await apiPost(`/rooms/agents/${a.agent}`, {enabled: !on, ...(!on ? {brief:brief.value} : {}), idempotency_key:newKey()});
@@ -1601,7 +1605,7 @@ async function loadAgents() {
       await loadAgents();
       status.textContent = changed.ok ? 'Legacy Rooms access revoked.' : (changed.body?.message || 'Change unconfirmed. Refresh before retrying.');
     });
-    return h('li', {}, el('strong', {}, a.label), el('p', {class:'small'}, `${words[a.state] || 'Unknown'} · ${a.availability || 'Unknown'}${pending}`),
+    return h('li', {}, el('strong', {}, a.label), el('p', {class:'small'}, `${words[a.state] || 'Unknown'} · ${a.availability || 'Unknown'}${pending}${noInstaller ? ' · approval cannot be set up on this host; present access is unchanged' : ''}`),
       el('p', {class:'small'}, `Files: attachment metadata only; image understanding not delivered.${a.brief_hash ? ' Brief '+a.brief_hash.slice(0,12) : ''}`), brief, saveBrief, toggle, legacyOff);
   }));
   status.textContent = 'Approval lasts until switched off. Offline agents remain approved.';

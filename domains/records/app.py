@@ -119,13 +119,7 @@ def create_app(data_dir, port=18880, testing=False, cos_sessions=None, ui_previe
             return
         if request.endpoint in {'agent_install_pending','agent_install_issue','agent_install_ack'}:
             import hmac
-            expected=installer_key
-            if expected is None:
-                try:
-                    key_path=Path(os.environ.get('RECORDS_AGENT_INSTALLER_KEY','/run/secrets/agent-installer/token'))
-                    if key_path.is_symlink(): raise OSError()
-                    expected=key_path.read_text().strip()
-                except OSError: expected=''
+            expected=_installer_expected()
             supplied=request.headers.get('Authorization','')
             if not expected or len(expected)<32 or not hmac.compare_digest(supplied.encode('utf-8'),('Bearer '+expected).encode('utf-8')):
                 raise Problem('Installer authentication required',401)
@@ -182,14 +176,25 @@ def create_app(data_dir, port=18880, testing=False, cos_sessions=None, ui_previe
             if endpoint=="operation" and not request.args.get("destination"):
                 raise Problem("Receipt lookup requires an explicit destination")
 
+    def _installer_expected():
+        """The key an installer must present, or '' when this Records has none (then no setup can ever complete)."""
+        if installer_key is not None: return installer_key
+        try:
+            key_path=Path(os.environ.get('RECORDS_AGENT_INSTALLER_KEY','/run/secrets/agent-installer/token'))
+            if key_path.is_symlink(): raise OSError()
+            return key_path.read_text().strip()
+        except OSError: return ''
+
+    def _can_install(): return len(_installer_expected())>=32
+
     @app.get('/api/v1/approved-agents')
     def approved_agents_list():
-        return jsonify({'agents':store.approved_agents.inventory(g.actor['id'])})
+        return jsonify({'agents':store.approved_agents.inventory(g.actor['id'],can_install=_can_install())})
 
     @app.post('/api/v1/approved-agents/<agent>')
     def approved_agents_change(agent):
         payload=request.get_json()
-        return jsonify(store.approved_agents.change(g.actor['id'],agent,payload.get('enabled'),payload.get('brief')))
+        return jsonify(store.approved_agents.change(g.actor['id'],agent,payload.get('enabled'),payload.get('brief'),can_install=_can_install()))
 
     @app.post('/api/v1/approved-agents/<agent>/brief')
     def approved_agents_brief(agent):
