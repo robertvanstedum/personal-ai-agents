@@ -72,3 +72,45 @@ def test_no_invented_decision_time_or_arrival():
     assert result["at_decision"] is None
     assert "| Alternative | time unknown | 1 direct |" in report
     assert list(result["at_review"]["records"]) == ["a"]
+
+
+def test_new_evidence_preserves_paths_and_distinguishes_relays():
+    rows = [entry("a"), entry("copy", kind="forward", available_at=LATE),
+            entry("repeat", available_at=LATE),
+            entry("f", claim="fact", stage="fact", available_at=LATE),
+            entry("hidden", claim="else", visible_to=["CoS"])]
+    result, report = compare(rows, "MC", "d", EARLY, LATE)
+    change = result["review_changes"]
+    assert change["earlier_alternatives"] == ["q"]
+    assert change["new_originals"] == {"fact": ["f"]}
+    assert change["later_copies"] == ["copy"]
+    assert change["repeated_originals"] == ["repeat"]
+    assert "hidden" not in str(change) and "private-words" not in report
+    assert compare(rows[::-1], "MC", "d", EARLY, LATE) == (result, report)
+
+
+def test_new_conflict_and_unknown_cutoff():
+    rows = [entry("a"), entry("b", revision="2", value="changed", available_at=LATE)]
+    result, report = compare(rows, "MC", "d", EARLY, LATE)
+    assert result["review_changes"]["new_disagreements"] == ["q"]
+    assert "New disagreements · 1" in report
+    assert compare(rows, "MC", "d", "unknown", LATE)[0]["review_changes"] is None
+
+
+@pytest.mark.parametrize("flag", [
+    {"private": True}, {"withdrawn": True}, {"revoked": True}, {"off_record": True},
+    {"uat": True}, {"record_mode": "off_record"}, {"privacy_mode": None}, {"revoked": 0},
+    {"access_current": False},
+])
+def test_exclusion_overrides_permission(flag):
+    data, report = compare([entry("excluded", **flag)], "MC", "d", EARLY, LATE)
+    assert "excluded" not in str(data) + report
+    assert data["at_decision"]["records"] == data["at_review"]["records"] == {}
+
+
+@pytest.mark.parametrize("bad", ["2026-12-29T23:00:00.0000001Z", "2026-12-29T23:00:00,0000001+00:00"])
+def test_no_lossy_cutoffs(bad):
+    with pytest.raises(ValueError):
+        compare([entry("a", available_at=bad)], "MC", "d", EARLY, LATE)
+    with pytest.raises(ValueError):
+        compare([], "MC", "d", bad, LATE)

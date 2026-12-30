@@ -3,6 +3,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 import sqlite3
 
 
@@ -18,6 +19,9 @@ def encode(value):
 
 def instant(value):
     """Require a dated, timezone-aware observation before comparing records."""
+    # Reject fractions the datetime parser would silently truncate at a decision boundary.
+    if not isinstance(value, str) or re.search(r"[.,][0-9]{7}", value):
+        raise ValueError("unsupported timestamp precision")
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         raise ValueError("missing timezone")
@@ -83,6 +87,11 @@ def reconcile(events, role, cutoff):
         if not isinstance(e["visible_to"], list) or not set(e["visible_to"]) <= {"MC", "CoS"}:
             raise ValueError("invalid visibility list")
         if role not in e["visible_to"] or e.get("evaluation_allowed") is not True:
+            continue
+        # Current restrictions override an earlier evaluation grant in both historical views.
+        if (any(e.get(k, False) is not False for k in ("private", "withdrawn", "revoked", "off_record", "uat"))
+                or any(e.get(k, "on_record") != "on_record" for k in ("privacy_mode", "record_mode"))
+                or e.get("access_current", True) is not True):
             continue
         # A shared publication time cannot stand in for two arrivals.
         arrival = e["available_at"]
