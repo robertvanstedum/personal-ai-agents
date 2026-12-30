@@ -1,4 +1,5 @@
-"""Chief of Staff's Vault search on demand (#841): the ``cos_vault`` tool, and the citation check on the reply that used it.
+"""Record status follows specs/partner-decision-memory-p2.md.
+Chief of Staff's Vault search on demand (#841): the ``cos_vault`` tool, and the citation check on the reply that used it.
 
 Nothing here runs before the agent. The agent asks through the bound listener when the conversation, its memory and the
 current records do not answer. The platform decides which turns may ask, from the turn's binding and the chat's own record,
@@ -23,6 +24,7 @@ import re
 import threading
 from types import SimpleNamespace
 
+from core.decision_memory import RECORD_GUIDE
 from core.room_scope import OWNER_PRIVATE, WORKSHOP
 
 MAX_QUERY = 200
@@ -235,7 +237,7 @@ def _answer(result) -> dict:
         from core.partner_work.continuity import cos_guide
         extra = " " + cos_guide(result.prompt_block)
     return {"status": "done", "code": "ok", "data": {"passages": found},
-            "message": f"{HISTORY} {SYNTHESIS_RULE}{extra}\n\n{result.prompt_block}"}
+            "message": f"{HISTORY} {RECORD_GUIDE} {SYNTHESIS_RULE}{extra}\n\n{result.prompt_block}"}
 
 
 def from_environ(environ, *, evidence: TurnEvidence, history) -> CosVault | None:
