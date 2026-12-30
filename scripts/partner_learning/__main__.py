@@ -1,4 +1,4 @@
-"""Run a local, file-based partner exercise. See specs/partner-learning-p2.md for commands and limits."""
+"""Run a local, file-based partner exercise. See specs/partner-learning-p2.md and specs/partner-corrections-p2.md."""
 import argparse
 import json
 import os
@@ -9,6 +9,7 @@ import sqlite3
 import fcntl
 from datetime import datetime, timezone
 
+from . import corrections
 from .opening import opening
 from .continuity import comparison, form, validate
 from .assessment import ROLES, PHASES, template, required, assess, report, policy
@@ -247,6 +248,11 @@ def main():
     sub.add_argument("role", choices=ROLES)
     sub.add_argument("cutoff")
     sub.add_argument("events", type=Path)
+    for name in ("correction-form", "correction-review"):
+        sub = subs.add_parser(name, help="Review one permitted correction offline without changing guidance")
+        sub.add_argument("role", choices=ROLES)
+        sub.add_argument("--permitted", action="store_true", required=True,
+                         help="Confirm current permission to assess these records for the same owner and context")
     subs.add_parser("report")
     subs.add_parser("compare")
     for name in ("conditions-form", "conditions"):
@@ -260,6 +266,17 @@ def main():
         initialize(args.run, args.edition)
         return
     root = private(args.run)
+    if args.command in ("correction-form", "correction-review"):
+        # These reports need no practice state or lock. A new file is published without overwriting earlier work.
+        capture = read(root / "correction.json")
+        path = root / "later.json"
+        later = read(path) if path.exists() or path.is_symlink() else None
+        if args.command == "correction-form":
+            save(root / "review.json", corrections.form(args.role, capture, later))
+        else:
+            report_text = corrections.review(args.role, capture, later, read(root / "review.json"))
+            save(root / "finding.txt", report_text)
+        return
     # Serialize admission checks across simultaneous CLI submissions on this Mac.
     with (root / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -317,5 +334,5 @@ def _run(root, args):
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, OSError, TypeError, sqlite3.Error, AttributeError) as error:
+    except (ValueError, KeyError, OSError, TypeError, sqlite3.Error, AttributeError, RecursionError, OverflowError) as error:
         raise SystemExit(f"Could not complete operation ({type(error).__name__}). Check the inputs, phase and existing files.") from None
