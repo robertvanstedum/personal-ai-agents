@@ -1,5 +1,5 @@
 """Run a local partner exercise. See specs/partner-learning-p2.md, specs/partner-corrections-p2.md,
-specs/partner-tutor-p2.md and specs/partner-transfer-p2.md.
+specs/partner-tutor-p2.md, specs/partner-transfer-p2.md and specs/partner-competence-p2.md.
 """
 import argparse
 import json
@@ -11,7 +11,7 @@ import sqlite3
 import fcntl
 from datetime import datetime, timezone
 
-from . import corrections, tutor, transfer
+from . import competence, corrections, tutor, transfer
 from .opening import opening
 from .continuity import comparison, form, validate
 from .assessment import ROLES, PHASES, template, required, assess, report, policy
@@ -406,6 +406,15 @@ def main():
             sub.add_argument("input", type=Path)
         sub.add_argument("--permitted", action="store_true", required=True,
                          help="Confirm access and assessment permission for the exercise and new work")
+    for name in ("competence-form", "competence-current", "quality-report"):
+        sub = subs.add_parser(name, help="Check continuing competence privately. Creates no qualification or permission")
+        sub.add_argument("role", choices=ROLES)
+        if name != "competence-form":
+            sub.add_argument("observation", type=Path)
+        if name == "quality-report":
+            sub.add_argument("current", type=Path)
+        sub.add_argument("--permitted", action="store_true", required=True,
+                         help="Confirm ongoing permission to assess every source in this review")
     subs.add_parser("report")
     subs.add_parser("compare")
     for name in ("conditions-form", "conditions"):
@@ -460,6 +469,24 @@ def transfer_step(root, args, stamp):
             else:
                 review = load(path)
             entries[condition] = evidence, review
+    if args.command in ("competence-form", "competence-current", "quality-report"):
+        meta = load(root / "edition.json")
+        expected = competence.form(role, meta, rows, entries)
+        if args.command == "competence-form":
+            save(root / f"{role}-observation-{stamp}.form.json", expected)
+            return
+        observation = load(args.observation)
+        if observation["role"] != role or observation["evidence"] != expected["evidence"]:
+            raise ValueError("changed observation evidence")
+        if args.command == "competence-current":
+            save(root / f"{role}-current-{stamp}.form.json", competence.current_form(observation))
+            return
+        current = load(args.current)
+        status = competence.check(role, meta, rows, entries, observation, current)
+        internal, draft = competence.quality(role, rows, entries, observation, current, status)
+        save(root / f"{role}-quality-{stamp}.md", internal)
+        save(root / f"quality-disclosure-review-{stamp}.md", draft)
+        return
     text = transfer.report(rows, role, entries)
     if args.command == "transfer-mark":
         save(destination, review)
@@ -469,7 +496,7 @@ def transfer_step(root, args, stamp):
 
 def _run(root, args):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    if args.command.startswith("transfer-"):
+    if args.command.startswith(("transfer-", "competence-")) or args.command == "quality-report":
         transfer_step(root, args, stamp)
     elif args.command == "quiz":
         prepare_quiz(root, args.role)
