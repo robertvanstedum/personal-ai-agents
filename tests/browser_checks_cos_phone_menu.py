@@ -10,7 +10,7 @@ from domains.cos.history import History
 from domains.cos.history_api import create_blueprint
 from core.founders_ui import install
 ROOT = Path(__file__).resolve().parents[1]
-ROWS = ['#btn-dictate', '[data-partner-voice]', '[data-partner-model-row]', '[data-partner-model]', '#cos-private', '[data-partner-last]',
+ROWS = ['#btn-dictate', '[data-partner-voice]', '[data-partner-model-row]', '[data-partner-model]', '[data-partner-default-set]', '[data-partner-default-clear]', '[data-partner-default-detail]', '#cos-private', '[data-partner-last]',
         '.partner-menu-foot']
 MEASURE = """(rows) => { const box = (e) => { const b = e.getBoundingClientRect();
     const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
@@ -23,10 +23,14 @@ SETTINGS = {'revision': 1, 'voice': {'selected': 'openai', 'options': [
     {'provider': 'openai', 'label': 'OpenAI', 'available': True}, {'provider': 'xai', 'label': 'Grok', 'available': False}]},
     'model': {'text': 'GPT-5.5 on your ChatGPT plan, then the API if it is down'},
     'model_revision': 1, 'model_options': [
-        {'id': None, 'text': 'Default: GPT-5.5 on your ChatGPT plan, then the API if it is down', 'available': True, 'selected': True,
+        {'id': None, 'text': 'Default: GPT-5.5 on your ChatGPT plan, then the API if it is down', 'available': True, 'selected': False,
          'detail': 'Billing: Plan. If unavailable, falls back to GPT-5.5 with a long name (API).'},
         {'id': 'x', 'text': 'Claude Opus 5 · Plan', 'available': False, 'selected': False, 'detail': '',
-         'reason': 'CoS needs its own sign-in to this plan, then proof on CoS with real tools'}],
+         'reason': 'CoS needs its own sign-in to this plan, then proof on CoS with real tools'},
+        {'id': 'y', 'text': 'Grok 4.7 with a long name · API', 'available': True, 'selected': True, 'detail': 'Billing: API, rate not recorded.',
+         'as_default': 'For all CoS chats without their own model: Grok 4.7 with a long name, billed per use (API), rate not recorded.'}],
+    'partner_default': {'id': 'x', 'revision': 1, 'in_use': True, 'note': '', 'partner_label': 'CoS',
+                        'standard': 'Standard default: GPT-5.5 on your ChatGPT plan, then the API if it is down · Plan.'},
     'last_answer': 'Last answer: GPT-5.5 on the API (fallback)'}
 
 

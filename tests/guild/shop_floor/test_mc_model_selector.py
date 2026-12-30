@@ -40,8 +40,10 @@ def _model(host, cid, model, revision, **extra):
 
 def _send(host, n, cid=None):
     host.runtime.script = list(HAPPY)
-    note = _keep(host.browser, host.token, f"message {n}", **({"conversation_id": cid} if cid else {}))
-    _stream(host.browser, host.token, note["request_id"], request_id=f"rid-{n}" + "c" * 20).get_data()
+    named = {"conversation_id": cid} if cid else {}
+    note = _keep(host.browser, host.token, f"message {n}", **named)
+    r = _stream(host.browser, host.token, note["request_id"], request_id=f"rid-{n}" + "c" * 20, **named)
+    assert r.status_code == 200 and r.get_data()
     return note
 
 
@@ -139,3 +141,57 @@ def test_a_withdrawn_choice_stops_the_turn_and_the_default_can_be_chosen(host):
     assert r.status_code == 409 and "Key withdrawn" in r.get_json()["message"] and "under Model" in r.get_json()["message"]
     assert not next(o for o in _menu(host, cid)["model_options"] if o["selected"])["available"]
     assert _model(host, cid, None, 1).get_json()["model"]["route_id"] == SOL
+
+
+# ── The owner's default for MC ──
+
+def _default(host, route_id, seen, cid=None, **extra):
+    return host.browser.post(f"{API}/mc/partner-settings", headers=write_headers(host.token),
+                            json=keyed(default_model=route_id, default_model_revision=seen, conversation=cid, **extra))
+
+
+def test_the_owners_default_serves_old_and_new_conversations_but_not_one_with_its_own_choice(host):
+    old = _conversation_of(host.browser, _send(host, 0))
+    own = _new_conv(host.browser, host.token)
+    assert _model(host, own, GROK, 0).status_code == 200
+    r = _default(host, GROK_46, 0, old)
+    assert r.status_code == 200 and r.get_json()["result"] == "default_model_selected"
+    assert r.get_json()["model_options"][0]["text"] == "Default: Grok 4.6 · API (your default for this partner)"
+    _send(host, 1, old)
+    assert _route_sent(host.runtime) == GROK_46
+    assert host.browser.get(f"{API}/conversations/{old}/route").get_json()["selected_route_id"] == GROK_46
+    _send(host, 2)
+    assert _route_sent(host.runtime) == GROK_46
+    _send(host, 3, own)
+    assert _route_sent(host.runtime) == GROK and _menu(host, own)["model_revision"] == 1
+    assert _voice(host.browser, host.token, "xai", 0, conversation=old).get_json()["model"]["route_id"] == GROK_46
+    assert _voice(host.browser, host.token, "openai", 1, conversation=old).get_json()["partner_default"]["id"] == GROK_46
+    cleared = _default(host, None, 1, old).get_json()
+    assert cleared["model"]["route_id"] == SOL and cleared["voice"]["selected"] == "openai" and cleared["revision"] == 2
+    _send(host, 4, old)
+    assert _route_sent(host.runtime) == SOL
+
+
+def test_default_refusals_change_nothing(host):
+    cid = _new_conv(host.browser, host.token)
+    for model, status, error in ((CLAUDE, 409, "route_unavailable"), ("no-such", 409, "route_unknown"), (7, 422, "invalid")):
+        r = _default(host, model, 0, cid)
+        assert (r.status_code, r.get_json()["error"]) == (status, error), model
+    assert _default(host, GROK, "0", cid).status_code == 422 and _default(host, GROK, True, cid).status_code == 422
+    assert _default(host, GROK, 0, cid, model=GROK, model_revision=0).status_code == 422          # one choice at a time
+    assert host.browser.post(f"{API}/mc/partner-settings", json=keyed(default_model=GROK, default_model_revision=0)).status_code in (400, 403)
+    assert _menu(host, cid)["partner_default"]["revision"] == 0 and _menu(host, cid)["model_revision"] == 0
+    assert _default(host, GROK, 0, cid).status_code == 200
+    stale = _default(host, GROK_46, 0, cid)
+    assert (stale.status_code, stale.get_json()["error"], stale.get_json()["revision"]) == (409, "default_model_changed", 1)
+    voiced = _default(host, GROK_46, 1, cid, voice="xai", revision=0).get_json()                  # a body naming a voice is a voice change
+    assert voiced["result"] == "voice_selected" and voiced["partner_default"]["id"] == GROK
+
+
+def test_a_withdrawn_default_does_not_stop_a_turn(host):
+    cid = _conversation_of(host.browser, _send(host, 0))
+    assert _default(host, GROK, 0, cid).status_code == 200
+    next(r for r in host.extra["catalogue"]["routes"] if r["route_id"] == GROK)["offered"]["mc"] = "Key withdrawn"
+    _send(host, 1, cid)
+    assert _route_sent(host.runtime) == SOL
+    assert "Key withdrawn" in _menu(host, cid)["partner_default"]["note"]

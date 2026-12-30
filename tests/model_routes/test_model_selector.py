@@ -7,8 +7,9 @@ import pytest
 from core.model_routes import RouteRefused, load_catalogue, role_snapshot_for, snapshot
 from core.model_routes.depth import for_owner_turn
 from core.model_routes.last_answer import served_line
-from core.model_routes.menu import menu_view
+from core.model_routes.menu import choose_default, menu_view
 from core.model_routes.picker import check_choice, model_options, owner_conversation, with_choice
+from core.partner_settings import DefaultModelConflict, PartnerSettings, SettingsConflict
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION = ROOT / "scripts/operations/production_route_catalogue.json"
@@ -24,13 +25,13 @@ def cat():
     return doc
 
 
-def _turn(cat, agent, selection, voice=None, text="Please draft the plan for the board"):
-    conv = owner_conversation({"routes": {agent: selection}}, agent, voice, cat)
+def _turn(cat, agent, selection, voice=None, text="Please draft the plan for the board", own=None):
+    conv = owner_conversation({"routes": {agent: selection}}, agent, voice, cat, own)
     return for_owner_turn(cat, f"{agent}-conversation", conv, text, attached=False)
 
 
-def _menu(cat, agent, selection, voice=None):
-    return menu_view(cat, agent, {"voice": voice, "revision": 0}, selection.get("last_turn"), selection=selection)
+def _menu(cat, agent, selection, voice=None, own=None):
+    return menu_view(cat, agent, {"voice": voice, "revision": 0, "model": own, "model_revision": 1 if own else 0}, selection.get("last_turn"), selection=selection)
 
 
 def _selected(view):
@@ -163,3 +164,96 @@ def test_the_last_answer_is_the_runtimes_record_not_the_choice(cat):
     assert _menu(cat, "mc", selection)["last_served"] == ""               # a chat that never used the menu stays quiet
     view = _menu(cat, "mc", with_choice(selection, GROK, "now"))
     assert view["model"]["text"] == "Grok 4.7 · API" and view["last_served"] == "Last answer: GPT-6 Sol · Plan"
+
+
+# ── The owner's default for one partner ──
+
+@BOTH
+def test_the_order_is_the_conversations_choice_then_the_owners_default_then_the_voice(cat, agent):
+    for voice in (None, "openai", "xai"):
+        assert _turn(cat, agent, {}, voice, own=GROK_46)["route_id"] == GROK_46                  # new, or old without a choice
+        assert _turn(cat, agent, {"route_id": GROK, "revision": 3}, voice, own=GROK_46)["route_id"] == GROK_46
+        assert _turn(cat, agent, with_choice({}, SOL, "now"), voice, own=GROK_46)["route_id"] == SOL
+    assert _turn(cat, agent, {}, "xai")["route_id"] == GROK and _turn(cat, agent, {}, own=None)["route_id"] == SOL
+    back = with_choice(with_choice({}, SOL, "now"), None, "now")
+    assert _turn(cat, agent, back, own=GROK_46)["route_id"] == GROK_46
+
+
+@BOTH
+def test_the_menu_says_what_the_default_is_where_it_comes_from_and_what_it_costs(cat, agent):
+    name = {"mc": "MC", "cos": "CoS"}[agent]
+    plain = _menu(cat, agent, {})
+    assert plain["model_options"][0]["text"] == "Default: GPT-6 Sol · Plan"
+    assert plain["partner_default"] == {"id": None, "revision": 0, "in_use": False, "note": "", "partner_label": name,
+                                        "standard": "Standard default: GPT-6 Sol · Plan."}
+    rows = {r["id"]: r["as_default"] for r in plain["model_options"]}
+    assert rows[GROK_46] == f"For all {name} chats without their own model: Grok 4.6, billed per use (API), rate not recorded."
+    assert rows[SOL] == f"For all {name} chats without their own model: GPT-6 Sol · Plan."
+    view = _menu(cat, agent, {}, own=GROK_46)
+    assert view["model_options"][0]["text"] == "Default: Grok 4.6 · API (your default for this partner)"
+    assert view["model"]["route_id"] == GROK_46 and _selected(view)["id"] is None
+    assert [r["id"] for r in view["model_options"][1:] if r["is_default"]] == [GROK_46]
+    assert view["partner_default"]["in_use"] and view["partner_default"]["standard"] == "Standard default: GPT-6 Sol · Plan."
+    paid = _menu(cat, agent, {}, "xai", own=SOL)["partner_default"]["standard"]                 # going back can cost too
+    assert paid == "Standard default: Grok 4.7, billed per use (API), rate not recorded."
+    assert view["voice"]["selected"] == "openai"
+
+
+@BOTH
+@pytest.mark.parametrize("case", ["withdrawn", "gone", "effort", "no_override"])
+def test_a_default_that_cannot_be_used_is_ignored_and_the_menu_says_so(cat, agent, case):
+    own = "api-xai-strong-deep" if case == "effort" else GROK_46
+    if case == "withdrawn":
+        _route(cat, own)["offered"][agent] = "Key withdrawn"
+    elif case == "gone":
+        cat["routes"] = [r for r in cat["routes"] if r["route_id"] != own]
+    elif case == "no_override":
+        _route(cat, own)["runtime_override"] = False
+    assert _turn(cat, agent, {}, own=own)["route_id"] == SOL                                  # unlike a conversation's choice
+    view = _menu(cat, agent, {}, own=own)
+    assert view["model_options"][0]["text"] == "Default: GPT-6 Sol · Plan" and view["model"]["route_id"] == SOL
+    said = view["partner_default"]
+    assert said["id"] == own and not said["in_use"] and "The standard default is used." in said["note"]
+    assert ("Key withdrawn" in said["note"]) == (case == "withdrawn")
+
+
+@BOTH
+def test_a_fixed_role_has_no_default_of_the_owners(cat, agent):
+    cat["roles"][f"{agent}-conversation"]["selectable"] = False
+    cat["roles"][f"{agent}-conversation"].pop("depth_routes", None)
+    assert _turn(cat, agent, {}, own=GROK_46)["route_id"] == cat["roles"][f"{agent}-conversation"]["route"]
+    assert _menu(cat, agent, {}, own=GROK_46)["partner_default"] is None
+
+
+def test_private_and_rooms_never_read_the_owners_default(cat):
+    conv = owner_conversation({}, "mc", None, cat, GROK_46)
+    for role in ("mc-private", "mc-rooms"):
+        assert snapshot(cat, role, conv)["route_id"] == GROK
+
+
+@BOTH
+def test_voice_and_default_are_kept_apart_in_one_file(cat, agent, tmp_path):
+    store = PartnerSettings(tmp_path, agent)
+    assert choose_default(store, "o", cat, agent, GROK_46, 0)["model"] == GROK_46               # before any voice
+    assert store.get("o")["voice"] is None and store.get("o")["revision"] == 0
+    assert store.set_voice("o", "xai", 0)["model"] == GROK_46
+    kept = choose_default(store, "o", cat, agent, SOL, 1)
+    assert (kept["voice"], kept["revision"], kept["model"], kept["model_revision"]) == ("xai", 1, SOL, 2) and kept == store.get("o")
+    with pytest.raises(DefaultModelConflict) as stale:
+        choose_default(store, "o", cat, agent, GROK, 1)
+    assert stale.value.revision == 2 and not isinstance(stale.value, SettingsConflict)
+    with pytest.raises(RouteRefused):
+        choose_default(store, "o", cat, agent, "no-such", 2)
+    assert store.get("o") == kept
+    assert choose_default(store, "o", cat, agent, None, 2)["model"] is None and store.get("o")["voice"] == "xai"
+    other = PartnerSettings(tmp_path, "cos" if agent == "mc" else "mc")
+    assert "model" not in other.get("o") and "model" not in store.get("someone-else")
+
+
+def test_a_file_from_before_the_default_reads_as_no_default(tmp_path):
+    store = PartnerSettings(tmp_path, "mc")
+    path = store._path("o")
+    path.parent.mkdir(parents=True)
+    path.write_text('{"voice": "xai", "revision": 4, "updated_at": "2026-12-01T00:00:00+00:00"}')
+    assert store.get("o") == {"voice": "xai", "revision": 4, "updated_at": "2026-12-01T00:00:00+00:00"}
+    assert store.set_model("o", GROK, 0)["revision"] == 4

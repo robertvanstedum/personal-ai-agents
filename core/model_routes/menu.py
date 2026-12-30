@@ -10,7 +10,8 @@ from core.partner_settings import PartnerSettings
 
 from . import conversation_role, next_route, routes_enabled
 from .last_answer import line, served_line
-from .picker import effective_voice, model_options, model_view, owner_conversation, route_for, voice_options
+from .picker import (check_choice, default_view, effective_voice, model_options, model_view, owner_conversation,
+                     partner_default, route_for, voice_options)
 
 
 class VoiceUnavailable(ValueError):
@@ -23,21 +24,27 @@ def menu_view(catalogue: dict | None, agent: str, setting: dict, last_turn: dict
               selection: dict | None = None) -> dict:
     """``catalogue`` None: this host runs without routes; the Voice choice is still the owner's, the Model line is empty.
     ``selection`` is the named conversation's stored selection ({} when it has none yet). None means there is no
-    conversation to choose for: the default model is shown and nothing can be chosen."""
+    conversation to choose for: the default model is shown and nothing can be chosen. ``partner_default`` in the answer is
+    the owner's own default for this partner (picker.default_view), None where nothing can be chosen."""
     if catalogue is None:
         voice = setting.get("voice") or "openai"
         return {"partner": agent, "revision": setting.get("revision", 0), "routes": False,
                 "voice": {"selected": voice, "options": [{"provider": p, "label": l, "available": True, "reason": None}
                                                           for p, l in (("openai", "OpenAI"), ("xai", "Grok"))]},
-                "model": None, "model_options": [], "model_revision": 0, "last_answer": "", "last_served": ""}
+                "model": None, "model_options": [], "model_revision": 0, "partner_default": None, "last_answer": "", "last_served": ""}
     voice = effective_voice(catalogue, agent, setting.get("voice"))
-    conv = owner_conversation({"routes": {agent: selection or {}}}, agent, setting.get("voice"), catalogue)
+    conv = owner_conversation({"routes": {agent: selection or {}}}, agent, setting.get("voice"), catalogue,
+                              setting.get("model"))
     stored = selection or {}
-    used = "chosen" in stored or "cleared_at" in stored       # the model menu was used here; other chats stay as quiet as before
+    # The model menu was used here, or the owner's own default serves here; other chats stay as quiet as before.
+    used = "chosen" in stored or "cleared_at" in stored or partner_default(catalogue, agent, setting.get("model")) is not None
     return {"partner": agent, "revision": setting.get("revision", 0), "routes": True,
             "voice": {"selected": voice, "options": voice_options(catalogue, agent)},
             "model": model_view(next_route(catalogue, conversation_role(agent), conv)),
-            "model_options": [] if selection is None else model_options(catalogue, agent, setting.get("voice"), selection),
+            "model_options": [] if selection is None else model_options(
+                catalogue, agent, setting.get("voice"), selection, setting.get("model")),
+            "partner_default": None if selection is None else default_view(
+                catalogue, agent, setting.get("voice"), setting.get("model"), int(setting.get("model_revision") or 0)),
             "model_revision": int(stored.get("revision") or 0),
             "last_answer": line(catalogue, last_turn),
             "last_served": served_line(catalogue, last_turn) if used else ""}
@@ -52,6 +59,14 @@ def choose(store: PartnerSettings, owner: str, catalogue: dict | None, agent: st
         option = next(o for o in voice_options(catalogue, agent) if o["provider"] == voice)
         raise VoiceUnavailable(option["reason"])
     return store.set_voice(owner, voice, revision)
+
+
+def choose_default(store: PartnerSettings, owner: str, catalogue: dict, agent: str, route_id: str | None, revision: int) -> dict:
+    """Save the owner's default model for this partner; None goes back to the standard default. Refuses (RouteRefused) a
+    model he could not choose for a conversation here; a stale revision raises core.partner_settings.DefaultModelConflict.
+    Never changes the Voice, a conversation's own choice or the other partner."""
+    check_choice(catalogue, agent, route_id)
+    return store.set_model(owner, route_id, revision)
 
 
 def catalogue_or_none():

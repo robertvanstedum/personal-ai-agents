@@ -18,8 +18,9 @@ function rig(answers, extra = {}) {
   const select = el({ options, value: 'openai' });
   const model = el({ children: [], replaceChildren(...nodes) { this.children = nodes; } });
   const parts = { '[data-partner-voice-row]': el(), '[data-partner-voice]': select, '[data-partner-model-row]': el(),
-    '[data-partner-model]': model, '[data-partner-model-detail]': el(), '[data-partner-last]': el(), '[data-partner-note]': el(), '[data-partner-voice-lock]': el() };
-  const root = { ownerDocument: doc, querySelector: (s) => parts[s] || null };
+    '[data-partner-model]': model, '[data-partner-model-detail]': el(), '[data-partner-last]': el(), '[data-partner-note]': el(), '[data-partner-voice-lock]': el(),
+    '[data-partner-default-row]': el(), '[data-partner-default-set]': el(), '[data-partner-default-clear]': el(), '[data-partner-default-detail]': el() };
+  const root = { ownerDocument: doc, querySelector: (s) => (extra.without && s.includes(extra.without) ? null : parts[s] || null) };
   const calls = [], voices = [];
   const request = async (method, url, body) => { calls.push({ method, url, body }); return typeof answers[0] === 'function' ? answers.shift()() : answers.shift(); };
   const menu = initPartnerMenu({ root, settingsUrl: '/x/partner-settings', request, conversationId: () => 'c-1',
@@ -191,4 +192,67 @@ for (const partner of ['mc', 'cos']) { // a model is chosen for this conversatio
   assert.equal(r.model.value, 'grok');
 }
 
-console.log('14 partner-menu checks passed for MC and CoS');
+const withDefault = (partner, chosen, own, more = {}) => {
+  const v = models(partner, chosen, 1, more);
+  v.model_options.forEach((o) => { o.as_default = `As default: ${o.text}.`; });
+  v.partner_default = { id: null, revision: 0, in_use: false, note: '', partner_label: partner === 'mc' ? 'MC' : 'CoS',
+    standard: 'Standard default: GPT-6 Sol · Plan.', ...own };
+  return v;
+};
+const shownDefault = (r) => ['row', 'set', 'clear'].map((n) => !r.parts[`[data-partner-default-${n}]`].hidden);
+
+for (const partner of ['mc', 'cos']) { // the shown model becomes this partner's default, then the standard default again
+  const own = { id: 'grok', revision: 1, in_use: true };
+  const r = rig([ok(withDefault(partner, 'grok')), ok(withDefault(partner, 'grok', own)), ok(withDefault(partner, 'grok', { revision: 2 }))]);
+  const set = r.parts['[data-partner-default-set]'], clear = r.parts['[data-partner-default-clear]'];
+  const text = r.parts['[data-partner-default-detail]'], note = r.parts['[data-partner-note]'];
+  await r.menu.load();
+  assert.deepEqual(shownDefault(r), [true, true, false]);
+  assert.equal(set.textContent, partner === 'mc' ? 'Use for all MC chats' : 'Use for all CoS chats');
+  assert.equal(text.textContent, 'As default: Grok 4.7 · API.');                                // the billing, before the click
+  await set.fire('click');
+  assert.deepEqual(r.calls[1].body, { default_model: 'grok', default_model_revision: 0, conversation: 'c-1', idempotency_key: 'pm-key-0001' });
+  assert.deepEqual(shownDefault(r), [true, false, true]);
+  assert.equal(text.textContent, 'Standard default: GPT-6 Sol · Plan.');
+  assert.equal(note.textContent, 'Applies to every chat without its own model, from your next message.');
+  await clear.fire('click');
+  assert.deepEqual(r.calls[2].body, { default_model: null, default_model_revision: 1, conversation: 'c-1', idempotency_key: 'pm-key-0001' });
+  assert.equal(note.textContent, 'Back to the standard default, from your next message.');
+  assert.equal(set.disabled || clear.disabled || r.model.disabled || r.select.disabled, false);
+}
+
+{ // nothing to apply on the Default row or on a withdrawn model; an ignored default says so and can be cleared
+  const r = rig([ok(withDefault('mc', null)), ok(withDefault('mc', null, { id: 'opus', revision: 1, note: 'Your default cannot be used.' })),
+    ok(withDefault('mc', null, {}, { model_options: [row('opus', 'Claude Opus 5 · Plan', { available: false, selected: true })] }))]);
+  await r.menu.load();
+  assert.deepEqual(shownDefault(r), [false, false, false]);
+  await r.menu.load();
+  assert.deepEqual(shownDefault(r), [true, false, true]);
+  assert.equal(r.parts['[data-partner-default-detail]'].textContent, 'Your default cannot be used. Standard default: GPT-6 Sol · Plan.');
+  await r.menu.load();
+  assert.deepEqual(shownDefault(r), [false, false, false]);
+}
+
+{ // changed on another device: the server's words, then a fresh read. Private offers no default.
+  let lock = '';
+  const r = rig([ok(withDefault('mc', 'grok')), { ok: false, status: 409, body: { error: 'default_model_changed', message: 'The default changed.' } },
+    ok(withDefault('mc', 'grok', { id: 'sol', revision: 1, in_use: true }))], { modelLock: () => lock });
+  await r.menu.load();
+  await r.parts['[data-partner-default-set]'].fire('click');
+  assert.equal(r.calls[2].method, 'GET');
+  assert.equal(r.parts['[data-partner-note]'].textContent, 'The default changed.');
+  assert.deepEqual(shownDefault(r), [true, true, true]);
+  lock = 'Private conversations use their fixed model.';
+  r.menu.paintModel();
+  assert.deepEqual(shownDefault(r), [false, false, false]);
+  assert.equal(r.parts['[data-partner-default-detail]'].hidden, true);
+}
+
+{ // a page from the release before the default buttons still gets its Voice and Model
+  const r = rig([ok(withDefault('cos', 'grok'))], { without: 'partner-default' });
+  await r.menu.load();
+  assert.equal(r.model.value, 'grok');
+  assert.equal(r.select.disabled, false);
+}
+
+console.log('19 partner-menu checks passed for MC and CoS');

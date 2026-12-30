@@ -4,7 +4,8 @@ provider's one route. For one conversation he may choose another model from the 
 The Voice list is OpenAI and Grok. The default is the chosen Voice's model, plan first where a plan exists, with the
 catalogue's declared one-step API failover behind it.
 
-The Voice is stored per owner (core.partner_settings) and the default route is derived from it here. A chosen model is
+The Voice is stored per owner (core.partner_settings) and the default route is derived from it here, unless the owner made
+a model his default for this partner (stored beside the Voice; ``partner_default``). A chosen model is
 stored on its conversation, marked ``chosen``; nothing unmarked is ever read as a choice. A host's own catalogue may name its own mapping under ``voice_routes`` ({agent: {voice: route_id}}).
 """
 from __future__ import annotations
@@ -90,19 +91,37 @@ def with_choice(selection: dict, route_id: str | None, at: str) -> dict:
     return {**kept, "cleared_at": at} if route_id is None else {**kept, "route_id": route_id, "chosen": True, "chosen_at": at}
 
 
-def owner_conversation(conv: dict | None, agent: str, saved_voice: str | None, catalogue: dict) -> dict | None:
+def partner_default(catalogue: dict, agent: str, saved_model: str | None) -> dict | None:
+    """The route of the owner's saved default for this partner, or None when he has none or it can no longer be chosen here
+    (``check_choice``). Ignored, not refused: he chose it for chats in general, so a withdrawn model must not stop
+    every chat with this partner. The menu says that it is ignored."""
+    if not saved_model:
+        return None
+    try:
+        check_choice(catalogue, agent, saved_model)
+    except RouteRefused:
+        return None
+    return route_of(catalogue, saved_model)
+
+
+def owner_conversation(conv: dict | None, agent: str, saved_voice: str | None, catalogue: dict,
+                       saved_model: str | None = None) -> dict | None:
     """The conversation as a turn, and the menu, should read it. The owner's marked choice stands, even when it is no longer
-    available (the turn then refuses; it never moves to another model). Otherwise the selection becomes his Voice's route,
+    available (the turn then refuses; it never moves to another model). Otherwise the selection becomes his own default for
+    this partner (``saved_model``, while ``partner_default`` accepts it), else his Voice's route,
     or the role's default where no Voice route is offered here; its evidence is kept. The stored conversation is not
     touched. Unchanged where the role is not selectable: ``snapshot`` reads no selection there."""
     role = catalogue["roles"].get(conversation_role(agent)) or {}
     if not role.get("selectable") or chosen_route_id(selection_of(conv, agent)):
         return conv
+    own = partner_default(catalogue, agent, saved_model)
     voice = effective_voice(catalogue, agent, saved_voice)
     base = dict(conv or {})
     routes = dict(base.get("routes") or {})
     kept = {k: v for k, v in (routes.get(agent) or {}).items() if k != "route_id"}
-    if voice is not None:
+    if own is not None:
+        kept["route_id"] = own["route_id"]
+    elif voice is not None:
         kept["route_id"] = route_for(catalogue, agent, voice)["route_id"]
     routes[agent] = kept
     base["routes"] = routes
@@ -137,6 +156,32 @@ def check_choice(catalogue: dict, agent: str, route_id: str | None) -> None:
         raise RouteRefused(exc.code, f"That model is not available: {exc.message}. Nothing changed.") from exc
 
 
+def _use_words(route: dict) -> str:
+    """A model with its billing, in the words that say what a default costs. No price is held anywhere; none is implied."""
+    shown = model_view(route)
+    return f"{shown['label']} · Plan" if route["billing_mode"] == "subscription" \
+        else f"{shown['label']}, billed per use ({shown['billing_label']}), rate not recorded"
+
+
+def default_view(catalogue: dict, agent: str, saved_voice: str | None, saved_model: str | None, revision: int) -> dict | None:
+    """What the menu says about the owner's own default for this partner. ``id`` is what is saved, ``in_use`` whether turns
+    use it, ``note`` why not, ``standard`` what going back means and how it is billed. None where the role is not selectable."""
+    role_name = conversation_role(agent)
+    if not (catalogue["roles"].get(role_name) or {}).get("selectable"):
+        return None
+    standard = next_route(catalogue, role_name, owner_conversation(None, agent, saved_voice, catalogue))
+    in_use = partner_default(catalogue, agent, saved_model) is not None
+    note = ""
+    if saved_model and not in_use:
+        route = route_of(catalogue, saved_model)
+        name = model_label(route) if route else "a model no longer in this host's list"
+        offered = ((route or {}).get("offered") or {}).get(agent)
+        why = f" ({offered})" if route and offered and offered != AVAILABLE else ""
+        note = f"Your default, {name}, cannot be used here{why}. The standard default is used."
+    return {"id": saved_model or None, "revision": revision, "in_use": in_use, "note": note,
+            "partner_label": PARTNER_WORDS.get(agent, agent), "standard": f"Standard default: {_use_words(standard)}."}
+
+
 def _option(catalogue: dict, agent: str, route: dict, **more) -> dict:
     shown = model_view(route)
     offered = (route.get("offered") or {}).get(agent)
@@ -154,11 +199,13 @@ def _option(catalogue: dict, agent: str, route: dict, **more) -> dict:
         words.append(f"If unavailable, falls back to {behind['label']} ({behind['billing_label']}).")
     return {"id": route["route_id"], "label": shown["label"], "billing_label": shown["billing_label"], "text": shown["text"],
             "available": available, "reason": None if available else offered or "no longer offered here",
-            "failover": behind, "detail": " ".join(words), "selected": False, "is_default": False, **more}
+            "failover": behind, "detail": " ".join(words), "selected": False, "is_default": False,
+            "as_default": f"For all {PARTNER_WORDS.get(agent, agent)} chats without their own model: {_use_words(route)}.", **more}
 
 
-def model_options(catalogue: dict, agent: str, saved_voice: str | None, selection: dict | None) -> list[dict]:
-    """The model menu's rows, first the default (``id`` None) and the model it means now. Exactly one row is selected, and it
+def model_options(catalogue: dict, agent: str, saved_voice: str | None, selection: dict | None,
+                  saved_model: str | None = None) -> list[dict]:
+    """The model menu's rows, first the default (``id`` None), the model it means now and whether the owner set it. Exactly one row is selected, and it
     is the model ``owner_conversation`` gives the next turn: a chosen model that was withdrawn or is no longer listed
     keeps its own row, so the menu never shows something else. Empty where the role is not selectable."""
     choices = _choices(catalogue, agent)
@@ -166,9 +213,10 @@ def model_options(catalogue: dict, agent: str, saved_voice: str | None, selectio
     if not (catalogue["roles"].get(role_name) or {}).get("selectable"):
         return []
     chosen = chosen_route_id(selection)
-    default = next_route(catalogue, role_name, owner_conversation(None, agent, saved_voice, catalogue))
+    default = next_route(catalogue, role_name, owner_conversation(None, agent, saved_voice, catalogue, saved_model))
     first = _option(catalogue, agent, default, id=None, selected=chosen is None, is_default=True)
-    first["text"] = f"Default: {first['text']}"
+    own = " (your default for this partner)" if partner_default(catalogue, agent, saved_model) else ""
+    first["text"] = f"Default: {first['text']}{own}"
 
     def rank(route):
         return (route["route_id"] != chosen, route["route_id"] != default["route_id"],
@@ -188,5 +236,5 @@ def model_options(catalogue: dict, agent: str, saved_voice: str | None, selectio
             rows.append({"id": chosen, "label": "A model no longer here", "billing_label": None,
                          "text": "A model no longer here", "available": False, "reason": "no longer in this host's list",
                          "failover": None, "detail": "Not available: no longer in this host's list.", "selected": True,
-                         "is_default": False})
+                         "is_default": False, "as_default": ""})
     return [first, *rows]

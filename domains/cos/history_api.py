@@ -115,12 +115,13 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
     @bp.route("/ui/history/partner-settings", methods=["GET", "POST"])
     def partner_settings():
         """The shared ⋯ menu for CoS (core.model_routes.menu), the same shape as MC's: the owner's Voice, for every device
-        and chat, and the model of the chat ``conversation`` names. No name means the first chat, which the page leaves
-        unnamed. A POST is one choice: ``voice`` with ``revision``, or ``model`` with ``model_revision``; a body that
-        names a voice is a Voice change."""
+        and chat, the model of the chat ``conversation`` names, and his default model for CoS. No name means the first chat,
+        which the page leaves unnamed. A POST is one choice: ``voice`` with ``revision``, ``model`` with ``model_revision``,
+        or ``default_model`` with ``default_model_revision``; a body that names a voice is a Voice change, and one that names
+        both kinds of model is refused."""
         from core.model_routes import RouteRefused
-        from core.model_routes.menu import VoiceUnavailable, catalogue_or_none, choose, menu_view
-        from core.partner_settings import SettingsConflict
+        from core.model_routes.menu import VoiceUnavailable, catalogue_or_none, choose, choose_default, menu_view
+        from core.partner_settings import DefaultModelConflict, SettingsConflict
         from domains.cos import model_route
         owner = resolve_owner(request)
         if owner is None:
@@ -141,6 +142,15 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
             if request.method == "GET":
                 return jsonify(menu(store.get(owner), request.args.get("conversation")))
             body = request.get_json(silent=True)
+            if isinstance(body, dict) and "default_model" in body and "voice" not in body:
+                model = body["default_model"]
+                if ("model" in body or type(body.get("default_model_revision")) is not int
+                        or not (model is None or isinstance(model, str))):
+                    return jsonify({"error": "settings_request_invalid"}), 400
+                if catalogue is None:
+                    return jsonify({"error": "not_available", "message": "CoS has no model routes here. Nothing changed."}), 404
+                saved = choose_default(store, owner, catalogue, "cos", model, body["default_model_revision"])
+                return jsonify({"result": "default_model_selected", **menu(saved, body.get("conversation"))})
             if isinstance(body, dict) and "model" in body and "voice" not in body:
                 model, cid = body["model"], chat(body.get("conversation"))
                 if (type(body.get("model_revision")) is not int or not isinstance(cid, str)
@@ -164,6 +174,9 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
         except model_route.ModelRevisionConflict as exc:
             return jsonify({"error": "model_changed", "revision": exc.revision,
                             "message": "The model changed on another device. Showing it now."}), 409
+        except DefaultModelConflict as exc:
+            return jsonify({"error": "default_model_changed", "revision": exc.revision,
+                            "message": "The default model changed on another device. Showing it now."}), 409
         except VoiceUnavailable as exc:
             return jsonify({"error": "voice_unavailable", "message": exc.message}), 409
         except SettingsConflict as exc:

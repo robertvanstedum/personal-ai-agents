@@ -1,7 +1,7 @@
 """CoS's model route: the same catalogue, tiers and rules as Master Craftsman (core/model_routes).
 
 A host opts in by naming its catalogue. Elsewhere nothing changes: no route, no header, the runtime's default. The route
-is the model the owner chose for this chat, else his Voice's model (core.model_routes.picker). The per-chat file beside
+is the model the owner chose for this chat, else his own default for CoS, else his Voice's model (core.model_routes.picker). The per-chat file beside
 CoS's conversation (its conversation file is written once, with a closed schema) keeps that choice and the evidence: the
 last turn's receipt and the notice candidates (specs/model-selector-2026-12-30.md).
 It is fixed when a turn starts, a later change is the next turn's, and a route that cannot serve refuses that turn.
@@ -58,32 +58,34 @@ def _request_owner():
 
 
 def settings(history) -> PartnerSettings:
-    """The owner's Voice for CoS (core.partner_settings), kept beside her history."""
+    """The owner's Voice and default model for CoS (core.partner_settings), kept beside her history."""
     return PartnerSettings(root_for(history.root), AGENT)
 
 
-def owner_voice(history, owner) -> str | None:
+def owner_setting(history, owner) -> dict:
+    """The owner's saved Voice and default model for CoS; {} (the standard default) when none is saved or readable."""
     if history is None or not owner:
-        return None
+        return {}
     try:
-        return settings(history).get(owner)["voice"]
+        return settings(history).get(owner)
     except OSError:
         import logging
-        logging.getLogger("cos_routes").warning("cos voice choice unreadable; the default applies")
-        return None
+        logging.getLogger("cos_routes").warning("cos voice and model settings unreadable; the standard default applies")
+        return {}
 
 
 def for_turn(history, conversation_id: str, owner_text: str = "", attached: bool | None = None, owner=None) -> dict | None:
     """This turn's route, or None where routes are off. Refuses (a ValueError) rather than substitutes. ``attached``
     False (known: no files) lets a short turn take a light route the host's catalogue pairs (#593). The route is the
-    model chosen for this chat, else the owner's Voice's model; ``owner`` defaults to the request's owner."""
+    model chosen for this chat, else the owner's default for CoS, else his Voice's model; ``owner`` defaults to the request's owner."""
     if not enabled():
         return None
     with history._locked():
         selection = _selection(history, conversation_id)
     catalogue = _catalogue()
-    voice = owner_voice(history, owner if owner is not None else _request_owner())
-    conv = owner_conversation({"routes": {AGENT: selection}}, AGENT, voice, catalogue)
+    setting = owner_setting(history, owner if owner is not None else _request_owner())
+    conv = owner_conversation({"routes": {AGENT: selection}}, AGENT, setting.get("voice"), catalogue,
+                              setting.get("model"))
     return for_owner_turn(catalogue, ROLE, conv, owner_text, attached=attached)
 
 

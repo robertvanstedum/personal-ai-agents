@@ -1,8 +1,9 @@
 // The shared ⋯ menu's Voice, Model, Last-answer line (#661), for Master Craftsman and Chief of Staff alike: one code path,
 // so the twins cannot drift. The server owns the choice (partner-settings): the owner's Voice per partner, the same on
 // every device and in every new conversation; and the Model of the conversation shown (specs/model-selector-2026-12-30.md),
-// whose first option is the default. The two are saved apart: neither changes the other. The page sends only an option's
-// id and the revision it saw. A Voice applies from the next message and the next call; a Model from this conversation's
+// whose first option is the default; and the default Model for all of this partner's conversations without their own.
+// The three are saved apart: none changes another. The page sends only an option's id and the revision it saw.
+// A Voice applies from the next message and the next call; a Model from this conversation's
 // next message. An active call never changes provider (setBusy holds the Voice meanwhile).
 //
 // request(method, url, body?) -> {ok, status, body}: the page's own fetch with its own write headers (MC's api.js, CoS's
@@ -14,6 +15,9 @@ const NOT_CHANGED = 'The voice could not be changed. Nothing changed.';
 const APPLIES = 'Applies from your next message and your next call.';
 const MODEL_NOT_CHANGED = 'The model could not be changed. Nothing changed.';
 const MODEL_APPLIES = 'Applies to this conversation from your next message.';
+const DEFAULT_NOT_CHANGED = 'The default could not be changed. Nothing changed.';
+const DEFAULT_APPLIES = 'Applies to every chat without its own model, from your next message.';
+const DEFAULT_CLEARED = 'Back to the standard default, from your next message.';
 
 export function newKey() {
   const bytes = new Uint8Array(12);
@@ -29,6 +33,12 @@ export function initPartnerMenu({ root, settingsUrl, request, conversationId = (
   const modelRow = root.querySelector('[data-partner-model-row]');
   const model = root.querySelector('[data-partner-model]');
   const detail = root.querySelector('[data-partner-model-detail]');
+  // Optional: this file and Chief of Staff's page ship in different containers, so a page may still lack these for a while.
+  const none = { addEventListener() {} };
+  const defaultRow = root.querySelector('[data-partner-default-row]') || { ...none };
+  const defaultSet = root.querySelector('[data-partner-default-set]') || { ...none };
+  const defaultClear = root.querySelector('[data-partner-default-clear]') || { ...none };
+  const defaultDetail = root.querySelector('[data-partner-default-detail]') || { ...none };
   const last = root.querySelector('[data-partner-last]');
   const note = root.querySelector('[data-partner-note]');
   const lock = root.querySelector('[data-partner-voice-lock]');   // the reason a live call holds the Voice (staging, 26 Nov)
@@ -48,6 +58,20 @@ export function initPartnerMenu({ root, settingsUrl, request, conversationId = (
     return option;
   }
 
+  // One button makes the model shown here the default, one goes back. What either would mean, billing included, is on screen
+  // before a click. ``now`` null: nothing can be chosen here (Private, a read-only chat), so nothing is offered.
+  function paintDefault(now) {
+    const own = now && shown.partner_default;
+    const canSet = Boolean(own && now.id && now.available && !(own.in_use && own.id === now.id));
+    const canClear = Boolean(own && own.id);
+    defaultRow.hidden = !canSet && !canClear;
+    defaultSet.hidden = !canSet;
+    defaultClear.hidden = !canClear;
+    defaultSet.disabled = defaultClear.disabled = saving;
+    if (own) defaultSet.textContent = `Use for all ${own.partner_label} chats`;
+    say(defaultDetail, own ? [own.note, canSet && now.as_default, canClear && own.standard].filter(Boolean).join(' ') : '');
+  }
+
   // The selected option is always the server's answer for the next message, never what was last clicked.
   function paintModel() {
     if (!shown) return;
@@ -61,6 +85,7 @@ export function initPartnerMenu({ root, settingsUrl, request, conversationId = (
       model.title = text;
       model.disabled = true;
       say(detail, lockedWhy);
+      paintDefault(null);
       return;
     }
     model.replaceChildren(...rows.map((o) => modelOption(o.id || '', o.available ? o.text : `${o.text} · not available: ${o.reason}`, !o.available)));
@@ -69,6 +94,7 @@ export function initPartnerMenu({ root, settingsUrl, request, conversationId = (
     model.title = shown.model ? shown.model.text : now.text;
     model.disabled = saving;
     say(detail, now.detail);
+    paintDefault(now);
   }
 
   const voiceHeld = () => busy || saving || !selected || select.dataset.callLive === 'true';   // a live call's provider never changes
@@ -109,7 +135,7 @@ export function initPartnerMenu({ root, settingsUrl, request, conversationId = (
 
   select.addEventListener('change', async () => {
     const wanted = select.value, mine = ++generation;
-    select.disabled = model.disabled = true;            // one change at a time, so no answer describes half of two
+    select.disabled = model.disabled = defaultSet.disabled = defaultClear.disabled = true;            // one change at a time, so no answer describes half of two
     say(note, '');
     let r = null;
     try {
@@ -124,24 +150,31 @@ export function initPartnerMenu({ root, settingsUrl, request, conversationId = (
     if (r && r.body && r.body.error === 'settings_changed') await load();
   });
 
-  model.addEventListener('change', async () => {
+  // One save path for the conversation's model and for the default; ``choice`` names which, with the revision the page saw.
+  async function saveModel(choice, applied, failed) {
     const mine = ++generation;
     saving = true;
-    model.disabled = select.disabled = true;
+    model.disabled = select.disabled = defaultSet.disabled = defaultClear.disabled = true;
     say(note, '');
     let r = null;
     try {
-      r = await request('POST', settingsUrl, { model: model.value || null, model_revision: shown.model_revision,
-        conversation: conversationId() || null, idempotency_key: key() });
+      r = await request('POST', settingsUrl, { ...choice, conversation: conversationId() || null, idempotency_key: key() });
     } catch (e) { r = null; }
     saving = false;
     select.disabled = voiceHeld();
     if (mine !== generation) { paintModel(); await load(); return; }      // another read began before this was saved: read again
-    if (r && r.ok && r.body) { show(r.body); say(note, MODEL_APPLIES); return; }
+    if (r && r.ok && r.body) { show(r.body); say(note, applied); return; }
     paintModel();                                                         // back to the model the server last gave
-    say(note, (r && r.body && r.body.message) || MODEL_NOT_CHANGED);
+    say(note, (r && r.body && r.body.message) || failed);
     if (r && r.status === 409) await load();                              // changed elsewhere, or withdrawn: show it as it is now
-  });
+  }
+
+  model.addEventListener('change', () => saveModel({ model: model.value || null, model_revision: shown.model_revision },
+    MODEL_APPLIES, MODEL_NOT_CHANGED));
+  defaultSet.addEventListener('click', () => saveModel({ default_model: model.value,
+    default_model_revision: shown.partner_default.revision }, DEFAULT_APPLIES, DEFAULT_NOT_CHANGED));
+  defaultClear.addEventListener('click', () => saveModel({ default_model: null,
+    default_model_revision: shown.partner_default.revision }, DEFAULT_CLEARED, DEFAULT_NOT_CHANGED));
 
   return {
     load,

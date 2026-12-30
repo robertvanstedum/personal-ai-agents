@@ -335,6 +335,59 @@ def test_a_withdrawn_choice_refuses_and_the_default_can_be_chosen(menu):
 def test_a_host_without_routes_has_no_model_to_choose(menu, monkeypatch):
     monkeypatch.delenv(CATALOGUE_VAR)
     assert _model(menu[3], None, GROK, 0).status_code == 404 and menu[3].get(URL).get_json()["model_options"] == []
+    assert _default(menu[3], GROK, 0).status_code == 404 and menu[3].get(URL).get_json()["partner_default"] is None
+
+
+# ── The owner's default for CoS ──
+
+def _default(client, route_id, seen, cid=None, **extra):
+    return client.post(URL, json={"default_model": route_id, "default_model_revision": seen, "conversation": cid,
+                                  "idempotency_key": "k" * 12, **extra})
+
+
+def test_the_owners_default_serves_every_chat_without_its_own_choice(menu):
+    from core.partner_settings import PartnerSettings
+    history, first, _, client = menu
+    old, own = history.create("Old")["conversation_id"], history.create("Own")["conversation_id"]
+    assert _model(client, own, GROK, 0).status_code == 200
+    saved = _default(client, GROK_46, 0).get_json()
+    assert saved["result"] == "default_model_selected" and saved["revision"] == 0
+    assert saved["model_options"][0]["text"] == "Default: Grok 4.6 · API (your default for this partner)"
+    new = history.create("New")["conversation_id"]
+    assert [_sent(history, c) for c in (first, old, new, own)] == [GROK_46, GROK_46, GROK_46, GROK]
+    assert model_route.for_turn(history, old, owner="someone-else")["route_id"] == SOL
+    changed = client.post(URL, json={"voice": "xai", "revision": 0, "conversation": None}).get_json()
+    assert changed["voice"]["selected"] == "xai" and changed["model"]["route_id"] == GROK_46
+    assert "model" not in PartnerSettings(history.root, "mc").get("owner-1")
+    cleared = _default(client, None, 1).get_json()
+    assert cleared["voice"]["selected"] == "xai" and cleared["model"]["route_id"] == GROK == _sent(history, old)
+
+
+def test_default_refusals_change_nothing(menu):
+    history, _, _, client = menu
+    for model, status, error in (("plan-anthropic-strong", 409, "route_unavailable"), ("no-such", 409, "route_unknown"),
+                                 (7, 400, "settings_request_invalid")):
+        r = _default(client, model, 0)
+        assert (r.status_code, r.get_json()["error"]) == (status, error), model
+    assert _default(client, GROK, "0").status_code == 400 and _default(client, GROK, True).status_code == 400
+    assert _default(client, GROK, 0, model=GROK, model_revision=0).status_code == 400              # one choice at a time
+    assert not (history.root / "partner-settings").exists() and not (history.root / "routes").exists()
+    assert _default(client, GROK, 0).status_code == 200
+    stale = _default(client, GROK_46, 0)
+    assert (stale.status_code, stale.get_json()["error"], stale.get_json()["revision"]) == (409, "default_model_changed", 1)
+    voiced = _default(client, GROK_46, 1, voice="xai", revision=0).get_json()                      # a body naming a voice is a voice change
+    assert voiced["result"] == "voice_selected" and voiced["partner_default"]["id"] == GROK
+
+
+def test_a_withdrawn_default_does_not_stop_a_turn(menu):
+    history, cid, path, client = menu
+    assert _default(client, GROK, 0).status_code == 200
+    catalogue = json.loads(path.read_text())
+    next(r for r in catalogue["routes"] if r["route_id"] == GROK)["offered"]["cos"] = "Key withdrawn"
+    path.write_text(json.dumps(catalogue))
+    assert _sent(history, cid) == SOL
+    view = client.get(URL).get_json()
+    assert "Key withdrawn" in view["partner_default"]["note"] and view["model"]["route_id"] == SOL
 
 
 # ── The evidence ──
