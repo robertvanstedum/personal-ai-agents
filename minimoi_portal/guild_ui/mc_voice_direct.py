@@ -422,15 +422,15 @@ class _MasterCraftsman(DirectVoiceAdapter):
 
     def _status(self):
         """Job health, what production last deployed, and what waits on Robert, each from the builder MC's typed turn
-        uses (jobs_health, release_context, action_waiting), bounded and fail-safe (core.realtime_voice.status_digest)."""
+        uses (jobs_health, current_state, action_waiting), bounded and fail-safe (core.realtime_voice.status_digest)."""
         from core.realtime_voice import status_digest
-        from . import action_waiting, feature_environ, jobs_health, morning_brief, release_context
+        from . import action_waiting, current_state, feature_environ, jobs_health, morning_brief
         who = (self.owner() or ("",))[0]
         env = feature_environ()
         live = status_digest.safe(lambda: status_digest.compose([
             ("Job runner", lambda: _runner_silent_summary(who, env)),     # first: nothing below may cut it off
             ("Jobs", lambda: jobs_health.voice_summary(who, environ=env)),
-            ("Deploys", release_context.summary),
+            ("Deploys", lambda: current_state.deploys_line(env)),
             # #788: with the one waiting view on, it replaces the notices-only line (it holds those notices too).
             ("Waiting on Robert", lambda: _owner_waiting_summary(who, env) or action_waiting.voice_summary(who))]))
         # The morning record (INIT-2026-0029 block 7) goes in whole or not at all: it never pushes a live part out of

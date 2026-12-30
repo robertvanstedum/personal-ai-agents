@@ -9,6 +9,8 @@ per release). MC's container mounts ``/opt/minimoi/docs`` read-only at ``/minimo
 Inputs are the deploy's own nonsecret observations in ``/opt/minimoi/release-status`` (scripts/operations/release_status.py):
 ``status.json`` (the finish observation: image per service) and ``manifest.json`` (commit, subject, release notes). It
 writes only after a finish that confirmed the selected images, so the record never claims what production does not run.
+The same document, with what the deploy recorded about the change itself, goes to ``delivery.json`` in that folder, for
+the portal.
 Root owns the folder (0755) and the files (0644): agents read them, never write them. Standard library only.
 
 Every stack, not only the main one (#550): ``guildhall.json`` beside them is guildhall_prod.sh's own observation of its last
@@ -208,12 +210,29 @@ def note_mc_agent(status_root: Path, *, live=None, needed=None, changes=None, re
     _atomic(status_root, "mc-agent.json", (json.dumps(doc, sort_keys=True) + "\n").encode())
 
 
+def _went_in(status: dict, status_root: Path, commit: str) -> dict:
+    """The change as the deploy recorded it, kept here because the next release replaces manifest.json too. {} when the
+    manifest describes another release."""
+    manifest = _read_json(status_root / "manifest.json")
+    if not commit or not isinstance(manifest, dict):
+        return {}
+    return {"changed_paths": [_text(p, 160) for p in manifest.get("changed_paths") or []][:12],
+            "changed_paths_status": manifest.get("changed_paths_status"), "paths_truncated": manifest.get("paths_truncated"),
+            "notes": [{"summary": _text(c.get("summary")), "services": c.get("services") or []}
+                      for c in manifest.get("capabilities") or [] if isinstance(c, dict)][:8],
+            "images_changed": [c["service"] for c in status.get("changes") or [] if isinstance(c, dict) and c.get("service")]}
+
+
 def write(status_root: Path, docs_root: Path, at: float | None = None) -> Path:
     status = _read_json(status_root / "status.json")
     if status is None:
         raise Refused("no release observation yet")
     text, doc = record(status, _read_json(status_root / "manifest.json"), time.time() if at is None else at,
                        guildhall=_read_json(status_root / "guildhall.json"), mc=_read_json(status_root / "mc-agent.json"))
+    # The portal mounts the status folder and not the docs, and the next deploy's begin overwrites status.json: this copy
+    # is how it still knows the last verified release during a deploy and after a failed one (core/current_state).
+    _atomic(status_root, "delivery.json", (json.dumps({**doc, "went_in": _went_in(status, status_root, doc["commit"])},
+                                                       sort_keys=True) + "\n").encode())
     folder = docs_root / DELIVERY_DIR
     folder.mkdir(mode=0o755, parents=True, exist_ok=True)
     st = folder.lstat()

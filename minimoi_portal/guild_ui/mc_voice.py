@@ -548,8 +548,8 @@ def walk_deploy_read(*, summary=None, path: str = "/minimoi/docs/delivery/PRODUC
         if summary is not None:
             line = summary()
         else:
-            from . import release_context
-            line = release_context.summary()
+            from . import current_state, feature_environ
+            line = current_state.deploys_line(feature_environ())
         if line:
             parts.append(str(line))
     except Exception:

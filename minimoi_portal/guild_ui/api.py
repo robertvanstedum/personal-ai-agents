@@ -3655,8 +3655,16 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     asks_status = context_trim.asks_status(owner_text)
     voiced = current_voice or direct_voice
     extra = [] if rules_in_persona and not voiced else [input_context(current_voice=current_voice, direct_voice=direct_voice)]
+    # What runs where and what is open (core/current_state): the owner's turns with MC, unless switched off. Its counts
+    # come from the waiting view built further down, so it is written last and put first.
+    try:
+        from . import current_state
+        state_on = current_state.attached(principal, _trim_env(), _backend_kind())
+    except Exception:
+        state_on = False
+    waiting_seen = {}
     from . import release_context
-    release = release_context.brief(owner_text) if trim else release_context.block(owner_text)
+    release = release_context.block(owner_text) if not trim else "" if state_on else release_context.brief(owner_text)
     if release:
         extra.append(release)
     from core.mc_tools import card_reads, staging_receipt
@@ -3755,7 +3763,8 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     # #788: one view of everything waiting on Robert, from the records (Chief of Staff answers from the same view).
     try:
         from . import owner_waiting
-        waiting_view = owner_waiting.context_block(principal, feature_environ(), prefix=cfg().get("url_prefix", ""))
+        waiting_view = owner_waiting.context_block(principal, feature_environ(), prefix=cfg().get("url_prefix", ""),
+                                                   seen=waiting_seen)
         if waiting_view:
             extra.append(waiting_view)
     except Exception:
@@ -3859,6 +3868,11 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                 extra.append(block)
     except Exception:
         pass
+    if state_on:
+        try:
+            extra.insert(0, current_state.block(feature_environ(), owner_text=owner_text, seen=waiting_seen))
+        except Exception:
+            _mc_log().warning("the current state was not added to a message", exc_info=True)
     return "\n\n".join([text, *extra]) if extra else text
 
 

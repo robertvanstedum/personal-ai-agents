@@ -6,8 +6,8 @@ from here", while typed MC knew the release and the job health. Typed MC turns g
 start. This is that start: job health (problems first, with severity and how long), what production runs, and, where
 the host has it, what waits on Robert.
 
-The host names the parts; each is one of the existing builders (core.jobs.health through ``jobs_summary``, the portal's
-release observation, MC's action-waiting notices). Nothing here reaches a network, a model or a note register.
+The host names the parts; each is one of the existing builders (core.jobs.health through ``jobs_summary``, the current
+state's release line, MC's action-waiting notices). Nothing here reaches a network, a model or a note register.
 
 * Bounded: MAX_CHARS in all, each part at most PART_MAX, problems first.
 * Labelled as platform data, never instructions.
