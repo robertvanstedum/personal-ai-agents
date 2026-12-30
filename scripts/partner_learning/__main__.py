@@ -1,4 +1,6 @@
-"""Run a local, file-based partner exercise. See specs/partner-learning-p2.md, specs/partner-corrections-p2.md and specs/partner-tutor-p2.md."""
+"""Run a local partner exercise. See specs/partner-learning-p2.md, specs/partner-corrections-p2.md,
+specs/partner-tutor-p2.md and specs/partner-transfer-p2.md.
+"""
 import argparse
 import json
 import os
@@ -9,7 +11,7 @@ import sqlite3
 import fcntl
 from datetime import datetime, timezone
 
-from . import corrections, tutor
+from . import corrections, tutor, transfer
 from .opening import opening
 from .continuity import comparison, form, validate
 from .assessment import ROLES, PHASES, template, required, assess, report, policy
@@ -395,6 +397,15 @@ def main():
             sub.add_argument("input", type=Path)
         sub.add_argument("--permitted", action="store_true", required=True,
                          help="Confirm current permission for this private exercise")
+    for name in ("transfer-form", "transfer-mark", "transfer-report"):
+        sub = subs.add_parser(name, help="Compare first replies on different authorised work after coaching")
+        sub.add_argument("role", choices=ROLES)
+        if name != "transfer-report":
+            sub.add_argument("condition", choices=transfer.CONDITIONS)
+        if name == "transfer-mark":
+            sub.add_argument("input", type=Path)
+        sub.add_argument("--permitted", action="store_true", required=True,
+                         help="Confirm access and assessment permission for the exercise and new work")
     subs.add_parser("report")
     subs.add_parser("compare")
     for name in ("conditions-form", "conditions"):
@@ -428,9 +439,39 @@ def main():
         _run(root, args)
 
 
+def transfer_step(root, args, stamp):
+    """Recheck practice and current private exports for each transfer operation. See specs/partner-transfer-p2.md."""
+    tutor.eligible(load(root / "edition.json"))
+    rows = comparison_rows(root)
+    role = args.role
+    entries = {}
+    for condition in transfer.CONDITIONS:
+        stem = f"{role}-transfer-{condition}"
+        path = root / f"{stem}.review.json"
+        selected = condition == getattr(args, "condition", None)
+        if selected or path.exists() or path.is_symlink():
+            evidence = transfer.observation(rows, role, condition, read(root / f"{stem}.json"))
+            if selected and args.command == "transfer-form":
+                save(root / f"{stem}.form.json", transfer.form(evidence))
+                return
+            if selected:
+                review = load(args.input)
+                destination = path
+            else:
+                review = load(path)
+            entries[condition] = evidence, review
+    text = transfer.report(rows, role, entries)
+    if args.command == "transfer-mark":
+        save(destination, review)
+    else:
+        save(root / f"{role}-transfer-report-{stamp}.md", text)
+
+
 def _run(root, args):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    if args.command == "quiz":
+    if args.command.startswith("transfer-"):
+        transfer_step(root, args, stamp)
+    elif args.command == "quiz":
         prepare_quiz(root, args.role)
     elif args.command == "quiz-answer":
         receipt = encode(load(root / f"{args.role}-quiz.json"))
