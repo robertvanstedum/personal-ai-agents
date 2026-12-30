@@ -425,3 +425,51 @@ def test_dev_admission_budget(tmp_path, monkeypatch, embedded, elapsed, ok):
             hits = search.search("amber otter", shelf_root=args["shelf_root"], index_path=path,
                                  embedder=NoModel(), caller=policy.Caller(tier="all", scopes=("robert",)))
             assert not hits["keyword"]
+
+
+@pytest.mark.parametrize("damage", ["older_source", "edition", "body", "missing", "main_missing", "invalid_main"])
+def test_dev_feed_refuses_unsubstantiated_receipts_and_recovers(tmp_path, damage):
+    from core.memory_shelf.shelf import Shelf
+
+    root, _, _ = source(tmp_path)
+    mc = tmp_path / "mc"
+    mc_export(mc)
+    args = dict(cos_root=root, mc_root=mc, shelf_root=tmp_path / "shelf",
+                index_path=tmp_path / "index" / "memory.sqlite", jobs_root=tmp_path / "jobs", min_free=0,
+                mc_index_path=tmp_path / "index" / "memory-mc.sqlite")
+    path = next(mc.glob("dev--*.json"))
+    original = path.read_bytes()
+    assert run(**args)["state"] == "ok"
+    doc = json.loads(original)
+    doc["turns"][0]["text"] += "!"
+    path.write_text(json.dumps(doc))
+    manifest(mc)
+    second = run(**args)
+    assert second["state"] == "ok"
+    current = next(r for r in second["receipts"] if r["source"].startswith("minimoi-mc:"))
+    shelf = Shelf(args["shelf_root"])
+    main = shelf.main_path(shelf.index()[current["source"]])
+    editions = sorted((main.parent / "editions").glob("*.jsonl"))
+    assert len(editions) == 2
+    target = path if damage == "older_source" else main if damage in ("body", "main_missing", "invalid_main") else editions[-1]
+    saved = target.read_bytes()
+    if damage in ("missing", "main_missing"):
+        target.unlink()
+    elif damage == "invalid_main":
+        target.write_bytes(b"!")
+    else:
+        target.write_bytes(original if damage == "older_source" else saved + b"!")
+    manifest(mc)
+    failed = run(**args)
+    assert failed["state"] == "failed" and failed["errors"].get("receipt_mismatch") == 1
+    assert all(r["source"] != current["source"] for r in failed["receipts"])
+    assert all(not args[k].exists() for k in ("index_path", "mc_index_path"))
+    retry = run(**args)
+    assert retry["state"] == "failed" and retry["errors"].get("receipt_mismatch") == 1
+    target.write_bytes(saved)
+    manifest(mc)
+    recovered = run(**args)
+    assert recovered["state"] == recovered["mc_index"]["code"] == "ok"
+    assert sorted((main.parent / "editions").glob("*.jsonl")) == editions
+    assert any(r["record_id"] == current["record_id"] and r["edition_hash"] == current["edition_hash"]
+               for r in recovered["receipts"])

@@ -28,9 +28,9 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from core.jobs import status
-from core.memory_shelf import cos, mc, codes
+from core.memory_shelf import cos, mc, codes, fsio, record
 from core.memory_shelf.bundle import from_parsed
-from core.memory_shelf.shelf import Shelf, read_front_matter
+from core.memory_shelf.shelf import Shelf
 from core.memory_index import career_filter, indexer, mc_index, store, resolver, policy
 
 MAX_FILES = 4000  # Same per-source cap as the Dev host operator.
@@ -46,6 +46,51 @@ def utc():
 
 class InventoryLimit(cos.Refused):
     """The Dev snapshot cannot be admitted in full."""
+
+
+class ReceiptMismatch(RuntimeError):
+    """The current shelf record cannot substantiate the proposed source receipt."""
+
+
+def check_recovery(shelf):
+    """Refuse a crash rebuild that would drop or reassign a previously catalogued conversation."""
+    with shelf.lock():
+        if not shelf._dirty.exists() or not shelf.index_path.exists():
+            return
+        saved = fsio.read_json(shelf.index_path)
+        if not isinstance(saved, dict):
+            raise ReceiptMismatch
+        try:
+            rebuilt = shelf.index()
+            if any(rebuilt[key]["id"] != entry["id"] for key, entry in saved.items()):
+                raise ReceiptMismatch
+        except (OSError, KeyError, ValueError, TypeError):
+            raise ReceiptMismatch from None
+
+
+def verified_edition(shelf, bundle, result):
+    """Return the durable edition digest only when the admitted bytes and current record agree."""
+    try:
+        entry = shelf.index()[bundle.key]
+        if Path(entry["dir"]).name != entry["dir"] or entry["dir"] in ("", ".", ".."):
+            raise ReceiptMismatch
+        main = shelf.main_path(entry)
+        if main.is_symlink() or main.parent.is_symlink():
+            raise ReceiptMismatch
+        meta, body = record.load(record.read(main))
+        digest = hashlib.sha256(bundle.edition).hexdigest()
+        if (meta["source"] != bundle.key or meta["source_hash"] != bundle.source_hash
+                or not entry["id"] == result.record_id == meta["id"] or meta["edition_hash"] != digest
+                or type(meta["edition"]) is not int or meta["edition"] < 1 or body != bundle.body):
+            raise ReceiptMismatch
+        # The shelf can recognise a prior source without moving the current edition back to it.
+        folder = main.parent / "editions"
+        path = folder / f"{meta['edition']}--{digest[:12]}.jsonl"
+        if folder.is_symlink() or cos.snapshot(path, len(bundle.edition)) != bundle.edition:
+            raise ReceiptMismatch
+        return digest
+    except (OSError, ValueError, TypeError, KeyError):
+        raise ReceiptMismatch from None
 
 
 def mc_inventory(root):
@@ -141,6 +186,7 @@ def run(*, cos_root, mc_root, shelf_root, index_path, jobs_root, min_free=MIN_FR
         shelf = Shelf(shelf_root, min_free_bytes=min_free, min_free_fraction=None)
         candidate = Path(index_path).with_name(".dev-feed-" + secrets.token_hex(8) + ".sqlite")
         try:
+            check_recovery(shelf)
             checkpoint_path = jobs_root / "dev-memory-cursors.json"
             checkpoints = json.loads(cos.snapshot(checkpoint_path, 1024 * 1024)) if checkpoint_path.exists() else {}
             candidates = []
@@ -186,18 +232,22 @@ def run(*, cos_root, mc_root, shelf_root, index_path, jobs_root, min_free=MIN_FR
                     key = f"{parsed.provider}:{parsed.source_id}"
                     bundle = from_parsed(parsed, digest, len(raw), key=key, title="Dev conversation",
                                          origin="watch:dev", created=utc().isoformat().replace("+00:00", "Z"))
-                    result = shelf.ingest(bundle)
+                    try:
+                        result = shelf.ingest(bundle)
+                    except (OSError, ValueError, TypeError, KeyError):
+                        errors[family + "_ingest"] += 1
+                        raise ReceiptMismatch from None
                     if result.outcome not in codes.OK_OUTCOMES:
                         errors[family + "_ingest"] += 1
+                        raise ReceiptMismatch
                     else:
+                        digest_on_shelf = verified_edition(shelf, bundle, result)
                         counts[family + "_consumed"] += 1
-                        entry = shelf.index()[key]
-                        meta = read_front_matter(shelf.main_path(entry))
                         dialogue_expected = bool(policy.retrievable_turns(parsed.turns))
                         if not dialogue_expected:
                             counts[family + "_evidence_only"] += 1
                         receipts.append({"source": key, "source_sha256": digest, "record_id": result.record_id,
-                                         "edition_hash": meta["edition_hash"], "dialogue_expected": dialogue_expected,
+                                         "edition_hash": digest_on_shelf, "dialogue_expected": dialogue_expected,
                                          "outcome": result.outcome})
                         if family == "cos":
                             checkpoints[path.stem] = parsed.manifest["cos_journal_checkpoint"]
@@ -249,8 +299,11 @@ def run(*, cos_root, mc_root, shelf_root, index_path, jobs_root, min_free=MIN_FR
                 mc_built = build_mc_index(shelf_root, mc_index_path, [r["record_id"] for r in receipts],
                                           career_rules_private, min_free, embedder=emb if meaning else None,
                                           donor_path=Path(index_path))
-        except InventoryLimit as exc:
-            errors["run_deadline" if str(exc) == "run_deadline" else "file_limit"] += 1
+        except (InventoryLimit, ReceiptMismatch) as exc:
+            if isinstance(exc, ReceiptMismatch):
+                errors["receipt_mismatch"] += 1
+            else:
+                errors["run_deadline" if str(exc) == "run_deadline" else "file_limit"] += 1
             indexed, checked = {}, {}
             # Previously public turns may now be private. Retire both derived indexes until rebuilt.
             for target in (index_path, mc_index_path):
