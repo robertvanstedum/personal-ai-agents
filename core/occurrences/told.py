@@ -124,9 +124,15 @@ def _presence(sources, now) -> str:
 def _attention(reader, rows, shown):
     # A request from the builder may be obsolete or already raised. Never manufacture a pending decision.
     visible = set(shown)
-    requests = [r["no"] for r in rows if r["no"] in visible and r["source"] == "exchange"
-                and r["relations"].get("entry") == "needs_you"]
+    # Only structured, visible entries may nominate a return. See specs/partner-returns-p2.md.
+    entries = [r for r in rows if r["no"] in visible and r["source"] == "exchange"]
+    requests = [r["no"] for r in entries if r["relations"].get("entry") == "needs_you"]
     if not requests:
+        for r in entries:
+            rel = r["relations"]
+            if rel.get("entry") == "result" and rel.get("request"):
+                return (f"If relevant, use o-follow:{r['no']} to check the original question against this return. "
+                        "Read any later changes before asking again. Surface remaining consequences, not routine updates.")
         return ""
     focus = ("Check the blocker and practical recovery." if reader == "mc" else
              "Weigh the impact on commitments and owner effort.")

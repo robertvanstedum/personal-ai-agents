@@ -35,6 +35,17 @@ def advice(role):
             " History grants no authority to file or act.")
 
 
+def _reconsider(places):
+    """Use a prompt only on relevant originals. A word location is never an adopted correction."""
+    if "change" in places:
+        return ("Check whether the correction changed a fact, made an exception or replaced standing guidance. "
+                "Apply only the supported scope. Keep other options open.")
+    if {"revisit", "disposition"} & places.keys() and {"outcome", "choice"} & places.keys():
+        return ("Compare the original constraint with a current observation. If it changed, reconsider the strongest "
+                "alternative and say what would change your advice.")
+    return ""
+
+
 def opening(role, body, end):
     """Return word locations for an already accessible copy. No text, ruling or additional reads."""
     places = _locations(body)
@@ -52,7 +63,7 @@ def opening(role, body, end):
     jump = (" Repeat this reference at the suggested position. A jump skips text."
             if any(stop > end for _, stop in places.values()) else "")
     return ["Possible wording only. Check the source." + jump + limit + " " + ", ".join(spots) + ".",
-            advice(role)]
+            advice(role)] + [hint for hint in [_reconsider(places)] if hint]
 
 
 def passages(rows):
