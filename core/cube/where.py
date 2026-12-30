@@ -143,7 +143,7 @@ def listed(record, reader, start=1, now=None) -> tuple[list[str], dict]:
     lines += [ask_line(r, now, 300) for r in due["rows"]]
     after = due["total"] - (start - 1 + len(due["rows"]))
     if after > 0:
-        lines.append(f"({after} more: read again from {start + len(due['rows'])}.)")
+        lines.append(f"({after} more: open o-open again with {'start' if reader == 'mc' else 'offset'} {start + len(due['rows'])}.)")
     return lines, {"open": due["total"], "overdue": due["overdue"], "listed": [r["ask_ref"] for r in due["rows"]]}
 
 

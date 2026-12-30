@@ -117,9 +117,31 @@ class Stands(Followed):
         self.assertIn("more: open o-open for the list.)", text)
         lines, facts = reading.listed(self.record, "mc", reading.parse("o-open")[1])
         self.assertEqual((facts["open"], len(facts["listed"])), (25, 20))
-        self.assertIn("read again from 21", lines[-1])
+        self.assertIn("with start 21.", lines[-1])
+        self.assertIn("with offset 21.", reading.listed(self.record, "cos", "open")[0][-1])
         rest = reading.listed(self.record, "mc", "open", 21)[1]["listed"]
         self.assertEqual(len(set(facts["listed"]) | set(rest)), 25)
+
+    def test_both_partners_own_tools_page_the_list_and_say_the_real_total(self):
+        from core import occurrences
+        from core.mc_tools import agent_notes_read
+        from domains.cos import tool_listener
+        for n in range(25):
+            self.ask(f"r-{n}", minutes_ago=60 + n, due=-60 - n)
+        with mock.patch.object(occurrences, "enabled", return_value=True), \
+                mock.patch.object(occurrences, "record", return_value=self.record):
+            self.assertIsNone(agent_notes_read.occurrence("o-open")[1]["total"])   # not checked yet: unknown, not one
+            self.pass_()
+            seen = {"mc": [], "cos": []}
+            for at in (1, 21):
+                facts = agent_notes_read.occurrence("o-open", start=at)[1]
+                self.assertEqual(facts["total"], 25)
+                seen["mc"] += facts["listed"]
+                answer = tool_listener._occurrence((None, "open"), at)
+                seen["cos"] += (answer.get_json() if hasattr(answer, "get_json") else answer)["data"]["listed"]
+        self.assertEqual(seen["mc"], seen["cos"])
+        self.assertEqual(len(set(seen["mc"])), 25)
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.occurrence_handed"), [(0,)])   # looking marks nothing
 
     def test_every_opening_is_on_record_and_denied_looks_like_absent(self):
         no = self.ask("r-1")

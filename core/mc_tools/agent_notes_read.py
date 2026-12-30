@@ -191,4 +191,4 @@ def occurrence(note, start=1, now=None):
         return r.done(["The record of what happened could not be read: that does not mean nothing happened."],
                       asked={"note": note}, total=None)
     lines, facts = got
-    return r.done(lines, asked={"note": note}, total=1, **facts)
+    return r.done(lines, asked={"note": note}, total=facts["open"] if "open" in facts else facts.get("waiting", 1), **facts)
