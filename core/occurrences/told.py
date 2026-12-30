@@ -99,6 +99,11 @@ def _note(row, now) -> str:
             + (f", topic “{topic}”" if topic else "") + _quoted(row))
 
 
+def _event(row, now) -> str:
+    """What the platform itself recorded (producers.py): a release, a job, a guarded action."""
+    return f"- {_times(row, now)} {said(row['sort'], 40)[0]}, recorded by the platform (o-{row['no']})" + _quoted(row)
+
+
 def _file(row, now) -> str:
     return f"- {_times(row, now)} file at a new revision (o-{row['no']}): {said(row['source_id'], 200)[0]}"
 
@@ -132,7 +137,8 @@ def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
                 continue
             line = _file(group[0], now)
         else:
-            line = _exchange(group, now) if key[0] == "exchange" else _note(group[0], now)
+            line = (_exchange(group, now) if key[0] == "exchange" else
+                    _note(group[0], now) if key[0] == "note" else _event(group[0], now))
         if used + len(line) > MAX_CHARS - 900 and lines:
             break
         files += key[0] == "file"

@@ -48,3 +48,29 @@ With no key it is closed and that agent writes its notice to the agenda file. `P
 - `said_by` is signed by the writer; it is still the writer's word for what someone said.
 - Signing needs the `cryptography` package in the Python that runs `scripts/mc_notes.py`.
 - The partners are not yet shown the answer. That belongs to `where` and `read` (slice 3).
+
+## Slice 2 · What happens on the server records itself
+
+**Why.** Releases, jobs, backups and guarded actions reached a partner only by a live look-up. With the Mac asleep and no
+session open, nothing recorded them.
+
+`core/occurrences/producers.py`, run by one thread of the portal (`minimoi_portal/guild_ui/cube.py`) every 30 seconds.
+
+| Producer | Reads | Becomes news |
+|---|---|---|
+| release | The deploy's status file | Each finished deploy, passed or failed |
+| job | Every host's watchdog report | A job that comes to need action, and its return |
+| backup | The same reports | Never. Each completed backup is kept and can be opened; a failing one is a job's news |
+| guard | The work threads' guard | An effect done, failed, lapsed, or with no confirmed result |
+
+Each is read apart. One that cannot be read is logged, is not marked as heard from, and stops no other.
+
+`Occurrences.ingest` is the one call for a single item. Its receipt says `recorded`, `same` or `held`. An item that comes
+again and differs in its words, author, recipient, time, links or readers is held in `guild.intake_held`; the first stays.
+Migration `003_producers.sql` widens two lists of 001 and adds two tables.
+
+**Switching on.** Migration 003, then `MINIMOI_CUBE_PRODUCERS=1` on the portal, with `MINIMOI_OCCURRENCES=1`.
+
+**Limits.** Exchanges, notes and files keep their own intake; a note whose id comes back with other words is still skipped,
+not held. The guard's record has no time of its own for a result, so the time is this record's. The guard is asked about
+the 40 most recent works.

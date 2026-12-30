@@ -61,6 +61,76 @@ class Occurrences:
             return bool(cur.fetchone()["present"])
         return self._run(q)
 
+    def producers_ready(self) -> bool:
+        """True once migration 003 is applied here."""
+        def q(cur):
+            cur.execute("SELECT to_regclass('guild.intake_held') IS NOT NULL AND "
+                        "to_regclass('guild.expected_sources') IS NOT NULL AS present")
+            return bool(cur.fetchone()["present"])
+        return self._run(q)
+
+    # ---- one item, any source -----------------------------------------------------------------------------------
+    def has(self, source, source_id, revision="") -> bool:
+        def q(cur):
+            cur.execute("SELECT EXISTS (SELECT 1 FROM guild.occurrences WHERE source = %s AND source_id = %s "
+                        "AND revision = %s) AS held", (source, source_id, revision))
+            return bool(cur.fetchone()["held"])
+        return self._run(q)
+
+    def latest(self, source, prefix="") -> dict:
+        """{source_id: relations} of the newest revision of each item of this source whose id starts so."""
+        def q(cur):
+            cur.execute("""SELECT DISTINCT ON (source_id) source_id, relations FROM guild.occurrences
+                WHERE source = %s AND starts_with(source_id, %s) ORDER BY source_id, no DESC""", (source, prefix))
+            return {r["source_id"]: r["relations"] for r in cur.fetchall()}
+        return self._run(q)
+
+    def ingest(self, source, source_id, revision, sort, *, author="", recipient="", happened_at=None, body="", pointer="",
+               relations=None, readers=READERS, baseline=False) -> dict:
+        """One item, whole or not at all. The receipt, given only once the row is committed:
+        {state, no, source, source_id, revision, body_sha256, arrived_at}, where ``state`` is
+          recorded   a new row
+          same       exactly this item is already here; the receipt is that row's
+          held       it is already here and differs in its words, author, recipient, time, links or readers: the first
+                     stays as it is, so a replay never widens who may read it, and what differs is kept in intake_held
+        A source's first item that happened more than a day ago is history, as for the other sources."""
+        from hashlib import sha256
+
+        from core.canonical_json import canonical_bytes
+        digest, readers = sha256(body.encode("utf-8")).hexdigest(), sorted(_reader(r) for r in readers)
+
+        def item(row):
+            at = row["happened_at"]
+            return {"sort": row["sort"], "author": row["author"], "recipient": row["recipient"], "body_sha256": row["body_sha256"],
+                    "happened_at": at and at.astimezone(timezone.utc).isoformat(), "pointer": row["pointer"],
+                    "relations": row["relations"], "readers": sorted(row["readers"])}
+        mine = item({"sort": sort, "author": author, "recipient": recipient, "body_sha256": digest, "happened_at": happened_at,
+                     "pointer": pointer, "relations": relations or {}, "readers": readers})
+
+        def q(cur):
+            old = happened_at is not None and datetime.now(timezone.utc) - happened_at > FIRST_CONNECTION
+            history = baseline or (old and self._first(cur, source))
+            cur.execute("""INSERT INTO guild.occurrences (source, source_id, revision, sort, author, recipient, happened_at,
+                    body, body_chars, body_sha256, pointer, relations, readers, baseline)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (source, source_id, revision) DO NOTHING RETURNING no""",
+                        (source, source_id, revision, sort, author, recipient, happened_at, body, len(body), digest, pointer,
+                         json.dumps(relations or {}), readers, history))
+            new = cur.fetchone() is not None
+            cur.execute(f"SELECT {_FIELDS}, readers FROM guild.occurrences WHERE source = %s AND source_id = %s AND revision = %s",
+                        (source, source_id, revision))
+            row = cur.fetchone()
+            first = item(row)
+            differs = [] if new else [k for k in mine if mine[k] != first[k]]
+            if differs:
+                cur.execute("""INSERT INTO guild.intake_held (source, source_id, revision, first_sha256, new_sha256, differs)
+                    VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                            (source, source_id, revision, sha256(canonical_bytes(first)).hexdigest(),
+                             sha256(canonical_bytes(mine)).hexdigest(), differs))
+            return {**{k: row[k] for k in ("no", "source", "source_id", "revision", "body_sha256", "arrived_at")},
+                    "state": "recorded" if new else "held" if differs else "same"}
+        return self._run(q)
+
     # ---- sources ------------------------------------------------------------------------------------------------
     def heard(self, source, at=None):
         """This source was heard from at ``at`` (now when None). Never moves backwards."""
