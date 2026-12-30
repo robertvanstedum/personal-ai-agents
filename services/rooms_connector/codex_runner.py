@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import select
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -38,6 +39,8 @@ INTERRUPT_GRACE_S = 3                    # after turn/interrupt, before TERM (th
 # Codex's own runtime files (observed in a fresh CODEX_HOME, EVIDENCE.md) plus the sign-in.
 HOME_ALLOWED = {"auth.json", "installation_id", "tmp", ".sandbox_migration", ".personality_migration", "version.json",
                 "models_cache.json", "log", "logs", "sessions", "cache", "shell_snapshots"}
+# Codex 0.180 leaves these beside the sign-in. They are allowed only as empty regular files, so they can carry nothing.
+HOME_EMPTY_LOCKS = {"auth.json.lock", "auth.lock"}
 HOME_DATABASE = re.compile(r"^[a-z]+_\d+\.sqlite(-shm|-wal)?$")
 HOME_FORBIDDEN = {"config.toml", "AGENTS.md", "AGENTS.override.md", "rules", "skills", "plugins", "hooks",
                   "hooks.json", "prompts", "memories"}
@@ -104,6 +107,11 @@ class CodexRunner(ClaudeRunner):
         """Forbidden or unknown entries in CODEX_HOME (empty = allowed); raises OSError if unreadable."""
         present = []
         for entry in os.listdir(self.home):
+            if entry in HOME_EMPTY_LOCKS:
+                info = os.lstat(os.path.join(self.home, entry))
+                if not (stat.S_ISREG(info.st_mode) and info.st_size == 0):
+                    present.append(entry)
+                continue
             if entry in HOME_FORBIDDEN or not (entry in HOME_ALLOWED or HOME_DATABASE.match(entry)):
                 present.append(entry)
         return present

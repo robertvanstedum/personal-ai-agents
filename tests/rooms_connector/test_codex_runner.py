@@ -231,3 +231,20 @@ def test_offered_tools_reads_a_namespace_as_the_tools_inside_it():
     assert not offered_tools(wider) <= EXPECTED_TOOLS                       # a tool hidden in a namespace is still seen
     empty = {"tools": [{"type": "namespace", "name": "anything"}]}
     assert offered_tools(empty) == {"anything"} and not offered_tools(empty) <= EXPECTED_TOOLS
+
+
+def test_the_sign_in_lock_files_are_allowed_only_when_empty(tmp_path):
+    from services.rooms_connector.codex_runner import CodexRunner
+    home = tmp_path / "home"
+    home.mkdir()
+    r = CodexRunner(cli="/usr/bin/true", home=str(home), state_dir=str(tmp_path / "s"), turns_root=str(tmp_path / "t"))
+    for name in ("auth.json", "auth.json.lock", "auth.lock"):
+        (home / name).write_text("{}" if name == "auth.json" else "")
+    assert r.home_problems() == []
+    (home / "auth.lock").write_text("read this")
+    assert r.home_problems() == ["auth.lock"]
+    (home / "auth.lock").unlink()
+    (home / "auth.lock").mkdir()
+    assert r.home_problems() == ["auth.lock"]
+    (home / "other.lock").write_text("")
+    assert sorted(r.home_problems()) == ["auth.lock", "other.lock"]
