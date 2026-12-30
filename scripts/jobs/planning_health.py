@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """Every five minutes, reconcile Planning Studio writes and emit watchdog statuses.
 
-Install only with the writer: */5 * * * * root /usr/bin/python3 /opt/minimoi/jobs-tools/scripts/jobs/planning_health.py
-Dev uses its jobs-tools path and MINIMOI_JOBS_HOST=dev. This process has no GitHub credential:
+Runs as the systemd timer minimoi-team-repository-health, on a host that has the writer. Install or renew the unit, as root:
+
+    <tools>/scripts/jobs/install_host_watchdog.sh ec2|dev --planning-health
+
+<tools> is /opt/minimoi/jobs-tools (production; every deploy renews the files) or /opt/minimoi-staging/jobs-tools
+(staging; `install_host_watchdog.sh dev --from DIR` renews them). The daily parity check on production reports a unit that
+runs any other copy (scripts/operations/host_script_parity.py, UNITS). This process has no GitHub credential:
 the dedicated writer process checks receipts; this runner receives only fixed health codes.
-A crashed or unreachable writer produces failed statuses. Never writes initiatives or retries writes.
+A crashed or unreachable writer produces failed statuses. A failed run is written with ``alert: not_sent``: nobody was told
+yet. The hourly watchdog tells the owner once the job has gone ``failed_after_s`` (config/scheduled_jobs.json) without a
+good run, once per incident, and tells the recovery. Never writes initiatives or retries writes.
 """
 from __future__ import annotations
 import json
@@ -19,7 +26,8 @@ from urllib.error import URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-# Mixed-version writers emit only these three `code` values. Extra keys are ignored.
+# Mixed-version writers emit only these three `code` values. Extra keys are ignored, and so is a stage or reason this copy
+# does not know: a newer writer may add reasons, never codes.
 CODES = frozenset({'checked', 'not_configured', 'check_failed'})
 HEALTH = frozenset({'ok', 'failed'})
 STAGES = frozenset({
@@ -40,6 +48,9 @@ REASONS = frozenset({
     'destination_unverified',
     'repository_unavailable',
     'git_failed',
+    'history_incomplete',
+    'repairing',
+    'repair_failed',
     'head_invalid',
     'metadata_invalid',
     'duplicate_canonical_id',
@@ -59,6 +70,9 @@ REASONS = frozenset({
     'port_invalid',
     'check_failed',
 })
+# Longer than the writer's one history repair (planning_studio.REPAIR_S, 300 s) and its ordinary calls; shorter than
+# stuck_after_s (600 s). A writer that outlasts it goes on inside its container, and the next run reads the result.
+PROBE_S = 420
 EXCEPTION_MAP = {
     'writer_unavailable': ('invalid_subprocess_reply', 'writer_unavailable'),
     'health_invalid': ('invalid_subprocess_reply', 'invalid_reply'),
@@ -136,7 +150,7 @@ def probe(*, runner=None):
     runner = runner or subprocess.run
     result = runner(['docker', 'exec', 'minimoi-partnership-tasks', 'python', '-m',
                      'services.partnership_tasks.planning_health'],
-                    capture_output=True, text=True, timeout=240)
+                    capture_output=True, text=True, timeout=PROBE_S)
     if result.returncode:
         raise RuntimeError('writer_unavailable')
     try:
@@ -173,7 +187,8 @@ def run(root, host, registry_path=None, check=probe, registry_mod=None, status_m
         state = evidence[key]
         status_mod.finish_run(root, job, current, state=state, now=datetime.now(timezone.utc),
                               exit_code=0 if state == 'ok' else 1, summary='Planning Studio health check',
-                              results=results, next_due_by=None, alert='not_needed')
+                              results=results, next_due_by=None,
+                              alert='not_needed' if state == 'ok' else 'not_sent')
     return 0 if all(evidence[k] == 'ok' for _, k in jobs) else 1
 
 

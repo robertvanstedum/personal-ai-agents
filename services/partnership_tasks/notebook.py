@@ -70,7 +70,7 @@ def _title(text):
 
 def _changes(repo, head):
     """Last change (time, author) per notebook file, in one pass over history."""
-    out = repo._git('log', head, '--format=%x00%cI%x09%an', '--name-only', '--', ROOT + '/').decode('utf-8')
+    out = repo._walk('log', head, '--format=%x00%cI%x09%an', '--name-only', '--', ROOT + '/').decode('utf-8')
     seen = {}
     for block in out.split('\0'):
         if not block.strip():

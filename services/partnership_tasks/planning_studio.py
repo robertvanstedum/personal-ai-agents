@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -46,6 +47,19 @@ class Refused(ValueError):
 
 class Unavailable(RuntimeError):
     pass
+
+
+class HistoryIncomplete(Unavailable):
+    """Git could not read a commit that the copy's own history names (issue 1061)."""
+
+
+GIT_S = 45                      # any ordinary Git call
+REPAIR_S = 300                  # the one fetch that brings the whole history again; the host's health runner waits longer
+REPAIR_EVERY_S = 6 * 3600       # at most one repair in this time, whatever its result
+REPAIR_FILE = 'minimoi-history-repair.json'
+# Git's own words for a commit that is not in the copy (LC_ALL=C). A refused login or a lost connection says none of these.
+MISSING_COMMIT = re.compile(rb'^(?:error|fatal): (?:could not read|could not parse commit|failed to traverse parents of commit)'
+                            rb' [0-9a-f]{40}\b', re.I | re.M)
 
 
 def _text(value, limit):
@@ -87,6 +101,7 @@ class Repository:
         self.principal, self.environment, self.branch = principal, environment, branch
         self.verify_private = verify_private
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self._may_repair = False            # only reconcile(), the health run, turns this on
         self.gitdir = Path(self._git('rev-parse', '--absolute-git-dir').decode().strip())
         self.ref = 'refs/remotes/origin/' + branch
         self._guard_checkout()
@@ -111,32 +126,102 @@ class Repository:
         except OSError:
             pass                # a read-only gitdir must not stop the writer; the guard is a courtesy
 
-    def _git(self, *args, data=None, env=None):
+    def _git(self, *args, data=None, env=None, timeout=GIT_S):
+        """Every Git call goes through here, so a subclass that adds the credential adds it to all of them, including
+        the fetch Git starts by itself for a file (blob) that this partial copy does not hold yet."""
         e = dict(os.environ)
         for k in list(e):
             if k.startswith('GIT_TRACE') or k in ('GIT_CURL_VERBOSE', 'GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE'):
                 e.pop(k)
-        e.update(GIT_TERMINAL_PROMPT='0', GIT_ASKPASS='/bin/false')
+        e.update(GIT_TERMINAL_PROMPT='0', GIT_ASKPASS='/bin/false', LC_ALL='C')
         e.update(env or {})
         try:
             r = subprocess.run(['git', '-C', str(self.checkout), *args], input=data, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, timeout=45, env=e)
+                               stderr=subprocess.PIPE, timeout=timeout, env=e)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Unavailable('planning_repository_unavailable') from exc
         if r.returncode:
+            if MISSING_COMMIT.search(r.stderr):
+                raise HistoryIncomplete('planning_history_incomplete')
             raise Unavailable('planning_git_failed')  # never forward URLs, credentials or remote stderr
         return r.stdout
 
     @contextmanager
     def _lock(self):
         with open(self.gitdir / 'minimoi-initiative.lock', 'a') as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+            while True:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    # A repair can take minutes and the task service answers one request at a time: say so, do not wait.
+                    if self._repair_running():
+                        raise Unavailable('planning_history_repairing') from None
+                    time.sleep(0.05)
             yield
+
+    def _repair_note(self):
+        """(state, age in seconds) of the last repair, or (None, None)."""
+        try:
+            note = json.loads((self.gitdir / REPAIR_FILE).read_text())
+            age = (self.clock() - datetime.fromisoformat(note['at'])).total_seconds()
+        except (OSError, ValueError, TypeError, KeyError):
+            return None, None
+        return (note.get('state'), age) if age >= 0 else (None, None)
+
+    def _repair_running(self):
+        state, age = self._repair_note()
+        return state == 'running' and age < REPAIR_S + 60
+
+    def _note_repair(self, state):
+        from core.jobs.status import write_json_atomic
+        write_json_atomic(self.gitdir, REPAIR_FILE, {'state': state, 'at': self.clock().isoformat()})
+
+    def _walk(self, *args):
+        """A Git call that follows history. When a commit is missing, the health run brings the history again, once, and
+        repeats the call. Other callers get the error at once: they are inside a request that cannot wait minutes, and
+        the next health run, at most five minutes later, makes the repair. The caller holds the lock."""
+        try:
+            return self._git(*args)
+        except HistoryIncomplete:
+            if not self._may_repair:
+                raise
+            self._repair()
+        try:
+            return self._git(*args)
+        except HistoryIncomplete:
+            self._note_repair('failed')
+            raise Unavailable('planning_history_repair_failed') from None
+
+    def _repair(self):
+        """Fetch the branch's whole history again, without file contents. Never touches the outcomes ledger or the remote."""
+        state, age = self._repair_note()
+        if state is not None and age < REPAIR_EVERY_S:
+            raise Unavailable('planning_history_repair_failed')     # this process holds the lock, so 'running' was cut off
+        self._note_repair('running')
+        # The mark of where the copy was cut is set aside, not lifted with --unshallow: with it, a server may again leave
+        # out history it believes the copy holds. Without it, and with --refetch, the server is told of nothing held and
+        # sends every commit.
+        cut, aside = self.gitdir / 'shallow', self.gitdir / 'shallow.minimoi-aside'
+        try:
+            if cut.exists():
+                os.replace(cut, aside)
+            # No automatic maintenance here: after --refetch it would repack everything inside this call's time.
+            self._git('fetch', '--quiet', '--no-tags', '--no-auto-maintenance', '--refetch', '--filter=blob:none',
+                      'origin', '+refs/heads/' + self.branch + ':' + self.ref, timeout=REPAIR_S)
+        except (Unavailable, OSError):
+            if aside.exists():
+                os.replace(aside, cut)
+            self._note_repair('failed')
+            raise Unavailable('planning_history_repair_failed') from None
+        aside.unlink(missing_ok=True)
+        self._note_repair('ok')
 
     def _refresh(self):
         # Keep automatic maintenance attached so the fetch waits for its children.
-        self._git('-c', 'gc.autoDetach=false', '-c', 'maintenance.autoDetach=false',
-                  'fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/' + self.branch + ':' + self.ref)
+        # The fetch reads history too: it compares the old tip with the new one.
+        self._walk('-c', 'gc.autoDetach=false', '-c', 'maintenance.autoDetach=false',
+                   'fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/' + self.branch + ':' + self.ref)
         head = self._git('rev-parse', self.ref).decode().strip()
         if not SHA.fullmatch(head):
             raise Unavailable('planning_head_invalid')
@@ -245,7 +330,7 @@ class Repository:
 
     def _receipt(self, head, operation_id):
         # Receipts live in the existing repository's commit history, not another store.
-        hits = self._git('log', head, '--format=%H', '--grep=^MiniMoi-Operation: ' + operation_id + '$').decode().splitlines()
+        hits = self._walk('log', head, '--format=%H', '--grep=^MiniMoi-Operation: ' + operation_id + '$').decode().splitlines()
         if not hits:
             return None
         message = self._git('show', '-s', '--format=%B', hits[0]).decode()
@@ -286,39 +371,46 @@ class Repository:
             write_json_atomic(self.gitdir, 'minimoi-planning-outcomes.json', rows)
 
     def reconcile(self, *, validate_initiatives=True):
-        """Read-only remote check; resolves uncertain receipts, never retries a write."""
-        from core.jobs.status import write_json_atomic
+        """Read-only remote check; resolves uncertain receipts, never retries a write. May repair the copy's history."""
         with self._lock():
-            if self.verify_private() is not True:
-                raise Unavailable('planning_private_destination_unverified')
-            head = self._refresh()
-            if validate_initiatives:
-                self._catalog(self._tree(head))
-            rows = self._outcomes()
-            unresolved = 0
-            for opid, row in rows.items():
-                if row['state'] == 'refused':
-                    continue
-                receipt = self._receipt(head, opid)
-                if not receipt:
-                    unresolved += 1
-                    continue
-                tree = self._tree(receipt['repository_commit'])
-                hashes = receipt.get('content_sha256')
-                if not isinstance(hashes, dict) or not hashes:
-                    raise Unavailable('planning_receipt_evidence_missing')
-                for path, expected in hashes.items():
-                    if path not in tree or hashlib.sha256(self._blob(tree[path])).hexdigest() != expected:
-                        raise Unavailable('planning_receipt_readback_failed')
-                row['state'] = 'saved'
-            write_json_atomic(self.gitdir, 'minimoi-planning-outcomes.json', rows)
-            # A refusal is an answer the caller was given, not a fault, and it does not hide another operation's unconfirmed save.
-            # (A retry of the same operation replaces its row, so a refused retry is no longer counted as unconfirmed.)
-            last = max((v for v in rows.values() if v['state'] != 'refused'), key=lambda v: v.get('sequence', 0),
-                       default={'state': 'saved'})
-            return {'writer': 'ok' if last['state'] == 'saved' else 'failed',
-                    'reconciliation': 'ok' if not unresolved else 'failed',
-                    'unresolved': unresolved}
+            self._may_repair = True
+            try:
+                return self._reconcile(validate_initiatives)
+            finally:
+                self._may_repair = False
+
+    def _reconcile(self, validate_initiatives):
+        from core.jobs.status import write_json_atomic
+        if self.verify_private() is not True:
+            raise Unavailable('planning_private_destination_unverified')
+        head = self._refresh()
+        if validate_initiatives:
+            self._catalog(self._tree(head))
+        rows = self._outcomes()
+        unresolved = 0
+        for opid, row in rows.items():
+            if row['state'] == 'refused':
+                continue
+            receipt = self._receipt(head, opid)
+            if not receipt:
+                unresolved += 1
+                continue
+            tree = self._tree(receipt['repository_commit'])
+            hashes = receipt.get('content_sha256')
+            if not isinstance(hashes, dict) or not hashes:
+                raise Unavailable('planning_receipt_evidence_missing')
+            for path, expected in hashes.items():
+                if path not in tree or hashlib.sha256(self._blob(tree[path])).hexdigest() != expected:
+                    raise Unavailable('planning_receipt_readback_failed')
+            row['state'] = 'saved'
+        write_json_atomic(self.gitdir, 'minimoi-planning-outcomes.json', rows)
+        # A refusal is an answer the caller was given, not a fault, and it does not hide another operation's unconfirmed save.
+        # (A retry of the same operation replaces its row, so a refused retry is no longer counted as unconfirmed.)
+        last = max((v for v in rows.values() if v['state'] != 'refused'), key=lambda v: v.get('sequence', 0),
+                   default={'state': 'saved'})
+        return {'writer': 'ok' if last['state'] == 'saved' else 'failed',
+                'reconciliation': 'ok' if not unresolved else 'failed',
+                'unresolved': unresolved}
 
     def write(self, action, args, *, operation_id, source, seat, validate):
         validate()
@@ -539,11 +631,11 @@ def from_settings(cfg, environment, *, expected_private=True):
         return t
 
     class PrivateGitHubRepository(Repository):
-        def _git(self, *args, data=None, env=None):
+        def _git(self, *args, data=None, env=None, timeout=GIT_S):
             auth = base64.b64encode(('x-access-token:' + token()).encode()).decode()
             configured = {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'http.https://github.com/.extraheader',
                           'GIT_CONFIG_VALUE_0': 'AUTHORIZATION: basic ' + auth}
-            return super()._git(*args, data=data, env={**configured, **(env or {})})
+            return super()._git(*args, data=data, env={**configured, **(env or {})}, timeout=timeout)
 
     def private():
         try:

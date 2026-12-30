@@ -39,7 +39,7 @@ NEEDS_ACTION, WATCH, FINE = "needs action", "watch", "fine"
 SEVERITY_ORDER = {NEEDS_ACTION: 0, WATCH: 1, FINE: 2}
 RED_CODES = ("failed", "missed", "stuck", "never_ran", "no_success", "not_registered")
 REPO_CODES = ("repo_skipped", "repo_behind", "repo_unreadable")      # MC's repository copy (#585)
-WATCH_CODES = ("late", "warn", "skew", "report_stale", "report_missing", "report_unreadable",
+WATCH_CODES = ("late", "failing", "warn", "skew", "report_stale", "report_missing", "report_unreadable",
                "optional_failed") + REPO_CODES
 REPO_COPY_MAX = 1024                # the deploy writes one short line
 TAIL_BYTES = 4096
@@ -51,6 +51,7 @@ YELLOW_ESCALATE_S = 24 * 3600       # a yellow job off for longer than this need
 REPORT_CODES = ("report_stale", "report_missing", "report_unreadable")
 HOW = {"failed": "last run failed", "missed": "no completed run in time", "stuck": "stuck, still running",
        "never_ran": "never ran", "no_success": "no completed run on record", "late": "late",
+       "failing": "last run failed, tried again within minutes",
        "warn": "last run finished with warnings", "skew": "status time is in the future (clock skew)",
        "not_due": "not due yet", "first_run": "first run in progress", "not_tracked": "not watched yet",
        "report_stale": "no new watchdog report", "report_missing": "no watchdog report has arrived",
@@ -177,7 +178,7 @@ def _off_since(code: str, doc: dict | None, job, prior: dict | None, now: dateti
         carried = prior["off_since"]
     else:
         carried = None
-    if code in RED_CODES + ("late",):
+    if code in RED_CODES + ("late", "failing"):
         success = status.parse_time((doc or {}).get("last_success_at"))
         if success is not None:
             return status.iso(success)
@@ -275,7 +276,7 @@ def evidence_at(code: str, doc: dict | None) -> str | None:
     document's finish or start. None when there is no document."""
     if not doc:
         return None
-    if code == "failed":
+    if code in ("failed", "failing"):
         return doc.get("finished_at") or doc.get("started_at")
     if code == "stuck":
         return doc.get("started_at")

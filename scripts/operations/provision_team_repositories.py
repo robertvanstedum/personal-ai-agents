@@ -23,8 +23,8 @@ REPOS = (
 )
 
 
-def run(cmd, *, env=None):
-    p=subprocess.run(cmd,capture_output=True,env=env,timeout=180)
+def run(cmd, *, env=None, timeout=180):
+    p=subprocess.run(cmd,capture_output=True,env=env,timeout=timeout)
     if p.returncode:raise RuntimeError('repository_provision_command_failed')
     return p.stdout
 
@@ -54,7 +54,9 @@ def provision(args):
     configs=[]
     for alias,name,private,mode,purpose in REPOS:
         local=root/alias;remote='https://github.com/robertvanstedum/'+name+'.git'
-        if not local.exists():run(['git','clone','--quiet','--depth','1','--filter=blob:none','--no-checkout','--branch','main',remote,str(local)],env=env)
+        # Every commit, no file contents: the writer finds its receipts by reading the whole history, and Git brings a file
+        # when it is read. A copy cut with --depth later met commits whose parents it did not hold (issue 1061).
+        if not local.exists():run(['git','clone','--quiet','--filter=blob:none','--no-checkout','--branch','main',remote,str(local)],env=env,timeout=1800)
         else:
             if run(['git','-C',str(local),'remote','get-url','origin'],env=env).decode().strip()!=remote:raise ValueError('checkout_destination_mismatch')
         configs.append({'alias':alias,'repository':'robertvanstedum/'+name,'purpose':purpose,'private':private,'write_mode':mode,
