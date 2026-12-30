@@ -1,4 +1,4 @@
-"""Run a local, file-based partner exercise. See specs/partner-learning-p2.md and specs/partner-corrections-p2.md."""
+"""Run a local, file-based partner exercise. See specs/partner-learning-p2.md, specs/partner-corrections-p2.md and specs/partner-tutor-p2.md."""
 import argparse
 import json
 import os
@@ -9,7 +9,7 @@ import sqlite3
 import fcntl
 from datetime import datetime, timezone
 
-from . import corrections
+from . import corrections, tutor
 from .opening import opening
 from .continuity import comparison, form, validate
 from .assessment import ROLES, PHASES, template, required, assess, report, policy
@@ -80,6 +80,11 @@ def verify_coaching(root, stamp):
     feedback = teaching_inputs(root)
     if receipt["reviews"] != feedback or stamp <= instant(receipt["at"]):
         raise ValueError("follow-up must follow verified coaching")
+    check_teaching_files(root, receipt)
+
+
+def check_teaching_files(root, receipt):
+    """Check role feedback and source files before interpreting any coached answer."""
     for name, expected in receipt["files"].items():
         if name not in ("MC-feedback.md", "CoS-feedback.md", "coaching.md"):
             raise ValueError("unexpected teaching material")
@@ -105,7 +110,7 @@ def comparison_rows(root):
     return rows
 
 
-def answer(root, role, phase, data):
+def answer(root, role, phase, data, *, quiz=False):
     """Keep the first submission per partner and phase. Reject reuse of a session for a fresh test."""
     if role not in ROLES or phase not in PHASES:
         raise ValueError("invalid role or phase")
@@ -140,6 +145,12 @@ def answer(root, role, phase, data):
             if stamp <= instant(prior["at"]) or not (root / f"{role}-coached.review.json").exists():
                 raise ValueError("review a coached answer before a fresh retest")
     record = dict(data, **policy(meta), role=role, phase=phase, edition=digest(encode(meta)))
+    if quiz:
+        if phase != "coached" or tutor_status(root)["roles"][role] != "quiz answer needed":
+            raise ValueError("unexpected quiz submission")
+        record["quiz"] = quiz_binding(root, role, stamp, tutor_inputs(root)[role])
+    elif phase == "coached" and (root / f"{role}-quiz.json").exists():
+        raise ValueError("use quiz-answer")
     stem = f"{role}-{phase}"
     save(root / (stem + ".json"), record)
     save(root / (stem + ".form.json"), dict(template(record), response_sha256=digest(encode(record))))
@@ -152,6 +163,8 @@ def bound_record(root, role, phase):
     if ((record["role"], record["phase"], record["edition"]) != (role, phase, digest(encode(meta)))
             or policy(record) != policy(meta) or digest(read(root / f"{role}.md")) != meta["hashes"][role]):
         raise ValueError("wrong role, phase or edition")
+    if phase == "coached" and ("quiz" in record or (root / f"{role}-quiz.json").exists()):
+        check_quiz(root, role, record)
     return record
 
 
@@ -180,7 +193,7 @@ def results(root):
 
 def teaching_inputs(root):
     """Require both reviewed first answers and return the exact reviews used for coaching."""
-    rows = [(a, r) for a, r, _ in results(root) if a["phase"] == "first"]
+    rows = [(a, r) for a, r, _ in first_reviews(root).values()]
     if len(rows) != 2 or len({a["session"].strip() for a, _ in rows}) != 2:
         raise ValueError("two independent first reviews required")
     return {a["role"]: digest(encode(r)) for a, r in rows}
@@ -219,6 +232,127 @@ def coach(root, edition):
                                   "files": {name: digest(text.encode()) for name, text in files.items()}})
 
 
+def first_reviews(root):
+    """Validate only first reviews so rechecking a coached answer never depends on itself."""
+    rows = {}
+    for role in ROLES:
+        path = root / f"{role}-first.review.json"
+        if path.exists():
+            original = bound_record(root, role, "first")
+            review = load(path)
+            rows[role] = (original, review, assess(review, original))
+    return rows
+
+
+def tutor_inputs(root):
+    """Check the edition and both first attempts without exposing source material."""
+    meta = load(root / "edition.json")
+    tutor.eligible(meta)
+    for role in ROLES:
+        if digest(read(root / f"{role}.md")) != meta["hashes"][role]:
+            raise ValueError("changed sheet")
+    return first_reviews(root)
+
+
+def tutor_status(root):
+    """Describe the next human step for each learner. No answers, notes or coaching are printed."""
+    first = tutor_inputs(root)
+    states = {}
+    for role in ROLES:
+        if role not in first:
+            pending = (root / f"{role}-first.json").exists()
+            states[role] = "independent review needed" if pending else "first answer needed"
+        else:
+            states[role] = tutor.lesson_state(*first[role][1:])
+    if any(v != "ready" for v in states.values()):
+        return dict(teaching="hold", roles=states)
+    teaching_inputs(root)
+    if not (root / "coaching.json").exists():
+        return dict(teaching="coach both partners", roles=states)
+    now = datetime.now(timezone.utc)
+    verify_coaching(root, now)
+    for role in ROLES:
+        if (root / f"{role}-coached.json").exists():
+            record = bound_record(root, role, "coached")
+            if not record.get("quiz"):
+                states[role] = "existing coached answer outside quiz"
+            elif (root / f"{role}-coached.review.json").exists():
+                assess(load(root / f"{role}-coached.review.json"), record)
+                states[role] = "reviewed quiz"
+            else:
+                states[role] = "independent quiz review needed"
+        elif (root / f"{role}-quiz.json").exists():
+            quiz_binding(root, role, now, first[role])
+            states[role] = "quiz answer needed"
+        else:
+            states[role] = "prepare quiz"
+    return dict(teaching="coaching prepared", roles=states)
+
+
+def tutor_lesson(root, role, review):
+    """Use only the verified Book prefix of the tutor pack. Do not parse the guide as Book material."""
+    hashes = load(root / "edition.json")["hashes"]
+    contents = read(root / "coaching.md")
+    # The pack joins the two source files with a blank line. Only a matching pair can define that boundary.
+    import hashlib
+    current = hashlib.sha256()
+    start = 0
+    while (split := contents.find(b"\n\n", start)) >= 0:
+        current.update(contents[start:split])
+        if current.hexdigest() == hashes["book"] and digest(contents[split+2:]) == hashes["guide"]:
+            return tutor.lesson(role, review, contents[:split].decode())
+        current.update(contents[split:split+1])
+        start = split + 1
+    raise ValueError("teaching sources differ")
+
+
+def quiz_binding(root, role, at, first):
+    """Tie the learner prompt to this run's coaching, first review and time."""
+    prompt = read(root / f"{role}-quiz.md")
+    receipt = load(root / f"{role}-quiz.json")
+    notes = read(root / f"{role}-tutor.md")
+    if notes != tutor_lesson(root, role, first[1]).encode():
+        raise ValueError("changed tutor guide")
+    created = instant(receipt["at"])
+    if (prompt != tutor.question(role, *first[:2]).encode() or
+            receipt != dict(at=receipt["at"], role=role, question=digest(prompt), lesson=digest(notes),
+                            coaching=digest(read(root / "coaching.json"))) or
+            not instant(load(root / "coaching.json")["at"]) < created < at):
+        raise ValueError("incorrect quiz binding")
+    return digest(encode(receipt))
+
+
+def prepare_quiz(root, role):
+    """Create one role's question and operator form after both first reviews and verified coaching."""
+    if tutor_status(root)["roles"][role] != "prepare quiz":
+        raise ValueError("not ready for quiz")
+    first = tutor_inputs(root)[role]
+    prompt = tutor.question(role, *first[:2])
+    notes = tutor_lesson(root, role, first[1])
+    receipt = dict(at=datetime.now(timezone.utc).isoformat(), role=role, lesson=digest(notes.encode()),
+                   question=digest(prompt.encode()), coaching=digest(read(root / "coaching.json")))
+    data = dict.fromkeys(tutor.ANSWER_FIELDS, "")
+    data["quiz_sha256"] = digest(encode(receipt))
+    for name in ("tutor.md", "quiz.md", "quiz-answer.form.json", "quiz.json"):
+        path = root / f"{role}-{name}"
+        if path.exists() or path.is_symlink():
+            raise FileExistsError("quiz already prepared")
+    save(root / f"{role}-tutor.md", notes)
+    save(root / f"{role}-quiz.md", prompt)
+    save(root / f"{role}-quiz-answer.form.json", data)
+    save(root / f"{role}-quiz.json", receipt)
+
+
+def check_quiz(root, role, record):
+    """Recheck the first reviews and receipt without recursively loading the coached review."""
+    first = tutor_inputs(root)
+    verify_coaching(root, instant(record["at"]))
+    if any(tutor.lesson_state(r, result) != "ready" for _, r, result in first.values()):
+        raise ValueError("review held")
+    if record.get("quiz") != quiz_binding(root, role, instant(record["at"]), first[role]):
+        raise ValueError("wrong quiz for coached answer")
+
+
 def main():
     """Run one explicit local operation. No background work or external delivery."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -253,6 +387,14 @@ def main():
         sub.add_argument("role", choices=ROLES)
         sub.add_argument("--permitted", action="store_true", required=True,
                          help="Confirm current permission to assess these records for the same owner and context")
+    for name in ("tutor-status", "quiz", "quiz-answer", "quiz-report"):
+        sub = subs.add_parser(name, help="Private human-run onboarding using one existing exercise")
+        if name != "tutor-status":
+            sub.add_argument("role", choices=ROLES)
+        if name == "quiz-answer":
+            sub.add_argument("input", type=Path)
+        sub.add_argument("--permitted", action="store_true", required=True,
+                         help="Confirm current permission for this private exercise")
     subs.add_parser("report")
     subs.add_parser("compare")
     for name in ("conditions-form", "conditions"):
@@ -277,6 +419,9 @@ def main():
             report_text = corrections.review(args.role, capture, later, read(root / "review.json"))
             save(root / "finding.txt", report_text)
         return
+    if args.command == "tutor-status":
+        print(json.dumps(tutor_status(root)))
+        return
     # Serialize admission checks across simultaneous CLI submissions on this Mac.
     with (root / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -285,7 +430,16 @@ def main():
 
 def _run(root, args):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    if args.command in ("answer", "mark"):
+    if args.command == "quiz":
+        prepare_quiz(root, args.role)
+    elif args.command == "quiz-answer":
+        receipt = encode(load(root / f"{args.role}-quiz.json"))
+        answer(root, args.role, "coached", tutor.submission(load(args.input), receipt), quiz=True)
+    elif args.command == "quiz-report":
+        if tutor_status(root)["roles"][args.role] != "reviewed quiz":
+            raise ValueError("independent quiz review needed")
+        save(root / f"{args.role}-quiz-report-{stamp}.md", tutor.progress(args.role, comparison_rows(root)))
+    elif args.command in ("answer", "mark"):
         operation = answer if args.command == "answer" else mark
         operation(root, args.role, args.phase, load(args.input))
     elif args.command == "coach":
