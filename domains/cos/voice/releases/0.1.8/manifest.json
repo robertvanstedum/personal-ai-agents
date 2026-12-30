@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "card": "chief-of-staff voice",
+  "version": "0.1.8",
+  "status": "candidate",
+  "spec": "INIT-2026-0038 P2 · partner judgment and continuity · 29 December 2026",
+  "persona": {
+    "source": "MASTER_CRAFTSMAN_PERSONA.md",
+    "version": "1.1",
+    "sha256": "f07078f5c913323f1098381faf44d38f77223258e48498ddd0552f53042c4f1b"
+  },
+  "files": {
+    "voice.json": "722dae65ec4d3a541d109c6eb79e47c7bc56b96052937bcc37516f13a626ad30"
+  }
+}
