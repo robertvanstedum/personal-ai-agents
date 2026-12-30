@@ -2,6 +2,10 @@
 import re
 from datetime import datetime
 
+# The words generate_dive.py puts in the head of a Dive written from a Scan alone.
+DIRECT_DIVE = 'direct from one Scan'
+
+
 def collect_catalog(scans_dir, dives_dir, *, now):
     # ── Collect Scans (article-level analyses) ───────────────────────────────
     scans = []
@@ -81,7 +85,10 @@ def collect_catalog(scans_dir, dives_dir, *, now):
                         excerpt = line[:160] + ('…' if len(line) > 160 else '')
                         break
 
-            stats_parts = [f'{sessions} sessions', f'{sources} sources']
+            if DIRECT_DIVE in content:
+                stats_parts = [DIRECT_DIVE, f"{sources} source{'' if sources == '1' else 's'} read"]
+            else:
+                stats_parts = [f'{sessions} sessions', f'{sources} sources']
             if cost:
                 stats_parts.append(cost)
             stats = ' · '.join(stats_parts)

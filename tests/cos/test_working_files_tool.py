@@ -85,3 +85,17 @@ def test_a_turn_that_is_not_the_owner_s_own_is_denied(tmp_path, monkeypatch):
     client, _, _ = setup(tmp_path, monkeypatch, origin="service:mc")   # e.g. Master Craftsman writing to her
     out = call(client, {"find": "overnight"})
     assert (out["status"], out["code"]) == ("refused", "lookup_denied") and "OVERNIGHT" not in str(out), out
+
+
+def test_past_the_limit_for_one_reply_is_a_plain_refusal_not_an_unknown_outcome(tmp_path, monkeypatch, caplog):
+    # Production, 29 December: three lookups past the limit were answered "could not confirm, tell Robert", each
+    # with an error and a traceback in the log.
+    from domains.cos.tool_listener import LIMITS
+    client, _, _ = setup(tmp_path, monkeypatch)
+    for n in range(LIMITS["cos_shared_lookup"]):
+        assert call(client, {"find": "autonomous work"}, "c%d" % n)["status"] == "done"
+    with caplog.at_level("ERROR"):
+        out = call(client, {"find": "autonomous work"}, "over")
+    assert (out["status"], out["code"]) == ("refused", "quota_exceeded"), out
+    assert str(LIMITS["cos_shared_lookup"]) in out["message"] and "Nothing was read" in out["message"]
+    assert not caplog.records

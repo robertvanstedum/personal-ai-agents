@@ -173,6 +173,25 @@ def resolve_article_reference(ref):
     
     return hash_id, article_data
 
+SCAN_ARTICLE_CHARS = 12000     # what one scan reads of the article's own text
+
+
+def _article_text(url):
+    """The article's own text, fetched now, for a scan: (text, why_not). A scan used to be given only the feed's
+    summary, often one sentence, so it analysed the headline (29 December 2026). A page that cannot be read
+    (paywall, script-only page, network) gives ("", reason) and the scan says so instead of guessing."""
+    if not str(url or "").lower().startswith(("http://", "https://")):
+        return "", "the article has no web address"
+    try:
+        from curator_utils import fetch_destination_text
+        got = fetch_destination_text(url, "", max_chars=SCAN_ARTICLE_CHARS)
+    except Exception as exc:                                      # a scan never fails for want of the page
+        return "", type(exc).__name__
+    if got.get("source") == "fetched" and got.get("text"):
+        return got["text"], None
+    return "", str(got.get("error") or "the page gave no readable text")[:120]
+
+
 def generate_scan(hash_id, article_data, initial_interest, dive_focus=None):
     """
     Generate a Scan (article-level analysis) using Sonnet.
@@ -199,6 +218,20 @@ def generate_scan(hash_id, article_data, initial_interest, dive_focus=None):
 
     context = "\n".join(context_parts)
 
+    import html as _html
+    summary = _html.unescape(article_data.get('summary') or '').strip()[:1000] or 'No summary available'
+    body, why_not = _article_text(article_data.get('url'))
+    if body:
+        read_line = f"Read for this scan: the article's own text ({len(body):,} characters)."
+        article_block = (f"Article text (fetched now from the URL; the first {len(body):,} characters):\n{body}")
+        reading_rule = "Base the analysis on the article text above."
+    else:
+        read_line = f"Read for this scan: the feed's summary only. The article's page could not be read ({why_not})."
+        article_block = "Article text: NOT AVAILABLE. The page could not be read. Only the feed's summary above is known."
+        reading_rule = ("Say in one opening line that only the feed's summary was read. Do not present facts about "
+                        "this event from memory as if they came from the article.")
+    print(f"📄 {read_line}")
+
     prompt = f"""Current date: {today_utc} (UTC). The article below and its metadata are authoritative and already live in a real, current news feed. Do not reject, doubt, or decline to analyze it merely because its publication date falls after your training cutoff — treat it as real and analyze it as given.
 
 Provide a concise deep dive analysis of this article. This is a point of departure for further research, not a complete explanation.
@@ -209,8 +242,12 @@ Source: {article_data['source']}
 URL: {article_data['url']}
 Published: {article_data.get('published', 'Unknown')}
 
-Summary:
-{article_data.get('summary', 'No summary available')[:1000]}
+Summary (from the feed):
+{summary}
+
+{article_block}
+
+{reading_rule}
 
 USER CONTEXT:
 {context}
@@ -243,7 +280,8 @@ Write directly - no preamble."""
             **_sonnet_api.request_options(),
         )
         
-        content = _sonnet_api.reply_text(response)
+        # What was read stands at the head of the analysis, in the saved file and on the page alike.
+        content = f"> {read_line}\n\n{_sonnet_api.reply_text(response)}"
         
         # Calculate cost
         input_tokens = response.usage.input_tokens
@@ -257,12 +295,16 @@ Write directly - no preamble."""
         
         output_path = output_dir / f"{hash_id}-{slug}.md"
         
+        # A Dive started from this Scan learns the article's date from here.
+        published = str(article_data.get('published') or '').strip()
+        published_line = f"**Published:** {published}  \n" if published else ''
+
         # Build markdown document
         markdown = f"""# {article_data['title']}
 
 **Source:** {article_data['source']}  
 **URL:** {article_data['url']}  
-**Date:** {today}  
+{published_line}**Date:** {today}  
 **Hash ID:** {hash_id}
 
 ## Your Interest

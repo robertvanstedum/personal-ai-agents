@@ -1039,6 +1039,11 @@ class ToolService:
                 working=working_files() if wants_working else None,
                 **(planning_kwargs() if sealed_on else {}),
             )
+        except NotBound as exc:
+            # The policy's per-message limit, or a turn that ended meanwhile: the fixed refusal for that code, not
+            # "could not be confirmed, you may retry" with an error in the log.
+            _log.info("mc tool minimoi_shared_lookup refused: %s", exc)
+            return refused(str(exc))
         except PermissionError:
             return result("refused", "lookup_denied", "The lookup was refused, so nothing was read.", {})
         except NotCurrent:
@@ -1877,6 +1882,7 @@ class ToolService:
             own = self._own_words_way(caller, b, note, to) if code == "owner_intent_mismatch" else ""
             return result("refused", code, f"{own}{words} Do not try other agents. Tell Robert this plainly, in the language "
                           "he wrote in, with the example.", {"to": to})
+        went = list(getattr(text, "went", ()))     # what the platform put beside his words (findings F1 and F2)
         kept_here = self._kept_here(text, "nothing was sent to anyone")
         if kept_here:
             return kept_here
@@ -1936,7 +1942,13 @@ class ToolService:
                         else ("done", "asked_partly") if True in ok else ("refused", "agent_ask_not_recorded"))
         # 29 Dec (issue 1032): he asked for a review of a document, MC said it was sent, and the agent answered that it
         # had no document. An ask carries his words and nothing else unless something is named as attached above.
-        bare = any(m.get("ok") for m in made) and not any(m.get("attached") for m in made if m.get("ok"))
+        sent = any(m.get("ok") for m in made)
+        bare = sent and not went and not any(m.get("attached") for m in made if m.get("ok"))
+        # F2: what travelled is the platform's list, from what it composed, not the model's account of it.
+        data["went_with"] = went if sent else []
+        if sent and went:
+            words += ("\n\nWith his words went, quoted and labelled with who wrote each: " + "; ".join(went) + ". This list is "
+                      "the platform's record. If you say what went, say exactly this, and nothing that is not on it.")
         alone = (" Only the words of his message went: no file or document travels with an ask. If his message refers to "
                  "one, say so in the same few words, so that he can paste its text here and ask again." if bare else "")
         return result(status, code, f"{words}\n\nTell Robert this in a few words, and nothing more about delivery.{alone} "

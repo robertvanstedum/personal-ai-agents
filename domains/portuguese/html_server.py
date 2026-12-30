@@ -1369,16 +1369,23 @@ def api_pt_review():
     if problem:
         return problem
     try:
-        from review_router import run_review
-        result = run_review(
-            transcript,
-            persona_name,
-            scene,
-            model,
-            learner_name=resolve_user_display_name(request),
-        )
+        from core.language_review import not_reviewed, status, transcript_issue
+        from review_router import _parse_transcript_turns, run_review
+        issue = transcript_issue(_parse_transcript_turns(transcript))
+        if issue:                                              # F9: kept below, marked not reviewed; no reviewer is called
+            result = {"feedback": not_reviewed(issue), "model": model}
+        else:
+            result = run_review(
+                transcript,
+                persona_name,
+                scene,
+                model,
+                learner_name=resolve_user_display_name(request),
+            )
     except Exception as e:
         return jsonify({"ok": False, "error": str(e), "model": model}), 502
+    reviewed = status(result.get("feedback")) == "reviewed"
+    result = dict(result, reviewed=reviewed)
 
     # 29 Dec (issue 1034): a guest's review is shown and not kept, as Mein Deutsch does. It was saved here.
     if _request_user_tier_exact() == "guest":
@@ -1403,6 +1410,7 @@ def api_pt_review():
             "source": source,
             "raw_transcript": transcript,
             "reviewer_output": result.get("feedback", {}),
+            "review_status": "reviewed" if reviewed else "not_reviewed",
             "model": model,
             "duration_min": duration_min,
         })
@@ -1423,7 +1431,7 @@ def api_pt_review():
         except Exception as _pg_err:
             print(f"[portuguese] Postgres session projection failed (non-fatal): {_pg_err}", flush=True)
 
-        if uid and persona_name:
+        if uid and persona_name and reviewed:                   # an unreviewed session is not progress with a persona
             _update_persona_progress(uid, _name_to_slug(persona_name))
     except Exception:
         # The log intentionally excludes transcript and feedback text.

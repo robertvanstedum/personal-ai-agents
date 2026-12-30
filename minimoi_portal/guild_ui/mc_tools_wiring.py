@@ -723,11 +723,20 @@ class AgentAsker:
         """(the words to send, None) or (None, refusal). The recipients were already checked on his words alone: an item
         attached here cannot name anyone. "Send this to Claude Code" carries the latest prior message, labelled with its true
         author, from the record; words that came through CoS with an item carry that item. Nothing here comes from the model."""
-        from .agent_ask import ITEM_UNAVAILABLE, attached_item, pointed_at
+        from .agent_ask import ITEM_UNAVAILABLE, SUBJECT_MISSING, Carried, attached_item, carried_context, pointed_at, subject_missing
         from .cos_delivery import is_delivered_note
         hint = pointed_at(note_text)
         if hint is None and not is_delivered_note(note_request_id):
-            return note_text, None
+            if self.earlier_notes is None:
+                return note_text, None
+            try:                                 # F1: words that lean on the conversation take its last exchanges along
+                earlier = self.earlier_notes(conversation_id, note_request_id, 0)
+                context = carried_context(note_text, earlier)
+            except Exception:
+                return note_text, None           # what cannot be read is never guessed at: his words go alone
+            if context is None and subject_missing(note_text, earlier):
+                return None, ("no_subject", SUBJECT_MISSING)
+            return (context if context is not None else note_text), None
         try:
             earlier = self.earlier_notes(conversation_id, note_request_id, 0) if self.earlier_notes is not None else None
         except Exception:
@@ -739,7 +748,9 @@ class AgentAsker:
         if len(composed) > ACTION_MAX:           # a message through CoS may fill the whole request: never drop its items unsaid
             return None, ("request_too_long", "Not sent. His message is too long to go to an agent together with the earlier "
                           "messages it leans on. Nothing was put to any agent. Ask him for a shorter one.")
-        return composed, None
+        # F2: an item placed inside the words is counted as having gone, so the receipt cannot say "only the words went".
+        return Carried(composed, ["the messages that came with it through CoS" if hint is None
+                                  else "the earlier message his words point at"]), None
 
     def _already_asked(self, conversation_id, words, to):
         """That instruction already went to one of these agents: a name given afterwards must not make a second request."""

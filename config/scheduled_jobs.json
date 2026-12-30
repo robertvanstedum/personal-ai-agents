@@ -1501,7 +1501,8 @@
       "runbook": "scripts/rooms/production_connector.py",
       "healthy": "connector and production managed session running; stopped connector reports failed",
       "defined_in": [
-        "scripts/rooms/production_connector.py::StartInterval"
+        "scripts/rooms/production_connector.py::StartInterval",
+        "scripts/rooms/fresh_seats.py::StartInterval"
       ],
       "active_from": "2026-12-01T04:00:00Z"
     },
@@ -1523,7 +1524,8 @@
       "runbook": "scripts/rooms/production_connector.py",
       "healthy": "connector and production managed session running; stopped connector reports failed",
       "defined_in": [
-        "scripts/rooms/production_connector.py::StartInterval"
+        "scripts/rooms/production_connector.py::StartInterval",
+        "scripts/rooms/fresh_seats.py::StartInterval"
       ],
       "active_from": "2026-12-01T04:00:00Z"
     },

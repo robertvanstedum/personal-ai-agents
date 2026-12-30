@@ -403,6 +403,15 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                     working=working_files() if wants_working else None,
                     **(planning_kwargs() if sealed_on else {}),
                 )
+            except NotBound as exc:
+                # The turn's limit, or a turn that ended meanwhile: a plain refusal she can act on. It used to fall
+                # through to "could not confirm, tell Robert", with an error in the log, for an ordinary limit.
+                _log.info("cos tool cos_shared_lookup refused: %s", exc.code)
+                if exc.code == "quota_exceeded":
+                    return _answer("refused", "quota_exceeded",
+                                   "Nothing was read: this was more than the %d lookups one reply may make. Answer from "
+                                   "what you have read, and say what you have not read yet." % LIMITS[name])
+                return _answer("refused", exc.code, "This call does not belong to a live CoS turn, so nothing was read.")
             except PermissionError:
                 return _answer("refused", "lookup_denied", "The lookup was refused, so nothing was read.")
             except NotCurrent:

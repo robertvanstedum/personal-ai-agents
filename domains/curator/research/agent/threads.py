@@ -195,6 +195,15 @@ def save_thread(topic: str, record: ThreadRecord):
     _save(THREADS / topic / "thread.json", record.model_dump())
 
 
+def record_sessions(topic: str) -> None:
+    """Bring the thread record's session count and last date in line with the session files on disk.
+    Does nothing when the topic has no thread."""
+    thread = load_thread(topic)
+    if thread:
+        thread.session_count, thread.last_session_date = _count_sessions(topic)
+        save_thread(topic, thread)
+
+
 def load_annotations(topic: str) -> list[Annotation]:
     data = _load(THREADS / topic / "annotations.json", [])
     return [Annotation(**a) for a in data]
