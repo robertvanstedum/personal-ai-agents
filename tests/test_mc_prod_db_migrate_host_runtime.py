@@ -160,7 +160,7 @@ def test_the_opt_in_adds_supervision_003_last_and_checks_its_objects(sandbox):
 
 def test_the_version_names_a_copy_that_knows_the_opt_in(sandbox):
     proc, calls = _run(sandbox, "version")
-    assert (proc.returncode, proc.stdout.strip(), calls) == (0, "mc-migrate partnership-1 connection-alerts-1 three-builders-1", [])
+    assert (proc.returncode, proc.stdout.strip(), calls) == (0, "mc-migrate partnership-1 connection-alerts-1 three-builders-1 occurrences-1", [])
     proc, _ = _run(sandbox, "version", "--host-runtime")
     assert proc.returncode == 2
 

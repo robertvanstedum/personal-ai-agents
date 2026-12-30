@@ -34,6 +34,8 @@ EXCHANGE_ACTORS = ("mc", "claude-code", "codex", "grok", "robert")
 REQUEST_ID = re.compile(r"^r-[0-9a-f]{20,40}$")
 EVENT_ID = re.compile(r"^(ask|[0-9a-f]{8,40})$")
 MAX_EXCHANGES = 50
+EXCHANGE_TEXT_MAX = 64000                      # a whole exchange (migration 005); the Mac's sync cuts at the same length
+EXCHANGE_REL = ("thread", "conversation", "origin", "attachment_bytes")
 RUNTIME = "runtime"                            # the requester of a decision the runtime authority queued (S1-G)
 RUNTIME_KEY = re.compile(r"^rt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.r[0-9]{1,3})?$")
 RUNTIME_PREFIX = "rt-"                         # reserved for runtime decisions: no agent's ask may use it (N14)
@@ -204,14 +206,28 @@ def clean_connection_ack(a):
 def clean_exchange(e):
     """One entry from the agents' request ledger on the Mac (core/agent_requests): an ask or a reply. The words are
     an agent's, kept as data for MC and Robert to read; they never become an instruction or an answer."""
-    need(type(e) is dict and set(e) <= {"request_id", "event_id", "kind", "actor", "to", "at", "text"})
+    need(type(e) is dict and set(e) <= {"request_id", "event_id", "kind", "actor", "to", "at", "text",
+                                        "chars", "sha256", "cut", "rel"})
     need(type(e.get("request_id")) is str and REQUEST_ID.match(e["request_id"]))
     need(type(e.get("event_id")) is str and EVENT_ID.match(e["event_id"]))
     need(e.get("kind") in EXCHANGE_KINDS and e.get("actor") in EXCHANGE_ACTORS and e.get("to") in EXCHANGE_ACTORS)
     need(type(e.get("at")) in (int, float) and 1.6e9 < e["at"] < 4e9)
-    return {"event_key": f"{e['request_id']}:{e['event_id']}", "request_id": e["request_id"], "kind": e["kind"],
-            "actor": e["actor"], "recipient": e["to"], "text": _text(e.get("text", ""), 600),
-            "at": datetime.fromtimestamp(e["at"], timezone.utc)}
+    out = {"event_key": f"{e['request_id']}:{e['event_id']}", "request_id": e["request_id"], "kind": e["kind"],
+           "actor": e["actor"], "recipient": e["to"], "at": datetime.fromtimestamp(e["at"], timezone.utc)}
+    if "sha256" not in e:                      # the older sync: at most 600 characters, and nothing says what was cut
+        need(not {"chars", "cut", "rel"} & set(e))
+        return dict(out, text=_text(e.get("text", ""), 600))
+    # Step A of the central information flow (INIT-2026-0038): the whole original, kept exactly as it came, with the
+    # length and digest the Mac measured and the request's own links. ``cut`` is the Mac saying it could not send it all.
+    text, rel = e.get("text", ""), e.get("rel", {})
+    need(isinstance(text, str) and len(text) <= EXCHANGE_TEXT_MAX and not re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text))
+    need(type(e.get("chars")) is int and len(text) <= e["chars"] <= 50_000_000 and type(e.get("cut")) is bool)
+    need(isinstance(e["sha256"], str) and bool(re.fullmatch(r"[0-9a-f]{64}", e["sha256"])))
+    need(e["cut"] or e["chars"] == len(text))
+    need(type(rel) is dict and set(rel) <= set(EXCHANGE_REL))
+    need(all((type(v) is int and 0 <= v <= 10**9) if k == "attachment_bytes" else
+             (isinstance(v, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", v))) for k, v in rel.items()))
+    return dict(out, text=text, chars=e["chars"], sha256=e["sha256"], cut=e["cut"], rel=rel)
 
 
 # A runner's last contact: its own row, or a heartbeat on a job it held (a busy runner renews the job, not its row).
@@ -315,9 +331,18 @@ class Store:
     def _report(cur, stops, asks, exchanges=()):
         out = {"stops": [], "asks": [], "exchanges": []}
         for e in exchanges:
-            cur.execute("""INSERT INTO guild.supervision_exchanges (event_key, request_id, kind, actor, recipient, text, at)
-                VALUES (%(event_key)s, %(request_id)s, %(kind)s, %(actor)s, %(recipient)s, %(text)s, %(at)s)
-                ON CONFLICT (event_key) DO NOTHING""", e)
+            if "sha256" in e:                  # whole (migration 005). It replaces a row stored cut, once, and never again
+                cur.execute("""INSERT INTO guild.supervision_exchanges (event_key, request_id, kind, actor, recipient, text,
+                        at, chars, sha256, cut, rel)
+                    VALUES (%(event_key)s, %(request_id)s, %(kind)s, %(actor)s, %(recipient)s, %(text)s, %(at)s, %(chars)s,
+                        %(sha256)s, %(cut)s, %(rel)s)
+                    ON CONFLICT (event_key) DO UPDATE SET text = EXCLUDED.text, chars = EXCLUDED.chars,
+                        sha256 = EXCLUDED.sha256, cut = EXCLUDED.cut, rel = EXCLUDED.rel
+                    WHERE guild.supervision_exchanges.sha256 IS NULL""", dict(e, rel=json.dumps(e["rel"])))
+            else:
+                cur.execute("""INSERT INTO guild.supervision_exchanges (event_key, request_id, kind, actor, recipient, text, at)
+                    VALUES (%(event_key)s, %(request_id)s, %(kind)s, %(actor)s, %(recipient)s, %(text)s, %(at)s)
+                    ON CONFLICT (event_key) DO NOTHING""", e)
             out["exchanges"].append(e["event_key"])
         for s in stops:
             cur.execute("""INSERT INTO guild.supervision_stops (report_key, agent, session, state, needs, next,

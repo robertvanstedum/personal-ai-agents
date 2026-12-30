@@ -51,6 +51,7 @@ COPY --chown=root:root core/mc_domain_actions/sql/ /opt/minimoi/mc-release/mc-mi
 COPY --chown=root:root core/mc_tools/sql/ /opt/minimoi/mc-release/mc-migrations/core/mc_tools/sql/
 COPY --chown=root:root core/mc_delegation_dispatcher/sql/ /opt/minimoi/mc-release/mc-migrations/core/mc_delegation_dispatcher/sql/
 COPY --chown=root:root core/supervision/sql/ /opt/minimoi/mc-release/mc-migrations/core/supervision/sql/
+COPY --chown=root:root core/occurrences/sql/ /opt/minimoi/mc-release/mc-migrations/core/occurrences/sql/
 RUN chmod 0755 /opt/minimoi/mc-agent/start.sh \
  && mkdir -p /home/node/.claude /minimoi \
  && ln -s repo/prototype-lab /minimoi/prototype-lab \

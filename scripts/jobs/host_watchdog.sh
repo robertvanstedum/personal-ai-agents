@@ -40,6 +40,12 @@ else
 fi
 if [ -n "$obs" ]; then
   export MINIMOI_JOBS_ROOT_MC_OBSERVATIONS="$obs/jobs" MINIMOI_JOBS_HEALTH_DIR="$obs/health"
+  # The Apprentice reads these reports as an ordinary user through a read-only mount of this volume (issue 953).
+  # Production's volume was closed at the top to all but root, so it read no report at all and its daily note was
+  # refused for 46 days (found 29 December 2026). Others may pass through the top and read health/ only; the
+  # folders beside it keep their own permissions.
+  chmod o+x "$obs" 2>/dev/null || true
+  [ -d "$obs/health" ] && chmod o+rx "$obs/health" 2>/dev/null || true
 else
   export MINIMOI_JOBS_HEALTH_DIR="$jobs/health"    # portal down: still judged; MC sees a stale report, which is itself reported
 fi

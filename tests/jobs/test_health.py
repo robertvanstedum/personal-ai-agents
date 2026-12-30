@@ -1036,3 +1036,24 @@ def test_a_legacy_state_entry_keeps_its_delivery_time_so_a_failed_newer_alert_is
     sent = []
     wd.check(jobs, [j], json.loads(json.dumps(state)), lambda t: sent.append(t) or "sent", NOW + 7 * MIN)
     assert len(sent) == 1 and "failed" in sent[0]
+
+
+def test_the_host_watchdog_opens_the_reports_folder_to_the_helper_that_reads_it(tmp_path):
+    """Issue 953: production's volume was closed at the top, so the Apprentice (an ordinary user) read no report.
+    The lines the watchdog runs each hour, on a folder shaped like production's."""
+    import re
+    import stat
+    import subprocess
+    from pathlib import Path
+    script = (Path(__file__).resolve().parents[2] / "scripts/jobs/host_watchdog.sh").read_text()
+    lines = [l.strip() for l in script.splitlines() if re.match(r'\s*(chmod o\+x "\$obs"|\[ -d "\$obs/health" \])', l)]
+    assert len(lines) == 2, lines
+    obs = tmp_path / "vol"
+    for name, mode in (("health", 0o700), ("jobs", 0o700), ("github-awareness", 0o700)):
+        (obs / name).mkdir(parents=True)
+        (obs / name).chmod(mode)
+    obs.chmod(0o700)
+    subprocess.run(["bash", "-c", "\n".join(lines)], env={"obs": str(obs), "PATH": "/usr/bin:/bin"}, check=True)
+    mode = lambda p: stat.S_IMODE(p.stat().st_mode)
+    assert mode(obs) == 0o701 and mode(obs / "health") == 0o705          # pass through, and read the reports
+    assert mode(obs / "jobs") == 0o700 and mode(obs / "github-awareness") == 0o700

@@ -118,6 +118,8 @@ def main():
     # German voice notes, .txt transcript uploads, and drill-state restore.
     from core.telegram.telegram_bot import register_german_handlers
     register_german_handlers(app, include_text=False, resolve_owner=lambda: get_chat_id())
+    from core.telegram import polling_errors
+    polling_errors.register(app)
 
     log.info("Polling...")
     app.run_polling(drop_pending_updates=True)

@@ -86,6 +86,10 @@ MIGRATIONS=(
   core/mc_delegation_dispatcher/sql/001_delegations.sql
   core/supervision/sql/001_supervision.sql
   core/supervision/sql/002_grok_and_exchanges.sql
+  # Central information flow, steps A and 0: an exchange is kept whole (after 002, whose table it widens), then the
+  # record both partners read. Both only add; both before the Mac's sync is told to send exchanges whole.
+  core/supervision/sql/005_exchanges_whole.sql
+  core/occurrences/sql/001_occurrences.sql
   # The partnership worker's: after everything else, 002 then 003 (DispatcherStore needs 002's columns).
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql
@@ -99,7 +103,7 @@ HOST_RUNTIME_MIGRATIONS=(
   # #778: connection alerts and the health mirror; needs 003's outbox, so it comes after it.
   core/supervision/sql/004_connection_alerts.sql
 )
-VERSION="mc-migrate partnership-1 connection-alerts-1 three-builders-1"
+VERSION="mc-migrate partnership-1 connection-alerts-1 three-builders-1 occurrences-1"
 if [[ "${1:-}" == version && $# -eq 1 ]]; then echo "$VERSION"; exit 0; fi
 HOST_RUNTIME=0
 case "${2:-}" in
