@@ -21,6 +21,10 @@ import time
 import uuid
 
 ROOT = Path("/opt/minimoi-staging")
+MAX_FILES = 4000  # Keep in step with the separately deployed Dev feed worker.
+# See specs/partner-dev-receipts-p2.md. Leave the portal time to exit before stopping its Docker client.
+EXPORT_ALARM_S = 180
+EXPORT_CLIENT_S = EXPORT_ALARM_S + 15
 MAX_ARCHIVE = 256 * 1024 * 1024
 NAME = re.compile(r"dev--(?:c-[0-9a-f]{12}|legacy-[0-9a-f]{16})\.json\Z")
 EMBEDDER_URL = re.compile(r"^http://[a-z0-9][a-z0-9.-]{0,62}:[0-9]{2,5}\Z")
@@ -77,7 +81,7 @@ def unpack(archive, destination):
             if receipt is not None or not member.isfile() or member.size > 48 * 1024 * 1024:
                 raise ValueError("invalid_export")
             total += member.size
-            if total > MAX_ARCHIVE or len(files) > 2000:
+            if total > MAX_ARCHIVE or (member.name != "EXPORT.json" and len(files) >= MAX_FILES):
                 raise ValueError("export_limit")
             if member.name == "EXPORT.json":
                 if member.size > 65536:
@@ -142,17 +146,18 @@ def cycle(image, principal, embed=None):
             with archive.open("wb") as output:
                 # Alarm lives inside the exec process: killing a docker CLI alone
                 # does not stop the remote Python process.
-                bounded = "import signal,runpy,sys;signal.alarm(110);sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')"
+                bounded = (f"import signal,runpy,sys;signal.alarm({EXPORT_ALARM_S});"
+                           "sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')")
                 proc = subprocess.Popen(["docker", "exec", "minimoi-portal", "python", "-B", "-c", bounded,
                     "/app/scripts/vault/export_mc_conversations.py", "--stdout-tar", "--principal", principal,
                     "--instance", "dev", "--guild-dir", "/app/runtime/guild"], stdout=output, stderr=subprocess.DEVNULL)
                 start = time.monotonic()
                 try:
                     while proc.poll() is None:
-                        if archive.stat().st_size > MAX_ARCHIVE or time.monotonic() - start > 120:
+                        if archive.stat().st_size > MAX_ARCHIVE or time.monotonic() - start > EXPORT_CLIENT_S:
                             raise ValueError("export_limit")
                         time.sleep(.25)
-                    if proc.returncode or archive.stat().st_size > MAX_ARCHIVE:
+                    if proc.returncode or archive.stat().st_size > MAX_ARCHIVE or time.monotonic() - start > EXPORT_CLIENT_S:
                         raise ValueError("export_failed")
                 finally:
                     if proc.poll() is None:
