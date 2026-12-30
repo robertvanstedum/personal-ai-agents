@@ -73,15 +73,19 @@ def _capture(role, doc):
     return "CoS note approved for saving only", doc["at"]
 
 
-def _first(role, doc, source):
+def _first(role, doc, source=None):
+    # Item 11 (specs/partner-transfer-p2.md) compares exports without a correction payload.
+    # Its caller checks the practice and paired conversation identities separately.
+    _check(role in ("MC", "CoS"))
     # Only the first answer counts. A later coached revision cannot replace it.
     cid = _text(doc["conversation_id"])
     if role == "MC":
         env = doc["instance"]
         _check(doc["schema"] == "minimoi.mc-conversation/1" and doc["legacy"] is False
-               and doc.get("scope") is None and cid != source["conversation_id"]
+               and doc.get("scope") is None and (source is None or cid != source["conversation_id"])
                and doc["source_id"] == f"{env}:{cid}" and isinstance(doc["turns"], list)
-               and {"production": "prod", "prod": "prod", "dev": "dev"}.get(env) == source["environment"])
+               and env in ("production", "prod", "dev")
+               and (source is None or ("prod" if env == "production" else env) == source["environment"]))
         prior = None
         for n, row in enumerate(doc["turns"]):
             _check(type(row["note_id"]) is int and row.get("voice") is None)
@@ -104,7 +108,8 @@ def _first(role, doc, source):
     _check(doc["schema"] == "minimoi.cos-conversation-export/1" and doc["source_id"] == f"{env}:{cid}"
            and meta["schema"] == "minimoi.cos.conversation/1" and meta["private"] is False
            and meta["data_scope"] == "personal" and meta["conversation_id"] == cid
-           and meta["environment"] == env == source["environment"])
+           and meta["environment"] == env and env in ("prod", "dev", "staging")
+           and (source is None or env == source["environment"]))
     pending, answer = map(_parse, doc["turns"].splitlines()[:2])
     _check(pending["status"] == "pending" and pending.get("reply_text") is None
            and answer["status"] == "answered" and answer["conversation_id"] == cid
