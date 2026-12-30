@@ -77,7 +77,7 @@ def _parse_feedback(raw: str) -> dict:
     if not isinstance(parsed, dict):
         raise ValueError("review is not a JSON object")
     from core.language_review import normalise
-    return normalise(parsed)
+    return normalise(parsed, "de")
 
 
 def _review_grok(transcript: str, persona: str, scene: str, learner_name: str, **options) -> dict:

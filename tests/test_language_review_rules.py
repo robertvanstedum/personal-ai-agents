@@ -96,3 +96,28 @@ def test_a_german_session_file_says_itself_that_it_was_not_reviewed(tmp_path, mo
                                             model="grok", source="ki_sitzung", user_id=7)
     stored = json.loads(next(tmp_path.glob("*.json")).read_text())
     assert stored["session_id"] == sid and stored["review_status"] == "not_reviewed" and stored["raw_transcript"]
+
+
+# ── what the re-review of 30 December still got wrong, now held by fixed code ──
+def test_a_form_the_review_lists_as_noise_is_not_also_corrected_as_an_error():
+    out = lr.normalise({"overall_summary": "ok", "recognition_noise": ["Fußgängersonn", "Scott"], "errors": [
+        {"original": "Es gibt ein Fußgängersonn.", "correction": "Es gibt eine Fußgängerzone.", "explanation": "The term 'Fußgängersonn' is incorrect."},
+        {"original": "Scott, äh, ich bitte ein Mineralwasser", "correction": "Ich bitte um ein Mineralwasser", "explanation": "bitten takes um."}]}, "de")
+    assert [e["correction"] for e in out["errors"]] == ["Ich bitte um ein Mineralwasser"]     # a real error beside a misheard word stays
+    assert out["review_flags"] == ["recognition_noise_moved"]
+
+
+@pytest.mark.parametrize("correction, kept", [("Ich habe in einem Hotel geblieben, aber ich habe auch ein Airbnb.", False),
+                                              ("Ich bin in einem Hotel geblieben, aber ich habe auch ein Airbnb.", True),
+                                              ("Wir hatten Glück, und dann sind wir gegangen.", True),
+                                              ("Ich habe das Auto gefahren.", True)])
+def test_a_german_correction_that_keeps_haben_with_a_sein_verb_is_rejected(correction, kept):
+    review = {"overall_summary": "ok", "errors": [{"original": "Ich habe in einem Hotel gebleibt.", "correction": correction, "explanation": "participle"}]}
+    assert bool(lr.normalise(review, "de")["errors"]) is kept
+    assert bool(lr.normalise(review)["errors"]) is True                                         # the check is German's alone
+
+
+def test_only_the_german_reviewer_gets_the_german_rule():
+    prompt = "x\nSchema:\n{\n}"
+    assert "ich habe geblieben" in lr.with_rules(prompt, "Schema:", "de")
+    assert "ich habe geblieben" not in lr.with_rules(prompt, "Schema:")

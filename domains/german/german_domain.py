@@ -2166,7 +2166,7 @@ Required schema:
 
 def build_review_system_prompt(learner_name: str) -> str:
     from core.language_review import with_rules
-    return with_rules(_REVIEW_SYSTEM_PROMPT, "Required schema:").replace("LEARNER_NAME", learner_name)
+    return with_rules(_REVIEW_SYSTEM_PROMPT, "Required schema:", "de").replace("LEARNER_NAME", learner_name)
 
 
 def _next_session_filename(date_str: str) -> str:
@@ -2279,7 +2279,7 @@ def analyse_session(
             if not isinstance(parsed, dict):
                 raise ValueError("review is not a JSON object")
             from core.language_review import normalise
-            feedback = normalise(parsed)
+            feedback = normalise(parsed, "de")
         except Exception:
             feedback["overall_summary"] = raw_text[:500]
 

@@ -35,21 +35,34 @@ If you judge that a form was probably misheard by speech recognition, it is not 
 "errors" and list the form in "recognition_noise". Never write a sentence the learner did not say as their original
 or as their intended line.
 
-"next_focus" names one pattern and quotes one example from this session, for instance: Perfekt with sein for verbs of
-movement, as in "ich bin geblieben". A line that only names a topic is not a next focus; leave it empty instead.
+"next_focus" names one pattern and quotes one example from this session in its CORRECT form, for instance: Perfekt
+with sein for verbs of movement, as in "ich bin geblieben". Never quote the learner's wrong form as the example. A
+line that only names a topic is not a next focus; leave it empty instead.
 
 """
 
 SCHEMA_FIELDS = ('  "reviewable": true,\n  "not_reviewable_reason": "",\n  "recognition_noise": ["forms left out as probably misheard"],\n')
 
 
-def with_rules(prompt: str, marker: str) -> str:
+GERMAN_RULES = """\
+German: bleiben, sein, werden, gehen, kommen, passieren and other verbs of movement or change of state form the Perfekt
+with sein. "Ich bin geblieben" is right; "ich habe geblieben" is always wrong. When the learner's participle is wrong
+and the auxiliary too, correct both in the same line.
+
+"""
+# Participles that never take haben. Kept short and certain: fahren, fliegen and laufen can take haben with an object.
+_SEIN_ONLY = ("geblieben|gewesen|geworden|gekommen|angekommen|gegangen|passiert|gestorben|aufgestanden|eingeschlafen|gereist")
+_HABEN_WITH_SEIN_VERB = re.compile(r"\b(?:habe|hast|hat|haben|habt|hatte|hattest|hatten|hattet)\b[^.,;:!?]*\b(?:" + _SEIN_ONLY + r")\b", re.I)
+
+
+def with_rules(prompt: str, marker: str, language: str = "") -> str:
     """The reviewer's prompt with RULES before its schema and the three fields first in it. ``marker`` is the line that
     opens the schema; a prompt without it is returned with the rules at its end, never silently unchanged."""
+    rules = RULES + (GERMAN_RULES if language == "de" else "")
     if marker not in prompt:
-        return prompt + "\n\n" + RULES
+        return prompt + "\n\n" + rules
     head, tail = prompt.split(marker, 1)
-    return head + RULES + marker + tail.replace("{\n", "{\n" + SCHEMA_FIELDS, 1)
+    return head + rules + marker + tail.replace("{\n", "{\n" + SCHEMA_FIELDS, 1)
 
 
 def transcript_issue(turns) -> str | None:
@@ -74,8 +87,11 @@ def _list(value) -> list:
     return value if isinstance(value, list) else []
 
 
-def normalise(parsed: dict) -> dict:
-    """The reviewer's parsed answer in the stored shape. A review that declines keeps its words and nothing else."""
+def normalise(parsed: dict, language: str = "") -> dict:
+    """The reviewer's parsed answer in the stored shape. A review that declines keeps its words and nothing else.
+
+    The re-review of 30 December showed two things instructions alone did not stop, so fixed code does: a form the review
+    lists as misheard was still corrected as an error, and a German correction still read "habe ... geblieben"."""
     summary = parsed.get("overall_summary", "")
     if parsed.get("reviewable") is False:
         reason = parsed.get("not_reviewable_reason")
@@ -83,17 +99,26 @@ def normalise(parsed: dict) -> dict:
         out["overall_summary"] = summary if isinstance(summary, str) and summary.strip() else out["overall_summary"]
         return out
     errors, noise, flags = [], [str(n) for n in _list(parsed.get("recognition_noise")) if n], []
+    listed = [n.casefold() for n in noise if len(n) >= 4]
     for item in _list(parsed.get("errors")):
         if isinstance(item, dict):
             original, correction = str(item.get("original") or "").strip(), str(item.get("correction") or "").strip()
+            explanation = str(item.get("explanation") or "")
             if original and original.casefold() == correction.casefold():
                 continue                                        # nothing was corrected
-            if _NOISE.search(str(item.get("explanation") or "")):
+            if _NOISE.search(explanation):
                 noise.append(original or correction)            # the review itself says it was probably misheard
+                flags.append("recognition_noise_moved")
+                continue
+            # the same form is in the review's own noise list, and replacing it is what this correction is about
+            if any(n in original.casefold() and n not in correction.casefold() and n in explanation.casefold() for n in listed):
+                flags.append("recognition_noise_moved")
+                continue
+            if language == "de" and _HABEN_WITH_SEIN_VERB.search(correction):
+                flags.append("correction_rejected")             # a correction that keeps a clear error teaches the error
                 continue
         errors.append(item)
-    if noise and len(errors) < len(_list(parsed.get("errors"))):
-        flags.append("recognition_noise_moved")
+    flags = sorted(set(flags))
     focus = parsed.get("next_focus", "")
     focus = focus if isinstance(focus, str) else ""
     if focus.strip() and not _EXAMPLE.search(focus):
