@@ -43,6 +43,20 @@ HOME_FORBIDDEN = {"config.toml", "AGENTS.md", "AGENTS.override.md", "rules", "sk
                   "hooks.json", "prompts", "memories"}
 
 
+def offered_tools(request):
+    """The names of the tools one model request offers. A namespace counts as the tools inside it: Codex 0.180 moved
+    request_user_input into a namespace called message_user. A namespace that lists no tools counts under its own name,
+    so it is not on the expected list and fails the probe."""
+    names = set()
+    for tool in request.get("tools", []):
+        inner = tool.get("tools") if tool.get("type") == "namespace" else None
+        if isinstance(inner, list) and inner:
+            names |= {t.get("name") or t.get("type") for t in inner}
+        else:
+            names.add(tool.get("name") or tool.get("type"))
+    return names
+
+
 def flags(catalog=CATALOG, provider=None):
     """The exact argument list after the binary (the flag profile, §3.6.3)."""
     args = ["app-server", "--listen", "stdio://"]
@@ -123,7 +137,7 @@ class CodexRunner(ClaudeRunner):
     # ── the offline boundary probe (§3.6.5) ─────────────────────────────────
     def boundary_probe(self, timeout=60, correlation=None):
         """Run the profile against a loopback fake endpoint: the captured request
-        must offer exactly EXPECTED_TOOLS, carry no skills instructions, and a
+        must offer no tool outside EXPECTED_TOOLS, carry no skills instructions, and a
         scripted view_image call must be refused. No model call."""
         captured, calls = [], [0]
 
@@ -189,11 +203,12 @@ class CodexRunner(ClaudeRunner):
                     pass
             if len(captured) < 2 or any(i.get("type") not in ALLOWED_ITEMS for i in items):
                 return False
-            tools = {t.get("name") or t.get("type") for t in captured[0].get("tools", [])}
+            tools = offered_tools(captured[0])
             first_input = json.dumps(captured[0].get("input", []))
             refused = any(i.get("type") == "function_call_output" and "not allowed" in json.dumps(i)
                           for i in captured[1].get("input", []))
-            return tools == EXPECTED_TOOLS and "skills_instructions" not in first_input and refused
+            # Fewer tools than expected is a narrower boundary (0.180 no longer offers update_plan); any other tool fails.
+            return tools <= EXPECTED_TOOLS and "skills_instructions" not in first_input and refused
         except Exception:
             return False
         finally:

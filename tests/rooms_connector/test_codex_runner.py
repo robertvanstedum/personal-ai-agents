@@ -218,3 +218,16 @@ def test_profile_hash_covers_flags_and_catalog(tmp_path):
     other.write_text(XR.CATALOG.read_text().replace('"text"', '"text", "image"'))
     r.catalog = other
     assert r.fingerprint()["profile_sha256"] != base
+
+
+def test_offered_tools_reads_a_namespace_as_the_tools_inside_it():
+    from services.rooms_connector.codex_runner import EXPECTED_TOOLS, offered_tools
+    new = {"tools": [{"type": "namespace", "name": "message_user", "tools": [{"type": "function", "name": "request_user_input"}]},
+                     {"type": "function", "name": "view_image"}]}
+    old = {"tools": [{"type": "function", "name": n} for n in ("update_plan", "request_user_input", "view_image")]}
+    assert offered_tools(new) == {"request_user_input", "view_image"} and offered_tools(new) <= EXPECTED_TOOLS
+    assert offered_tools(old) == EXPECTED_TOOLS
+    wider = {"tools": [{"type": "namespace", "name": "message_user", "tools": [{"type": "function", "name": "shell"}]}]}
+    assert not offered_tools(wider) <= EXPECTED_TOOLS                       # a tool hidden in a namespace is still seen
+    empty = {"tools": [{"type": "namespace", "name": "anything"}]}
+    assert offered_tools(empty) == {"anything"} and not offered_tools(empty) <= EXPECTED_TOOLS
