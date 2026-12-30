@@ -207,9 +207,14 @@ def test_every_config_defines_the_nine_tiers_with_explicit_effort():
         for (provider, tier), model in TIERS.items():
             route = routes[f"minimoi-{provider}-{tier}"]
             params = route["litellm_params"]
-            assert params["model"] == model, (path.name, provider, tier)
+            # #995: staging keeps the xAI names and serves Haiku so env routes do not restore grok-4.7.
+            if path.name == "litellm.staging.yaml" and provider == "xai":
+                assert params["model"] == "anthropic/claude-haiku-5-5", (path.name, provider, tier)
+                assert params["api_key"].endswith("ANTHROPIC_API_KEY"), (path.name, provider, tier)
+            else:
+                assert params["model"] == model, (path.name, provider, tier)
+                assert params["api_key"].endswith(f"{provider.upper()}_API_KEY"), (path.name, provider, tier)
             assert params["reasoning_effort"] == EFFORT_EXCEPTIONS.get((provider, tier), EFFORT[tier]), (path.name, provider, tier)
-            assert params["api_key"].endswith(f"{provider.upper()}_API_KEY"), (path.name, provider, tier)
             assert route["model_info"]["id"] == f"tier-{provider}-{tier}"
 
 

@@ -81,7 +81,8 @@ def test_dev_gateway_aliases_pin_same_model_with_different_effort():
     doc = yaml.safe_load((ROOT / "services/model_gateway/litellm.staging.yaml").read_text())
     models = {m["model_name"]: m["litellm_params"] for m in doc["model_list"]}
     quick, deep = models["minimoi-xai-strong"], models["minimoi-xai-strong-deep"]
-    assert quick["model"] == deep["model"] == "xai/grok-4.7"
+    # #995: staging xAI names serve Haiku; effort still distinguishes quick vs deep.
+    assert quick["model"] == deep["model"] == "anthropic/claude-haiku-5-5"
     assert (quick["reasoning_effort"], deep["reasoning_effort"]) == ("low", "high")
 
 
@@ -108,11 +109,15 @@ def test_light_alias_is_allowed_only_when_the_host_lists_it(agent_script, env_na
 
 def test_light_alias_is_the_quick_model_with_no_reasoning():
     import yaml
-    for name in ("litellm.staging.yaml", "litellm.prod.yaml"):
+    expected = {
+        "litellm.staging.yaml": "anthropic/claude-haiku-5-5",  # #995
+        "litellm.prod.yaml": "xai/grok-4.7",
+    }
+    for name, model in expected.items():
         doc = yaml.safe_load((ROOT / "services/model_gateway" / name).read_text())
         models = {m["model_name"]: m["litellm_params"] for m in doc["model_list"]}
         quick, light = models["minimoi-xai-strong"], models["minimoi-xai-strong-light"]
-        assert quick["model"] == light["model"] == "xai/grok-4.7"
+        assert quick["model"] == light["model"] == model
         assert (quick["reasoning_effort"], light["reasoning_effort"]) == ("low", "minimal")
 
 

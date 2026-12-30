@@ -47,7 +47,7 @@ def test_the_names_match_the_client_and_the_repo_route():
     assert SUMMARY_MODEL == ALIAS
     assert key_env("voice-summary-mc") == MC_VAR and key_env("voice-summary-cos") == COS_VAR
     route = {r["model_name"]: r for r in yaml.safe_load(GATEWAY_STAGING.read_text())["model_list"]}[ALIAS]
-    assert route["litellm_params"]["api_key"] == "os.environ/GATEWAY_XAI_API_KEY"
+    assert route["litellm_params"]["api_key"] == "os.environ/GATEWAY_ANTHROPIC_API_KEY"  # #995
     text = VOICE.read_text()
     assert f"echo {MC_VAR}" in text and f"echo {COS_VAR}" in text and f"VOICE_ALIAS={ALIAS}" in text
 
