@@ -61,6 +61,42 @@ def _head(row, now) -> str:
     return f"o-{row['no']}: {what}; {times}."
 
 
+def _return_evidence(rows, offset, more):
+    """Only describe events in the delivered page. See specs/partner-returns-p2.md."""
+    kinds = ("ask", "receipt", "progress", "needs_you", "result", "cancel")
+    groups = {kind: [r["no"] for r in rows if r.get("entry") == kind] for kind in kinds}
+    # Arrival order and occurrence numbers cannot prove which event happened later.
+    results = [r["happened_at"] for r in rows if r.get("entry") == "result" and r.get("happened_at")]
+    later = [r["no"] for r in rows if results and r.get("happened_at")
+             and r["happened_at"] > max(results) and r.get("entry") in ("cancel", "needs_you", "progress")]
+    evidence = dict(references={k: v for k, v in groups.items() if v}, later_updates=later,
+                    partial_page=bool(offset or more), effect="unverified")
+    lines = []
+    # MC sees the message alone. Keep both partners' evidence equivalent without copying any source prose.
+    if rows:
+        summary = ". ".join(kind.replace("_", " ") + " " + ", ".join(f"o-{n}" for n in refs)
+                            for kind, refs in evidence["references"].items())
+        lines.append("Visible references on this page. " + summary + ". Actual effect unverified.")
+        if evidence["partial_page"]:
+            lines.append("This is only part of the history. Other pages can change the conclusion.")
+    if later:
+        lines.append("Updates dated after the latest dated result on this page: "
+                     + ", ".join(f"o-{n}" for n in later) + ". Check what they change.")
+    if groups["cancel"]:
+        lines.append("A cancellation is recorded. Check timing and scope before relying on any result or resuming work.")
+    if groups["result"]:
+        lines.append("Compare the return with each part of the request and the revision actually checked. "
+                     "Distinguish answered, still open and separately verified. If you asked, follow through directly "
+                     "where authorised. Bring back the material consequence and your recommendation.")
+    elif rows:
+        lines.append("No result on this page. Check the original turn and destination before repeating work. "
+                     "A timeout leaves completion uncertain.")
+    if len(groups["result"]) > 1:
+        lines.append("Multiple reports can share a source. Compare their dates and evidence. Explain any material "
+                     "disagreement and what would settle it.")
+    return evidence, lines
+
+
 def recall(record, reader, phrase, offset=0, now=None):
     """List candidate references from the partner's existing record. A hit proves neither a decision nor completion."""
     now = now or datetime.now(timezone.utc)
@@ -103,7 +139,11 @@ def recall(record, reader, phrase, offset=0, now=None):
             lines.append(f"More matches. Repeat with {cursor}.")
             if following:
                 lines.append("New arrivals can shift pages. Recheck the newest page if the record changes.")
-    return lines, {"listed": [row["no"] for row in rows[:8]], "more": more, "preview_only": True}
+    facts = {"listed": [row["no"] for row in rows[:8]], "more": more, "preview_only": True}
+    if following:
+        facts["return_evidence"], guidance = _return_evidence(rows[:8], offset, more)
+        lines.extend(guidance)
+    return lines, facts
 
 
 def one(record, reader, number, offset=0, now=None) -> tuple[list[str], dict]:
