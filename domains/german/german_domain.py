@@ -2325,8 +2325,12 @@ def _review_status(feedback) -> str:
 
 def save_review_session(transcript: str, persona_name: str, scene: str,
                         feedback: dict, model: str, source: str,
-                        user_id: int) -> str:
+                        user_id: int, realtime_segments: list | None = None) -> str:
     """Persist feedback produced by the selectable-model review route.
+
+    ``realtime_segments``: the calls a realtime lesson was made of, already
+    cleaned (core.realtime_voice.measurements.clean_segments); one lesson is
+    one session however many models it used. ``model`` is the review model.
 
     The route performs the same identity check before invoking the model, and
     this function repeats it as defense in depth so it cannot create new
@@ -2350,6 +2354,7 @@ def save_review_session(transcript: str, persona_name: str, scene: str,
         "anki_generated": False,
         "next_lesson_generated": False,
         "user_id": user_id,
+        **({"realtime_segments": realtime_segments} if realtime_segments else {}),
     }
     append_session(_SESSIONS_DIR, session_data)
     _publish_activity()

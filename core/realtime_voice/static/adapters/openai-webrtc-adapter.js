@@ -70,7 +70,10 @@ export class OpenAIWebRTCAdapter {
   }
 
   async connect(credentials) {
-    // credentials: {client_secret, model} from the bootstrap response.
+    // credentials: {client_secret} from the bootstrap response; the secret is already bound to the model asked for.
+    // isCurrent, from the controller: false once the call has ended. Asked after every wait below, so a start that was
+    // ended releases the microphone and opens nothing.
+    const current = () => !credentials.isCurrent || credentials.isCurrent();
     this._remoteAudioEl = document.createElement("audio");
     this._remoteAudioEl.autoplay = true;
 
@@ -80,6 +83,7 @@ export class OpenAIWebRTCAdapter {
     this._pc.addEventListener?.("iceconnectionstatechange", () => this._diag("ice", { state: this._pc?.iceConnectionState }));
     this._pc.ontrack = (event) => {
       this._remoteAudioEl.srcObject = event.streams[0];
+      this.measure?.speaker(event.streams[0]);         // it only listens (realtime-measure.js); MC and CoS set none
       this._watchAudio();
       this._remoteAudioEl.addEventListener("playing", () => {
         this._emit("playback_started", {});
@@ -92,7 +96,7 @@ export class OpenAIWebRTCAdapter {
       this._emit("fatal_error", { reason: "microphone_denied", detail: String(err) });
       return;
     }
-    if (credentials.isCurrent && !credentials.isCurrent()) {
+    if (!current()) {
       for (const track of this._micStream.getTracks()) track.stop();
       return;
     }
@@ -100,6 +104,7 @@ export class OpenAIWebRTCAdapter {
       this._pc.addTrack(track, this._micStream);
     }
     this._watchMic();
+    this.measure?.microphone(this._micStream);
 
     this._dc = this._pc.createDataChannel("oai-events");
     this._dc.addEventListener("message", (event) => this._handleServerEvent(JSON.parse(event.data)));
@@ -107,6 +112,7 @@ export class OpenAIWebRTCAdapter {
 
     const offer = await this._pc.createOffer();
     await this._pc.setLocalDescription(offer);
+    if (!current()) return;
 
     let resp;
     try {
@@ -114,10 +120,9 @@ export class OpenAIWebRTCAdapter {
       // and model. The GA WebRTC contract accepts the SDP at this URL without
       // a model query parameter.
       if (credentials.exchangeSdp) {
-        if (credentials.isCurrent && !credentials.isCurrent()) return;
         const answer = await credentials.exchangeSdp(offer.sdp);
         this._emit("session_identity", {session_id: answer.session_id});
-        if (credentials.isCurrent && !credentials.isCurrent()) {
+        if (!current()) {
           this.end("stale_connection");
           return;
         }
@@ -142,11 +147,13 @@ export class OpenAIWebRTCAdapter {
       this._emit("fatal_error", { reason: "network", detail: String(err) });
       return;
     }
+    if (!current()) return;
     if (!resp.ok) {
       this._emit("fatal_error", { reason: "provider_rejected", detail: `HTTP ${resp.status}` });
       return;
     }
     const answerSdp = await resp.text();
+    if (!current()) return;
     await this._pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
   }
 
@@ -308,6 +315,7 @@ export class OpenAIWebRTCAdapter {
       try { old.stop(); } catch (_) { /* already ended */ }
       this._micDownSince = (track.muted || track.readyState === "ended") ? this._micDownSince : null;
       this._watchMic();
+      this.measure?.microphone(stream);
       this._diag("mic", { state: "recovered" });
     } catch (err) {
       if (stream) for (const t of stream.getTracks()) t.stop();
@@ -337,6 +345,13 @@ export class OpenAIWebRTCAdapter {
     try {
       Promise.resolve(el.play?.()).catch((err) => this._diag("audio", { state: "resume_failed", error: String(err?.name || err).slice(0, 60) }));
     } catch (err) { this._diag("audio", { state: "resume_failed", error: String(err?.name || err).slice(0, 60) }); }
+  }
+
+  // Whether nothing of this call is left on this side: no live microphone track and a closed connection. A lesson starts
+  // its next call only then.
+  released() {
+    const live = (this._micStream?.getTracks() || []).some((track) => track.readyState === "live");
+    return !live && (!this._pc || this._pc.connectionState === "closed" || this._pc.signalingState === "closed");
   }
 
   end(reason) {

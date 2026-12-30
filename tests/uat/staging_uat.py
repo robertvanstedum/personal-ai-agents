@@ -1479,7 +1479,7 @@ def menu_state(page, partner: str) -> dict:
     root = m["details"]
     voice = page.locator(f"{root} [data-partner-voice]").first
     return {"voice": voice.input_value() if voice.count() else None,
-            "model": (page.locator(f"{root} [data-partner-model]").first.inner_text() or "").strip(),
+            "model": (page.locator(f"{root} [data-partner-model]").first.get_attribute("title") or "").strip(),   # a select: its title is the model in use
             "note": (page.locator(f"{root} [data-partner-note]").first.inner_text() or "").strip()}
 
 

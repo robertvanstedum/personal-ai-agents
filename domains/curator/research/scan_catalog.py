@@ -2,6 +2,8 @@
 import re
 from datetime import datetime
 
+from domains.curator.research.scan_documents import current_scans
+
 # The words generate_dive.py puts in the head of a Dive written from a Scan alone.
 DIRECT_DIVE = 'direct from one Scan'
 
@@ -9,7 +11,7 @@ DIRECT_DIVE = 'direct from one Scan'
 def collect_catalog(scans_dir, dives_dir, *, now):
     # ── Collect Scans (article-level analyses) ───────────────────────────────
     scans = []
-    for md_file in scans_dir.glob("*.md"):
+    for md_file in current_scans(scans_dir):
         with open(md_file, 'r') as f:
             content = f.read()
 

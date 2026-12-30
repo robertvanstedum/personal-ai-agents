@@ -19,7 +19,7 @@ try {
   globalThis.setInterval=()=>1; globalThis.clearInterval=()=>{};
   const sent=[];
   globalThis.fetch=async(url,options)=>{ sent.push([url,options]);
-    return {ok:true,json:async()=>({provider:'xai',model:'m',warning_minutes:20,max_minutes:30,voice_session_id:'0b5c9e2e-7f1a-4b8e-9d3c-2a1f0e9d8c7b'})}; };
+    return {ok:true,json:async()=>({provider:'xai',served_model:'m',warning_minutes:20,max_minutes:30,voice_session_id:'0b5c9e2e-7f1a-4b8e-9d3c-2a1f0e9d8c7b'})}; };
   const mc=new Controller({bootstrapUrl:'/guild-next/api/v1/mc/voice/direct/api/realtime-voice/bootstrap',
     requestHeaders:()=>({'X-CSRF-Token':'t0k','X-Record-Mode':'on_record'})});
   await mc.startSession({provider:'xai',persona:'master_craftsman',scene:'',conversation_id:'c-123456abcdef'});
@@ -31,7 +31,7 @@ try {
   assert.deepEqual(sent[1][1].headers,{'Content-Type':'application/json'});
   assert.equal(sent[1][1].body,JSON.stringify({provider:'openai',persona:'frau_berger',scene:'bakery',learner_name:'Robert'}));
   // onSessionInfo (opt-in): the host sees the session id and the voice notices, never the credential.
-  globalThis.fetch=async()=>({ok:true,json:async()=>({provider:'openai',model:'m',client_secret:'ek_secret',warning_minutes:20,max_minutes:30,
+  globalThis.fetch=async()=>({ok:true,json:async()=>({provider:'openai',served_model:'m',client_secret:'ek_secret',warning_minutes:20,max_minutes:30,
     voice_session_id:'0b5c9e2e-7f1a-4b8e-9d3c-2a1f0e9d8c7b',voice_notices:['openai voice is unset, using marin']})});
   const infos=[];
   const noted=new Controller({bootstrapUrl:'/b',onSessionInfo:info=>infos.push(info)});
@@ -46,7 +46,7 @@ try {
   globalThis.setTimeout=(fn,ms)=>{armed.push({fn,ms});return armed.length;};globalThis.clearTimeout=id=>{if(armed[id-1])armed[id-1].fn=null;};
   try {
     let seen=null;
-    globalThis.fetch=async(url,options)=>{seen=options;return {ok:true,json:async()=>({provider:'openai',model:'m',warning_minutes:20,max_minutes:30})};};
+    globalThis.fetch=async(url,options)=>{seen=options;return {ok:true,json:async()=>({provider:'openai',served_model:'m',warning_minutes:20,max_minutes:30})};};
     await new Controller({bootstrapUrl:'/api/realtime-voice/bootstrap'}).startSession({provider:'openai',persona:'frau_berger',scene:'bakery',learner_name:'Robert'});
     assert.equal('signal' in seen,false);assert.deepEqual(armed,[]);
     // Never answered: at the bound the request is aborted and the start fails as the bootstrap's network failure, once.
@@ -65,17 +65,16 @@ try {
     assert.deepEqual(fatal,['bootstrap_network_error']);assert.equal(slow._adapter,null);
     // Answered in time: the bound is cleared and the session goes on.
     fatal.length=0;
-    globalThis.fetch=async()=>({ok:true,json:async()=>({provider:'openai',model:'m',warning_minutes:20,max_minutes:30,voice_session_id:'0b5c9e2e-7f1a-4b8e-9d3c-2a1f0e9d8c7b'})});
+    globalThis.fetch=async()=>({ok:true,json:async()=>({provider:'openai',served_model:'m',warning_minutes:20,max_minutes:30,voice_session_id:'0b5c9e2e-7f1a-4b8e-9d3c-2a1f0e9d8c7b'})});
     const prompt=new Controller({bootstrapUrl:'/b',bootstrapTimeoutMs:36000,onFatalError:e=>fatal.push(e.reason)});
     await prompt.startSession({provider:'openai',persona:'chief_of_staff',scene:'',conversation_id:'owner'});
     assert.equal(armed.at(-1).fn,null);assert.deepEqual(fatal,[]);assert.equal(prompt._sessionId,'0b5c9e2e-7f1a-4b8e-9d3c-2a1f0e9d8c7b');
   } finally {globalThis.setTimeout=realTimeout.set;globalThis.clearTimeout=realTimeout.clear;}
-  // Gate 2 Q S3: a direct start (pageResponses) ended while its bootstrap is in flight discards the late answer: no adapter,
-  // no connect (no microphone); the host is told the session it was given, so it can end it. German (no pageResponses) is
-  // as before: its late answer still goes on to build its adapter.
+  // Gate 2 Q S3: a start ended while its bootstrap is in flight discards the late answer: no adapter, no connect (no
+  // microphone); a host is told the session it was given, so it can end it. German and Portuguese the same (30 Dec 2026).
   {
     let answer=null;
-    globalThis.fetch=()=>new Promise(r=>{answer=()=>r({ok:true,json:async()=>({provider:'openai',model:'m',warning_minutes:20,max_minutes:30,
+    globalThis.fetch=()=>new Promise(r=>{answer=()=>r({ok:true,json:async()=>({provider:'openai',served_model:'m',warning_minutes:20,max_minutes:30,
       voice_session_id:'0b5c9e2e-7f1a-4b8e-9d3c-2a1f0e9d8c7b',page_responses:true})});});
     const infos=[],states=[];
     const direct=new Controller({bootstrapUrl:'/b',pageResponses:true,openingInstruction:null,onUnbound:()=>{},
@@ -93,13 +92,13 @@ try {
     await new Promise(r=>setImmediate(r));
     german.endSession('user_ended');
     answer();await lesson;
-    assert.ok(german._adapter,'German\'s late bootstrap no longer builds its adapter (it must be as before)');
+    assert.equal(german._adapter,null,'German\'s ended start still built its adapter');assert.equal(german.state(),'ended');
   }
   // Gate 2 V S2: a direct start hands its adapter isCurrent(), true while it connects and false once it has ended (so a
-  // microphone granted after End is stopped at once); German's adapter gets none, as before.
+  // microphone granted after End is stopped at once); German's adapter is handed the same (30 Dec 2026).
   {
     let answer=null;
-    globalThis.fetch=()=>new Promise(r=>{answer=()=>r({ok:true,json:async()=>({provider:'xai',model:'m',warning_minutes:20,max_minutes:30,
+    globalThis.fetch=()=>new Promise(r=>{answer=()=>r({ok:true,json:async()=>({provider:'xai',served_model:'m',warning_minutes:20,max_minutes:30,
       voice_session_id:'0b5c9e2e-7f1a-4b8e-9d3c-2a1f0e9d8c7b'})});});
     const direct=new Controller({bootstrapUrl:'/b',pageResponses:true,openingInstruction:null,onUnbound:()=>{}});
     const starting=direct.startSession({provider:'xai',persona:'master_craftsman',scene:'',conversation_id:'c-1'});
@@ -112,7 +111,9 @@ try {
     const german=new Controller({bootstrapUrl:'/api/realtime-voice/bootstrap'});
     const lesson=german.startSession({provider:'xai',persona:'frau_berger',scene:'bakery',learner_name:'Robert'});
     await new Promise(r=>setImmediate(r));answer();await lesson;
-    assert.equal('isCurrent' in german._adapter.credentials,false,'German\'s adapter is handed something new');
+    assert.equal(german._adapter.credentials.isCurrent(),true);
+    german.endSession('user_ended');
+    assert.equal(german._adapter.credentials.isCurrent(),false);
   }
   console.log('11 direct-host bootstrap scenarios passed');
 } finally { Object.assign(globalThis,saved); }

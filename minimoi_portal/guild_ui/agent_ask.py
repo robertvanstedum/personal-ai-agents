@@ -291,7 +291,13 @@ _TASK_REQUEST = re.compile(r"\b(?:make|create|open|start|add|file|set\s+up)\b[^.
 OWNER_FILES_REFUSED = ("**Not sent.** I could not match the requested files to your current instruction and attachments. Nothing was put to any agent. Please attach the file to this message or explicitly request the latest file.")
 _OWNER_AGENT = r"(?:claude[ -]code|claude|codex|grok|both|all|everyone)"       # Claude alone is Claude Code (GROUPS): the only Claude on the team
 _OWNER_VERB = r"(?:ask|tell|task|contact|message|ping|notify|send|write\s+to|reach(?:\s+out\s+to)?|get\s+in\s+touch\s+with|pull\s+in|bring\s+in|loop\s+in|get(?=\s+(?:claude\s+code|\S+)\s+to\b))"
-_OWNER_DIRECT = re.compile(r"\b" + _OWNER_VERB + r"\s+(?P<agent>" + _OWNER_AGENT + r")\b", re.I)
+# The owner practises German and Portuguese and mixes them into his chat (intended, 10 Dec). An instruction in either is the
+# same instruction: "Frag Codex, ob ...", "Bitte sag Claude Code ...", "Pergunta ao Codex se ...". Imperatives only, with the
+# particle or the article the language puts before the name.
+_OWNER_VERB_OTHER = (r"(?:(?:frag(?:e|en)?|sag(?:e|en)?|bitte)(?:\s+(?:bitte|mal|doch))*"
+                     r"|(?:schreib(?:e|en)?|schick(?:e|en)?)(?:\s+(?:bitte|mal|doch|das|dies|es))*\s+an"
+                     r"|(?:pergunt[ae]r?|diz(?:er)?|pede|pedir|manda(?:r)?|envia(?:r)?|escreve(?:r)?)(?:\s+(?:isso|isto))?\s+(?:ao|à|a|para\s+o|para\s+a|pro))")
+_OWNER_DIRECT = re.compile(r"\b(?:" + _OWNER_VERB + "|" + _OWNER_VERB_OTHER + r")\s+(?P<agent>" + _OWNER_AGENT + r")\b", re.I)
 _OWNER_TO = re.compile(r"\b(?:hand|send|pass|forward|give|assign)\b[^.!?;\n]{0,250}?\bto\s+(?P<agent>" + _OWNER_AGENT + r")\b", re.I)
 # Speaking to the agent directly: "Claude Code, please review PR 870" (chain break 53, 9 Dec: refused as unclear). Only at the
 # start of a clause, or after a colon behind a plain "send it / use the ask route" frame, and only before a request verb.
@@ -299,14 +305,17 @@ _OWNER_VOCATIVE = re.compile(r"(?:^|:)\s*(?P<agent>claude[ -]code|claude|codex|g
                              r"(?=(?:review|check|look|read|investigate|analy[sz]e|answer|confirm|explain|test|verify|assess|"
                              r"compare|summari[sz]e|find|fix|build|write|draft|run|take\s+a\s+look|give|tell|say|reply|respond)\b)", re.I)
 _OWNER_VOCATIVE_FRAME = re.compile(r"\s*(?:please\s+)?(?:send|pass|route|put|use|go\s+through|forward)\b[^:]{0,80}:\s*", re.I)
-_OWNER_NEGATIVE = re.compile(r"\b(?:not|never|without|don't|do not|do\s+not)\b", re.I)
-_OWNER_CONDITION = re.compile(r"\b(?:if|when|unless|once|after|before|should|might|maybe|would|could)\b", re.I)
+_OWNER_NEGATIVE = re.compile(r"\b(?:not|never|without|don't|do not|do\s+not|nicht|nie|niemals|kein\w*|ohne|não|nao|nunca|sem)\b", re.I)
+_OWNER_CONDITION = re.compile(r"\b(?:if|when|unless|once|after|before|should|might|maybe|would|could"
+                              r"|wenn|falls|sobald|nachdem|bevor|vielleicht|sollte\w*|könnte\w*|würde\w*"
+                              r"|se|quando|caso|depois|antes|talvez|devia|poderia)\b", re.I)
 _OWNER_FILE = re.compile(r"\b(?:files?|attachments?|diffs?|patch(?:es)?|screenshots?|images?|documents?)\b", re.I)
 # What may stand before the instruction: politeness and "try to". Nothing that makes it a report, a condition or a question about the past.
 # In MC's own chat he may speak to MC by name first: "MC - send this to Claude Code" (28 Dec: refused as unclear). Only the name
 # and a comma, colon or dash, at the very start of the clause; "MC said ..." and "MC, Grok said to ..." stay refused.
 _OWNER_LEAD = re.compile(r"(?:(?:mc|master\s+craftsman)\s*(?:[,:]|(?<=\s)[-\u2013\u2014])\s*)?"
-                         r"(?:(?:please|just|(?:can|could|would|will) you|try (?:to|and)|go ahead and|i (?:want|need) you to|i(?:'|’)?d like you to)\s*)*"
+                         r"(?:(?:please|just|(?:can|could|would|will) you|try (?:to|and)|go ahead and|i (?:want|need) you to|i(?:'|’)?d like you to"
+                         r"|bitte|kannst du|könntest du|por favor|podes|pode)\s*)*"
                          r"(?:for this (?:check|test|task|request),?\s*)?", re.I)
 # "Contact Codex and send a message": a second verb for the same agent, not a second recipient.
 _OWNER_AND_THEN = re.compile(r"\s+and\s+(?:then\s+)?(?:tell|send|say|let|give|pass|explain|report|show|share|ask|have|see|check|get|find|write|mention)\b", re.I)
@@ -424,7 +433,12 @@ def owner_ask_proposal(owner_text, proposal, current_doc_ids):
                     return None, OWNER_INTENT_REFUSED
                 if _OWNER_FILE.search(suffix):
                     return None, OWNER_FILES_REFUSED
-            if re.match(r'\s*[,/&]', suffix) and not re.match(r'\s*,\s*(?:not|never|except|excluding)\b', suffix, re.I):
+            if re.match(r'\s+(?:nicht|nie|niemals)\b', suffix, re.I):       # German negates after the name: "Frag Codex nicht"
+                excluded |= set(recipients(who))
+                continue
+            # German puts a comma before the subordinate clause ("Frag Codex, ob ..."): that comma opens what to ask, not a list.
+            if (re.match(r'\s*[,/&]', suffix) and not re.match(r'\s*,\s*(?:not|never|except|excluding)\b', suffix, re.I)
+                    and not re.match(r'\s*,\s*(?:ob|dass|daß|wie|was|wann|warum|wieso|wo|welche\w*|wer)\b', suffix, re.I)):
                 return None, OWNER_INTENT_REFUSED
             if other and re.match(r'\s*(?:,|and\b|or\b|[&/])', suffix[other.end():], re.I):
                 return None, OWNER_INTENT_REFUSED

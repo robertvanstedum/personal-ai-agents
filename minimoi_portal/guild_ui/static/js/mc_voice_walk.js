@@ -25,7 +25,9 @@ const waitOnline = (ms) => new Promise((resolve) => {
   window.addEventListener('online', done);
 });
 
-export async function startMcWalk({ api, headers, current, say, setPhase, saved, conversationId, paint, onLost, quiet = null }) {
+const VOICE_CHANGED = 'your voice setting changed in another tab. The menu has been refreshed; start again';
+
+export async function startMcWalk({ api, headers, current, say, setPhase, saved, conversationId, paint, onLost, quiet = null, voiceRevision = null }) {
   const { RealtimeVoiceController } = await import(`${api}/mc/voice/static/realtime-voice-controller.js`);
   const turns = [];
   let sessionId = null;
@@ -34,6 +36,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
   let active = true;
   let rejoins = 0;
   let rejoined = false;
+  let speaking = '';                         // the voice the server minted this call with, not what the menu shows
   let diagSent = 0;
   let toolsOut = 0;                          // #799: a lookup still running is not quiet
   const diagnose = (diag) => {
@@ -55,7 +58,17 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
   const hooks = {
     bootstrapUrl: `${api}/mc/voice/bootstrap`,
     requestHeaders: headers,
-    onSessionInfo(info) { sessionId = info?.voice_session_id || sessionId; ready(); },
+    onSessionInfo(info) {
+      const id = info?.voice_session_id;
+      // Ended while a reconnect was still starting: the session the server had just opened is ended there too.
+      if (!active) { if (id) post('end', { session: id, turns: [], conversation: chatId }).catch(() => {}); return; }
+      sessionId = id || sessionId;
+      ready();
+    },
+    onCredential(info) {
+      const name = typeof info?.voice === 'string' ? info.voice : '';
+      speaking = name ? `Speaking as ${name[0].toUpperCase()}${name.slice(1)}. ` : '';
+    },
     onDiagnostic: (diag) => diagnose(diag),
     // #799 (the owner's design, 5 Dec 2026): after a long quiet MC asks whether he is still there; with no word after
     // that the walk stops (no reconnect), says so, and keeps what was said. The times are the server's.
@@ -69,13 +82,16 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
       try { onLost?.(); } catch (_) { /* the page tidies up on its own (quietly: this line stays) */ }
     },
     onFatalError(info) {
-      const detail = info?.detail || 'could not start';
+      // This page showed an older voice name or delivery: the shared menu reads the saved one again, and nothing was started.
+      const stale = info?.reason === 'bootstrap_rejected' && info.detail === 'voice_changed';
+      if (stale) document.dispatchEvent(new CustomEvent('partner:settings-stale'));
+      const detail = stale ? VOICE_CHANGED : info?.detail || 'could not start';
       failed(new Error(detail));
       if (current()) say(detail);
     },
     onStateChange(state) {
       if (current() && state === 'active') {
-        unlockComposer(); setPhase('listening'); say(rejoined ? 'Back. Listening…' : 'Listening…');
+        unlockComposer(); setPhase('listening'); say(rejoined ? 'Back. Listening…' : `${speaking}Listening…`);
         diagnose({ kind: 'client', state: rejoined ? 'rejoined' : 'live', visibility: typeof document !== 'undefined' ? document.visibilityState : '' });
         if (rejoined) { rejoined = false; try { controller.speak(BACK_LINE); } catch (_) { /* the call goes on */ } }
       }
@@ -200,7 +216,9 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     }).catch(() => { /* the call ended; nothing more to offer */ });
   }
 
-  const starting = controller.startSession({ provider: 'openai', conversation_id: chatId || undefined });
+  // A reconnect (dropped) sends no revision: he may have changed the voice since, and the walk must go on.
+  const starting = controller.startSession({ provider: 'openai', conversation_id: chatId || undefined,
+    ...(/^\d+$/.test(String(voiceRevision ?? '')) ? { voice_revision: Number(voiceRevision) } : {}) });
   await Promise.race([
     started,
     starting.then(() => { if (!sessionId) throw new Error('could not start'); }),

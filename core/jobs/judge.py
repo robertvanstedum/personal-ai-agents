@@ -7,7 +7,7 @@ file that cannot be read is never "fine".
     judge(job, doc, now) -> Verdict(state, code, key)
 
 ``state`` is green | yellow | red | unknown. ``code`` is a fixed word (ok, warn, late, first_run, missed,
-failed, stuck, never_ran, no_success, not_due, skew). ``key`` identifies the occurrence (a run id, a
+failed, failing, stuck, never_ran, no_success, not_due, skew). ``key`` identifies the occurrence (a run id, a
 last-success time) so an alert can be sent once per condition rather than on every check.
 """
 from __future__ import annotations
@@ -42,7 +42,14 @@ def judge(job, doc: dict | None, now: datetime) -> Verdict:
         return Verdict("unknown", "skew", str(doc.get("run_id", "")))
     run_id, state = str(doc.get("run_id", "")), doc.get("state")
     if state == "failed":
-        return Verdict("red", "failed", run_id)
+        if job.failed_after_s is None:
+            return Verdict("red", "failed", run_id)
+        # A job that runs every few minutes: one bad run is not yet news, and every bad run since the last good one is
+        # the same incident, so the key is that good run (the same key "missed" has).
+        incident = doc.get("last_success_at") or "none"
+        if success is not None and (now - success).total_seconds() <= job.failed_after_s:
+            return Verdict("yellow", "failing", incident)
+        return Verdict("red", "failed", incident)
     running = state == "running"
     if running and started is not None and (now - started).total_seconds() > job.stuck_after_s:
         return Verdict("red", "stuck", run_id)

@@ -2691,30 +2691,31 @@ def _turn_attached(files, context) -> bool:
 
 
 def _partner_settings(services=None):
-    """The owner's Voice for MC (core.partner_settings), kept beside the conversations; None where there is no data folder."""
+    """The owner's Voice and default model for MC (core.partner_settings), kept beside the conversations; None where there is no data folder."""
     from core.partner_settings import PartnerSettings, root_for
     store = getattr(services or cfg()["services"], "store", None)
     root = root_for(getattr(store, "folder", None) if store is not None and getattr(store, "path", None) else None)
     return PartnerSettings(root, "mc") if root else None
 
 
-def _owner_voice(services, principal):
-    """The owner's saved Voice for MC, or None (never chosen, or the store cannot be read: the plan-first default)."""
+def _owner_setting(services, principal):
+    """The owner's saved Voice and default model for MC; {} (never chosen, or the store cannot be read) means the standard
+    default."""
     settings = _partner_settings(services)
     if settings is None or not principal:
-        return None
+        return {}
     try:
-        return settings.get(principal)["voice"]
+        return settings.get(principal)
     except OSError:
-        _mc_log().warning("partner settings: MC's voice choice could not be read; the default applies")
-        return None
+        _mc_log().warning("partner settings: MC's voice and model settings could not be read; the standard default applies")
+        return {}
 
 
 def _route_snapshot(services, conv, owner_text="", attached=None, principal=None):
     """(route, refusal). The route is fixed here, at admission, once per turn. (None, None): no routes here. A waiting
     message is admitted when it is sent, so it takes the owner's choice at that moment. ``attached`` unknown
-    (None) keeps a short turn off the light route. The route is the owner's Voice's model (#661: Voice and Model are
-    linked, kept per owner, not per conversation or device)."""
+    (None) keeps a short turn off the light route. The route is the model the owner chose for this conversation, else his
+    own default for MC, else his Voice's model (core.model_routes.picker.owner_conversation; specs/model-selector-2026-12-30.md)."""
     from core.model_routes import RouteRefused, conversation_role, load_catalogue
     from core.model_routes.depth import for_owner_turn
     from core.model_routes.picker import owner_conversation
@@ -2723,7 +2724,8 @@ def _route_snapshot(services, conv, owner_text="", attached=None, principal=None
         return None, None
     try:
         catalogue = load_catalogue()
-        conv = owner_conversation(conv, agent, _owner_voice(services, principal), catalogue)
+        setting = _owner_setting(services, principal)
+        conv = owner_conversation(conv, agent, setting.get("voice"), catalogue, setting.get("model"))
         return for_owner_turn(catalogue, conversation_role(agent), conv, owner_text, attached=attached), None
     except RouteRefused as exc:
         return None, exc
@@ -2782,7 +2784,7 @@ def _carried_history(services, conv, principal, route, note):
     except Exception as exc:
         _mc_log().warning("model routes: history could not be carried (%s: %s)", type(exc).__name__, str(exc)[:60])
         return "", RouteRefused("route_history_unavailable", "The earlier turns of this conversation could not be carried "
-                                                             "to this model. Nothing was sent. Choose another under Options.")
+                                                             "to this model. Nothing was sent. Choose another in the ••• menu, under Model.")
 
 
 def _with_route_receipt(events, route, turn_id, record, through_note_id=None):
@@ -2805,8 +2807,8 @@ def _with_route_receipt(events, route, turn_id, record, through_note_id=None):
 
 @owner_api
 def conversation_route(cid):
-    """Read only: the route this conversation's next turn takes (the owner's Voice's model, #661) and the last turn's
-    receipt, kept apart. Nothing is chosen here any more: the shared menu's partner-settings is the one choice."""
+    """Read only: the route this conversation's next turn takes and the last turn's receipt, kept apart. Nothing is chosen
+    here: the shared menu's partner-settings is the one place a Voice or a model is chosen."""
     from core.model_routes import load_catalogue, view
     from core.model_routes.picker import owner_conversation
     from .conversations import ConversationNotFound, ConversationStoreUnavailable
@@ -2821,47 +2823,164 @@ def conversation_route(cid):
         return json_error("unavailable", CONV_WORDS["unavailable"], 503)
     try:
         catalogue = load_catalogue()
-        effective = owner_conversation(conv, agent, _owner_voice(cfg()["services"], _principal()), catalogue)
+        setting = _owner_setting(cfg()["services"], _principal())
+        effective = owner_conversation(conv, agent, setting.get("voice"), catalogue, setting.get("model"))
         return jsonify({**view(catalogue, agent, effective), "observed_at": now_iso()})
     except (OSError, ValueError):
         _mc_log().exception("model routes: the catalogue could not be read")
         return json_error("unavailable", "The model routes could not be read.", 503)
 
 
-def _menu_last_turn(agent, cid):
-    """The conversation's own last turn receipt, for the Last-answer line; None when unnamed or unreadable."""
+def _menu_selection(agent, cid):
+    """The conversation's stored route selection (choice, revision, last turn receipt); None when unnamed or unreadable, so
+    the menu then shows the default model and offers no choice."""
     if not cid:
         return None
     from core.model_routes import selection_of
     from .conversations import ConversationNotFound, ConversationStoreUnavailable
     try:
-        return selection_of(_conversations().get(cid, _principal()), agent).get("last_turn")
+        return selection_of(_conversations().get(cid, _principal()), agent)
     except (ConversationNotFound, ConversationStoreUnavailable):
         return None
 
 
 @owner_api
 def partner_settings_view():
-    """The shared ⋯ menu's Voice, Model and Last-answer line for MC (core.model_routes.menu): the owner's choice, kept by
-    MiniMoi for every device and every new conversation. ``?conversation=`` names whose last answer to describe."""
-    from core.model_routes.menu import catalogue_or_none, menu_view
+    """The shared ⋯ menu for MC (core.model_routes.menu): the owner's Voice, kept for every device and conversation, his
+    default model for MC, and the model of the conversation ``?conversation=`` names, with its last answer."""
+    from core.model_routes.menu import catalogue_or_none
     settings = _partner_settings()
     if settings is None:
         return json_error("unavailable", "Settings are not available here.", 503)
     try:
         catalogue = catalogue_or_none()
-        agent = _route_agent() or "mc"
-        return jsonify({**menu_view(catalogue, agent, settings.get(_principal()),
-                                    _menu_last_turn(agent, request.args.get("conversation"))), "observed_at": now_iso()})
+        return jsonify({**_menu(catalogue, settings.get(_principal()), request.args.get("conversation")),
+                        "observed_at": now_iso()})
     except (OSError, ValueError):
         _mc_log().exception("partner settings: could not be read")
         return json_error("unavailable", "Settings could not be read.", 503)
 
 
+def _menu(catalogue, setting, cid):
+    from core.model_routes.menu import menu_view
+    agent = _route_agent()                    # None: this backend's turns take no route, so no choice may be offered
+    selection = _menu_selection(agent or "mc", cid)
+    return menu_view(catalogue, agent or "mc", setting, (selection or {}).get("last_turn"),
+                     selection=selection if agent else None, **_menu_voices(setting))
+
+
+def _menu_voices(setting):
+    """What the menu's named voices need: MC's pinned card, and how calls run on this host. {} (no such rows) when the card
+    cannot be read; calls then refuse too. The walk speaks on OpenAI whatever the Voice, so it shows OpenAI's names."""
+    from core.realtime_voice.partner_voices import NOT_USED, WALK
+    from core.realtime_voice.voice_card import load_pinned
+    from .mc_voice_direct import CARD_ROOT, voice_path
+    try:
+        card = load_pinned(CARD_ROOT)
+    except (OSError, ValueError):
+        return {}
+    last_call = _partner_settings().last_call(_principal())
+    if voice_path(os.environ) == "realtime":
+        return {"card": card, "call_provider": "openai", "calls": WALK if setting.get("voice") == "xai" else "", "last_call": last_call}
+    return {"card": card, "calls": "" if cfg().get("mc_direct_voice") else NOT_USED, "last_call": last_call}
+
+
+def _voice_name_choose(settings, body):
+    """The owner's named voice for one provider, his delivery, or both, for MC's next call (core.model_routes.menu.
+    choose_voice_name). Changes no model, no conversation, not the Voice and not the other partner."""
+    from core.model_routes.menu import catalogue_or_none, choose_voice_name
+    from core.partner_settings import VoiceChoiceConflict
+    from core.realtime_voice.partner_voices import VoiceChoiceRefused
+    try:
+        try:
+            saved = choose_voice_name(settings, _principal(), "mc", body)
+        except VoiceChoiceRefused as exc:
+            return json_error(exc.code, exc.message, 409)
+        except VoiceChoiceConflict as exc:
+            return json_error("voice_choice_changed", "The voice name or delivery changed on another device. Showing it now.",
+                              409, revision=exc.revision)
+        except ValueError:
+            return json_error("invalid", "Choose a voice name or a delivery from the list, with the revision the page saw.", 422)
+        return jsonify({"result": "voice_choice_saved", **_menu(catalogue_or_none(), saved, body.get("conversation")),
+                        "observed_at": now_iso()})
+    except (OSError, ValueError):
+        _mc_log().exception("partner settings: the voice name or delivery could not be saved")
+        return json_error("unavailable", "The voice name or delivery could not be saved. Nothing changed.", 503)
+
+
+def _model_choose(settings, body):
+    """The owner's model for one conversation, from its next turn. ``model`` is a route id of the active catalogue, or null
+    for the default. Reads nothing else from the browser but the conversation and the revision the page saw; never
+    changes the Voice, another conversation or the other partner."""
+    from core.model_routes import RouteRefused, load_catalogue
+    from core.model_routes.picker import check_choice
+    from .conversations import ConversationNotFound, ConversationStoreUnavailable, RouteRevisionConflict
+    agent, cid, model, revision = _route_agent(), body.get("conversation"), body["model"], body.get("model_revision")
+    if agent is None:
+        return json_error("not_available", "This conversation has no model routes. Nothing changed.", 404)
+    if not isinstance(revision, int) or isinstance(revision, bool):
+        return json_error("invalid", "A model change needs the revision the page saw.", 422)
+    if not isinstance(cid, str) or not cid:
+        return json_error("invalid", "A model is chosen for one conversation. Name it.", 422)
+    if model is not None and not isinstance(model, str):
+        return json_error("invalid", "Choose a model from the list.", 422)
+    try:
+        catalogue = load_catalogue()
+        check_choice(catalogue, agent, model)
+        _conversations().set_route(cid, _principal(), agent, model, revision)
+        return jsonify({"result": "model_selected", **_menu(catalogue, settings.get(_principal()), cid),
+                        "observed_at": now_iso()})
+    except RouteRefused as exc:
+        return json_error(exc.code, exc.message, 409)
+    except RouteRevisionConflict as exc:
+        return json_error("model_changed", "The model changed on another device. Showing it now.", 409,
+                          revision=exc.revision)
+    except ConversationNotFound:
+        return json_error("not_found", CONV_WORDS["not_found"], 404)
+    except (ConversationStoreUnavailable, OSError, ValueError):
+        _mc_log().exception("partner settings: the model could not be saved")
+        return json_error("unavailable", "The model could not be saved. Nothing changed.", 503)
+
+
+def _default_model_choose(settings, body):
+    """The owner's default model for MC, for every conversation without its own choice. ``default_model`` is a route id of
+    the active catalogue, or null for the standard default. Never changes the Voice, a conversation's own choice or the
+    other partner."""
+    from core.model_routes import RouteRefused, load_catalogue
+    from core.model_routes.menu import choose_default
+    from core.partner_settings import DefaultModelConflict
+    agent, model, revision = _route_agent(), body["default_model"], body.get("default_model_revision")
+    if agent is None:
+        return json_error("not_available", "Master Craftsman has no model routes here. Nothing changed.", 404)
+    if "model" in body:
+        return json_error("invalid", "Change one thing at a time: this conversation's model, or the default.", 422)
+    if not isinstance(revision, int) or isinstance(revision, bool):
+        return json_error("invalid", "A default change needs the revision the page saw.", 422)
+    if model is not None and not isinstance(model, str):
+        return json_error("invalid", "Choose a model from the list.", 422)
+    try:
+        catalogue = load_catalogue()
+        saved = choose_default(settings, _principal(), catalogue, agent, model, revision)
+        return jsonify({"result": "default_model_selected", **_menu(catalogue, saved, body.get("conversation")),
+                        "observed_at": now_iso()})
+    except RouteRefused as exc:
+        return json_error(exc.code, exc.message, 409)
+    except DefaultModelConflict as exc:
+        return json_error("default_model_changed", "The default model changed on another device. Showing it now.", 409,
+                          revision=exc.revision)
+    except (OSError, ValueError):
+        _mc_log().exception("partner settings: the default model could not be saved")
+        return json_error("unavailable", "The default model could not be saved. Nothing changed.", 503)
+
+
 @owner_api
 def partner_settings_choose():
-    """Only ``voice`` and the revision the page saw are read. The model follows the voice; nothing else is stored."""
-    from core.model_routes.menu import VoiceUnavailable, catalogue_or_none, choose, menu_view
+    """One choice per request. ``voice`` with ``revision``: the owner's Voice, for every conversation. ``voice_name`` with
+    ``provider``, ``delivery``, or both, with ``voice_revision``: how MC's calls sound (_voice_name_choose). ``model`` with
+    ``model_revision`` and ``conversation``: that conversation's model (_model_choose).
+    ``default_model`` with ``default_model_revision``: the default for every conversation without its own
+    (_default_model_choose). A body naming a voice is a Voice change; its other fields are ignored."""
+    from core.model_routes.menu import VoiceUnavailable, catalogue_or_none, choose, names_voice_choice
     from core.partner_settings import SettingsConflict
     refusal, body = _write_body()
     if refusal is not None:
@@ -2869,6 +2988,12 @@ def partner_settings_choose():
     settings = _partner_settings()
     if settings is None:
         return json_error("unavailable", "Settings are not available here. Nothing changed.", 503)
+    if names_voice_choice(body):
+        return _voice_name_choose(settings, body)
+    if "default_model" in body and "voice" not in body:
+        return _default_model_choose(settings, body)
+    if "model" in body and "voice" not in body:
+        return _model_choose(settings, body)
     revision = body.get("revision")
     if not isinstance(revision, int) or isinstance(revision, bool):
         return json_error("invalid", "A change needs the revision the page saw.", 422)
@@ -2876,8 +3001,8 @@ def partner_settings_choose():
         catalogue = catalogue_or_none()
         agent = _route_agent() or "mc"
         saved = choose(settings, _principal(), catalogue, agent, body.get("voice"), revision)
-        return jsonify({"result": "voice_selected", **menu_view(catalogue, agent, saved,
-                        _menu_last_turn(agent, body.get("conversation"))), "observed_at": now_iso()})
+        return jsonify({"result": "voice_selected", **_menu(catalogue, saved, body.get("conversation")),
+                        "observed_at": now_iso()})
     except VoiceUnavailable as exc:
         return json_error("voice_unavailable", exc.message, 409)
     except SettingsConflict as exc:
@@ -3572,8 +3697,16 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     asks_status = context_trim.asks_status(owner_text)
     voiced = current_voice or direct_voice
     extra = [] if rules_in_persona and not voiced else [input_context(current_voice=current_voice, direct_voice=direct_voice)]
+    # What runs where and what is open (core/current_state): the owner's turns with MC, unless switched off. Its counts
+    # come from the waiting view built further down, so it is written last and put first.
+    try:
+        from . import current_state
+        state_on = current_state.attached(principal, _trim_env(), _backend_kind())
+    except Exception:
+        state_on = False
+    waiting_seen = {}
     from . import release_context
-    release = release_context.brief(owner_text) if trim else release_context.block(owner_text)
+    release = release_context.block(owner_text) if not trim else "" if state_on else release_context.brief(owner_text)
     if release:
         extra.append(release)
     from core.mc_tools import card_reads, staging_receipt
@@ -3672,7 +3805,8 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     # #788: one view of everything waiting on Robert, from the records (Chief of Staff answers from the same view).
     try:
         from . import owner_waiting
-        waiting_view = owner_waiting.context_block(principal, feature_environ(), prefix=cfg().get("url_prefix", ""))
+        waiting_view = owner_waiting.context_block(principal, feature_environ(), prefix=cfg().get("url_prefix", ""),
+                                                   seen=waiting_seen)
         if waiting_view:
             extra.append(waiting_view)
     except Exception:
@@ -3776,6 +3910,11 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                 extra.append(block)
     except Exception:
         pass
+    if state_on:
+        try:
+            extra.insert(0, current_state.block(feature_environ(), owner_text=owner_text, seen=waiting_seen))
+        except Exception:
+            _mc_log().warning("the current state was not added to a message", exc_info=True)
     return "\n\n".join([text, *extra]) if extra else text
 
 

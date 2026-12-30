@@ -283,6 +283,8 @@ BACKEND_IMPORT_EXPECTED = {
     "services/helper_seats/types.py": ("core.jobs",),
     # MC's voice status digest (#542), in the portal, which a core/jobs change rebuilds.
     "core/realtime_voice/status_digest.py": ("core.jobs.health", "core.jobs.registry"),
+    # The current-state block: read in the portal, shown by the portal and cos-scheduler; a core/jobs change rebuilds both.
+    "core/current_state/__init__.py": ("core.jobs.health", "core.jobs.registry"),
     "scripts/memory/daily_watch.py": ("core.jobs",),
     "scripts/memory/index_job.py": ("core.jobs",),
     # MC learning (Codex's MC runtime work, 24 Oct): portal-owned, reached through mc_tools_wiring and the MC tools

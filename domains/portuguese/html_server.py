@@ -33,6 +33,8 @@ from utils.article_selection import apply_source_cap as _apply_source_cap
 from core.identity import resolve_user_display_name, resolve_user_id
 from core.photo_store import install_photo_route
 from core.realtime_voice.bootstrap import create_bootstrap_blueprint
+from core.realtime_voice.capabilities import realtime_choices
+from core.realtime_voice.measurements import clean_segments, create_measurements_blueprint, measure_mode
 
 app = Flask(
     __name__,
@@ -149,6 +151,12 @@ app.register_blueprint(create_bootstrap_blueprint(
     locale="pt-BR",
     get_persona=_get_realtime_persona,
     is_production=lambda: os.environ.get("MINIMOI_ROLE") != "development",
+    lesson=True,
+))
+# What the page measured about its realtime calls; German registers the identical route.
+app.register_blueprint(create_measurements_blueprint(
+    domain="portuguese", data_dir=lambda: _PT_DATA_DIR, user_id=lambda: _request_user_id(),
+    is_guest=lambda: _request_user_tier_exact() == "guest",
 ))
 
 # Optional photos are stored data, not git; German installs the identical route.
@@ -874,6 +882,8 @@ def conversas():
         persona_progress=persona_progress,
         sessions_per_round=SESSIONS_PER_ROUND,
         realtime_voice_enabled=realtime_voice_enabled,
+        realtime_choices=realtime_choices("pt-BR"),
+        realtime_measure=measure_mode(),
         # Grok for text, on unless the host sets PORTUGUESE_GROK_TEXT=off (#466). Claude stays the selected default.
         grok_text=_grok_text_on(),
         learner_name=learner_name,
@@ -1398,6 +1408,8 @@ def api_pt_review():
         date_str = _dt.datetime.now().strftime("%Y-%m-%d")
         duration_min = max(1, len(transcript) // 300)
         uid = _request_user_id()
+        # The calls the lesson was made of. ``model`` stays the review model.
+        segments = clean_segments(body.get("realtime_segments"))
 
         # JSON-first: save to per-user file (always)
         _pt_save_conversas_session(uid, {
@@ -1413,6 +1425,7 @@ def api_pt_review():
             "review_status": "reviewed" if reviewed else "not_reviewed",
             "model": model,
             "duration_min": duration_min,
+            **({"realtime_segments": segments} if segments else {}),
         })
 
         # Postgres projection: best-effort, non-blocking

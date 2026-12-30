@@ -27,6 +27,226 @@ import assert from 'node:assert/strict';
 const PATH = new URL('../../core/realtime_voice/static/realtime-voice-controller.js', import.meta.url);
 const BEFORE = '682906489b0b3f9f02cd3df951da6fbaaef74c2aa49927d5905827ea3b8c7f05';     // 93bf00c6, as German loads it today
 const CONTROLLER = [
+  // 30 Dec 2026, a partner's named voice (specs/partner-voices-2026-12-30.md), taken out first: the start body may carry the
+  // voice_revision MC's and CoS's pages pass. German and Portuguese pass none, so their body is unchanged.
+  [`    // them, for German and Portuguese. MC and CoS pass onCredential alone, to say which voice speaks.
+`,
+   `    // them, for German and Portuguese. MC and CoS pass none and nothing changes for them.
+`],
+  [`conversation_id, model, prior_turns, voice_revision }) {
+`,
+   `conversation_id, model, prior_turns }) {
+`],
+  [`...(prior_turns ? { prior_turns } : {}),
+          ...(Number.isInteger(voice_revision) ? { voice_revision } : {}) }),
+`,
+   `...(prior_turns ? { prior_turns } : {}) }),
+`],
+  // 30 Dec 2026, a lesson on several models (specs/realtime-model-switching-2026-12-30.md), taken out next: options only
+  // realtime-lesson.js passes, the model and prior turns in the start body, released(), and new adapter keys.
+  [`import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261230-lesson1";
+import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261230-lesson1";
+`,
+   `import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261230-voice1";
+import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261230-voice1";
+`],
+  [`const CONTINUATION_INSTRUCTION = "Continue naturally in character.";
+// The adapter events a call's measurement counts (realtime-measure.js).
+const MEASURED = ["speech_started", "speech_stopped", "response_started", "response_done"];
+`,
+   `const CONTINUATION_INSTRUCTION = "Continue naturally in character.";
+`],
+  [`    quietCheck = null, onQuiet = null, quietBusy = null,
+    measure = null, clock = null, onCredential = null,
+  }) {
+    // Optional, a lesson on several models (specs/realtime-model-switching-2026-12-30.md); only realtime-lesson.js passes
+    // them, for German and Portuguese. MC and CoS pass none and nothing changes for them.
+    // - measure: a CallMeasure, given to the adapter and to the call's events. It only listens.
+    // - clock {seconds, warned}: what the lesson's earlier calls already used, so the time limit is the lesson's.
+    // - onCredential({requested_model, served_model, voice}): what the server minted, before anything connects.
+    this._measure = measure;
+    this._clock = clock || { seconds: 0, warned: false };
+    this._onCredential = typeof onCredential === "function" ? onCredential : null;
+`,
+   `    quietCheck = null, onQuiet = null, quietBusy = null,
+  }) {
+`],
+  [`  /** True once this call holds nothing: its microphone is stopped and its connection is closed on this side. A provider's
+   *  own end of the session cannot be seen from here. */
+  released() {
+    return ["idle", "ended"].includes(this._state) && (!this._adapter || this._adapter.released());
+  }
+
+  async startSession({ provider, persona, scene, learner_name, conversation_id, model, prior_turns }) {
+`,
+   `  async startSession({ provider, persona, scene, learner_name, conversation_id }) {
+`],
+  [`...(conversation_id ? { conversation_id } : {}),
+          ...(model ? { model } : {}), ...(prior_turns ? { prior_turns } : {}) }),
+        ...(bound`,
+   `...(conversation_id ? { conversation_id } : {}) }),
+        ...(bound`],
+  [`    if (this._onCredential) this._onCredential({ requested_model: bootstrap.requested_model || null,
+      served_model: bootstrap.served_model || null, voice: bootstrap.voice || null });
+
+    this._adapter = bootstrap.provider === "openai" ? new OpenAIWebRTCAdapter() : new XAIWebSocketAdapter();
+    if (this._measure) {
+      this._adapter.measure = this._measure;
+      for (const name of MEASURED) this._adapter.on(name, (event) => this._measure.event(name, event));
+    }
+`,
+   `    this._adapter = bootstrap.provider === "openai" ? new OpenAIWebRTCAdapter() : new XAIWebSocketAdapter();
+`],
+  [`      this._startedAt = Date.now();
+      if (this._clock.warned) this._warned = true;
+      this._startDurationWatch();
+`,
+   `      this._startedAt = Date.now();
+      this._startDurationWatch();
+`],
+  [`      const elapsedSeconds = this._clock.seconds + (Date.now() - this._startedAt) / 1000;
+`,
+   `      const elapsedSeconds = (Date.now() - this._startedAt) / 1000;
+`],
+  // 30 Dec 2026, the voice defects (specs/voice-defects-2026-12-30.md), taken out first: an End at any point of a start stops it, a
+  // provider error ends the call (no reconnecting state), the served model is the one recorded, new adapter keys.
+  [` *   idle -> requesting_mic -> connecting -> active -> ending -> ended
+ *   There is no reconnecting state: a provider error or a lost line ends the call, and a host that wants to go on starts a
+ *   new one (MC's walk does).
+`,
+   ` *   idle -> requesting_mic -> connecting -> active
+ *        -> reconnecting -> ending -> ended
+`],
+  [` *     onFinalize(result) { ... },   // {turns, partial, partial_reason, provider, model, session_id}; model: as served
+`,
+   ` *     onFinalize(result) { ... },   // {turns, partial, partial_reason, provider, model, session_id}
+`],
+  [`import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261230-voice1";
+import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261230-voice1";
+`,
+   `import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261205-stall1";
+import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261107-context1";
+`],
+  [`    if (["requesting_mic", "connecting", "active"].includes(state)) this.hold();
+`,
+   `    if (["requesting_mic", "connecting", "active", "reconnecting"].includes(state)) this.hold();
+`],
+  [`// What a transport may still report after its call has ended (a microphone answer, a socket closed while opening): dropped,
+// so an ended call never reads as connected, is never finalized twice, and says no late error.
+const DROPPED_ONCE_ENDED = new Set(["connected", "recoverable_error", "fatal_error"]);
+`,
+   ``],
+  [`    this._sessionId = null;
+`,
+   `    this._sessionId = null;
+    this._reconnectAttempted = false;
+`],
+  [`        ok: true, json: async () => ({provider: "openai", served_model: "gpt-realtime-2.1", warning_minutes: 13, max_minutes: 15}),
+`,
+   `        ok: true, json: async () => ({provider: "openai", model: "gpt-realtime-2.1", warning_minutes: 13, max_minutes: 15}),
+`],
+  [`      if (generation !== this._generation) return;      // ended meanwhile: finalized once already, and nothing more to say
+`,
+   ``],
+  [`      if (generation !== this._generation) { bound?.clear(); return; }
+`,
+   ``],
+  [`      if (generation !== this._generation) return;
+`,
+   ``],
+  [`    // A start ended while its bootstrap was in flight (Gate 2 Q S3: endSession advanced the generation): it never builds an
+    // adapter, connects or takes the microphone. The host is told the session it was given, so it ends it there.
+    if (generation !== this._generation) {
+      if (bootstrap && bootstrap.voice_session_id) this._onSessionInfo({ provider: bootstrap.provider, model: bootstrap.served_model,
+`,
+   `    // A direct start ended while its bootstrap was in flight (Gate 2 Q S3: endSession advanced the generation): it never
+    // builds an adapter, connects or takes the microphone. The host is told the session it was given, so it ends it there.
+    if (this._pageResponses && generation !== this._generation) {
+      if (bootstrap && bootstrap.voice_session_id) this._onSessionInfo({ provider: bootstrap.provider, model: bootstrap.model,
+`],
+  [`        voice_session_id: bootstrap.voice_session_id, voice_notices: [] });
+      return;
+    }
+`,
+   `        voice_session_id: bootstrap.voice_session_id, voice_notices: [] });
+      return;
+    }
+    if (generation !== this._generation) return;
+`],
+  [`    this._model = bootstrap.served_model;       // for the record: what the provider named, or "unknown"
+    this._owned = this._pageResponses && bootstrap.page_responses === true;
+    // A start ended while its adapter still waits for the microphone permission (Gate 2 V S2) or opens its transport: at
+    // each step the adapter asks isCurrent(), stops every track it was given and connects nothing.
+    if (!this._managedBootstrap) {
+`,
+   `    this._model = bootstrap.model;
+    this._owned = this._pageResponses && bootstrap.page_responses === true;
+    // A direct start (pageResponses) ended while its adapter still waits for the microphone permission (Gate 2 V S2): once
+    // the request resolves, the adapter asks isCurrent(), stops every track it was given and connects nothing.
+    if (this._pageResponses && !this._managedBootstrap) {
+`],
+  [`    this._onSessionInfo({provider: bootstrap.provider, model: bootstrap.served_model, voice_session_id: bootstrap.voice_session_id || null,
+`,
+   `    this._onSessionInfo({provider: bootstrap.provider, model: bootstrap.model, voice_session_id: bootstrap.voice_session_id || null,
+`],
+  [`      if (DROPPED_ONCE_ENDED.has(name) && (generation !== this._generation || ["ending", "ended"].includes(this._state))) return;
+`,
+   ``],
+  [`      this._endOnProviderError(info);
+`,
+   `      this._attemptReconnectOrEndVisibly(info);
+`],
+  [`  /** The session's state (idle, requesting_mic, connecting, active, ending, ended). For a host page (Spec 165
+`,
+   `  /** The session's state (idle, requesting_mic, connecting, active, reconnecting, ending, ended). For a host page (Spec 165
+`],
+  [`          if (["ending", "ended"].includes(this._state)) return null;
+`,
+   ``],
+  [`    // Without a managed bootstrap (German, Portuguese, the direct page, MC's walk) End stays synchronous.
+    if(!this._managedBootstrap){
+      ++this._generation;                          // also stops a start still in flight, at any point (Gate 2 Q S3)
+`,
+   `    // Legacy German/PT flow remains synchronous and otherwise unchanged.
+    if(!this._managedBootstrap){
+      if(this._pageResponses)++this._generation;   // a direct-path end also stops a start still in flight (Gate 2 Q S3)
+`],
+  [`  // A provider error ends the call at once: transport and microphone released, what was said kept, one finalize. There is no
+  // retry here, and no state that claims one: a page offers a new start, and MC's walk makes a new call itself.
+  _endOnProviderError(info) {
+`,
+   `  _attemptReconnectOrEndVisibly(info) {
+`],
+  [`    // One utterance the provider could not transcribe (noise, a cough) is not a broken session: the call goes on, and the page
+    // is told, so it can say those words were not taken down.
+    if (info?.reason === "input_transcription_failed") { this._onInputState("not_transcribed"); return; }
+    // Notices a healthy session also sees, such as interrupting when nothing is playing: never an ending or an error.
+    if ([info?.code, info?.detail?.code, info?.detail?.type].some((code) => BENIGN_PROVIDER_ERRORS.has(code))) return;
+`,
+   `    // Notices a healthy session also sees, such as interrupting when nothing is playing: never an ending or an error.
+    if (BENIGN_PROVIDER_ERRORS.has(info?.detail?.code) || BENIGN_PROVIDER_ERRORS.has(info?.detail?.type)) return;
+    // Section 11: one automatic reconnect attempt is allowed only before
+    // meaningful state would be lost. Kept conservative for this release
+    // -- one attempt, then end visibly and preserve the partial transcript
+    // rather than loop.
+`],
+  [`    if (this._onProviderError) this._onProviderError(error);
+    this.endSession("recoverable_error_no_retry");
+`,
+   `    if (this._reconnectAttempted) {
+      if (this._onProviderError) this._onProviderError(error);
+      this.endSession("recoverable_error_no_retry");        // releases the microphone too, never left open behind "ended"
+      return;
+    }
+    this._reconnectAttempted = true;
+    this._setState("reconnecting");
+    if (this._onProviderError) this._onProviderError(error);
+    // Actual reconnect (re-running startSession with the same params) is
+    // the domain page's responsibility to trigger via onStateChange
+    // observing "reconnecting" and offering the user "Reconnect" / "Start
+    // a new session" (Section 11) -- the controller does not silently
+    // retry on its own, matching "end visibly... offer Reconnect."
+`],
   // #799: the optional quiet check (the owner's design: after a long quiet the voice asks whether he is there, then
   // the call ends).
   [`// #799: the quiet check's settings, from a host's quietCheck option (or none). Bounded, so a bad value cannot ask every
@@ -1008,6 +1228,93 @@ const source = fs.readFileSync(PATH, 'utf8');
 // The adapters: exactly the additions below, nothing else (each taken out, the file is its 93bf00c6 bytes).
 const ADAPTERS = {
   'adapters/xai-websocket-adapter.js': ['afe83aa8aae73e4b47d6eaa920f8893932cf4bf04ee225e0918db06d5db3afbf', [
+  // 30 Dec 2026, a lesson on several models: what a measurement may listen to, and released().
+  [`    this.measure?.microphone(this._micStream, this._audioContext);   // it only listens (realtime-measure.js); MC and CoS set none
+    source.connect(this._processor);
+`,
+   `    source.connect(this._processor);
+`],
+  [`  // Whether nothing of this call is left on this side: the microphone given back and the socket fully closed (3 is
+  // CLOSED; closing takes a round trip). A lesson starts its next call only then.
+  released() {
+    return !this._micStream && (!this._ws || this._ws.readyState === 3);
+  }
+
+  end(reason) {
+    clearTimeout(this._connectTimer);
+`,
+   `  end(reason) {
+    clearTimeout(this._connectTimer);
+`],
+  [`    source.connect(this._audioContext.destination);
+    this.measure?.playing(source, this._audioContext);
+    this._playbackSources.add(source);
+`,
+   `    source.connect(this._audioContext.destination);
+    this._playbackSources.add(source);
+`],
+  // 30 Dec 2026, the voice defects (specs/voice-defects-2026-12-30.md), taken out first: it connects with
+  // requested_model, plays nothing more of a reply he spoke over, and names a provider error's code.
+  [` * auto-truncate assistant audio on interruption -- this adapter stops
+ * playback itself and never plays the interrupted response's later
+ * chunks (build spec Section 9's barge-in requirement). It sends the
+ * provider no cancel event: that xAI's protocol has one is not
+ * established here, so xAI may go on generating (and billing) a reply
+ * nobody hears.
+`,
+   ` * auto-truncate assistant audio on interruption -- this adapter must
+ * manage that itself (stop playback immediately, cancel the in-flight
+ * response) per build spec Section 9's barge-in requirement.
+`],
+  [`    this._replying = false;          // a response was created and is not done yet
+    this._cut = new Set();           // ids of responses he spoke over: no later audio of theirs is played
+`,
+   ``],
+  [`    // credentials: {ephemeral_token, requested_model, session_config} from
+    // the bootstrap response. The URL takes requested_model, always a real
+    // id; served_model is for the record and may say "unknown". Browsers
+    // cannot set WebSocket headers, so the token travels as a
+    // Sec-WebSocket-Protocol entry ("xai-client-secret." prefix), per xAI's
+    // documented browser pattern.
+    // The controller says whether the call this start belongs to is still wanted (Gate 2 V S2).
+`,
+   `    // credentials: {ephemeral_token, model, session_config} from the
+    // bootstrap response. Browsers cannot set WebSocket headers, so the
+    // token travels as a Sec-WebSocket-Protocol entry
+    // ("xai-client-secret." prefix), per xAI's documented browser pattern.
+    // A host that may end a start before the microphone is granted says so (isCurrent: the direct page only; Gate 2 V S2).
+`],
+  [`      \`wss://api.x.ai/v1/realtime?model=\${encodeURIComponent(credentials.requested_model)}\`,
+`,
+   `      \`wss://api.x.ai/v1/realtime?model=\${encodeURIComponent(credentials.model)}\`,
+`],
+  [`    if (!this._audioContext) throw new Error("ended_before_capture");   // end() ran meanwhile and released everything
+`,
+   ``],
+  [`        // Manual barge-in (Section 9/11): stop what is queued, and drop what
+        // still arrives of the replies under way. A reply already done keeps
+        // no mark: all its audio is here, and _stopPlayback() stops it.
+        if (this._replying) this._cut.add(this._responseId);
+        for (const [id, r] of this._responses) if (id && !r.done) this._cut.add(id);
+`,
+   `        // Manual barge-in: xAI's WebSocket transport does not
+        // auto-truncate playback the way OpenAI's WebRTC transport does
+        // (Section 9/11) -- stop immediately and let the server's
+        // response.cancelled (if sent) or a fresh response supersede it.
+`],
+  [`        this._replying = true;
+        this._cut.delete(null);      // a new reply without an id is not the one he spoke over
+`,
+   ``],
+  [`        if (this._cut.has(event.response_id || this._responseId)) break;
+`,
+   ``],
+  [`        if (!event.response?.id || event.response.id === this._responseId) this._replying = false;
+`,
+   ``],
+  [`          code: event.error?.code || null,
+`,
+   ``],
     [`  // A line for the model to see, with no response asked for. Only the direct page's typed-during-a-call note uses it.
   addContextItem(text) {
     this._ws?.send(JSON.stringify({
@@ -1152,6 +1459,76 @@ const ADAPTERS = {
 `],
   ]],
   'adapters/openai-webrtc-adapter.js': ['dae118fd252add9a80755a363d64ce6b4ef377b004d177e8dc10bba5a3c274a7', [
+  // 30 Dec 2026, a lesson on several models: what a measurement may listen to, and released().
+  [`      this._remoteAudioEl.srcObject = event.streams[0];
+      this.measure?.speaker(event.streams[0]);         // it only listens (realtime-measure.js); MC and CoS set none
+`,
+   `      this._remoteAudioEl.srcObject = event.streams[0];
+`],
+  [`    this._watchMic();
+    this.measure?.microphone(this._micStream);
+
+    this._dc =`,
+   `    this._watchMic();
+
+    this._dc =`],
+  [`      this._micDownSince = (track.muted || track.readyState === "ended") ? this._micDownSince : null;
+      this._watchMic();
+      this.measure?.microphone(stream);
+`,
+   `      this._micDownSince = (track.muted || track.readyState === "ended") ? this._micDownSince : null;
+      this._watchMic();
+`],
+  [`  // Whether nothing of this call is left on this side: no live microphone track and a closed connection. A lesson starts
+  // its next call only then.
+  released() {
+    const live = (this._micStream?.getTracks() || []).some((track) => track.readyState === "live");
+    return !live && (!this._pc || this._pc.connectionState === "closed" || this._pc.signalingState === "closed");
+  }
+
+  end(reason) {
+    this.stopCapture();
+`,
+   `  end(reason) {
+    this.stopCapture();
+`],
+  // 30 Dec 2026, the voice defects (specs/voice-defects-2026-12-30.md), taken out first: it asks isCurrent()
+  // after every wait of a start.
+  [`    // credentials: {client_secret} from the bootstrap response; the secret is already bound to the model asked for.
+    // isCurrent, from the controller: false once the call has ended. Asked after every wait below, so a start that was
+    // ended releases the microphone and opens nothing.
+    const current = () => !credentials.isCurrent || credentials.isCurrent();
+`,
+   `    // credentials: {client_secret, model} from the bootstrap response.
+`],
+  [`    }
+    if (!current()) {
+`,
+   `    }
+    if (credentials.isCurrent && !credentials.isCurrent()) {
+`],
+  [`    await this._pc.setLocalDescription(offer);
+    if (!current()) return;
+`,
+   `    await this._pc.setLocalDescription(offer);
+`],
+  [`        const answer = await credentials.exchangeSdp(offer.sdp);
+        this._emit("session_identity", {session_id: answer.session_id});
+        if (!current()) {
+`,
+   `        if (credentials.isCurrent && !credentials.isCurrent()) return;
+        const answer = await credentials.exchangeSdp(offer.sdp);
+        this._emit("session_identity", {session_id: answer.session_id});
+        if (credentials.isCurrent && !credentials.isCurrent()) {
+`],
+  [`    }
+    if (!current()) return;
+`,
+   `    }
+`],
+  [`    if (!current()) return;
+`,
+   ``],
     // 4 Dec 2026 walk tests: a lost connection is reported as closed, so the call ends visibly.
     [`// The owner's walk tests, 4 Dec 2026: a network change (home Wi-Fi to cellular) broke the call with nothing said, and the
 // page went on as if it were live ("You seem completely gone"). A connection that fails, or stays disconnected this long,

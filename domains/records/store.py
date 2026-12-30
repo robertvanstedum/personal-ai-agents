@@ -65,6 +65,14 @@ DOC_MAX_BYTES = 8_000_000                       # one file shared in a room
 DOC_MAX_BASE64 = 11_200_000                     # its base64 form in the request
 
 
+def _room_generation(db,room):
+    """A room gets its generation when it is made, where the meetings schema is present. Records' release preflight refuses a
+    database holding a room without one, and a room nobody had used yet held up a production release (30 Dec 2026)."""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_generations'").fetchone():
+        from domains.records import meetings
+        meetings.generation(db,room)
+
+
 class Problem(Exception):
     def __init__(self, message, status=400):
         self.message, self.status = message, status
@@ -321,6 +329,7 @@ class Store:
             db.execute("INSERT INTO persistent_rooms VALUES(?,?,?,?,?)",(room,title,purpose,timestamp,timestamp))
             db.execute("INSERT INTO rooms VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (room,title,purpose,mode,"active",1,"robert",timestamp,timestamp,room))
+            _room_generation(db,room)
             db.execute("INSERT INTO members VALUES(?,?,?)", (room,actor,"contributor"))
             self._event(db,room,actor,"session_opened", "Recorded working session opened. " + purpose)
             return dict(db.execute("SELECT * FROM rooms WHERE id=?",(room,)).fetchone())
@@ -353,6 +362,7 @@ class Store:
             session_id,timestamp=uid(),now()
             db.execute("INSERT INTO rooms VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (session_id,title,purpose,mode,"active",1,"robert",timestamp,timestamp,parent))
+            _room_generation(db,session_id)
             db.execute("INSERT INTO members VALUES(?,?,?)",(session_id,actor,"contributor"))
             self._event(db,session_id,actor,"session_opened","Recorded working session opened. "+purpose)
             db.execute("UPDATE persistent_rooms SET updated=? WHERE id=?",(timestamp,parent))

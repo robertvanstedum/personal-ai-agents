@@ -29,9 +29,13 @@ def connect(dsn):
     return psycopg2.connect(dsn,connect_timeout=2,options='-c statement_timeout=2000 -c lock_timeout=1000')
 
 
-def make_store(cfg, instance, lease_ms=3000):
+def make_store(cfg, instance, lease_ms=3000, sql_timeout_ms=None):
+    """A lease store on the test database. Its SQL bound is also the fenced transaction's idle-in-transaction limit:
+    PostgreSQL ends the session of a writer that pauses that long between two statements (by default 1 s here, as in
+    the coordinator). A test that does not measure that limit passes a wider one, so a stalled runner cannot trip it."""
     return LeaseStore(functools.partial(connect,DSN),installation=cfg.installation,environment=cfg.environment,
-        instance=instance,session=str(uuid4()),lease_ms=lease_ms,sql_timeout_ms=min(1000,lease_ms),mutation_gate_dir=cfg.gate_dir)
+        instance=instance,session=str(uuid4()),lease_ms=lease_ms,
+        sql_timeout_ms=min(1000,lease_ms) if sql_timeout_ms is None else sql_timeout_ms,mutation_gate_dir=cfg.gate_dir)
 
 
 def coordinator(dsn,cfg,name,stop):
@@ -183,6 +187,10 @@ class CoordinatorJobStart(Base,unittest.TestCase):
                 if p.is_alive():p.kill();p.join(3)
 
     def test_takeover_rejects_old_scheduling_reference_before_mutation(self):
+        # Decided by generation, never by time: the old lease is released, not left to run out. So these stores get a
+        # wide SQL bound. Under the default 1 s, a pause of a second between two statements of the new owner's start
+        # ends its session, and the single attempt made here fails with "connection already closed".
+        self.a,self.b=(make_store(self.cfg,name,lease_ms=60000,sql_timeout_ms=15000) for name in 'ab')
         proposal,op=self.approved();old=self.a.acquire(DUTY)
         self.bridge.schedule(self.a,old,1)
         self.a.release(old);new=self.b.acquire(DUTY)

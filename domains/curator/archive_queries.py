@@ -6,6 +6,8 @@ not replace the generated-index collector in research.scan_catalog.
 import json
 import re
 
+from domains.curator.research.scan_documents import current_scans
+
 def daily_editions(archive_dir):
     """Sorted list of daily editions from curator_archive/. Most recent first."""
     editions = []
@@ -68,7 +70,7 @@ def scans(scans_dir, *, scan_metadata):
     scans = []
     try:
         raw = []
-        for md in scans_dir.glob('*.md'):
+        for md in current_scans(scans_dir):
             m = scan_metadata(md)
             raw.append({
                 'date':   m['date'],
@@ -126,7 +128,7 @@ def scans_dives_data(scans_dir, dives_dir, *, scan_metadata):
     # ── Scans from interests/2026/scans/*.md ─────────────────────────────────
     try:
         raw_scans = []
-        for md in scans_dir.glob('*.md'):
+        for md in current_scans(scans_dir):
             m = scan_metadata(md)
             raw_scans.append({
                 'href':   f'/research/scan/{m["hash_id"]}',

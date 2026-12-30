@@ -224,6 +224,24 @@ def test_open_returns_the_verified_text_in_pieces(world):
             v.open(bad)
 
 
+@pytest.mark.parametrize("name", ["DESIGN.html", "DESIGN.htm"])
+def test_an_html_page_opens_as_its_text_not_its_pictures(world, name):
+    """Issue 1062: base64 pictures used up the whole reply, so the words of a page were never reached."""
+    path = "initiatives/INIT-2026-0099-harbor/" + name
+    world[0].put(path, '<h1>Pier</h1><img alt="Tide" src="data:image/png;base64,' + "QUJD" * 20_000 + '"><p>'
+                 + "Words. " * 2_500 + "The end.</p>")
+    assert run(world)["ok"]
+    v, text, offset = view(world), "", 0
+    while True:
+        doc = v.open(path, offset=offset)
+        text, offset = text + doc["text"], offset + len(doc["text"])
+        assert doc["extracted_text"] and doc["diagrams_omitted"] == 1 and "text extracted" in doc["note"]
+        if not doc["more"]:
+            break
+    assert text.startswith("# Pier\n\n[diagram omitted: Tide]\n\nWords.") and text.endswith("The end.")
+    assert "base64" not in text and doc["characters"] == len(text)
+
+
 def found(world):
     hit, = view(world).find("INIT-2026-0099 overnight")["hits"]
     return hit
