@@ -1361,7 +1361,7 @@ def _start_tool_listener():
     from werkzeug.serving import make_server
     action_log, action_changed = _action_log()
     server = make_server(os.environ.get("COS_TOOL_LISTENER_HOST", "0.0.0.0"), int(port),
-                         _tools_app(output_sink=_turn_output_sink, bindings=_bindings, writer=_cos_store_writer, token_sha256=digest,
+                         _tools_app(output_sink=_turn_output_sink, history_reader=lambda cid: _history.conversation(cid), bindings=_bindings, writer=_cos_store_writer, token_sha256=digest,
                                     task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send(),
                                     telegram_send=_telegram_send(), due_reminders=_due_reminders(),
                                     vault=_vault_tool(), own_action=action_changed or _catch_up().own_action,

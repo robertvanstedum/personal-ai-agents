@@ -166,7 +166,7 @@ def one(root, note, now=None):
     return r.done(lines, asked={"note": note}, total=1, notes=[row])
 
 
-def occurrence(note, start=1, now=None):
+def occurrence(note, start=1, now=None, *, preview=False):
     """Central information flow, step 0 (INIT-2026-0038): a reference that is an occurrence's reads the record of what
     happened, one whole or the list of those not shown. Until that record is on the work-thread log this tool is how
     Master Craftsman recovers an original. Recall previews use a row position, originals a character position."""
@@ -181,7 +181,7 @@ def occurrence(note, start=1, now=None):
     def read():
         record = occurrences.record()
         try:
-            return reading.unshown(record, "mc") if listing else reading.one(record, "mc", number, max(start - 1, 0))
+            return reading.unshown(record, "mc", preview=preview) if listing else reading.one(record, "mc", number, max(start - 1, 0))
         except LookupError:
             return "missing"
     got = r.read("the record of what happened", read)

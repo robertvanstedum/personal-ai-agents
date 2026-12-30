@@ -128,6 +128,11 @@ def _attention(reader, rows, shown):
     entries = [r for r in rows if r["no"] in visible and r["source"] == "exchange"]
     requests = [r["no"] for r in entries if r["relations"].get("entry") == "needs_you"]
     if not requests:
+        # An older request may be beyond this block. Offer a review without quoting or consuming unshown rows.
+        if any(r["no"] not in visible and r["source"] == "exchange"
+               and r["relations"].get("entry") == "needs_you" for r in rows):
+            return ("An earlier decision request is outside this preview. Check o-pending and its full history "
+                    "before raising it. A later reply or cancellation may already settle it.")
         for r in entries:
             rel = r["relations"]
             if rel.get("entry") == "result" and rel.get("request"):

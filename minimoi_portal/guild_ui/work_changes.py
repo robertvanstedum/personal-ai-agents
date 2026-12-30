@@ -171,7 +171,7 @@ def _find(client, now=None):
     return None                           # a null or odd body is a read error, never a baseline
 
 
-def line(root: str, client) -> tuple[str, dict | None, dict | None]:
+def line(root: str, client, *, establish=True) -> tuple[str, dict | None, dict | None]:
     """(text, signatures to mark as told once the answer is confirmed, the whole snapshot). ("", None, None) when the task
     service is off, cannot be read, or nothing changed."""
     if client is None:
@@ -190,6 +190,8 @@ def line(root: str, client) -> tuple[str, dict | None, dict | None]:
     except _Unreadable:
         return "", None, None
     if seen is None:                       # first turn: a baseline (nothing is told by it), and no news
+        if not establish:  # A marked UAT chat cannot establish the ordinary owner baseline.
+            return "", None, None
         try:
             _baseline(root, now)
         except OSError:

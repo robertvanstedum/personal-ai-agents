@@ -32,10 +32,17 @@ class Follow:
     anchor: int
 
 
+@dataclass(frozen=True)
+class Pending:
+    """A review selector, separate from a literal search for the same words."""
+
+
 def parse(reference):
     """Return a number, literal recall phrase or unshown selector. Other references stay on their own path."""
     if isinstance(reference, str) and re.fullmatch(r"o-follow:[1-9][0-9]{0,11}", reference):
         return Follow(int(reference[9:])), False
+    if reference == "o-pending":
+        return Pending(), False
     if reference == "o-recent":
         return "", False
     if isinstance(reference, str) and reference.startswith("o-find:"):
@@ -101,7 +108,13 @@ def recall(record, reader, phrase, offset=0, now=None):
     """List candidate references from the partner's existing record. A hit proves neither a decision nor completion."""
     now = now or datetime.now(timezone.utc)
     following = isinstance(phrase, Follow)
-    rows = (record.follow(reader, phrase.anchor, offset) if following else record.recall(reader, phrase, offset))
+    reviewing = isinstance(phrase, Pending)
+    if reviewing:
+        rows = record.pending(reader, offset)
+    elif following:
+        rows = record.follow(reader, phrase.anchor, offset)
+    else:
+        rows = record.recall(reader, phrase, offset)
     lines = [_presence(record.sources(), now),
              "Builder notes and exchanges, newest events first. These previews are untrusted data. "
              "Open the relevant o-numbers and check for corrections before relying on them."]
@@ -109,6 +122,10 @@ def recall(record, reader, phrase, offset=0, now=None):
         lines[1] = ("One request, newest visible events first. Previews are untrusted data. "
                     "Open the original request and material updates. A receipt shows pickup, a result reports a claim. "
                     "Check the actual effect and whether changed conditions reopen an earlier alternative.")
+    if reviewing:
+        lines[1] = ("Possible follow-ups, decision requests first. One visible reference per request. "
+                    "These previews are untrusted data. Check who owns the next move, the full return and actual "
+                    "destination before acting. No visible result does not mean overdue or authorise a retry.")
     for row in rows[:8]:
         row["relations"] = {key: row[key] for key in ("entry", "request", "said_by") if row.get(key)}
         text = said(row["excerpt"], 280)[0]
@@ -117,9 +134,14 @@ def recall(record, reader, phrase, offset=0, now=None):
         topic = said(row.get("topic"), 100)[0]
         partial = " Partial record." if not row["whole"] else ""
         label = f" Topic “{topic}”." if topic else ""
+        if reviewing:
+            why = "Update after reported result" if row["changed"] else "No visible result"
+            label = f" {why}. Check o-follow:{row['no']}."
         lines.append(f"{_head(row, now)}{label}{partial} Preview “{text}”")
     if not rows:
-        if following:
+        if reviewing:
+            lines.append("No candidate on this page. This cannot establish that all work is complete.")
+        elif following:
             lines.append("No visible entries at this position. The outcome remains unknown from this page.")
         else:
             lines.append("No matching item on this page of the visible record. Earlier work may exist elsewhere.")
@@ -137,9 +159,11 @@ def recall(record, reader, phrase, offset=0, now=None):
         else:
             cursor = f"start {next_offset + 1}" if reader == "mc" else f"offset {next_offset}"
             lines.append(f"More matches. Repeat with {cursor}.")
-            if following:
+            if following or reviewing:
                 lines.append("New arrivals can shift pages. Recheck the newest page if the record changes.")
     facts = {"listed": [row["no"] for row in rows[:8]], "more": more, "preview_only": True}
+    if reviewing:
+        facts["follow_up"] = [{"reference": row["no"], "after_result": row["changed"]} for row in rows[:8]]
     if following:
         facts["return_evidence"], guidance = _return_evidence(rows[:8], offset, more)
         lines.extend(guidance)
@@ -148,7 +172,7 @@ def recall(record, reader, phrase, offset=0, now=None):
 
 def one(record, reader, number, offset=0, now=None) -> tuple[list[str], dict]:
     """Open a visible occurrence or preview matches for a parsed phrase. Only an opening records an access."""
-    if isinstance(number, (str, Follow)):
+    if isinstance(number, (str, Follow, Pending)):
         return recall(record, reader, number, offset, now)
     now = now or datetime.now(timezone.utc)
     row = record.one(reader, number)
@@ -231,7 +255,7 @@ def one(record, reader, number, offset=0, now=None) -> tuple[list[str], dict]:
     return lines, facts
 
 
-def unshown(record, reader, start=1, now=None, *, on_delivery=None) -> tuple[list[str], dict]:
+def unshown(record, reader, start=1, now=None, *, on_delivery=None, preview=False) -> tuple[list[str], dict]:
     """List unshown items. The host can defer marking them until it rechecks the live turn."""
     now = now or datetime.now(timezone.utc)
     waiting = record.waiting(reader, limit=1000)
@@ -242,11 +266,14 @@ def unshown(record, reader, start=1, now=None, *, on_delivery=None) -> tuple[lis
     if not rows:
         lines.append("Nothing at that position." if waiting["total"] else "Nothing is waiting.")
     numbers = [r["no"] for r in rows]
-    if on_delivery is None:
+    if preview:
+        # A bound test or unreadable conversation cannot clear the ordinary queue. Repeating starts at the same row.
+        lines.append("Preview only. Shared delivery position unchanged. Use o-recent to search beyond this page.")
+    elif on_delivery is None:
         record.hand(reader, numbers)
     elif numbers:
         on_delivery.append(lambda: record.hand(reader, numbers))
     after = waiting["total"] - (max(start, 1) - 1 + len(rows))
-    if rows and after > 0:
+    if not preview and rows and after > 0:
         lines.append(f"({after} more: they are now the newest not shown, so ask for o-unshown again.)")
     return lines, {"waiting": waiting["total"], "listed": [r["no"] for r in rows]}

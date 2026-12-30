@@ -1100,6 +1100,13 @@ def attach(app, blueprint_name, services):
                                                   continuity_reader(services, cfg["principal"]),
                                                   handoff_reader(services, cfg["principal"])),
                             build_log=build_log_store(environ))
+    def shared_briefing_allowed(cid):
+        # Only the stored owner conversation can authorise moving the shared reading position.
+        from .conversations import conversations_of
+        conv = conversations_of(services).get(cid, cfg["principal"], migrate_legacy=False)
+        return isinstance(conv, dict) and conv.get("id") == cid and not conv.get("uat")
+
+    service.shared_briefing_allowed = shared_briefing_allowed
     service.tasks = tasks_adapter(environ)
     service.delegation_jobs = delegation_job_reader(app, blueprint_name, cfg["principal"])
     service.runner_away = runner_away_reader(app, blueprint_name)

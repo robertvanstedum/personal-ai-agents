@@ -281,6 +281,51 @@ class Occurrences:
             return cur.fetchall()
         return self._run(q)
 
+    def pending(self, reader, start=0):
+        """Preview possible follow-ups within current access. Missing evidence never establishes that work is due."""
+        _reader(reader)
+        if type(start) is not int or not 0 <= start <= 999999:
+            raise ValueError("invalid review position")
+
+        def q(cur):
+            # One snapshot, visibility before grouping. A hidden reply must not change the visible queue.
+            # Only an event time can establish a change after a result. See partner-follow-up-review-p2.md.
+            cur.execute("""WITH visible AS (
+                SELECT DISTINCT ON (source_id) no, relations->>'request' AS rid,
+                    relations->>'entry' AS kind, happened_at, arrived_at
+                FROM guild.occurrences
+                WHERE source='exchange' AND %(reader)s=ANY(readers)
+                  AND length(relations->>'request')>0
+                  AND starts_with(source_id, (relations->>'request') || ':')
+                ORDER BY source_id, whole DESC, no DESC
+            ), history AS (
+                SELECT rid, bool_or(kind='cancel') AS cancelled,
+                       count(*) FILTER (WHERE kind='result') AS results,
+                       max(happened_at) FILTER (WHERE kind='result') AS reported,
+                       bool_or(kind='result' AND happened_at IS NULL) AS undated
+                FROM visible GROUP BY rid
+            ), candidates AS (
+                SELECT DISTINCT ON (v.rid) v.rid, v.no, h.results>0 AS changed,
+                       CASE v.kind WHEN 'needs_you' THEN 0 WHEN 'progress' THEN 1
+                                   WHEN 'receipt' THEN 2 ELSE 3 END AS priority,
+                       coalesce(v.happened_at,v.arrived_at) AS at
+                FROM visible v JOIN history h USING(rid)
+                WHERE NOT h.cancelled AND v.kind IN ('ask','receipt','progress','needs_you')
+                  AND (h.results=0 OR (NOT h.undated AND v.kind IN ('progress','needs_you')
+                                       AND v.happened_at>h.reported))
+                ORDER BY v.rid, priority, at DESC, v.no DESC
+            ), page AS (
+                SELECT * FROM candidates ORDER BY priority, at DESC, no DESC LIMIT 9 OFFSET %(start)s
+            )
+            SELECT o.no, o.source, o.author, o.recipient, o.happened_at, o.arrived_at, o.whole,
+                   o.relations->>'entry' AS entry, p.rid AS request, p.changed,
+                   left(o.body,280) AS excerpt, length(o.body)>280 AS clipped
+            FROM page p JOIN guild.occurrences o ON o.no=p.no
+            WHERE %(reader)s=ANY(o.readers) ORDER BY p.priority,p.at DESC,p.no DESC""",
+                        dict(reader=reader, start=start))
+            return cur.fetchall()
+        return self._run(q)
+
     @staticmethod
     def _note_links(cur, reader, row):
         # A replacement can omit the original search words. Show which records to open in either direction.

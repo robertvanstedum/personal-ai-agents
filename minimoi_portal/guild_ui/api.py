@@ -3520,19 +3520,24 @@ def _agent_state(conv):
     except Exception:
         _mc_log().warning("what happened since MC last read was not added to a message")
         return state
-    return state if happened is None else _WithHappened(state, happened)
+    return state if happened is None else _WithHappened(state, happened, shared=conv.get("uat") is not True)
 
 
 class _WithHappened:
     """The agents' status and what happened since Master Craftsman last read: one text, one mark()."""
 
-    def __init__(self, state, happened):
-        self._parts = [part for part in (state, happened) if part is not None]
-        self.text = "\n\n".join(part.text for part in self._parts)
+    def __init__(self, state, happened, *, shared):
+        self.text = "\n\n".join(part.text for part in (state, happened) if part is not None)
+        # The server marks UAT conversations. Their preview cannot consume the owner's shared queue.
+        self._state = state
+        self._happened = happened if shared else None
 
     def mark(self):
-        for part in self._parts:
-            part.mark()
+        """Settle the chat's own status and, for ordinary turns only, the shared occurrence position."""
+        if self._state is not None:
+            self._state.mark()
+        if self._happened is not None:
+            self._happened.mark()
 
 
 def _hear_marks(conv, principal, note, note_id):

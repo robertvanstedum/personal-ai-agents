@@ -250,3 +250,29 @@ def test_follow_uses_existing_owner_tools_and_preserves_literal_search(tmp_path,
     _, data = agent_notes_read.occurrence(ref, start=9)
     assert data["listed"] == [] and data["preview_only"]
     assert seen == [("cos", 17, 8), ("mc", 17, 8)]
+
+
+def test_pending_owner_lookup_both_roles_and_closed_access(tmp_path, monkeypatch):
+    reads = []
+
+    class Record:
+        def pending(self, reader, start):
+            reads.append((reader, start))
+            return []
+
+        def sources(self):
+            return {}
+
+    monkeypatch.setattr(occurrences, "record", Record)
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    args = {"operation": "lookup", "open": "o-pending", "offset": 8}
+    guest, _, _ = setup(tmp_path / "guest", monkeypatch, origin="service:mc")
+    assert call(guest, args)["code"] == "lookup_denied"
+    owner, _, _ = setup(tmp_path / "owner", monkeypatch)
+    assert call(owner, dict(args, offset=1000000), "bad")["code"] == "arguments_invalid"
+    result = call(owner, args, "ok")
+    assert result["status"] == "done" and result["data"]["follow_up"] == []
+    assert "cannot establish" in result["message"]
+    msg, facts = agent_notes_read.occurrence("o-pending", start=9)
+    assert facts["preview_only"] and "cannot establish" in msg
+    assert reads == [("cos", 8), ("mc", 8)]

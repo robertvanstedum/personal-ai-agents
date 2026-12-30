@@ -56,3 +56,12 @@ def test_guidance_does_not_turn_an_exception_into_a_rule():
     assert "exception" in str(decision_memory.opening("mc", "correction", 10))
     assert "current observation" in str(decision_memory.opening("cos", "deferred decision", 17))
     assert "current observation" not in str(decision_memory.opening("cos", "decision", 8))
+
+
+@pytest.mark.parametrize("role", ["cos", "mc"])
+def test_buried_decision_cue_preserves_preview_and_exposes_no_hidden_reference(role):
+    rows = [entry(1, "result"), entry(999, "needs_you")]
+    cue = told._attention(role, rows, [1])
+    assert "o-pending" in cue and "999" not in cue
+    assert reading.parse("o-find:o-pending") == ("o-pending", False)
+    assert reading.parse("o-pending ") is None

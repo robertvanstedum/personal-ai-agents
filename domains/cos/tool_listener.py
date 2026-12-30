@@ -77,7 +77,7 @@ def _answer(status, code, message, data=None, http=200):
     return Response(encoded, status=http, mimetype="application/json")
 
 
-def _occurrence(wanted, offset, on_delivery=None):
+def _occurrence(wanted, offset, on_delivery=None, *, preview=False):
     """Read one original, waiting items or private recall previews under specs/partner-recall-p2.md."""
     from core import occurrences
     from core.occurrences import reading
@@ -86,7 +86,7 @@ def _occurrence(wanted, offset, on_delivery=None):
     number, listing = wanted
     try:
         record = occurrences.record()
-        lines, facts = (reading.unshown(record, "cos", on_delivery=on_delivery) if listing else
+        lines, facts = (reading.unshown(record, "cos", on_delivery=on_delivery, preview=preview) if listing else
                         reading.one(record, "cos", number, offset if type(offset) is int and offset > 0 else 0))
     except LookupError:
         if on_delivery is not None:
@@ -156,7 +156,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                wait_s: float | None = None, task_tools=None, board_tool=None, mc_send=None,
                telegram_send=None, due_reminders=None, vault=None, own_action=None, restarted=None,
                meeting_open=None, output_sink=None, action_log=None, tutor_tool=None,
-               connect_tutor=None, curator_save=None) -> Flask:
+               connect_tutor=None, curator_save=None, history_reader=None) -> Flask:
     """``task_tools`` (``domains.cos.task_tools.CosTaskTools``) serves ``cos_tasks`` and ``board_tool``
     (``domains.cos.board_tool.CosBoardTool``) serves ``cos_board``; ``mc_send`` (``domains.cos.mc_send.CosMcSend``) serves
     ``cos_send_to_mc``; ``telegram_send`` (``domains.cos.telegram_send.CosTelegramSend``) serves ``cos_send_telegram``
@@ -373,14 +373,14 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             # Central information flow, step 0 (INIT-2026-0038): open "o-<number>" reads one occurrence whole, and
             # open "o-unshown" lists what arrived and was not shown. Until the stream is on the work-thread log this
             # lookup also finds earlier work by o-recent and o-find. These reads require her own owner turn.
-            from core.occurrences.reading import Follow, parse as occurrence_reference
+            from core.occurrences.reading import Follow, Pending, parse as occurrence_reference
             wanted = occurrence_reference(args.get("open"))
             if wanted is not None:
                 if op != "lookup" or set(args) - {"operation", "open", "offset"} or getattr(binding, "origin", None) != "owner" or getattr(binding, "scope", None) != "owner":
                     return _answer("refused", "lookup_denied", "The record was not read: this is for Robert's own turns, "
                                                                "with open and, for a long one, offset.")
                 offset = args.get("offset", 0)
-                if type(offset) is not int or not 0 <= offset <= (999999 if isinstance(wanted[0], (str, Follow)) else 10000000):
+                if type(offset) is not int or not 0 <= offset <= (999999 if isinstance(wanted[0], (str, Follow, Pending)) else 10000000):
                     return _answer("refused", "arguments_invalid", "Give a valid offset. Nothing was read.")
             from core.shared_files.host_inject import adapter as planning_adapter, journal as planning_journal, kwargs as planning_kwargs
             from core.shared_files.host_lookup import cos_lookup, cos_record_lookup
@@ -401,8 +401,20 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                 headers = dict(run_id=ids["run_id"], tool_call_id=ids["tool_call_id"],
                                instance_id=ids["instance_id"], agent_id=ids["agent_id"], session_user=user)
                 if wanted is not None:
-                    return cos_record_lookup(bindings, headers, LIMITS[name], planning_journal(),
-                                             lambda pending: _occurrence(wanted, offset, pending))
+                    def read_bound(pending):
+                        # A source reference belongs to the binding. A missing history record cannot clear the queue.
+                        ref = binding.source_ref
+                        preview = False
+                        if wanted[1] and ref is not None:
+                            try:
+                                cid = ref["conversation_id"]
+                                chat = history_reader(cid)
+                                preview = not (isinstance(cid, str) and cid and isinstance(chat, dict)
+                                               and chat.get("conversation_id") == cid and not chat.get("uat"))
+                            except Exception:
+                                preview = True
+                        return _occurrence(wanted, offset, pending, preview=preview)
+                    return cos_record_lookup(bindings, headers, LIMITS[name], planning_journal(), read_bound)
                 sealed_on = not wants_working
                 hits = cos_lookup(
                     planning_adapter(binding.principal) if sealed_on else None,

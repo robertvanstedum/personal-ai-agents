@@ -940,11 +940,20 @@ class ToolService:
             return refused("tool_unavailable")
         try:
             asked = agent_notes_read.check(args)
+            if asked.get("note") == "o-unshown":
+                # Decide from the verified binding, never from agent-supplied arguments.
+                def unshown(cid):
+                    try:
+                        shared = self.shared_briefing_allowed(cid) is True
+                    except Exception:
+                        shared = False
+                    return self.readings.agent_notes(**asked, preview=not shared)
+                return self._reading(caller, unshown, with_conversation=True)
             return self._reading(caller, lambda: self.readings.agent_notes(**asked))
         except agent_notes_read.Refused as exc:
             return result("refused", exc.code, str(exc))
 
-    def _reading(self, caller, read):
+    def _reading(self, caller, read, *, with_conversation=False):
         """INIT-2026-0029 block 3: one read-only reading. Titles and request words were written by others: the turn and
         the conversation are marked before it is read, as for a GitHub read."""
         with self._tx() as conn:
@@ -956,7 +965,7 @@ class ToolService:
                     VALUES (%s,%s,%s) ON CONFLICT (principal_id, environment, conversation_id)
                     DO UPDATE SET last_read_at = clock_timestamp()""",
                     (self.principal, self.environment, b.conversation_id))
-        message, data = read()
+        message, data = read(b.conversation_id) if with_conversation else read()
         token = getattr(self.readings.reader, "_token", None)
         if token and token in message + json.dumps(data, default=str):      # the read token never leaves
             return result("refused", "unreadable", "The reading could not be given safely. Nothing was changed.", {})

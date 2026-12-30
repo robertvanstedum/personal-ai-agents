@@ -220,6 +220,45 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
                          reading.one(self.record, "cos", reading.Follow(999999), 8))
         self.assertFalse(self.record.follow("cos", old))
 
+    def test_pending_prioritises_visible_decisions_and_rechecks_access(self):
+        now = datetime.now(timezone.utc)
+        reqs = ["r-" + format(n, "024x") for n in range(1, 12)]
+        self.report(*(exchange(request_id=rid, at=now) for rid in reqs))
+        self.report(exchange("00000001", request_id=reqs[0], kind="needs_you", at=now-timedelta(minutes=1)),
+                    exchange("00000002", request_id=reqs[1], kind="cancel"),
+                    exchange("00000003", request_id=reqs[2], kind="result", text="hidden"),
+                    exchange("00000004", request_id=reqs[3], kind="result", at=now),
+                    exchange("00000005", request_id=reqs[3], kind="progress", at=now+timedelta(seconds=1)))
+        self.record.ingest_exchanges()
+        self.sql("UPDATE guild.occurrences SET readers='{mc}' WHERE body='hidden'")
+        ref, _ = reading.parse("o-pending")
+        for who, count, cursor in (("mc", 9, "start 9"), ("cos", 10, "offset 8")):
+            lines, first = reading.one(self.record, who, ref)
+            _, last = reading.one(self.record, who, ref, 8)
+            self.assertTrue(first["more"])
+            self.assertIn(cursor, str(lines))
+            self.assertEqual(len(set(first["listed"] + last["listed"])), count)
+            self.assertFalse(last["more"])
+            self.assertNotIn("hidden", str(lines))
+            self.assertEqual([r["after_result"] for r in first["follow_up"][:2]], [False, True])
+            self.assertIn("needs you", str(lines[2]))
+            self.assertIn("o-follow:", str(lines[2]))
+        self.sql("UPDATE guild.occurrences SET readers='{mc}' WHERE relations->>'request'=%s", reqs[0])
+        self.assertNotIn(reqs[0], str(reading.one(self.record, "cos", ref)))
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.occurrence_handed"), [(0,)])
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.occurrence_opened"), [(0,)])
+
+    def test_pending_never_infers_reopening_from_a_tie_or_an_undated_result(self):
+        now = datetime.now(timezone.utc)
+        self.report(exchange(), exchange("11111111", kind="result", at=now),
+                    exchange("22222222", kind="needs_you", at=now))
+        self.record.ingest_exchanges()
+        self.assertEqual(self.record.pending("mc"), [])
+        self.sql("UPDATE guild.occurrences SET happened_at=NULL WHERE relations->>'entry'='result'")
+        self.assertEqual(self.record.pending("mc"), [])
+        with self.assertRaises(ValueError):
+            self.record.pending("mc", True)
+
     def test_full_revision_preferred_and_history_bounded(self):
         self.report(exchange(text="x"*600, whole=False))
         self.record.ingest_exchanges()
