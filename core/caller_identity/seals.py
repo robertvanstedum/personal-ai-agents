@@ -16,6 +16,9 @@ The registry is a JSON file of public keys (``minimoi.caller-keys.v1``). It hold
                            "keys": [{"kid": "codex-2026-12", "public_key": "<base64 of 32 raw bytes>"},
                                     {"kid": "codex-2026-06", "public_key": "...", "retired": true}]}}}
 
+A caller may also carry ``"sealed_from": "<YYYY-MM-DDTHH:MM:SSZ>"``: from that moment its items must be sealed, and an
+unsealed one that names it as author is refused. Set it only once every place that caller writes from has its key.
+
 A retired key verifies nothing. A registry that is malformed in any part loads as an error, never as a partial list.
 """
 from __future__ import annotations
@@ -30,14 +33,15 @@ from core.canonical_json import canonical_bytes
 
 SCHEME = "minimoi.item-seal.v1"
 REGISTRY_SCHEMA = "minimoi.caller-keys.v1"
-FIELDS = ("installation", "source", "source_id", "revision", "author", "happened_at", "body_sha256")
+FIELDS = ("installation", "source", "source_id", "revision", "author", "happened_at", "body_sha256", "attributes_sha256")
 SEAL_MAX = 512
 VERIFIED, RELAYED, CLAIMED, REFUSED = "verified", "relayed", "claimed", "refused"
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,63}$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
+_AT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _LIMITS = {"installation": 64, "source": 64, "source_id": 600, "revision": 128, "author": 64, "happened_at": 40,
-           "body_sha256": 64}
+           "body_sha256": 64, "attributes_sha256": 64}
 
 
 class RegistryError(ValueError):
@@ -73,7 +77,8 @@ def statement(item) -> bytes:
         if not isinstance(value, str) or len(value) > _LIMITS[name]:
             raise ValueError(name)
         out[name] = value
-    if not out["installation"] or not out["source"] or not out["source_id"] or not _SHA.match(out["body_sha256"]):
+    if not out["installation"] or not out["source"] or not out["source_id"] or any(
+            not _SHA.match(out[k]) for k in ("body_sha256", "attributes_sha256")):
         raise ValueError("item")
     return canonical_bytes(out)
 
@@ -116,7 +121,7 @@ class Registry:
         if not isinstance(installation, str) or not _NAME.match(installation) or not isinstance(callers, dict) or not callers:
             raise RegistryError("registry")
         self.installation = installation
-        self._sources, self._keys, kids = {}, {}, set()
+        self._sources, self._keys, self._from, kids = {}, {}, {}, set()
         for caller, entry in callers.items():
             if not isinstance(caller, str) or not _NAME.match(caller) or not isinstance(entry, dict):
                 raise RegistryError("caller")
@@ -124,7 +129,10 @@ class Registry:
             if (not isinstance(sources, list) or not sources or not isinstance(keys, list) or not keys
                     or any(not isinstance(x, str) or not _NAME.match(x) for x in sources)):
                 raise RegistryError("caller")
-            self._sources[caller] = frozenset(sources)
+            since = entry.get("sealed_from")
+            if since is not None and not (isinstance(since, str) and _AT.match(since)):
+                raise RegistryError("caller")
+            self._sources[caller], self._from[caller] = frozenset(sources), since
             for key in keys:
                 if not isinstance(key, dict) or not set(key) <= {"kid", "public_key", "retired"}:
                     raise RegistryError("key")
@@ -157,6 +165,12 @@ class Registry:
     def may_write(self, caller, source) -> bool:
         return source in self._sources.get(caller, ())
 
+    def must_seal(self, author, happened_at) -> bool:
+        """Whether an item naming ``author``, dated ``happened_at``, had to be sealed. A date that is not one counts as
+        after the start: it cannot be used to slip under it."""
+        since = self._from.get(author)
+        return since is not None and (not _AT.match(happened_at) or happened_at >= since)
+
     def key(self, caller, kid):
         """(known, public key or None). ``(False, None)``: no such key. ``(True, None)``: retired."""
         if (caller, kid) not in self._keys:
@@ -168,11 +182,12 @@ def _refused(reason, caller="", kid="") -> Verdict:
     return Verdict(REFUSED, caller, kid, reason)
 
 
-def check(registry: Registry, item, seal_text=None, *, require: bool = False) -> Verdict:
+def check(registry: Registry, item, seal_text=None) -> Verdict:
     """What the host may say about who wrote ``item``. Never raises on a bad item or a bad seal.
 
-    Without a seal the answer is ``claimed``. With ``require=True`` an unsealed item whose author is one of the
-    registry's callers is ``refused`` instead: that is the forged-author case once every writer seals."""
+    Without a seal the answer is ``claimed``, or ``refused`` when the author it names had to seal by then
+    (``sealed_from``): that is the forged-author case once a writer has its key. An unsealed item dated before that
+    moment stays a claim, so a backdated forgery is never shown as verified, only as unchecked."""
     from cryptography.exceptions import InvalidSignature
     try:
         message = statement(item)
@@ -182,7 +197,7 @@ def check(registry: Registry, item, seal_text=None, *, require: bool = False) ->
     if item["installation"] != registry.installation:
         return _refused("wrong_installation")
     if seal_text is None or seal_text == "":
-        if require and author in registry.callers():
+        if registry.must_seal(author, item["happened_at"]):
             return _refused("seal_missing")
         return Verdict(CLAIMED)
     if not isinstance(seal_text, str) or len(seal_text) > SEAL_MAX or seal_text.count(".") != 2:

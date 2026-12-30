@@ -151,6 +151,50 @@ def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
     return "\n".join(out), shown
 
 
+def _registry(record, environ):
+    """This host's public keys, or None when no key file is configured here: then nothing is checked, as before. A key
+    file that is configured and cannot be used, or a missing migration, raises: items then wait and nothing is taken
+    in unchecked."""
+    from core.caller_identity import keys
+    known = keys.registry(environ)
+    if known is None:
+        return None
+    if not record.callers_ready():
+        raise RuntimeError("migration 002 is not applied")
+    return known
+
+
+def note_judge(record, environ=None):
+    """Who wrote a note of the register, or None (``_registry``)."""
+    known = _registry(record, environ)
+    if known is None:
+        return None
+    from core.caller_identity import check, items
+    return lambda note: check(known, items.note(note, known.installation), note.get("seal"))
+
+
+def exchange_judge(record, environ=None):
+    """Who wrote a stored exchange of the request ledger, or None (``_registry``). A row stored cut, before exchanges
+    came whole, has no digest of the original: it is judged on the words it holds, and it can only be a claim.
+    The digest came with the row, so words that travelled whole are measured again here before the seal is asked."""
+    known = _registry(record, environ)
+    if known is None:
+        return None
+    from hashlib import sha256
+    from core.caller_identity import REFUSED, Verdict, check, items
+
+    def judge(row):
+        rel, measured = row["rel"] or {}, sha256(row["text"].encode("utf-8", "replace")).hexdigest()
+        if row["sha256"] is not None and not row["cut"] and row["sha256"] != measured:
+            return Verdict(REFUSED, reason="words_changed")
+        return check(known, items.exchange(
+            request_id=row["request_id"], event_id=row["event_key"].split(":", 1)[1], kind=row["kind"], actor=row["actor"],
+            to=row["recipient"], at=row["at"].astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            sha256=row["sha256"] or measured, thread=rel.get("thread"),
+            installation=known.installation), rel.get("seal"))
+    return judge
+
+
 def refresh(record, *, notes_root=None, working_root=None, every_s=20.0, clock_s=time.monotonic) -> None:
     """Bring this record up to what the host holds: stored exchanges, the note copy, the working-files index. Each
     source is skipped when this process cannot reach it; another process that can will bring it. At most once in
@@ -160,13 +204,13 @@ def refresh(record, *, notes_root=None, working_root=None, every_s=20.0, clock_s
         return
     _refreshed[key] = clock_s()
     try:
-        record.ingest_exchanges()
+        record.ingest_exchanges(judge=exchange_judge(record))
     except Exception as exc:
         _log.warning("occurrences: exchanges not brought in (%s)", type(exc).__name__)
     if notes_root is not None:
         try:
             from core.mc_notes import register
-            record.ingest_notes(register.all_notes(str(notes_root)))
+            record.ingest_notes(register.all_notes(str(notes_root)), judge=note_judge(record))
         except Exception as exc:
             _log.warning("occurrences: notes not brought in (%s)", type(exc).__name__)
     if working_root is not None:

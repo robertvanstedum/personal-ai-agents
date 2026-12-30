@@ -222,6 +222,19 @@ def notice(request: dict) -> str:
             f" · read it with the helper: scripts/agent_requests.py show {request['request_id']}")
 
 
+def _sealed(entry: dict, **item) -> dict:
+    """``entry`` with its writer's seal (core/caller_identity), where this process is set up to sign as that writer.
+    Anywhere else the entry is returned as it is: a missing key never stops or changes a ledger command."""
+    from core.caller_identity import items, keys
+    if not os.environ.get(keys.FILE):
+        return entry
+    sign, _why = keys.signer(item["actor"])
+    if sign is None:
+        return entry
+    words = hashlib.sha256(item.pop("words").encode("utf-8", "surrogatepass")).hexdigest()
+    return {**entry, "seal": sign(items.exchange(sha256=words, installation=keys.installation(), **item))}
+
+
 def _digest(body: dict) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
@@ -391,6 +404,8 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
             raise Refused("work_not_enabled", "Work requests are switched off here. Nothing was sent.")
         if kind != "ask":
             request["kind"] = kind
+    request = _sealed(request, request_id=request_id, event_id="ask", kind="ask", actor=frm, to=to, at=request["created_at"],
+                      words=request["action"], thread=thread_of(request))
     folder = _dirs(root, request_id)
     _mkdir(_dirs(root))
     _mkdir(folder)
@@ -511,6 +526,10 @@ def _event_unlocked(root: str, rid: str, actor: str, kind: str, extra: dict, *, 
                     return e, False                                   # the same report again: one entry, no change
                 raise Refused("exists", f"This {kind.replace('_', ' ')} is already recorded. Nothing was changed.")
     ev = {"event_id": secrets.token_hex(8), "kind": kind, "actor": actor, "at": _now(), **extra}
+    asked = _request(root, rid)
+    if asked is not None:
+        ev = _sealed(ev, request_id=rid, event_id=ev["event_id"], kind=kind, actor=actor, to=asked["from"], at=ev["at"],
+                     words=ev.get("text") or "")
     _append_line(os.path.join(_dirs(root, rid), "events.jsonl"), json.dumps(ev, ensure_ascii=False))
     return ev, True
 

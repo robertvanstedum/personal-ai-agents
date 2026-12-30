@@ -1837,12 +1837,11 @@ app.register_blueprint(_in_flight_blueprint(
 #   - /internal/...: authenticated by their own service tokens (store, cos-actions, guildhall, gateway receipt);
 #   - voice (managed, direct) and In flight: their own guards check the same assertion and answer in their own words;
 #   - /chat also admits Master Craftsman's CoS client, which the portal signs as service:mc;
-#   - /event is still unauthenticated (Guild agents' notices; their own container has no key yet): a recorded
-#     follow-up, not a decision that it is safe.
+#   - /event admits only Guild's Design/Dev agent, signed with its own key (COS_EVENT_ASSERTION_KEY_FILE). With no key
+#     set up it is closed, and that agent writes its notice to the agenda file instead.
 from domains.cos.owner_assertion import SUBJECT_PREFIX as _OWNER_SUBJECT, verified_subject as _verified_subject
 _SELF_GATED_WRITES = ("/api/realtime-voice/managed/", "/api/realtime-voice/direct/", "/ui/api/in-flight/")
-_UNSIGNED_EVENT_FOLLOW_UP = "/event"
-_SERVICE_WRITES = {"/chat": {"service:mc", "service:telegram"}}   # each key may sign only its own (owner_assertion)
+_SERVICE_WRITES = {"/chat": {"service:mc", "service:telegram"}, "/event": {"service:design-dev"}}   # each key may sign only its own (owner_assertion)
 _WRITE_BODY_CAPS = {"/ui/upload": cos_files.MAX_UPLOAD_BYTES + 1_000_000, "/ui/transcribe": 26_000_000}
 
 
@@ -1851,8 +1850,7 @@ def _signed_writes_only():
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return None
     path = request.path
-    if (path.startswith("/internal/") or path.startswith(_SELF_GATED_WRITES)
-            or path == _UNSIGNED_EVENT_FOLLOW_UP):
+    if path.startswith("/internal/") or path.startswith(_SELF_GATED_WRITES):
         return None
     subject = _verified_subject(max_body=_WRITE_BODY_CAPS.get(path, 1_000_000))
     if subject is not None and subject.startswith(_OWNER_SUBJECT):

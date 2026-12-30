@@ -90,6 +90,8 @@ MIGRATIONS=(
   # record both partners read. Both only add; both before the Mac's sync is told to send exchanges whole.
   core/supervision/sql/005_exchanges_whole.sql
   core/occurrences/sql/001_occurrences.sql
+  # Pillar 2 cube, slice 1: who wrote each occurrence, beside the record. Only adds; after 001, whose table it names.
+  core/occurrences/sql/002_callers.sql
   # The partnership worker's: after everything else, 002 then 003 (DispatcherStore needs 002's columns).
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql

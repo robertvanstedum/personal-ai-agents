@@ -18,6 +18,7 @@ summaries, and GitHub items when something deserves one).
   replaces.
 
 Plain files: no model, no network, no database. ``by`` and ``said_by`` are the writer's claim; the register does not prove identity.
+A note may carry a ``seal`` (core/caller_identity): the writer's signature, which a host checks when the note reaches its record.
 Text is data, bounded and stripped of control characters.
 
 Root: ``--root``, else ``$MINIMOI_MC_NOTES_DIR``, else ``~/minimoi-staging/data/guild/mc-notes``.
@@ -138,8 +139,9 @@ def _append(root: Path, host: str, note: dict) -> dict:
 
 
 def add(root: str | None, *, by: str, text: str, said_by: str = "robert", topic: str = "", what_for: str = "remember",
-        replaces: list[str] | None = None, ref: str = "", host: str | None = None, now: datetime | None = None) -> dict:
-    """Write one note and return it. ``replaces`` may name notes this copy does not hold yet (they may arrive from another host)."""
+        replaces: list[str] | None = None, ref: str = "", host: str | None = None, now: datetime | None = None,
+        sealer=None) -> dict:
+    """Write one note and return it. ``sealer(note) -> str`` signs it as its writer (scripts/mc_notes.py); without one it is unsealed. ``replaces`` may name notes this copy does not hold yet (they may arrive from another host)."""
     if by not in WRITERS:
         raise Refused("unknown_writer", f"A note is written by one of: {', '.join(WRITERS)}.")
     if said_by not in SPEAKERS:
@@ -164,6 +166,8 @@ def add(root: str | None, *, by: str, text: str, said_by: str = "robert", topic:
         "replaces": replaces,
         "ref": _clean(ref, REF_MAX, "reference", multiline=False, required=False),
     }
+    if sealer is not None:
+        note["seal"] = sealer(note)
     return _append(root_dir(root), host, note)
 
 

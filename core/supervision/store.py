@@ -35,7 +35,8 @@ REQUEST_ID = re.compile(r"^r-[0-9a-f]{20,40}$")
 EVENT_ID = re.compile(r"^(ask|[0-9a-f]{8,40})$")
 MAX_EXCHANGES = 50
 EXCHANGE_TEXT_MAX = 64000                      # a whole exchange (migration 005); the Mac's sync cuts at the same length
-EXCHANGE_REL = ("thread", "conversation", "origin", "attachment_bytes")
+EXCHANGE_REL = ("thread", "conversation", "origin", "attachment_bytes", "seal")
+SEAL = re.compile(r"s1\.[A-Za-z0-9_-]{1,300}\.[A-Za-z0-9_-]{86}")     # its writer's signature (core/caller_identity); checked where the record takes it in
 RUNTIME = "runtime"                            # the requester of a decision the runtime authority queued (S1-G)
 RUNTIME_KEY = re.compile(r"^rt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.r[0-9]{1,3})?$")
 RUNTIME_PREFIX = "rt-"                         # reserved for runtime decisions: no agent's ask may use it (N14)
@@ -226,6 +227,7 @@ def clean_exchange(e):
     need(e["cut"] or e["chars"] == len(text))
     need(type(rel) is dict and set(rel) <= set(EXCHANGE_REL))
     need(all((type(v) is int and 0 <= v <= 10**9) if k == "attachment_bytes" else
+             (isinstance(v, str) and bool(SEAL.fullmatch(v))) if k == "seal" else
              (isinstance(v, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", v))) for k, v in rel.items()))
     return dict(out, text=text, chars=e["chars"], sha256=e["sha256"], cut=e["cut"], rel=rel)
 

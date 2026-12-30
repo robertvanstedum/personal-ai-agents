@@ -5,7 +5,7 @@ Build, and notes dropped in from vendor chats. Its own token says who delivered.
 item: until now the author of a note or a ledger event was whatever the item said.
 
 Here each writing session seals what it writes with its own Ed25519 key, at the time it writes it. A host holds public
-keys only, so no host can forge a seal and the same seal checks on staging and on production. ``seal.check`` answers
+keys only, so no host can forge a seal and the same seal checks on staging and on production. ``check`` answers
 one of four things about an item, and the record keeps that answer beside the author the item claims:
 
     verified   sealed by the caller the item names as its author
@@ -16,9 +16,10 @@ one of four things about an item, and the record keeps that answer beside the au
 Stated limit: sessions that run under one account on one workstation can read each other's keys. Separate keys there
 give attribution, not isolation.
 
-Wired to nothing yet. Contracts: planning document CONTRACTS_P2_CUBE, section 2.
+``items`` turns a stored note into the item that is sealed, the same way at the writer and at the host. ``keys`` finds a
+writer's private key and the host's public ones. Contracts: planning document CONTRACTS_P2_CUBE, section 2.
 """
-from .seal import (CLAIMED, REFUSED, RELAYED, VERIFIED, Registry, RegistryError, Verdict, check, generate, seal,
+from .seals import (CLAIMED, REFUSED, RELAYED, VERIFIED, Registry, RegistryError, Verdict, check, generate, seal,
                    statement)
 
 __all__ = ["CLAIMED", "REFUSED", "RELAYED", "VERIFIED", "Registry", "RegistryError", "Verdict", "check", "generate",
