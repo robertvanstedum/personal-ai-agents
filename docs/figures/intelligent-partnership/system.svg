@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="484" viewBox="0 0 1040 484" font-family="Arial, sans-serif"><title>Target topology. Both partner domains share the Cube. The independent watcher runs outside the installation.</title><defs><marker id="out" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#184c73"/></marker><marker id="back" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#67879d"/></marker></defs>
+<rect x="4" y="5" width="233" height="150" rx="14" fill="#f2f1f8" stroke="#a7a6ca" stroke-width="1.5"/>
+<text x="18" y="29" font-size="15" text-anchor="start" font-weight="700" fill="#49497e">PEOPLE</text>
+<rect x="18" y="44" width="205" height="94" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="120.5" y="75.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Owner</text>
+<text x="120.5" y="98.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Text and voice</text>
+<text x="120.5" y="119.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Choices and limits</text>
+<rect x="4" y="170" width="233" height="307" rx="14" fill="#eaf4ed" stroke="#77b48c" stroke-width="1.5"/>
+<text x="18" y="194" font-size="15" text-anchor="start" font-weight="700" fill="#286a45">WORKSTATION</text>
+<rect x="18" y="210" width="205" height="94" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="120.5" y="241.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Builder sessions</text>
+<text x="120.5" y="264.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Work records and</text>
+<text x="120.5" y="285.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">attributed notes</text>
+<rect x="18" y="357" width="205" height="98" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="120.5" y="390.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Vault jobs</text>
+<text x="120.5" y="413.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Capture, index</text>
+<text x="120.5" y="434.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">and synchronize</text>
+<rect x="274" y="5" width="491" height="472" rx="14" fill="#ecf3fa" stroke="#83add4" stroke-width="1.5"/>
+<text x="288" y="29" font-size="15" text-anchor="start" font-weight="700" fill="#1c5a9a">ONE INSTALLATION   /   HOSTED SERVICES</text>
+<rect x="290" y="44" width="213" height="94" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="396.5" y="75.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Guild</text>
+<text x="396.5" y="98.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Master Craftsman</text>
+<text x="396.5" y="119.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Feasibility and delivery</text>
+<rect x="535" y="44" width="214" height="94" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="642.0" y="75.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Chief of Staff</text>
+<text x="642.0" y="98.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Goals, commitments</text>
+<text x="642.0" y="119.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">and trade-offs</text>
+<rect x="290" y="190" width="459" height="105" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="519.5" y="226.5" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Cube</text>
+<text x="519.5" y="249.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Verified intake, current work and evidence access</text>
+<text x="519.5" y="270.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Scheduled verification and dated status</text>
+<path d="M290 361v81a106.5 10 0 0 0 213 0v-81" fill="#fff" stroke="#96aec2" stroke-width="1.6"/><ellipse cx="396.5" cy="361" rx="106.5" ry="10" fill="#eef4f9" stroke="#96aec2" stroke-width="1.6"/>
+<text x="396.5" y="403.5" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Work record</text>
+<text x="396.5" y="425.5" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">History and judgments</text>
+<rect x="535" y="357" width="214" height="95" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="642.0" y="388.5" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Vault serving</text>
+<text x="642.0" y="411.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Authorized originals</text>
+<text x="642.0" y="432.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">and citations</text>
+<rect x="799" y="5" width="237" height="301" rx="14" fill="#f4f2ed" stroke="#b8ae97" stroke-width="1.5"/>
+<text x="813" y="29" font-size="15" text-anchor="start" font-weight="700" fill="#6e634e">CONNECTED SERVICES</text>
+<rect x="813" y="44" width="209" height="94" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="917.5" y="75.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Model routes</text>
+<text x="917.5" y="98.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Replaceable inference</text>
+<text x="917.5" y="119.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">for either partner</text>
+<rect x="813" y="190" width="209" height="105" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="917.5" y="226.5" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Action services</text>
+<text x="917.5" y="249.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Current grants</text>
+<text x="917.5" y="270.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">and effect receipts</text>
+<rect x="799" y="324" width="237" height="153" rx="14" fill="#f4f2ed" stroke="#b8ae97" stroke-width="1.5"/>
+<text x="813" y="348" font-size="15" text-anchor="start" font-weight="700" fill="#6e634e">INDEPENDENT SERVICE</text>
+<rect x="813" y="363" width="209" height="89" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="917.5" y="391.5" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Outside watcher</text>
+<text x="917.5" y="414.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Detects silence</text>
+<text x="917.5" y="435.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Alerts the owner</text>
+<path d="M223 72H289" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M223 111H254V156H625V139" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M223 245H289" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M223 418H254V466H644V453" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M385 190V139" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M681 190V139" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M401 295V350" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M445 351V296" stroke="#67879d" stroke-width="2.2" fill="none" stroke-dasharray="7 5" marker-end="url(#back)"/>
+<path d="M622 295V356" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M677 357V296" stroke="#67879d" stroke-width="2.2" fill="none" stroke-dasharray="7 5" marker-end="url(#back)"/>
+<path d="M749 86H812" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M749 218H812" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M813 263H750" stroke="#67879d" stroke-width="2.2" fill="none" stroke-dasharray="7 5" marker-end="url(#back)"/>
+<path d="M749 284H782V401H812" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/></svg>

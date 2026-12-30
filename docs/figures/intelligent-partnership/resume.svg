@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="613" viewBox="0 0 1040 613" font-family="Arial, sans-serif"><title>Time runs downward. A partner resumes a discussion using a scoped brief and a separately authorized original.</title><defs><marker id="out" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#184c73"/></marker><marker id="back" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#67879d"/></marker></defs>
+<rect x="9" y="6" width="192" height="52" rx="10" fill="#f2f1f8" stroke="#a7a6ca" stroke-width="1.5"/>
+<text x="105" y="39" font-size="17" text-anchor="middle" font-weight="700" fill="#102c47">Owner</text>
+<path d="M105 58V604" stroke="#9cb4c9" stroke-dasharray="5 5" stroke-width="1.5"/>
+<rect x="216" y="6" width="192" height="52" rx="10" fill="#ecf3fa" stroke="#83add4" stroke-width="1.5"/>
+<text x="312" y="39" font-size="17" text-anchor="middle" font-weight="700" fill="#102c47">MC or CoS</text>
+<path d="M312 58V604" stroke="#9cb4c9" stroke-dasharray="5 5" stroke-width="1.5"/>
+<rect x="423" y="6" width="192" height="52" rx="10" fill="#ecf3fa" stroke="#83add4" stroke-width="1.5"/>
+<text x="519" y="39" font-size="17" text-anchor="middle" font-weight="700" fill="#102c47">Cube</text>
+<path d="M519 58V604" stroke="#9cb4c9" stroke-dasharray="5 5" stroke-width="1.5"/>
+<rect x="630" y="6" width="192" height="52" rx="10" fill="#ecf3fa" stroke="#83add4" stroke-width="1.5"/>
+<text x="726" y="39" font-size="17" text-anchor="middle" font-weight="700" fill="#102c47">Source or Vault</text>
+<path d="M726 58V604" stroke="#9cb4c9" stroke-dasharray="5 5" stroke-width="1.5"/>
+<rect x="837" y="6" width="192" height="52" rx="10" fill="#ecf3fa" stroke="#83add4" stroke-width="1.5"/>
+<text x="933" y="39" font-size="17" text-anchor="middle" font-weight="700" fill="#102c47">Work record</text>
+<path d="M933 58V604" stroke="#9cb4c9" stroke-dasharray="5 5" stroke-width="1.5"/>
+<path d="M726 101H519" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="550.9" y="76" width="143.2" height="21" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="622.5" y="92" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">Event and origin</text>
+<path d="M519 148H933" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="551.9" y="123" width="348.2" height="21" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="726.0" y="139" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">Append once, with event and arrival times</text>
+<path d="M105 195H312" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="141.0" y="170" width="135.0" height="21" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="208.5" y="186" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">Resume the work</text>
+<path d="M312 242H519" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="356.2" y="217" width="118.6" height="21" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="415.5" y="233" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">where(subject)</text>
+<path d="M519 289H933" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="543.7" y="264" width="364.59999999999997" height="21" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="726.0" y="280" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">Select permitted facts and open obligations</text>
+<path d="M519 336H312" stroke="#67879d" stroke-width="2.2" fill="none" stroke-dasharray="7 5" marker-end="url(#back)"/>
+<rect x="327.5" y="311" width="176.0" height="21" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="415.5" y="327" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">Dated brief and gaps</text>
+<path d="M312 383H519" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="348.0" y="358" width="135.0" height="21" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="415.5" y="374" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">read(reference)</text>
+<path d="M519 430H726" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="559.1" y="405" width="126.79999999999998" height="21" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="622.5" y="421" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">Recheck access</text>
+<path d="M726 477H312" stroke="#67879d" stroke-width="2.2" fill="none" stroke-dasharray="7 5" marker-end="url(#back)"/>
+<rect x="353.1" y="452" width="331.79999999999995" height="21" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="519.0" y="468" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">Return the authorized page via the Cube</text>
+<path d="M312 524H105" stroke="#67879d" stroke-width="2.2" fill="none" stroke-dasharray="7 5" marker-end="url(#back)"/>
+<rect x="132.8" y="499" width="151.39999999999998" height="21" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="208.5" y="515" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">Advice and limits</text>
+<path d="M312 571H933" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="399.20000000000005" y="546" width="446.59999999999997" height="21" rx="0" fill="white" stroke="none" stroke-width="1.5"/>
+<text x="622.5" y="562" font-size="16" text-anchor="middle" font-weight="400" fill="#102c47">Record the turn, evidence supplied and delivery state</text></svg>

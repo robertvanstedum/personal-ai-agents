@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="480" viewBox="0 0 1040 480" font-family="Arial, sans-serif"><title>Five independent inputs determine status. The outside watcher can warn the owner when the host goes silent.</title><defs><marker id="out" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#184c73"/></marker><marker id="back" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#67879d"/></marker></defs>
+<rect x="4" y="5" width="684" height="469" rx="14" fill="#ecf3fa" stroke="#83add4" stroke-width="1.5"/>
+<text x="18" y="29" font-size="15" text-anchor="start" font-weight="700" fill="#1c5a9a">INSTALLATION   /   RUNS WITH NO CHAT OPEN</text>
+<rect x="19" y="44" width="226" height="58" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="132.0" y="79.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Verifier results</text>
+<path d="M245 73H301" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="19" y="122" width="226" height="58" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="132.0" y="157.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Unconfirmed effects</text>
+<path d="M245 151H301" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="19" y="200" width="226" height="58" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="132.0" y="235.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Required sources</text>
+<path d="M245 229H301" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="19" y="278" width="226" height="58" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="132.0" y="313.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Backup evidence</text>
+<path d="M245 307H301" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<rect x="19" y="356" width="226" height="58" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="132.0" y="391.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Owner route health</text>
+<path d="M245 385H301" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M301 73V385" stroke="#184c73" stroke-width="2"/>
+<rect x="360" y="44" width="309" height="116" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="514.5" y="86.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Dated status</text>
+<text x="514.5" y="109.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Healthy, problem or unknown</text>
+<text x="514.5" y="130.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Preserve faults and list gaps</text>
+<rect x="360" y="205" width="309" height="89" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="514.5" y="244.5" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Incident record</text>
+<text x="514.5" y="267.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Detection, delivery and recovery</text>
+<rect x="360" y="348" width="309" height="88" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="514.5" y="387.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Local notification</text>
+<text x="514.5" y="410.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Record sent, refused or unknown</text>
+<rect x="729" y="5" width="306" height="203" rx="14" fill="#f4f2ed" stroke="#b8ae97" stroke-width="1.5"/>
+<text x="743" y="29" font-size="15" text-anchor="start" font-weight="700" fill="#6e634e">INDEPENDENT SERVICE</text>
+<rect x="745" y="44" width="274" height="116" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="882.0" y="86.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Outside watcher</text>
+<text x="882.0" y="109.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Check for a negative signal</text>
+<text x="882.0" y="130.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">or a missing heartbeat</text>
+<rect x="729" y="286" width="306" height="188" rx="14" fill="#f2f1f8" stroke="#a7a6ca" stroke-width="1.5"/>
+<text x="743" y="310" font-size="15" text-anchor="start" font-weight="700" fill="#49497e">PEOPLE</text>
+<rect x="745" y="348" width="274" height="88" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="882.0" y="387.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Owner</text>
+<text x="882.0" y="410.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Confirm receipt or escalate</text>
+<path d="M301 102H359" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M514 160V204" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M514 294V347" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M669 102H744" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M881 160V347" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M669 391H744" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/></svg>

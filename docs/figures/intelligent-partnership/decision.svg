@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="453" viewBox="0 0 1040 453" font-family="Arial, sans-serif"><title>Reasoning, authorization and observed effect are separate records. Changed evidence can reopen a path.</title><defs><marker id="out" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#184c73"/></marker><marker id="back" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#67879d"/></marker></defs>
+<rect x="5" y="6" width="1030" height="441" rx="14" fill="#ecf3fa" stroke="#83add4" stroke-width="1.5"/>
+<text x="19" y="30" font-size="15" text-anchor="start" font-weight="700" fill="#1c5a9a">ONE INSTALLATION   /   EVIDENCE FOR ONE DECISION</text>
+<rect x="21" y="52" width="225" height="90" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="133.5" y="81.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Earlier context</text>
+<text x="133.5" y="104.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Goal, fact, guidance</text>
+<text x="133.5" y="125.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">and source revision</text>
+<rect x="282" y="52" width="218" height="90" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="391.0" y="81.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Judgment</text>
+<text x="391.0" y="104.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Choice, reason</text>
+<text x="391.0" y="125.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">and dissent</text>
+<rect x="552" y="52" width="203" height="90" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="653.5" y="81.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Action request</text>
+<text x="653.5" y="104.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Intent, destination</text>
+<text x="653.5" y="125.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">and action ID</text>
+<rect x="803" y="52" width="214" height="90" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="910.0" y="81.0" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Execution</text>
+<text x="910.0" y="104.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Approval checked</text>
+<text x="910.0" y="125.0" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">by the executor</text>
+<rect x="21" y="218" width="225" height="93" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="133.5" y="248.5" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Changed evidence</text>
+<text x="133.5" y="271.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">New source edition</text>
+<text x="133.5" y="292.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">and availability time</text>
+<rect x="282" y="218" width="218" height="93" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="391.0" y="248.5" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Alternative</text>
+<text x="391.0" y="271.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Why set aside</text>
+<text x="391.0" y="292.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">and when to revisit</text>
+<rect x="552" y="218" width="203" height="93" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="653.5" y="248.5" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Observed outcome</text>
+<text x="653.5" y="271.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Destination and</text>
+<text x="653.5" y="292.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">actual effect</text>
+<rect x="803" y="218" width="214" height="93" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="910.0" y="248.5" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Receipt</text>
+<text x="910.0" y="271.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Sent, refused</text>
+<text x="910.0" y="292.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">or unknown</text>
+<rect x="282" y="361" width="473" height="67" rx="10" fill="white" stroke="#9cb4c9" stroke-width="1.5"/>
+<text x="518.5" y="389.5" font-size="18" text-anchor="middle" font-weight="700" fill="#102c47">Review</text>
+<text x="518.5" y="412.5" font-size="16" text-anchor="middle" font-weight="400" fill="#314e68">Propose a correction or reopen the decision</text>
+<path d="M246 97H281" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M500 97H551" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M755 97H777" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M786 97H802" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M779 83l12 14 -12 14 -12 -14Z" stroke="#ce7806" fill="#fff3d9" stroke-width="2"/>
+<text x="779" y="34" font-size="15" text-anchor="middle" font-weight="700" fill="#975500">Sign-off if required</text>
+<path d="M911 142V217" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M696 142V217" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M391 142V217" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M246 265H281" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M391 311V360" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M656 311V360" stroke="#184c73" stroke-width="2.2" fill="none"  marker-end="url(#out)"/>
+<path d="M282 395H135V312" stroke="#67879d" stroke-width="2.2" fill="none" stroke-dasharray="7 5" marker-end="url(#back)"/><path d="M910 311V392H757" stroke="#184c73" fill="none" stroke-width="2" marker-end="url(#out)"/><text x="914" y="423" text-anchor="middle" font-size="16" fill="#314e68">Report to compare</text></svg>

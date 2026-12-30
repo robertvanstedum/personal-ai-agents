@@ -31,6 +31,21 @@ The roles are durable even as which agent fills them changes:
 
 ## Standing rules
 
+- **Architecture comes before implementation.** Keep one overall system view
+  in `ARCHITECTURE.md`. Before building a substantial area or changing its
+  boundaries, write or revise its detailed child architecture and put it
+  in front of the owner and team. Each document must stand on its own.
+  Name the related sections and edition in a reference table. Direct links
+  are optional. Use the same Markdown and PDF template, figure key, design
+  principles, current state and follow-up, and technical appendix. The first
+  example is ARCHITECTURE_INTELLIGENT_PARTNERSHIP.md.
+  Show the end state, interfaces, data ownership, failure behavior, decisions,
+  alternatives and proof. Keep the child current as the work changes. Update
+  the parent when a shared boundary changes. Keep the implementation record
+  and deployment evidence in the build specification. Publish only material
+  suitable for the public repository. Keep private evidence in its authorized
+  location. Regenerate affected PDFs with the key-document publisher.
+
 - **Nothing ships without explicit approval of the reviewed diff.** A plan
   being approved is not the same as the resulting diff being approved —
   both gates apply.
