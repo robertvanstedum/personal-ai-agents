@@ -26,3 +26,11 @@ The Dev worker still reads each source, applies the access checks and prepares i
 The tests compare complete receipts and ledger rows, count catalogue writes and exercise a dirty retry, low space and a failed ledger append. A local timing check padded a disposable catalogue with 2,200 entries and repeatedly admitted one existing test export. Across three groups of twenty, the median group averaged 26.77 milliseconds per admission before the change and 7.89 after. This measures the isolated operation. The scheduled feed also has to export, index and verify current conversations before either partner can use a fresh result.
 
 Before allowing a changed source through the ordinary writer, the worker checks its existing destination, identity and edition directory. The tests redirect one catalogue entry to another conversation and verify that the second record and all its editions remain byte-for-byte intact, both with and without a pending catalogue rebuild.
+
+## Completing the export while partners are working
+
+The staging portal stopped an export at its 110-second alarm during a partner request. Docker recorded exit 142, and no worker started. A later attempt took about 93 seconds to reach the worker. A search refusal during that gap could tell the partners only that retrieval was unavailable.
+
+The Dev operator now allows the portal exporter 180 seconds. Its Docker client has a separate 195-second allowance so the portal can stop first. The host checks the elapsed time both during polling and at completion. A late exit, a nonzero exit or an oversized archive cannot proceed to the worker. The host stops a lingering client and waits up to ten seconds for cleanup. The archive, file count, receipt, worker, freshness and access checks are unchanged. No extra retry is scheduled. A failed run still closes both readers until an eligible refresh.
+
+Tests use a controlled clock and the existing archive fixture. They cover ordinary and slower successes, the remote alarm, a stalled client, a late successful exit and an oversized archive. Only the two on-time successful exports reach the worker and publish its result. The production exporter and scheduler are unchanged.

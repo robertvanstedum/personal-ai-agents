@@ -158,3 +158,61 @@ def test_partial_schedule_cleanup_never_disables_missing_timer(tmp_path, monkeyp
     unit.write_text("owned service")
     dev_install.remove_schedule({unit: "owned service"})
     assert calls == [("systemctl", "daemon-reload")]
+
+
+@pytest.mark.parametrize("elapsed,exit_code,oversized,expected", [
+    (60, 0, False, "ok"),
+    (145, 0, False, "ok"),
+    (180, 142, False, "export_failed"),
+    (196, None, False, "export_limit"),
+    (196, 0, False, "export_failed"),
+    (2, None, True, "export_limit"),
+])
+def test_export_deadlines_preserve_complete_admission(tmp_path, monkeypatch, elapsed, exit_code, oversized, expected):
+    from types import SimpleNamespace
+    from scripts.vault import dev_cycle as op
+
+    (tmp_path / "data").mkdir()
+    monkeypatch.setattr(op, "ROOT", tmp_path)
+    monkeypatch.setattr(op.shutil, "disk_usage", lambda _: SimpleNamespace(free=4 * 1024 ** 3))
+    clock = SimpleNamespace(now=0)
+    clock.monotonic = lambda: clock.now
+    clock.sleep = lambda _: setattr(clock, "now", elapsed)
+    clock.time = lambda: 0
+    monkeypatch.setattr(op, "time", clock)
+    events = []
+
+    class Export:
+        def __init__(self, command, stdout, stderr):
+            assert command[:3] == ["docker", "exec", "minimoi-portal"]
+            assert "signal.alarm(180)" in command[6]
+            assert op.EXPORT_CLIENT_S == 195
+            compile(command[6], "<portal export>", "exec")
+            if oversized:
+                stdout.truncate(op.MAX_ARCHIVE + 1)
+            else:
+                archive(stdout.name, [("dev--c-0123456789ab.json", b"{}"),
+                                      ("EXPORT.json", b'{"status":"ok","counts":{"exported":1}}')])
+
+        def poll(self):
+            self.returncode = exit_code if clock.now else None
+            return self.returncode
+
+        def kill(self):
+            events.append("kill")
+
+        def wait(self, timeout):
+            assert timeout == 10
+            events.append("wait")
+
+    monkeypatch.setattr(op.subprocess, "Popen", Export)
+    monkeypatch.setattr(op, "run_worker", lambda *args: events.append("worker"))
+    monkeypatch.setattr(op, "publish_status", lambda: events.append("published"))
+    image = "sha256:" + "a" * 64
+    if expected == "ok":
+        op.cycle(image, "test")
+        assert events == ["worker", "published"]
+    else:
+        with pytest.raises(ValueError, match=expected):
+            op.cycle(image, "test")
+        assert events == (["kill", "wait"] if exit_code is None else [])
