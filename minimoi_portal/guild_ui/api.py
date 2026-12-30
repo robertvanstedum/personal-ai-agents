@@ -1,4 +1,5 @@
 """The Shop floor's JSON API, version 1 (spec §5, binding rule B8).
+Initiative context follows specs/partner-intelligent-partnership-p2.md.
 
 Base: <mount>/api/v1. Every answer is JSON; guard refusals are 401/403 JSON
 (never a redirect); every write needs the CSRF token and the record mode
@@ -2088,7 +2089,8 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     if note["text"] == ATTACHMENT_ONLY and files is None:
         return "refused", {"error": "invalid", "message": "This message has no text and no file. Nothing was sent."}, 422
     _hear_marks(conv, principal, note, note_id)
-    agent_state = _agent_state(conv)
+    outside = set()
+    agent_state = _initiative_state(_agent_state(conv), conv, principal, note_id, sent_text, outside)
     route, route_refusal = _route_snapshot(services, conv, sent_text,  # unaugmented owner words only
                                            attached=_turn_attached(files, ctx), principal=principal)
     if route_refusal is None:
@@ -2096,7 +2098,6 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     if route_refusal is not None:
         return "refused", {"error": route_refusal.code, "message": route_refusal.message}, 409
 
-    outside = set()                                  # what in this turn's text others wrote; filled as it is built
     tools_binding = _tool_binder(services, ledger_turn, conv, principal, note_id, outside)
 
     from .pending_notices import Plan as PendingNotices
@@ -3180,7 +3181,10 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
             DISPATCHED.forget(request_id)
             return {"error": "invalid", "message": "This message has no text and no file. Nothing was sent."}, 422
         _hear_marks(conv, principal, note, note_id)
+        outside = set()
         agent_state = _agent_state(conv)
+        if not delivery and not voice_only and host_channel is None:
+            agent_state = _initiative_state(agent_state, conv, principal, note_id, sent_text, outside)
         # Opt-in on the non-streaming shared CoS transport only. Authority is
         # this authenticated kept owner turn; Board/model text grants nothing.
         from .mc import board_outcomes
@@ -3196,7 +3200,6 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         from .mc.openclaw import VOICE_MARKER
         from .pending_notices import Plan as PendingNotices
         notice_plan = PendingNotices(conversations, conv, principal, floor, reply_key)
-        outside = set()                              # what in this turn's text others wrote
         context_text = _with_context(_with_agent(_with_files(sent_text, files), agent_state), sent_text, conv, principal,
                                      current_voice=host_channel is MANAGED_VOICE_CHANNEL,
                                      direct_voice=host_channel is VOICE_MARKER, notice_plan=notice_plan,
@@ -3499,6 +3502,25 @@ def _turn_files(conversations, conv, principal, ids, turn_id=None):
 def _with_files(text: str, files) -> str:
     """The owner's words, then (only when files were chosen) the data block. The stored note and the capture keep the words."""
     return f"{text}\n\n{files.block}" if files is not None and files.block else text
+
+
+def _initiative_state(state, conv, principal, note_id, words, outside):
+    # Use only the authenticated kept note, never attachment bytes or a forwarded platform outcome.
+    if os.getenv("MINIMOI_ENV") != "staging":
+        return state
+    try:
+        if getattr(g, "mc_platform_outcome", None) is not None or not _fresh_kept_owner_conversation(conv, principal, note_id):
+            return state
+        from core.occurrences.initiative import briefing
+        from core.occurrences.told import Told
+        block = briefing("mc", words)
+        if block:
+            # The tool binder must know that a third party contributed words even without a tool call.
+            outside.add("initiative evidence")
+            return _WithHappened(state, Told(None, "mc", block, []), shared=False)
+    except Exception:
+        _mc_log().warning("initiative context unavailable")
+    return state
 
 
 def _agent_state(conv):

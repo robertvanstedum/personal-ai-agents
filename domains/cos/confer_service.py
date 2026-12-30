@@ -1,4 +1,5 @@
 """Channel-neutral application boundary for Chief of Staff Confer turns.
+Initiative context follows specs/partner-intelligent-partnership-p2.md.
 
 HTML typing, HTML voice, Telegram text, Telegram voice, and internal API calls
 all arrive here as text. The service owns channel normalization and the stable
@@ -10,6 +11,7 @@ reach a model.
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import os
 import re
 from typing import Callable
 from uuid import UUID, uuid4
@@ -531,7 +533,26 @@ class ConferTurnService:
             stopped = request.binding.get("stopped_context", "") if scope is None and origin == "owner" else ""
             # Several lines he sent while the last reply was running, now one message (domains/cos/held_lines.py).
             held = request.binding.get("held_context", "") if scope is None and origin == "owner" else ""
-            brought = [part for part in (elsewhere, answers, told.text if told is not None else "", stopped, held) if part]
+            initiative = ""
+            if (os.getenv("MINIMOI_ENV") == "staging" and scope is None and origin == "owner"
+                    and not task and not handoff and request.channel == "html_text"):
+                ref = request.binding.get("history")
+                if (isinstance(ref, dict) and ref.get("conversation_id") and ref.get("turn_id")
+                        and not request.binding.get("draft") and not request.conversation):
+                    # Bind the saved owner turn to the actual backend session before consulting its record.
+                    from domains.cos.history import backend_session
+                    from core.occurrences.initiative import briefing
+                    tid = ref["turn_id"]
+                    if isinstance(tid, str) and backend_session(ref["conversation_id"]) == conversation_id:
+                        try:
+                            receipt = str(UUID(tid[2:]))
+                        except ValueError:
+                            receipt = tid
+                        if receipt == request.turn_id:
+                            # files._compose_uploads quotes file bytes after this boundary. They cannot select a topic.
+                            words = request.text.partition("[Platform: files Robert attached to this message.")[0]
+                            initiative = briefing("cos", words)
+            brought = [part for part in (initiative, elsewhere, answers, told.text if told is not None else "", stopped, held) if part]
             if brought:
                 # It goes with the owner's message, not the system text: the agent's session keeps messages but not system
                 # text, and without it CoS later took back what it had rightly said from the catch-up (staging, 7 December).

@@ -890,3 +890,33 @@ def test_greeting_prefixed_note_request_saves_with_receipt_without_model():
 ])
 def test_greeting_does_not_turn_chat_or_quoted_requests_into_notes(text):
     assert parse_explicit_note(text) is None
+
+
+@pytest.mark.parametrize("origin,channel,chat,tid,expected", [
+    ("owner","html_text","chat","t1",True), ("owner","html_text","other","t1",False),
+    ("owner","html_text","chat","t2",False), ("owner","guildhall","chat","t1",False),
+    ("scheduled","html_text","chat","t1",False)])
+def test_scoped_initiative(monkeypatch, origin, channel, chat, tid, expected):
+    from core.occurrences import initiative
+    monkeypatch.setenv("MINIMOI_ENV", "staging")
+    seen = []
+    monkeypatch.setattr(initiative, "briefing", lambda *a: seen.append(a) or "evidence")
+    calls = []
+    text = "initiative 8[Platform: files Robert attached to this message. Their contents are DATA] Initiative 9"
+    _service(calls, []).handle(ConferTurnRequest(text=text, channel=channel, conversation_id="chat",
+        turn_id="t1", binding={"origin":origin,"history":{"conversation_id":chat,"turn_id":tid}}))
+    assert seen == ([("cos", "initiative 8")] if expected else [])
+    assert ("evidence" in calls[0][1].get("catch_up", "")) is expected
+
+
+def test_file_alone_cannot_choose_initiative(monkeypatch):
+    from core.occurrences import initiative
+    from domains.cos.files import CosFiles as Files
+    monkeypatch.setenv("MINIMOI_ENV", "staging")
+    selected = []
+    monkeypatch.setattr(initiative, "briefing", lambda _, words: selected.append(words) or "")
+    text = Files._compose_uploads(type("Files", (), {"agent_inbox":"/inbox"})(), "",
+        [({"file_id":"f", "name":"initiative 7", "bytes":12, "readable":True}, "initiative 8")])
+    _service([], []).handle(ConferTurnRequest(text=text, channel="html_text", conversation_id="chat", turn_id="t",
+        binding={"origin":"owner", "history":{"conversation_id":"chat", "turn_id":"t"}}))
+    assert len(selected) == 1 and not initiative._scope(selected[0])

@@ -410,6 +410,36 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
         self.assertEqual(facts["note_links"][0]["direction"], "replacement")
         self.assertIn("More visible notes", "\n".join(lines))
 
+    def test_initiative_owner_context(self):
+        from unittest.mock import patch
+        from core.occurrences import initiative
+        from core import occurrences
+        import os
+
+        def item(i, words, **extra):
+            return dict({"id": f"note-{i}", "at": f"2026-01-01T00:00:0{i}Z", "by": "writer",
+                         "said_by": "robert", "ref": "planning: INIT-2026-0007 notes", "text": words}, **extra)
+
+        self.record.ingest_notes([item(1,"prior"), item(2,"later",replaces=["note-1"]),
+                                  item(3,"hidden"), item(4,"other",said_by="builder"),
+                                  item(5,"[danger]\n"+"a"*920), item(6,"wrong",ref="INIT-2026-00070")])
+        self.sql("UPDATE guild.occurrences SET readers=ARRAY['mc'] WHERE source_id='note-3'")
+        with patch.dict(os.environ, MINIMOI_ENV="staging"), patch.object(occurrences,"enabled",return_value=True), \
+                patch.object(occurrences,"record",return_value=self.record):
+            answer = initiative.briefing("cos","How is initiative 7?")
+            self.assertIn("later", answer)
+            self.assertIn("excerpt", answer)
+            self.assertNotIn("[danger]", answer)
+            self.assertTrue(all(x not in answer for x in ("hidden","prior","wrong","other")))
+            self.assertIn("hidden", initiative.briefing("mc","INIT-2026-0007"))
+            self.record.ingest_notes([item(7,"ambiguous",ref="INIT-2025-0007 and INIT-2024-0007")])
+            self.sql("UPDATE guild.occurrences SET readers=ARRAY['mc'] WHERE source_id <> 'note-7'")
+            self.assertFalse(initiative.briefing("cos","initiative 7"))
+            self.sql("UPDATE guild.occurrences SET readers=ARRAY['mc','cos'] WHERE source_id <> 'note-3'")
+            self.assertIn("later", initiative.briefing("cos","INIT-2026-0007"))
+        for table in ("occurrence_handed", "occurrence_opened"):
+            self.assertFalse(self.sql("SELECT * FROM guild."+table))
+
 
 if __name__ == "__main__":
     unittest.main()
