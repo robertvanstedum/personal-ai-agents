@@ -29,7 +29,9 @@ import threading
 import time
 
 OUTPUT_CAP = 1_000_000
-SETTINGS_KEYS_ALLOWED = {"theme", "agentPushNotifEnabled", "inputNeededNotifEnabled"}
+# cleanupPeriodDays is how long the program keeps its own transcripts. It changes nothing a turn reads or may do, and a
+# seat keeps no session (--no-session-persistence), so it is allowed; every other key still fails the check.
+SETTINGS_KEYS_ALLOWED = {"theme", "agentPushNotifEnabled", "inputNeededNotifEnabled", "cleanupPeriodDays"}
 MANAGED_DIR = Path("/Library/Application Support/ClaudeCode")
 FLAGS = ["-p", "--output-format", "stream-json", "--verbose", "--tools", "",
          "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "",
