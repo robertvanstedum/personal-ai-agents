@@ -1,5 +1,5 @@
 """Compare a partner's three practice replies privately. See specs/partner-continuity-p2.md."""
-from .assessment import ROLES, RUBRIC, required
+from .assessment import ROLES, independent, policy, required
 from .history import digest, encode, instant
 
 STAGES = ("first", "coached", "retest")
@@ -18,7 +18,7 @@ def form(rows, role):
         raise ValueError("incorrect practice order")
     if any(a["session"].strip() == later["session"].strip() and a is not later for a, _, _ in rows):
         raise ValueError("reused session")
-    return {"role": role, "reviewer": "", "records": digest(encode(selected)),
+    return {**({"independent": None} if policy(first) else {}), "role": role, "reviewer": "", "records": digest(encode(selected)),
             "checks": {k: {"finding": "unknown", "basis": ""} for k in CHECKS},
             "notes": {k: "" for k in NOTES}}
 
@@ -30,6 +30,7 @@ def validate(rows, role, data):
             or required(data["reviewer"]).strip().casefold() == role.casefold()
             or set(data["checks"]) != set(CHECKS) or set(data["notes"]) != set(NOTES)):
         raise ValueError("invalid comparison")
+    independent(data, next(a for a, _, _ in rows if a["role"] == role and a["phase"] == "first"))
     for check in data["checks"].values():
         if check["finding"] not in ("yes", "no", "unknown"):
             raise ValueError("invalid comparison evidence")
@@ -60,11 +61,11 @@ def comparison(rows, observations):
             continue
         form(rows, role)
         lines.extend(["", "| Criterion | First | Coached | Later |", "|---|---|---|---|"])
-        for key in RUBRIC:
+        for key in stages["first"][1]["findings"]:
             marks = [stages[s][1]["findings"][key]["mark"] for s in STAGES]
             lines.append("| " + " | ".join([key.capitalize(), *marks]) + " |")
         lines.append("")
-        for key in RUBRIC:
+        for key in stages["first"][1]["findings"]:
             if len({stages[s][1]["findings"][key]["mark"] for s in STAGES}) > 1:
                 lines.extend(["", f"**Why the {key} mark changed**", ""])
                 for s in STAGES:

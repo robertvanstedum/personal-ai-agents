@@ -78,19 +78,46 @@ def reconcile(events, role, cutoff):
     if role not in ("MC", "CoS"):
         raise ValueError("unknown role")
     grouped, seen = {}, set()
+    lineage, extracted = {}, {}
     for e in events:
         if not isinstance(e["visible_to"], list) or not set(e["visible_to"]) <= {"MC", "CoS"}:
             raise ValueError("invalid visibility list")
-        if role not in e["visible_to"] or instant(e["available_at"]) > when:
+        if role not in e["visible_to"] or e.get("evaluation_allowed") is not True:
             continue
+        # A shared publication time cannot stand in for two arrivals.
+        arrival = e["available_at"]
+        if isinstance(arrival, dict):
+            if not set(arrival) <= set(e["visible_to"]):
+                raise ValueError("unexpected recipient")
+            arrival = arrival.get(role)
+        elif len(e["visible_to"]) != 1:
+            raise ValueError("provide each recipient's arrival")
+        if arrival is None or instant(arrival) > when:
+            continue
+        if e.get("material", "work") in ("book", "assessment", "tutor"):
+            continue
+        if e.get("material", "work") != "work":
+            raise ValueError("unknown material")
+        if e.get("recorded_at") is not None and instant(e["recorded_at"]) > instant(arrival):
+            raise ValueError("arrival precedes record")
+        if e.get("scope", "statement") not in ("statement", "delivery", "read", "decision", "effect"):
+            raise ValueError("unknown claim scope")
+        origin = e.get("origin") if e.get("origin_verified") is True else None
+        if origin is not None and (not isinstance(origin, str) or not origin or origin != origin.strip()):
+            raise ValueError("use canonical origin identifiers")
+        e = dict(e, origin=origin)
         if e["id"] in seen or e["kind"] not in ("original", "forward", "summary"):
             raise ValueError("ambiguous occurrence")
         seen.add(e["id"])
         if not all(isinstance(e[k], str) and e[k].strip()
                    for k in ("id", "source", "revision", "claim", "value")):
             raise ValueError("incomplete provenance")
-        if e.get("evaluation_allowed") is not True:
-            continue
+        if e["kind"] == "original":
+            key = (e["source"], e["revision"], e["claim"])
+            if extracted.setdefault(key, e["value"]) != e["value"]:
+                raise ValueError("inconsistent extraction")
+            if origin and lineage.setdefault(e["source"], origin) != origin:
+                raise ValueError("inconsistent source lineage")
         grouped.setdefault(e["claim"], []).append(e)
     results = {}
     for claim, evidence in grouped.items():
@@ -98,7 +125,14 @@ def reconcile(events, role, cutoff):
         originals = {(e["source"], e["revision"], e["value"]) for e in evidence if e["kind"] == "original"}
         values = {item[2] for item in originals}
         state = "reported only" if not values else "contested" if len(values) > 1 else "direct"
-        results[claim] = {"state": state, "distinct_originals": len(originals),
+        scopes = {e.get("scope", "statement") for e in evidence}
+        if len(scopes) != 1:
+            raise ValueError("separate statements, receipts and effects")
+        direct = [e for e in evidence if e["kind"] == "original"]
+        known = {item["origin"] for item in direct if item["origin"]}
+        results[claim] = {"state": state, "scope": scopes.pop(), "distinct_originals": len(originals),
+                          "declared_origins": len(known),
+                          "unattributed_direct_rows": sum(e.get("origin") is None for e in direct),
                           "versions": sorted(originals), "occurrences": sorted(e["id"] for e in evidence),
                           "conflicting_copy": bool(values) and any(e["value"] not in values for e in evidence)}
     return {"role": role, "cutoff": cutoff, "claims": results, "authority": "none"}

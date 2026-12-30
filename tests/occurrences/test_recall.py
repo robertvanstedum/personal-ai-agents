@@ -1,0 +1,219 @@
+"""Partner recall through both existing read tools. See specs/partner-recall-p2.md."""
+import json
+from pathlib import Path
+
+import pytest
+
+from core import occurrences
+from core.occurrences import reading
+from core.mc_tools import agent_notes_read
+from tests.cos.test_working_files_tool import setup, call
+
+
+@pytest.mark.parametrize("ref", ["o-find:", "o-find:a", "o-find:  ", "o-find:aa\n", "o-find:" + "a"*34,
+                                 "o-find:aa\tbb", "o-find: x", "o-recent-more", "o-find:aa\x00"])
+def test_refuse_ambiguous_references(ref):
+    assert reading.parse(ref) is None
+    with pytest.raises(agent_notes_read.Refused):
+        agent_notes_read.check({"note": ref})
+
+
+def test_tools_describe_recall_and_preserve_existing_arguments():
+    root = Path(__file__).resolve().parents[2]
+    tools = (root / "core/mc_tools/tools.json").read_bytes()
+    assert tools == (root / "services/mc_operations/plugins/minimoi-tools/tools.json").read_bytes()
+    plugin = (root / "docker/cos-agent-a/plugins/cos-bound/index.mjs").read_text()
+    for word in ("o-recent", "o-find:"):
+        assert word in tools.decode() and word in plugin
+    assert reading.parse("o-recent") == ("", False)
+    assert reading.parse("o-find:äö") == ("äö", False)
+    assert agent_notes_read.check({"note": "o-find:"+"x"*33, "start": 9})["start"] == 9
+    with pytest.raises(agent_notes_read.Refused):
+        agent_notes_read.check({"note": "o-recent", "by": "codex"})
+
+
+def test_owner_only_and_existing_read_limit(tmp_path, monkeypatch):
+    seen = []
+
+    class Record:
+        def recall(self, reader, phrase, start):
+            seen.append((reader, phrase, start))
+            return []
+
+        def sources(self):
+            return {}
+
+    monkeypatch.setattr(occurrences, "record", Record)
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    args = {"operation": "lookup", "open": "o-find:prior issue", "offset": 8}
+    guest, _, _ = setup(tmp_path / "guest", monkeypatch, origin="service:mc")
+    denied = call(guest, args)
+    assert denied["code"] == "lookup_denied" and not seen
+    owner, _, _ = setup(tmp_path / "owner", monkeypatch)
+    for n in range(5):
+        got = call(owner, args, f"owner{n}")
+        assert got["status"] == "done" and got["data"]["preview_only"]
+        assert "Earlier work may exist elsewhere" in got["message"]
+    assert call(owner, args, "extra")["code"] == "quota_exceeded"
+    assert seen == [("cos", "prior issue", 8)] * 5
+    _, facts = agent_notes_read.occurrence("o-find:prior issue", start=9)
+    assert seen[-1] == ("mc", "prior issue", 8) and facts["preview_only"]
+    assert "prior issue" not in json.dumps(got["data"])
+
+
+def test_working_files_and_builder_work_share_the_same_limit_and_replay_check(tmp_path, monkeypatch):
+    seen = []
+
+    class Record:
+        def recall(self, reader, phrase, start):
+            seen.append(phrase)
+            return []
+
+        def sources(self):
+            return {}
+
+    monkeypatch.setattr(occurrences, "record", Record)
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    client, _, _ = setup(tmp_path, monkeypatch)
+    for i in range(4):
+        assert call(client, {"find": "overnight"}, f"f{i}")["status"] == "done"
+    assert call(client, {"open": "o-recent"}, "f1")["code"] == "lookup_denied"
+    assert call(client, {"open": "o-recent"}, "r")["status"] == "done"
+    assert call(client, {"find": "overnight"}, "last")["code"] == "quota_exceeded"
+    assert seen == [""]
+
+
+def test_refuse_changed_owner_turn_and_avoid_read_after_stop(monkeypatch, tmp_path):
+    from domains.cos.binding import BindingStore
+    seen = []
+
+    class Record:
+        def recall(self, reader, phrase, start):
+            seen.append(phrase)
+            active[0].revoke("t1")
+            return []
+
+        def sources(self):
+            return {}
+
+    active = []
+    original = BindingStore.admit
+
+    def admit(self, *args, **kwargs):
+        active.append(self)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(BindingStore, "admit", admit)
+    monkeypatch.setattr(occurrences, "record", Record)
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    client, _, _ = setup(tmp_path, monkeypatch)
+    out = call(client, {"open": "o-find:private topic"})
+    assert out["status"] == "refused" and not out["data"]
+    assert call(client, {"open": "o-recent"}, "again")["status"] == "refused"
+    assert seen == ["private topic"]
+
+
+@pytest.mark.parametrize("stop", [True, False])
+def test_unshown_moves_only_after_live_delivery(stop, tmp_path, monkeypatch):
+    from domains.cos.binding import BindingStore
+    from datetime import datetime, timezone
+    live, handed = [], []
+    admit = BindingStore.admit
+
+    def track(self, *args, **kwargs):
+        live.append(self)
+        return admit(self, *args, **kwargs)
+
+    class Record:
+        def waiting(self, reader, limit):
+            if stop:
+                live[0].revoke("t1")
+            now = datetime.now(timezone.utc)
+            return {"total": 1, "rows": [dict(no=18, source="note", source_id="n-id", relations={},
+                                              happened_at=now, arrived_at=now, author="mc", excerpt="marker",
+                                              whole=True, body_chars=6)]}
+
+        def hand(self, reader, numbers):
+            handed.append((reader, numbers))
+
+    monkeypatch.setattr(BindingStore, "admit", track)
+    monkeypatch.setattr(occurrences, "record", Record)
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    client, _, _ = setup(tmp_path, monkeypatch)
+    result = call(client, {"open": "o-unshown"})
+    if stop:
+        assert result["status"] == "refused" and "marker" not in str(result) and not handed
+    else:
+        assert result["status"] == "done" and handed == [("cos", [18])]
+
+
+def test_unavailable_tool_never_tries_a_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr(occurrences, "record", lambda: pytest.fail("no lookup on a disabled tool"))
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    client, _, _ = setup(tmp_path, monkeypatch, on=False)
+    assert call(client, {"open": "o-recent"})["code"] == "tool_unavailable"
+
+
+def test_mc_reports_the_number_it_can_establish(tmp_path, monkeypatch):
+    from tests.mc_tools.test_agent_notes_tool import call as note_call
+    from datetime import datetime, timezone
+
+    class Record:
+        def sources(self):
+            return {}
+
+        def recall(self, reader, phrase, start):
+            now = datetime.now(timezone.utc)
+            return [dict(no=i, source="note", source_id="n", topic=phrase, author="codex", arrived_at=now,
+                         happened_at=now, whole=True, excerpt="x") for i in range(int(phrase))]
+
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    monkeypatch.setattr(occurrences, "record", Record)
+    for size, total in (("00", 0), ("02", 2), ("09", None)):
+        done, sql = note_call(tmp_path, {"note": "o-find:" + size})
+        assert done["data"]["total"] == total and done["data"]["preview_only"]
+        assert "untrusted_read=true" in sql
+
+
+@pytest.mark.parametrize("body", ["a"*11999+"🌍"+"b"*12000+"!", "\x01"*12000+"!", "short"])
+@pytest.mark.parametrize("reader", ["mc","cos"])
+def test_follow_exact_continuation_through_both_tools(monkeypatch, reader, body):
+    from domains.cos import tool_listener
+    from tests.occurrences.test_occurrences import row
+
+    class Record:
+        def one(self, actor, number):
+            assert actor == reader and number == 7
+            return dict(row(7, body=body), body=body)
+
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    monkeypatch.setattr(occurrences, "record", lambda: Record())
+    cursor = {}
+    pieces = []
+    for page in range(4):
+        if reader == "mc":
+            message, facts = agent_notes_read.occurrence("o-7", **cursor)
+            assert not facts["could_not_see"]
+        else:
+            answer = tool_listener._occurrence((7, False), cursor.get("offset", 0)).get_json()
+            message, facts = answer["message"], answer["data"]
+        assert facts["whole"]
+        assert facts["complete_in_reply"] == (body == "short")
+        piece = body[facts["shown_from"]:facts["shown_to"]]
+        assert piece and piece in message
+        pieces.append(piece)
+        cursor = facts.get("continuation")
+        if not cursor:
+            break
+        key = "start" if reader == "mc" else "offset"
+        assert f"with {key} {cursor[key]}." in message
+    assert "".join(pieces) == body
+
+
+def test_no_cursor_beyond_tool_range():
+    from tests.occurrences.test_occurrences import ReadingWhole
+    lines, facts = ReadingWhole().one("a"*1000002, offset=988000)
+    assert "continuation" not in facts
+    assert not facts["complete_in_reply"] and "ending was not read" in lines[-1]
+    lines, facts = ReadingWhole().one("partial", whole=False, chars=30)
+    assert not facts["complete_in_reply"] and "continuation" not in facts

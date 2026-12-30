@@ -170,5 +170,177 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
         self.assertIn("(5 more", lines[-1])
 
 
+    def test_request_evidence_is_reader_scoped_and_never_opens_a_link(self):
+        other = RID[:-1] + "a"
+        self.report(exchange(), exchange("aaaaaaaa", kind="receipt"),
+                    exchange("bbbbbbbb", kind="result", text="private-marker"),
+                    exchange(request_id=other))
+        self.record.ingest_exchanges()
+        self.sql("UPDATE guild.occurrences SET readers = ARRAY['mc'] WHERE relations->>'entry' = 'result'")
+        ids = {row["relations"]["entry"]: row["no"] for row in self.record.waiting("mc")["rows"]
+               if row["relations"]["request"] == RID}
+        for reader, expected in (("mc", [ids["result"], ids["receipt"]]), ("cos", [ids["receipt"]])):
+            lines, facts = reading.one(self.record, reader, ids["ask"])
+            self.assertEqual(facts["related"], expected)
+            self.assertNotIn("private-marker", "\n".join(lines))
+            self.assertEqual(self.sql("SELECT no FROM guild.occurrence_opened WHERE reader=%s", reader), [(ids["ask"],)])
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.occurrence_handed"), [(0,)])
+        self.record.hand("mc", list(ids.values()))
+        lines, facts = reading.one(self.record, "mc", ids["result"])
+        self.assertEqual(facts["related"], [ids["ask"], ids["receipt"]])
+        self.assertIn("may describe a blocker", "\n".join(lines))
+
+    def test_full_revision_preferred_and_history_bounded(self):
+        self.report(exchange(text="x"*600, whole=False))
+        self.record.ingest_exchanges()
+        old = self.record.waiting("mc")["rows"][0]["no"]
+        self.report(exchange(text="x"*700))
+        self.report(*(exchange(f"{i:08x}", kind="progress") for i in range(12)))
+        self.report(exchange("ffffffff", kind="result"))
+        self.record.ingest_exchanges()
+        rows = self.record.waiting("mc")["rows"]
+        latest = {r["relations"]["entry"]: r["no"] for r in rows if r["no"] != old}
+        lines, facts = reading.one(self.record, "mc", latest["progress"])
+        self.assertEqual(facts["related"][:2], [latest["ask"], latest["result"]])
+        self.assertNotIn(old, facts["related"])
+        self.assertEqual(len(facts["related"]), 8)
+        self.assertTrue(facts["more_related"])
+        self.assertIn(latest["ask"], reading.one(self.record, "cos", old)[1]["related"])
+        self.sql("UPDATE guild.occurrences SET readers = ARRAY['mc'] WHERE no = %s", old)
+        for reader in ("mc", "cos"):
+            lines, _ = reading.one(self.record, reader, latest["ask"])
+            self.assertEqual(f"It is the fuller copy of o-{old}." in lines, reader == "mc")
+
+    def test_both_partner_read_paths_follow_a_reference_without_opening_the_reply(self):
+        from unittest.mock import patch
+        from core.mc_tools import agent_notes_read
+        from domains.cos import tool_listener
+        self.report(exchange(), exchange("aabbccdd", kind="result", text="x"*12001))
+        self.record.ingest_exchanges()
+        ids = {r["relations"]["entry"]: r["no"] for r in self.record.waiting("mc")["rows"]}
+        with patch("core.occurrences.enabled", return_value=True), patch("core.occurrences.record", return_value=self.record):
+            message, data = agent_notes_read.occurrence(f"o-{ids['ask']}")
+            cos = tool_listener._occurrence((ids["ask"], False), 0).get_json()
+            for text, facts in ((message, data), (cos["message"], cos["data"])):
+                self.assertIn(f"o-{ids['result']}", text)
+                self.assertEqual(facts["related"], [ids["result"]])
+            self.assertEqual(self.sql("SELECT DISTINCT no FROM guild.occurrence_opened"), [(ids["ask"],)])
+            for start in (0, 12000):
+                mc = agent_notes_read.occurrence(f"o-{ids['result']}", start=start+1)[1]
+                cos = tool_listener._occurrence((ids["result"], False), start).get_json()["data"]
+                for facts in (mc, cos):
+                    self.assertEqual(facts["shown_from"], start)
+                    self.assertEqual("related" in facts, start == 0)
+                    self.assertEqual(facts["shown_to"], min(start+12000, 12001))
+
+
+    def test_partner_recovers_a_request_from_words_after_new_items_are_exhausted(self):
+        """An older exchange stays discoverable after both readers have answered. Only the opened original is logged."""
+        from unittest.mock import patch
+        from core.mc_tools import agent_notes_read
+        from domains.cos import tool_listener
+        self.report(exchange(text="prefix" * 170 + " TEST FRAGMENT"), exchange("abba8822", kind="result"))
+        self.record.ingest_exchanges()
+        self.record.heard("mac-sync")
+        ids = {row["relations"]["entry"]: row["no"] for row in self.record.waiting("mc")["rows"]}
+        for reader in ("mc", "cos"):
+            self.record.hand(reader, list(ids.values()))
+            self.assertEqual(0, self.record.waiting(reader)["total"])
+        with patch("core.occurrences.enabled", return_value=True), patch("core.occurrences.record", return_value=self.record):
+            query = "o-find:test fragment"
+            mc = agent_notes_read.occurrence(query)
+            cos = tool_listener._occurrence(reading.parse(query), 0).get_json()
+            for message, facts in (mc, (cos["message"], cos["data"])):
+                self.assertIn("TEST FRAGMENT", message)
+                self.assertTrue(facts["preview_only"])
+                self.assertEqual(facts["listed"], [ids["ask"]])
+            self.assertEqual(self.sql("SELECT count(*) FROM guild.occurrence_opened"), [(0,)])
+            for reader in ("mc", "cos"):
+                lines, facts = reading.one(self.record, reader, ids["ask"])
+                self.assertEqual(facts["related"], [ids["result"]])
+                self.assertIn("TEST FRAGMENT", lines[-1])
+                self.assertEqual(self.record.waiting(reader)["total"], 0)
+
+    def test_recall_filters_before_paging_and_returns_no_file_or_hidden_hint(self):
+        when = datetime.now(timezone.utc)
+        for index in range(10):
+            self.report(exchange(f"{index:08x}", text=f"body {index}", at=when - timedelta(minutes=index)))
+        self.record.ingest_exchanges()
+        hidden = self.sql("UPDATE guild.occurrences SET readers = '{mc}' WHERE body IN ('body 0','body 9') RETURNING no")
+        self.record.ingest_files([dict(path="body secret", rev="v1", size=1, hash="b"*64, ref="r", client_modified="")])
+        lines, out = reading.recall(self.record, "cos", "")
+        self.assertEqual(len(out["listed"]), 8)
+        self.assertFalse(out["more"])
+        self.assertFalse(set(out["listed"]) & {row[0] for row in hidden})
+        self.assertNotIn("secret", str(lines))
+        self.assertIn("unknown", lines[0])
+        self.assertNotIn("body 0", str(lines))
+        lines, one = reading.recall(self.record, "mc", "body")
+        self.assertTrue(one["more"])
+        self.assertIn("start 9", lines[-1])
+        _, two = reading.recall(self.record, "mc", "body", 8)
+        self.assertEqual(len(two["listed"]), 2)
+        self.assertFalse(set(one["listed"]) & set(two["listed"]))
+        self.assertEqual(reading.recall(self.record, "cos", "body 0")[1]["listed"], [])
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.occurrence_handed"), [(0,)])
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.occurrence_opened"), [(0,)])
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.occurrence_readers"), [(0,)])
+        with self.assertRaises(ValueError):
+            self.record.recall("guest", "")
+
+    def test_recall_finds_authorised_corrections_without_repeating_the_old_phrase(self):
+        older = {"id": "n-20261201T100000Z-aaaaaa", "at": "2026-12-01T10:00:00Z", "by": "codex",
+                 "topic": "first topic", "text": "prior wording"}
+        newer = dict(older, id="n-20261202T100000Z-bbbbbb", at="2026-12-02T10:00:00Z",
+                     topic="second topic", text="revised terms", replaces=[older["id"]])
+        self.record.ingest_notes([older, newer])
+        first, = reading.recall(self.record, "mc", "first topic")[1]["listed"]
+        second, = reading.recall(self.record, "mc", "revised")[1]["listed"]
+        self.assertEqual(self.record.waiting("mc")["total"], 0)
+        self.assertEqual(reading.one(self.record, "mc", first)[1]["note_links"],
+                         [dict(occurrence=second, direction="replacement")])
+        self.assertEqual(reading.one(self.record, "cos", second)[1]["note_links"],
+                         [dict(occurrence=first, direction="earlier")])
+        self.sql("UPDATE guild.occurrences SET readers = '{mc}' WHERE no = %s", first)
+        lines, facts = reading.one(self.record, "cos", second)
+        self.assertNotIn("note_links", facts)
+        self.assertNotIn(older["id"], str(lines))
+        self.assertNotIn(f"o-{first}", str(lines))
+        self.assertEqual(reading.recall(self.record, "cos", "prior")[1]["listed"], [])
+
+    def test_recall_literal_and_latest_visible_revision_only(self):
+        self.report(exchange(text="a"*600, whole=False))
+        self.record.ingest_exchanges()
+        original = self.record.waiting("mc")["rows"][0]["no"]
+        self.report(exchange(text="a"*600 + " tail [marker] “one”\nline"))
+        self.record.ingest_exchanges()
+        latest, = reading.recall(self.record, "mc", "aaa")[1]["listed"]
+        self.assertNotEqual(original, latest)
+        self.sql("UPDATE guild.occurrences SET readers = '{mc}' WHERE no = %s", latest)
+        self.assertEqual(reading.recall(self.record, "cos", "aaa")[1]["listed"], [original])
+        self.assertEqual(reading.recall(self.record, "cos", "tail")[1]["listed"], [])
+        lines, facts = reading.recall(self.record, "mc", "tail")
+        self.assertNotIn("[marker]", str(lines))
+        self.assertNotIn("“one”", str(lines))
+        self.assertEqual(facts["listed"], [latest])
+        self.assertEqual(reading.recall(self.record, "mc", "%_")[1]["listed"], [])
+        self.assertEqual(reading.recall(self.record, "mc", RID)[1]["listed"], [latest])
+
+
+    def test_a_correction_with_older_clock_is_not_lost_among_predecessors(self):
+        previous = [dict(id=f"n-20261201T100000Z-{i:06x}", at="2026-12-02T10:00:00Z",
+                         by="codex", text="old") for i in range(10)]
+        current = dict(id="n-20261201T100000Z-111111", at="2026-12-03T10:00:00Z", by="mc",
+                       text="middle", replaces=[r["id"] for r in previous])
+        corrected = dict(id="n-20261201T100000Z-222222", at="2026-12-01T10:00:00Z", by="mc",
+                         text="changed", replaces=[current["id"]])
+        self.record.ingest_notes([*previous, current, corrected])
+        middle, = reading.recall(self.record, "cos", "middle")[1]["listed"]
+        lines, facts = reading.one(self.record, "cos", middle)
+        self.assertEqual(len(facts["note_links"]), 8)
+        self.assertEqual(facts["note_links"][0]["direction"], "replacement")
+        self.assertIn("More visible notes", "\n".join(lines))
+
+
 if __name__ == "__main__":
     unittest.main()

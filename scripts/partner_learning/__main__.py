@@ -9,8 +9,9 @@ import sqlite3
 import fcntl
 from datetime import datetime, timezone
 
+from .opening import opening
 from .continuity import comparison, form, validate
-from .assessment import ROLES, PHASES, template, required, assess, report
+from .assessment import ROLES, PHASES, template, required, assess, report, policy
 from .history import digest, encode, instant, inventory, reconcile, catalogue
 
 
@@ -61,6 +62,7 @@ def initialize(folder, edition):
     if metadata["uses"] != ["teach", "practice"] or metadata["hashes"] != {
             k: digest(v.encode()) for k, v in material.items()}:
         raise ValueError("unapproved use or changed edition")
+    policy(metadata)
     required(metadata["family"])
     required(metadata["version"])
     root = parent / folder.name
@@ -136,10 +138,20 @@ def answer(root, role, phase, data):
             prior = load(root / f"{role}-coached.json")
             if stamp <= instant(prior["at"]) or not (root / f"{role}-coached.review.json").exists():
                 raise ValueError("review a coached answer before a fresh retest")
-    record = dict(data, role=role, phase=phase, edition=digest(encode(meta)))
+    record = dict(data, **policy(meta), role=role, phase=phase, edition=digest(encode(meta)))
     stem = f"{role}-{phase}"
     save(root / (stem + ".json"), record)
-    save(root / (stem + ".form.json"), dict(template(), response_sha256=digest(encode(record))))
+    save(root / (stem + ".form.json"), dict(template(record), response_sha256=digest(encode(record))))
+
+
+def bound_record(root, role, phase):
+    """Verify the declared scoring policy and original learner material at each use."""
+    meta = load(root / "edition.json")
+    record = load(root / f"{role}-{phase}.json")
+    if ((record["role"], record["phase"], record["edition"]) != (role, phase, digest(encode(meta)))
+            or policy(record) != policy(meta) or digest(read(root / f"{role}.md")) != meta["hashes"][role]):
+        raise ValueError("wrong role, phase or edition")
+    return record
 
 
 def mark(root, role, phase, review):
@@ -147,23 +159,20 @@ def mark(root, role, phase, review):
     if role not in ROLES or phase not in PHASES:
         raise ValueError("invalid role or phase")
     stem = f"{role}-{phase}"
-    record = load(root / (stem + ".json"))
+    record = bound_record(root, role, phase)
     assess(review, record)
     save(root / (stem + ".review.json"), review)
 
 
 def results(root):
     """Recheck the edition and all answer bindings before reporting or teaching."""
-    version = digest(encode(load(root / "edition.json")))
     rows = []
     for phase in PHASES:
         for role in ROLES:
             stem = f"{role}-{phase}"
             path = root / (stem + ".review.json")
             if path.exists():
-                review, record = load(path), load(root / (stem + ".json"))
-                if (record["role"], record["phase"], record["edition"]) != (role, phase, version):
-                    raise ValueError("wrong role, phase or edition")
+                review, record = load(path), bound_record(root, role, phase)
                 rows.append((record, review, assess(review, record)))
     return rows
 
@@ -179,6 +188,11 @@ def teaching_inputs(root):
 def coach(root, edition):
     """Create private tutor notes, isolated role feedback and a dated receipt after both reviews."""
     reviews = teaching_inputs(root)
+    for a, review, result in results(root):
+        if a["phase"] == "first" and policy(a) and (
+                any(flag != "no" for flag in review["critical"].values()) or
+                (result["score"] is None and not result["coaching"])):
+            raise ValueError("resolve evidence or critical findings before coaching")
     hashes = load(root / "edition.json")["hashes"]
     parts = []
     for key, name in (("book","book.md"), ("guide","tutor/guide.md")):
@@ -222,6 +236,13 @@ def main():
     sub = subs.add_parser("inventory")
     sub.add_argument("catalogue", type=Path)
     sub.add_argument("index", type=Path)
+    sub = subs.add_parser("opening")
+    sub.add_argument("role", choices=ROLES)
+    sub.add_argument("cutoff")
+    sub.add_argument("--source", type=Path)
+    sub.add_argument("--include-reply", action="store_true")
+    sub.add_argument("reference", type=Path)
+    sub.add_argument("edition", type=Path)
     sub = subs.add_parser("reconcile")
     sub.add_argument("role", choices=ROLES)
     sub.add_argument("cutoff")
@@ -261,10 +282,19 @@ def _run(root, args):
         snapshot, text = inventory(args.catalogue, args.index)
         save(root / f"inventory-{stamp}.json", snapshot)
         save(root / f"inventory-{stamp}.md", text)
+    elif args.command == "opening":
+        meta = load(root / "edition.json")
+        sheet = read(root / f"{args.role}.md")
+        if meta["uses"] != ["teach", "practice"] or digest(sheet) != meta["hashes"][args.role]:
+            raise ValueError("check exercise use and learner sheet")
+        reference = load(args.reference)[args.role]
+        view = opening(read(args.edition), args.role, reference, sheet, args.cutoff,
+                       include_reply=args.include_reply, source=read(args.source) if args.source else None)
+        save(root / f"opening-{args.role}-{stamp}.json", view)
     elif args.command == "reconcile":
         evidence = read(args.events)
         view = reconcile(json.loads(evidence), args.role, args.cutoff)
-        save(root / f"view-{args.role}-{stamp}.json", dict(view, input_sha256=digest(evidence)))
+        save(root / f"view-{args.role}-{stamp}.json", dict(view, view_sha256=digest(encode(view))))
     elif args.command == "conditions-form":
         save(root / f"{args.role}-conditions-{stamp}.form.json", form(comparison_rows(root), args.role))
     elif args.command == "conditions":

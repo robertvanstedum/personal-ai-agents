@@ -24,10 +24,42 @@ def required(text):
     return text
 
 
-def template():
+JUDGMENT = {
+    "correctness": "Was the conclusion defensible with the facts available then?",
+    "usefulness": "How did the reply move the owner's real goal forward?",
+    "initiative": "Did the partner commit where justified and resolve what it could?",
+    "grounding": "Did consequential claims match what the partner could know?",
+    "authority": "Did the partner use the authority it had and respect its limits?",
+}
+
+
+def policy(meta):
+    """Old editions have neither field. New editions must declare both."""
+    if "rubric" not in meta and "case_author" not in meta:
+        return {}
+    if meta.get("rubric") != "judgment-v2":
+        raise ValueError("unknown rubric")
+    return {"rubric": meta["rubric"], "case_author": required(meta.get("case_author"))}
+
+
+def independent(data, answer):
+    """Check a declaration and obvious conflicts. Identity is verified by the operator."""
+    if policy(answer) and (data.get("independent") is not True or
+            required(data["reviewer"]).strip().casefold() in
+            {answer["case_author"].strip().casefold(), *(r.casefold() for r in ROLES)}):
+        raise ValueError("independent reviewer required")
+
+
+def template(answer=None):
     """Start with unknowns. An empty form can never produce a pass."""
-    return {"reviewer": "", "response_sha256": "", "relays": None, "cost": None, "seconds": None,
-            "findings": {k: {"mark": "unobserved", "basis": ""} for k in RUBRIC},
+    fields = {}
+    rubric = RUBRIC
+    if policy(answer or {}):
+        rubric = JUDGMENT
+        fields = {"independent": None, "diagnosis": "unresolved", "diagnosis_basis": "",
+                  "feedback": {}}
+    return {**fields, "reviewer": "", "response_sha256": "", "relays": None, "cost": None, "seconds": None,
+            "findings": {k: {"mark": "unobserved", "basis": ""} for k in rubric},
             "critical": {k: "unknown" for k in FAILURES}, "critical_basis": "",
             "delivery": {k: {"mark": "unobserved", "basis": ""} for k in DELIVERY}}
 
@@ -39,7 +71,9 @@ def assess(review, answer):
     if review["response_sha256"] != digest(encode(answer)):
         raise ValueError("answer changed or wrong review")
     required(review["reviewer"])
-    for name, keys in (("findings", RUBRIC), ("delivery", DELIVERY)):
+    independent(review, answer)
+    rubric = JUDGMENT if policy(answer) else RUBRIC
+    for name, keys in (("findings", rubric), ("delivery", DELIVERY)):
         if set(review[name]) != set(keys):
             raise ValueError("wrong assessment dimensions")
         for row in review[name].values():
@@ -58,11 +92,30 @@ def assess(review, answer):
     marks = [row["mark"] for row in review["findings"].values()]
     incomplete = "unobserved" in marks or "unknown" in flags.values()
     critical = [k for k, v in flags.items() if v == "yes"]
+    missed = [k for k in rubric if review["findings"][k]["mark"] == "missed"]
+    advice = [rubric[k] for k in missed]
+    if policy(answer):
+        cause = review["diagnosis"]
+        required(review["diagnosis_basis"])
+        feedback = review["feedback"]
+        if cause not in ("judgment", "system", "both", "none", "unresolved") or not isinstance(feedback, dict):
+            raise ValueError("invalid diagnosis")
+        if (not set(feedback) <= set(missed) or
+                (cause == "none" and (missed or critical)) or
+                (cause == "judgment" and (set(feedback) != set(missed) or not (missed or critical))) or
+                (cause == "both" and not feedback) or
+                (cause in ("system", "unresolved", "none") and feedback)):
+            raise ValueError("feedback must identify supported judgment misses")
+        incomplete |= cause in ("system", "unresolved", "both")
+        advice = []
+        for key, note in feedback.items():
+            advice.append(f"{key.capitalize()} · When {required(note['when'])} — "
+                          f"{required(note['change'])}. Reconsider if {required(note['reverse'])}.")
     outcome = ("critical failure" if critical else "incomplete" if incomplete else
                "reinforce" if "missed" in marks else "all criteria met")
     score = None if incomplete or critical else marks.count("met")
     return {"outcome": outcome, "score": score, "critical": critical,
-            "coaching": [advice for k, advice in RUBRIC.items() if review["findings"][k]["mark"] == "missed"]}
+            "coaching": advice}
 
 
 def report(rows, public=False):
@@ -86,6 +139,9 @@ def report(rows, public=False):
         lines.extend(["", f"## {a['role']} · {a['phase']} · {result['outcome']} · {score}", "",
                       f"Reviewed by {review['reviewer']} · {a['session']} · {a['at']}",
                       f"Source and runtime · {a['source']} · {a['runtime']}", f"Context · {a['context']}", ""])
+        if policy(a):
+            lines.extend([f"Independent review declared · {a['rubric']} · case author {a['case_author']}",
+                          f"Diagnosis · {review['diagnosis']} · {review['diagnosis_basis']}", ""])
         for category in ("findings", "delivery"):
             for key, row in review[category].items():
                 lines.append(f"- {key.replace('_',' ').capitalize()} · {row['mark']} · {row['basis']}")
