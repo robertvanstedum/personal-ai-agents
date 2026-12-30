@@ -55,7 +55,13 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
   const hooks = {
     bootstrapUrl: `${api}/mc/voice/bootstrap`,
     requestHeaders: headers,
-    onSessionInfo(info) { sessionId = info?.voice_session_id || sessionId; ready(); },
+    onSessionInfo(info) {
+      const id = info?.voice_session_id;
+      // Ended while a reconnect was still starting: the session the server had just opened is ended there too.
+      if (!active) { if (id) post('end', { session: id, turns: [], conversation: chatId }).catch(() => {}); return; }
+      sessionId = id || sessionId;
+      ready();
+    },
     onDiagnostic: (diag) => diagnose(diag),
     // #799 (the owner's design, 5 Dec 2026): after a long quiet MC asks whether he is still there; with no word after
     // that the walk stops (no reconnect), says so, and keeps what was said. The times are the server's.

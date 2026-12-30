@@ -108,7 +108,8 @@ def _memo_duration_guard() -> DurationGuard:
     )
 
 
-STALE_PROVIDER = "Voice changed on another device. Reload to use it."
+# The page's words for it, and its re-read of the menu: direct-voice-session.js. Other 409s mean other things.
+STALE_PROVIDER = "voice_changed"
 
 
 def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_production, local_owner=None, consult_ledger=None,
@@ -141,7 +142,7 @@ def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_prod
         None: German/Portuguese as before.
     saved_provider: Callable[[id], str | None] -- the owner's Voice kept by MiniMoi for this partner (#659: one choice for
         every device). Given and saved, the session is minted on it; a page asking for another provider (a stale page
-        after a change on another device) is refused with 409 and nothing is minted. None: as before.
+        after a change on another device) is refused with 409 voice_changed and nothing is minted. None: as before.
     """
     bp = Blueprint(f"realtime_voice_bootstrap_{domain}", __name__)
 
@@ -355,7 +356,7 @@ def create_bootstrap_blueprint(*, domain: str, locale: str, get_persona, is_prod
             abandon()
             raise
 
-        _log_outcome(domain, user_id, provider, credential.get("model"), "started")
+        _log_outcome(domain, user_id, provider, credential.get("served_model"), "started")
         guard = DurationGuard()
         if not early:
             voice_session_id = consult_ledger.issue(user_id) if consult_ledger is not None else None

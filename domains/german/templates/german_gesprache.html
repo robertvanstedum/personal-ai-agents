@@ -1988,7 +1988,7 @@ document.body.classList.add('parch-mode');
 // Reads current persona/scene from the DOM rather than the existing
 // IIFE's closure variables above -- decoupled on purpose, so this beta
 // wiring can't accidentally break the existing session flow's state.
-import { RealtimeVoiceController } from "./static/realtime-voice/realtime-voice-controller.js?v=20261205-stall1";
+import { RealtimeVoiceController } from "./static/realtime-voice/realtime-voice-controller.js?v=20261230-voice1";
 
 const startBtn = document.getElementById('realtime-voice-start-btn');
 const endBtn = document.getElementById('realtime-voice-end-btn');
@@ -2006,11 +2006,14 @@ function setStatus(text) {
 }
 
 async function finalizeAndSave(result) {
-  setStatus(
-    result.partial
-      ? `Sitzung beendet (unvollständig: ${result.partial_reason === 'recoverable_error_no_retry' && providerError ? providerError : result.partial_reason}). Bereite Transkript vor…`
+  // A provider error ended the call: every line below keeps saying so, since the last one is what the learner reads.
+  const why = result.partial_reason === 'recoverable_error_no_retry' && providerError
+    ? `Fehler beim Anbieter: ${providerError}. Das Gespräch wurde beendet und wird nicht neu verbunden. ` : '';
+  setStatus(why + (
+    result.partial && !why
+      ? `Sitzung beendet (unvollständig: ${result.partial_reason}). Bereite Transkript vor…`
       : 'Sitzung beendet. Bereite Transkript vor…'
-  );
+  ));
   const personaEl = document.querySelector('.persona-list-item.active');
   const sceneEl = document.querySelector('.scene-btn.active');
   const personaName = personaEl ? personaEl.dataset.name : 'Persona';
@@ -2026,7 +2029,7 @@ async function finalizeAndSave(result) {
     if (transcriptEl) transcriptEl.textContent = transcriptText || 'Kein Transkript empfangen.';
     if (transcriptWrap) transcriptWrap.style.display = '';
     setStatus(
-      'Transkript unvollständig: Ihre Beiträge oder die Persona wurden nicht erfasst. '
+      why + 'Transkript unvollständig: Ihre Beiträge oder die Persona wurden nicht erfasst. '
       + 'Die Sitzung wurde nicht analysiert.'
     );
     return;
@@ -2047,7 +2050,7 @@ async function finalizeAndSave(result) {
       feedbackData: null,
     },
   }));
-  setStatus('Transkript bereit. „Analysieren“ speichert die Sitzung; ✕ verwirft sie.');
+  setStatus(why + 'Transkript bereit. „Analysieren“ speichert die Sitzung; ✕ verwirft sie.');
 }
 
 startBtn?.addEventListener('click', async () => {
@@ -2082,6 +2085,7 @@ startBtn?.addEventListener('click', async () => {
         speech_started: 'Hört Sie …',
         speech_stopped: 'Verarbeitet Ihre Antwort …',
         understood: 'Verstanden — antwortet …',
+        not_transcribed: 'Ihre letzten Worte wurden nicht erfasst. Das Gespräch geht weiter.',
       };
       setStatus(labels[state] || `Status: ${state}`);
     },
@@ -2096,7 +2100,6 @@ startBtn?.addEventListener('click', async () => {
     },
     onProviderError(info) {
       providerError = info.detail || info.reason;
-      setStatus(`Fehler beim Anbieter: ${providerError}. Es wird nicht automatisch neu verbunden. Wenn das Gespräch nicht weitergeht, beenden Sie die Sitzung und starten Sie neu.`);
     },
     // A late finalize from an earlier controller must not land in this
     // session's view (#474).
@@ -2115,6 +2118,8 @@ startBtn?.addEventListener('click', async () => {
 endBtn?.addEventListener('click', () => {
   controller?.endSession('user_ended');
 });
+// Leaving the page ends the call at any point, also while it is still connecting.
+window.addEventListener('pagehide', () => controller?.endSession('page_closed'));
 </script>
 {% endif %}
 {% endblock %}

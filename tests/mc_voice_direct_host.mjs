@@ -15,7 +15,7 @@ const source = fs.readFileSync(new URL('../minimoi_portal/guild_ui/static/js/mc_
   .replace(/^import .*;$/gm, '').replace('export function initMcVoice', 'function initMcVoice')
   .replaceAll('import(`${api}/mc/voice/static/realtime-voice-controller.js`)', 'importControlled()')
   .replace('import(`${api}/mc/voice/static/realtime-confer-controller.js`)', 'importConfer()')
-  .replace("import('./mc_voice_direct.js')", 'importDirect()')
+  .replace("import('./mc_voice_direct.js')", 'importDirect()').replace("import('./mc_voice_walk.js')", 'importWalk()')
   .replace('import(`${api}/mc/voice/static/direct-voice-session.js`)', 'importSession()');
 assert.ok(!source.includes("import('./mc_voice_direct.js')") && !source.includes('realtime-confer-controller.js') && !source.includes('direct-voice-session.js'));
 const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
@@ -501,5 +501,24 @@ for (const provider of ['openai', 'xai']) {
     else assert.equal(real.state.contexts, 0, 'audio capture started after End');
     n++;
   } finally { real.state.restore(); }
+}
+// The walk ended while it was still starting: the call that then starts is ended at once, and the page holds nothing open.
+{
+  const r = await rig({ capabilities: { ok: true, voice_path: 'realtime', providers: [{ provider: 'openai' }] } });
+  const stopped = [];
+  let ready;
+  r.sandbox.importWalk = async () => ({ startMcWalk: () => new Promise((resolve) => { ready = () => resolve({ stop: (reason) => stopped.push(reason) }); }) });
+  await r.click();
+  assert.equal(r.node('[data-mc-voice-btn]').attrs['aria-pressed'], 'true');
+  await r.click();                                                                       // End, before the walk has started
+  assert.deepEqual(stopped, []);
+  ready(); await flush();
+  assert.deepEqual(stopped, ['user_ended']);
+  assert.equal(r.node('[data-mc-voice-btn]').attrs['aria-pressed'], 'false');
+  await r.click();                                                                       // and Voice can be started again
+  ready(); await flush();
+  assert.equal(r.node('[data-mc-voice-btn]').attrs['aria-pressed'], 'true');
+  assert.deepEqual(stopped, ['user_ended']);
+  n++;
 }
 console.log(`${n} direct-voice host scenarios passed (path choice, provider choice, mic handover, panel close, pagehide, sum up, status line); no network or microphone.`);

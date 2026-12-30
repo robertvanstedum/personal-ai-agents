@@ -251,7 +251,8 @@ def mint_ephemeral_credential(
         "provider": "openai",
         "client_secret": client_secret,
         "expires_at": data.get("expires_at"),
-        "model": served,
+        "requested_model": _DEFAULT_MODEL,     # what the secret was minted for
+        "served_model": served,                # what the answer names, or "unknown": for the record
     }
 
 

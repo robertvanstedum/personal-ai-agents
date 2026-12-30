@@ -9,9 +9,12 @@
  * XAI_API_KEY.
  *
  * Unlike OpenAI's WebRTC transport, xAI's WebSocket transport does not
- * auto-truncate assistant audio on interruption -- this adapter must
- * manage that itself (stop playback immediately, cancel the in-flight
- * response) per build spec Section 9's barge-in requirement.
+ * auto-truncate assistant audio on interruption -- this adapter stops
+ * playback itself and never plays the interrupted response's later
+ * chunks (build spec Section 9's barge-in requirement). It sends the
+ * provider no cancel event: that xAI's protocol has one is not
+ * established here, so xAI may go on generating (and billing) a reply
+ * nobody hears.
  *
  * API shape verified 2026-07-24 against
  * https://docs.x.ai/developers/model-capabilities/audio/speech-to-speech,
@@ -34,6 +37,8 @@ export class XAIWebSocketAdapter {
     this._micReady = false;
     this._connectedEmitted = false;
     this._playbackSources = new Set();
+    this._replying = false;          // a response was created and is not done yet
+    this._cut = new Set();           // ids of responses he spoke over: no later audio of theirs is played
     this._responses = new Map();     // response id -> {sources, done, audio, status}: which response each chunk of audio belongs to
   }
 
@@ -50,11 +55,13 @@ export class XAIWebSocketAdapter {
   }
 
   async connect(credentials) {
-    // credentials: {ephemeral_token, model, session_config} from the
-    // bootstrap response. Browsers cannot set WebSocket headers, so the
-    // token travels as a Sec-WebSocket-Protocol entry
-    // ("xai-client-secret." prefix), per xAI's documented browser pattern.
-    // A host that may end a start before the microphone is granted says so (isCurrent: the direct page only; Gate 2 V S2).
+    // credentials: {ephemeral_token, requested_model, session_config} from
+    // the bootstrap response. The URL takes requested_model, always a real
+    // id; served_model is for the record and may say "unknown". Browsers
+    // cannot set WebSocket headers, so the token travels as a
+    // Sec-WebSocket-Protocol entry ("xai-client-secret." prefix), per xAI's
+    // documented browser pattern.
+    // The controller says whether the call this start belongs to is still wanted (Gate 2 V S2).
     this._isCurrent = typeof credentials.isCurrent === "function" ? credentials.isCurrent : null;
     let micError = null;
     const micPromise = this._startMicCapture().catch((err) => {
@@ -66,7 +73,7 @@ export class XAIWebSocketAdapter {
     });
     const protocol = `xai-client-secret.${credentials.ephemeral_token}`;
     this._ws = new WebSocket(
-      `wss://api.x.ai/v1/realtime?model=${encodeURIComponent(credentials.model)}`,
+      `wss://api.x.ai/v1/realtime?model=${encodeURIComponent(credentials.requested_model)}`,
       [protocol]
     );
 
@@ -127,6 +134,7 @@ export class XAIWebSocketAdapter {
 
     this._audioContext = new AudioContext({ sampleRate: 24000 });
     await this._audioContext.resume();
+    if (!this._audioContext) throw new Error("ended_before_capture");   // end() ran meanwhile and released everything
     if (this._audioContext.state !== "running") {
       throw new Error(`audio_context_${this._audioContext.state}`);
     }
@@ -250,10 +258,11 @@ export class XAIWebSocketAdapter {
         this._maybeMarkConnected();
         break;
       case "input_audio_buffer.speech_started":
-        // Manual barge-in: xAI's WebSocket transport does not
-        // auto-truncate playback the way OpenAI's WebRTC transport does
-        // (Section 9/11) -- stop immediately and let the server's
-        // response.cancelled (if sent) or a fresh response supersede it.
+        // Manual barge-in (Section 9/11): stop what is queued, and drop what
+        // still arrives of the replies under way. A reply already done keeps
+        // no mark: all its audio is here, and _stopPlayback() stops it.
+        if (this._replying) this._cut.add(this._responseId);
+        for (const [id, r] of this._responses) if (id && !r.done) this._cut.add(id);
         this._stopPlayback();
         this._emit("speech_started", {});
         this._emit("interrupted", {});
@@ -263,6 +272,8 @@ export class XAIWebSocketAdapter {
         break;
       case "response.created":
         this._responseId = event.response?.id || null;
+        this._replying = true;
+        this._cut.delete(null);      // a new reply without an id is not the one he spoke over
         this._emit("response_started", { response_id: this._responseId });
         break;
       // Spec 165 §5.1: the owner input item a response answers (if xAI sends this OpenAI-shaped event; not verified).
@@ -270,6 +281,7 @@ export class XAIWebSocketAdapter {
         this._emit("input_item", { item_id: event.item_id || null });
         break;
       case "response.output_audio.delta":
+        if (this._cut.has(event.response_id || this._responseId)) break;
         // The v3 fix round (review M2): each response's first audio, for a host that counts a question from it. Nothing
         // listens unless a host passes onAudioStarted to the controller; German and Portuguese do not.
         if (event.response_id && event.response_id !== this._sounding) {
@@ -280,6 +292,7 @@ export class XAIWebSocketAdapter {
         this._emit("assistant_started", {});
         break;
       case "response.done":
+        if (!event.response?.id || event.response.id === this._responseId) this._replying = false;
         // Spec 165 §5.1 (C2 by construction): the response's end and how it ended, before its function calls are passed on.
         this._emit("response_done", { response_id: event.response?.id || this._responseId || null, status: event.response?.status || null });
         for (const item of event.response?.output || []) {
@@ -339,6 +352,7 @@ export class XAIWebSocketAdapter {
         const detail = event.error?.message || event.error?.code || JSON.stringify(event.error || event);
         this._emit(this._connected ? "recoverable_error" : "fatal_error", {
           reason: "provider_error",
+          code: event.error?.code || null,
           detail,
         });
         break;

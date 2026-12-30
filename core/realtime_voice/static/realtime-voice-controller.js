@@ -5,8 +5,9 @@
  * scenes/voices/save callbacks, never their own copy of this session loop.
  *
  * State machine (Section 11):
- *   idle -> requesting_mic -> connecting -> active
- *        -> reconnecting -> ending -> ended
+ *   idle -> requesting_mic -> connecting -> active -> ending -> ended
+ *   There is no reconnecting state: a provider error or a lost line ends the call, and a host that wants to go on starts a
+ *   new one (MC's walk does).
  *
  * Usage from a domain page:
  *   import { RealtimeVoiceController } from "/static/realtime-voice/realtime-voice-controller.js";
@@ -16,7 +17,7 @@
  *     onWarning(elapsedSeconds) { ... },
  *     onStop(elapsedSeconds) { ... },
  *     onFatalError(info) { ... },
- *     onFinalize(result) { ... },   // {turns, partial, partial_reason, provider, model, session_id}
+ *     onFinalize(result) { ... },   // {turns, partial, partial_reason, provider, model, session_id}; model: as served
  *   });
  *   await controller.startSession({provider, persona, scene, learner_name});
  *   controller.endSession("user_ended");
@@ -28,8 +29,8 @@
 // for each response's first audio (audio_started; the v3 fix round, review M2), and OpenAI's for the page's lines as system
 // items (the v3 live check, fault 1): new keys so browsers fetch them (Spec 165 §4.3, §5.1, §5.3; review FR N3, V R2-M1;
 // v0.3 G3; the C2 binding pass).
-import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261205-stall1";
-import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261107-context1";
+import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261230-voice1";
+import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261230-voice1";
 
 // Keeps the phone's screen on while a voice call is live (owner's walk tests, 4 Dec 2026: on an iPhone a sleeping screen
 // suspends the page, the microphone stops and the call is lost; only the MC walk held a wake lock, and production's
@@ -58,7 +59,7 @@ function onVisibleAwake() {
 const ScreenAwake = {
   // Called with every controller state: held from connecting to the end of the call, released when it ends.
   follow(state) {
-    if (["requesting_mic", "connecting", "active", "reconnecting"].includes(state)) this.hold();
+    if (["requesting_mic", "connecting", "active"].includes(state)) this.hold();
     else if (["ending", "ended", "idle"].includes(state)) this.release();
   },
   hold() {
@@ -126,6 +127,9 @@ const BENIGN_PROVIDER_ERRORS = new Set([
   "response_cancel_not_active",
   "input_audio_buffer_commit_empty",
 ]);
+// What a transport may still report after its call has ended (a microphone answer, a socket closed while opening): dropped,
+// so an ended call never reads as connected, is never finalized twice, and says no late error.
+const DROPPED_ONCE_ENDED = new Set(["connected", "recoverable_error", "fatal_error"]);
 
 /** Mean token probability, 0 to 1. Matches core/realtime_voice/command_gate.py score_from_logprobs. */
 export function scoreFromLogprobs(rows) {
@@ -279,7 +283,6 @@ export class RealtimeVoiceController {
     this._provider = null;
     this._model = null;
     this._sessionId = null;
-    this._reconnectAttempted = false;
   }
 
   _setState(state) {
@@ -305,7 +308,7 @@ export class RealtimeVoiceController {
     let resp;
     try {
       resp = this._managedBootstrap ? {
-        ok: true, json: async () => ({provider: "openai", model: "gpt-realtime-2.1", warning_minutes: 13, max_minutes: 15}),
+        ok: true, json: async () => ({provider: "openai", served_model: "gpt-realtime-2.1", warning_minutes: 13, max_minutes: 15}),
       } : await fetch(this._bootstrapUrl, {
         method: "POST",
         // A host that guards its bootstrap (MC on the Guild: CSRF, record mode) passes requestHeaders and names
@@ -316,27 +319,29 @@ export class RealtimeVoiceController {
       });
     } catch (err) {
       bound?.clear();
+      if (generation !== this._generation) return;      // ended meanwhile: finalized once already, and nothing more to say
       this._setState("idle");
       this._onFatalError({ reason: "bootstrap_network_error", detail: String(err) });
       return;
     }
     if (!resp.ok) {
+      if (generation !== this._generation) { bound?.clear(); return; }
       this._setState("idle");
       const body = await resp.json().catch(() => ({}));
       bound?.clear();
+      if (generation !== this._generation) return;
       this._onFatalError({ reason: "bootstrap_rejected", status: resp.status, detail: body.error });
       return;
     }
     const bootstrap = bound ? await bound.read(resp) : await resp.json();
     if (bound && bootstrap === null) return;          // the bound passed while the answer was read: said already
-    // A direct start ended while its bootstrap was in flight (Gate 2 Q S3: endSession advanced the generation): it never
-    // builds an adapter, connects or takes the microphone. The host is told the session it was given, so it ends it there.
-    if (this._pageResponses && generation !== this._generation) {
-      if (bootstrap && bootstrap.voice_session_id) this._onSessionInfo({ provider: bootstrap.provider, model: bootstrap.model,
+    // A start ended while its bootstrap was in flight (Gate 2 Q S3: endSession advanced the generation): it never builds an
+    // adapter, connects or takes the microphone. The host is told the session it was given, so it ends it there.
+    if (generation !== this._generation) {
+      if (bootstrap && bootstrap.voice_session_id) this._onSessionInfo({ provider: bootstrap.provider, model: bootstrap.served_model,
         voice_session_id: bootstrap.voice_session_id, voice_notices: [] });
       return;
     }
-    if (generation !== this._generation) return;
     if (this._managedBootstrap) {
       bootstrap.isCurrent = () => generation === this._generation;
       bootstrap.exchangeSdp = async sdp => {
@@ -368,18 +373,18 @@ export class RealtimeVoiceController {
       };
     }
     this._provider = bootstrap.provider;
-    this._model = bootstrap.model;
+    this._model = bootstrap.served_model;       // for the record: what the provider named, or "unknown"
     this._owned = this._pageResponses && bootstrap.page_responses === true;
-    // A direct start (pageResponses) ended while its adapter still waits for the microphone permission (Gate 2 V S2): once
-    // the request resolves, the adapter asks isCurrent(), stops every track it was given and connects nothing.
-    if (this._pageResponses && !this._managedBootstrap) {
+    // A start ended while its adapter still waits for the microphone permission (Gate 2 V S2) or opens its transport: at
+    // each step the adapter asks isCurrent(), stops every track it was given and connects nothing.
+    if (!this._managedBootstrap) {
       bootstrap.isCurrent = () => generation === this._generation && !["ending", "ended"].includes(this._state);
     }
     this._sessionId = bootstrap.voice_session_id || (this._managedBootstrap ? null : `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     this._warningMinutes = bootstrap.warning_minutes;
     this._maxMinutes = bootstrap.max_minutes;
     // Optional, host-owned: what the bootstrap said about this session (MC shows its voice notices). Never the credential.
-    this._onSessionInfo({provider: bootstrap.provider, model: bootstrap.model, voice_session_id: bootstrap.voice_session_id || null,
+    this._onSessionInfo({provider: bootstrap.provider, model: bootstrap.served_model, voice_session_id: bootstrap.voice_session_id || null,
       voice_notices: Array.isArray(bootstrap.voice_notices) ? bootstrap.voice_notices.slice() : []});
 
     this._adapter = bootstrap.provider === "openai" ? new OpenAIWebRTCAdapter() : new XAIWebSocketAdapter();
@@ -405,6 +410,7 @@ export class RealtimeVoiceController {
     const adapter = this._adapter, generation = this._generation;
     const on = (name, handler) => adapter.on(name, event => {
       if (this._managedBootstrap && generation !== this._generation) return;
+      if (DROPPED_ONCE_ENDED.has(name) && (generation !== this._generation || ["ending", "ended"].includes(this._state))) return;
       handler(event);
     });
     // The page's own responses (Spec 165 §5.1), first, so a host asking inputOf() from any callback below sees them current.
@@ -500,7 +506,7 @@ export class RealtimeVoiceController {
       this._lastUsage = usage;
     });
     on("recoverable_error", (info) => {
-      this._attemptReconnectOrEndVisibly(info);
+      this._endOnProviderError(info);
     });
     on("fatal_error", (info) => {
       if (this._managedBootstrap) {
@@ -639,7 +645,7 @@ export class RealtimeVoiceController {
    *  For the direct page (v3); German and Portuguese do not call it. */
   ownsResponses() { return this._owned; }
 
-  /** The session's state (idle, requesting_mic, connecting, active, reconnecting, ending, ended). For a host page (Spec 165
+  /** The session's state (idle, requesting_mic, connecting, active, ending, ended). For a host page (Spec 165
    *  §4.3), so it never reads a private field; German and Portuguese do not call it. */
   state() { return this._state; }
 
@@ -1042,6 +1048,7 @@ export class RealtimeVoiceController {
         try { return await resp.json(); }
         catch (err) {
           if (!abort.signal.aborted) throw err;
+          if (["ending", "ended"].includes(this._state)) return null;
           this._setState("idle");
           this._onFatalError({ reason: "bootstrap_network_error", detail: "the server did not answer in time" });
           return null;
@@ -1091,9 +1098,9 @@ export class RealtimeVoiceController {
   endSession(reason) {
     if(this._managedBootstrap&&this._endingPromise)return this._endingPromise;
     if(this._state==="ending"||this._state==="ended")return;
-    // Legacy German/PT flow remains synchronous and otherwise unchanged.
+    // Without a managed bootstrap (German, Portuguese, the direct page, MC's walk) End stays synchronous.
     if(!this._managedBootstrap){
-      if(this._pageResponses)++this._generation;   // a direct-path end also stops a start still in flight (Gate 2 Q S3)
+      ++this._generation;                          // also stops a start still in flight, at any point (Gate 2 Q S3)
       this._setState("ending");this._adapter?.end(reason);this._finalizeAndEnd(reason);return;
     }
     const adapter=this._adapter,sessionId=this._sessionId,creating=this._managedCreate;
@@ -1131,34 +1138,24 @@ export class RealtimeVoiceController {
     return this._endingPromise;
   }
 
-  _attemptReconnectOrEndVisibly(info) {
+  // A provider error ends the call at once: transport and microphone released, what was said kept, one finalize. There is no
+  // retry here, and no state that claims one: a page offers a new start, and MC's walk makes a new call itself.
+  _endOnProviderError(info) {
     if (this._managedBootstrap) {
       this.endSession("provider_control_error");
       this._onFatalError({reason: "provider_control_error", detail: "Voice stopped; start a new session after its outcome is known."});
       return;
     }
+    // One utterance the provider could not transcribe (noise, a cough) is not a broken session: the call goes on, and the page
+    // is told, so it can say those words were not taken down.
+    if (info?.reason === "input_transcription_failed") { this._onInputState("not_transcribed"); return; }
     // Notices a healthy session also sees, such as interrupting when nothing is playing: never an ending or an error.
-    if (BENIGN_PROVIDER_ERRORS.has(info?.detail?.code) || BENIGN_PROVIDER_ERRORS.has(info?.detail?.type)) return;
-    // Section 11: one automatic reconnect attempt is allowed only before
-    // meaningful state would be lost. Kept conservative for this release
-    // -- one attempt, then end visibly and preserve the partial transcript
-    // rather than loop.
+    if ([info?.code, info?.detail?.code, info?.detail?.type].some((code) => BENIGN_PROVIDER_ERRORS.has(code))) return;
     // OpenAI hands over its error object, xAI a string: the page gets words either way.
     const raw = info?.detail, words = raw && typeof raw === "object" ? raw.message || raw.code || JSON.stringify(raw) : raw;
     const error = {reason: info?.reason || raw?.code || "provider_error", detail: words || ""};
-    if (this._reconnectAttempted) {
-      if (this._onProviderError) this._onProviderError(error);
-      this.endSession("recoverable_error_no_retry");        // releases the microphone too, never left open behind "ended"
-      return;
-    }
-    this._reconnectAttempted = true;
-    this._setState("reconnecting");
     if (this._onProviderError) this._onProviderError(error);
-    // Actual reconnect (re-running startSession with the same params) is
-    // the domain page's responsibility to trigger via onStateChange
-    // observing "reconnecting" and offering the user "Reconnect" / "Start
-    // a new session" (Section 11) -- the controller does not silently
-    // retry on its own, matching "end visibly... offer Reconnect."
+    this.endSession("recoverable_error_no_retry");
   }
 
   _finalizeAndEnd(reason) {

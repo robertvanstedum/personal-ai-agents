@@ -19,7 +19,7 @@ def test_legacy_openai_and_xai_connect_failure_cleanup_and_success():
 
 
 def test_a_provider_side_end_releases_the_microphone_and_an_error_is_said_on_openai_and_xai():
-    """PR #274: on German and Portuguese's path, a provider close or a second provider error ended the page but left the
+    """PR #274: on German and Portuguese's path, a provider close or a provider error ended the page but left the
     microphone open. Runs the real controller and the real adapters; only connect is synthetic."""
     node = shutil.which("node")
     if node is None:

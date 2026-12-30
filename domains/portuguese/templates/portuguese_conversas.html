@@ -1716,7 +1716,7 @@ document.getElementById('advance-modal').addEventListener('click', e => {
 // Reads current persona/scene from the DOM rather than this page's own
 // script-level state above -- decoupled on purpose, so this beta wiring
 // can't accidentally break the existing session flow's state.
-import { RealtimeVoiceController } from "./static/realtime-voice/realtime-voice-controller.js?v=20261205-stall1";
+import { RealtimeVoiceController } from "./static/realtime-voice/realtime-voice-controller.js?v=20261230-voice1";
 
 const startBtn = document.getElementById('realtime-voice-start-btn');
 const endBtn = document.getElementById('realtime-voice-end-btn');
@@ -1734,11 +1734,14 @@ function setStatus(text) {
 }
 
 async function finalizeAndSave(result) {
-  setStatus(
-    result.partial
-      ? `Sessão encerrada (parcial: ${result.partial_reason === 'recoverable_error_no_retry' && providerError ? providerError : result.partial_reason}). Preparando transcrição…`
+  // A provider error ended the call: every line below keeps saying so, since the last one is what the learner reads.
+  const why = result.partial_reason === 'recoverable_error_no_retry' && providerError
+    ? `Erro do provedor: ${providerError}. A conversa foi encerrada e não será reconectada. ` : '';
+  setStatus(why + (
+    result.partial && !why
+      ? `Sessão encerrada (parcial: ${result.partial_reason}). Preparando transcrição…`
       : 'Sessão encerrada. Preparando transcrição…'
-  );
+  ));
   const personaEl = document.querySelector('.persona-list-item.active');
   const sceneEl = document.querySelector('.scene-btn.active');
   const personaName = personaEl ? personaEl.dataset.name : 'Persona';
@@ -1754,7 +1757,7 @@ async function finalizeAndSave(result) {
     if (transcriptEl) transcriptEl.textContent = transcriptText || 'Nenhuma transcrição recebida.';
     if (transcriptWrap) transcriptWrap.style.display = '';
     setStatus(
-      'Transcrição incompleta: sua fala ou a fala da persona não foi capturada. '
+      why + 'Transcrição incompleta: sua fala ou a fala da persona não foi capturada. '
       + 'A sessão não foi analisada.'
     );
     return;
@@ -1775,7 +1778,7 @@ async function finalizeAndSave(result) {
       feedbackData: null,
     },
   }));
-  setStatus('Transcrição pronta. “Analisar” salva a sessão; ✕ descarta.');
+  setStatus(why + 'Transcrição pronta. “Analisar” salva a sessão; ✕ descarta.');
 }
 
 startBtn?.addEventListener('click', async () => {
@@ -1810,6 +1813,7 @@ startBtn?.addEventListener('click', async () => {
         speech_started: 'Ouvindo você …',
         speech_stopped: 'Processando sua resposta …',
         understood: 'Entendido — respondendo …',
+        not_transcribed: 'Suas últimas palavras não foram captadas. A conversa continua.',
       };
       setStatus(labels[state] || `Status: ${state}`);
     },
@@ -1824,7 +1828,6 @@ startBtn?.addEventListener('click', async () => {
     },
     onProviderError(info) {
       providerError = info.detail || info.reason;
-      setStatus(`Erro do provedor: ${providerError}. A reconexão não é automática. Se a conversa não continuar, encerre a sessão e comece de novo.`);
     },
     // A late finalize from an earlier controller must not land in this
     // session's view (#474).
@@ -1843,6 +1846,8 @@ startBtn?.addEventListener('click', async () => {
 endBtn?.addEventListener('click', () => {
   controller?.endSession('user_ended');
 });
+// Leaving the page ends the call at any point, also while it is still connecting.
+window.addEventListener('pagehide', () => controller?.endSession('page_closed'));
 </script>
 {% endif %}
 {% endblock %}

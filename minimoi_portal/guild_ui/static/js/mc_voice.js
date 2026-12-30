@@ -322,7 +322,7 @@ export function initMcVoice(page) {
     try {
       const { startMcWalk } = await import('./mc_voice_walk.js');
       if (!current()) return;
-      controller = await startMcWalk({
+      const call = await startMcWalk({
         api, headers, current,
         say: (text) => { if (current()) say(text); },
         setPhase: (phase) => { if (current()) setPhase(phase); },
@@ -332,6 +332,8 @@ export function initMcVoice(page) {
         onLost: () => { if (current()) stop('connection_lost', { quiet: true }); },   // 4 Dec: gave up reconnecting
         quiet: quietCheck,                                                         // #799: asks after a long quiet, then ends
       });
+      if (!current()) { call.stop('user_ended'); return; }        // ended while it was starting: nothing stays open
+      controller = call;
     } catch (e) {
       if (current()) { stop('failed', { quiet: true }); say(`Voice could not start${e && e.message ? `: ${e.message}` : ''}. Typing still works.`, { loud: true, error: true }); }
     } finally {

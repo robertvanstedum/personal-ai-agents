@@ -169,6 +169,9 @@ export function initPartnerMenu({ root, settingsUrl, request, conversationId = (
     if (r && r.status === 409) await load();                              // changed elsewhere, or withdrawn: show it as it is now
   }
 
+  // A voice start refused because this page's Voice is stale (direct-voice-session.js) asks for the saved choice again.
+  (root.ownerDocument || document).addEventListener?.('partner:settings-stale', () => load());
+
   model.addEventListener('change', () => saveModel({ model: model.value || null, model_revision: shown.model_revision },
     MODEL_APPLIES, MODEL_NOT_CHANGED));
   defaultSet.addEventListener('click', () => saveModel({ default_model: model.value,

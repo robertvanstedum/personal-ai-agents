@@ -70,7 +70,10 @@ export class OpenAIWebRTCAdapter {
   }
 
   async connect(credentials) {
-    // credentials: {client_secret, model} from the bootstrap response.
+    // credentials: {client_secret} from the bootstrap response; the secret is already bound to the model asked for.
+    // isCurrent, from the controller: false once the call has ended. Asked after every wait below, so a start that was
+    // ended releases the microphone and opens nothing.
+    const current = () => !credentials.isCurrent || credentials.isCurrent();
     this._remoteAudioEl = document.createElement("audio");
     this._remoteAudioEl.autoplay = true;
 
@@ -92,7 +95,7 @@ export class OpenAIWebRTCAdapter {
       this._emit("fatal_error", { reason: "microphone_denied", detail: String(err) });
       return;
     }
-    if (credentials.isCurrent && !credentials.isCurrent()) {
+    if (!current()) {
       for (const track of this._micStream.getTracks()) track.stop();
       return;
     }
@@ -107,6 +110,7 @@ export class OpenAIWebRTCAdapter {
 
     const offer = await this._pc.createOffer();
     await this._pc.setLocalDescription(offer);
+    if (!current()) return;
 
     let resp;
     try {
@@ -114,10 +118,9 @@ export class OpenAIWebRTCAdapter {
       // and model. The GA WebRTC contract accepts the SDP at this URL without
       // a model query parameter.
       if (credentials.exchangeSdp) {
-        if (credentials.isCurrent && !credentials.isCurrent()) return;
         const answer = await credentials.exchangeSdp(offer.sdp);
         this._emit("session_identity", {session_id: answer.session_id});
-        if (credentials.isCurrent && !credentials.isCurrent()) {
+        if (!current()) {
           this.end("stale_connection");
           return;
         }
@@ -142,11 +145,13 @@ export class OpenAIWebRTCAdapter {
       this._emit("fatal_error", { reason: "network", detail: String(err) });
       return;
     }
+    if (!current()) return;
     if (!resp.ok) {
       this._emit("fatal_error", { reason: "provider_rejected", detail: `HTTP ${resp.status}` });
       return;
     }
     const answerSdp = await resp.text();
+    if (!current()) return;
     await this._pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
   }
 

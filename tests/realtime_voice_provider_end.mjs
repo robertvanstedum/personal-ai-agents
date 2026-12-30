@@ -30,7 +30,7 @@ globalThis.clearInterval = () => {};
 
 async function session(provider) {
   stops = 0;
-  globalThis.bootstrap = {provider, model: 'synthetic', warning_minutes: 20, max_minutes: 30, session_config: {}};
+  globalThis.bootstrap = {provider, served_model: 'synthetic', warning_minutes: 20, max_minutes: 30, session_config: {}};
   const seen = {states: [], finals: [], fatals: [], errors: []};
   const controller = new Controller({
     bootstrapUrl: '/synthetic',
@@ -60,15 +60,16 @@ for (const provider of ['openai', 'xai']) {
     assert.equal(seen.finals.length, 1);
     n++;
   }
-  // One provider error leaves the session up; a second ends it and releases the microphone.
+  // One provider error ends the session, releases the microphone and never shows "reconnecting": nothing reconnects.
   {
     const {controller, seen, adapter} = await session(provider);
     adapter._emit('recoverable_error', {reason: 'provider_error', detail: 'first'});
-    assert.equal(controller._state, 'reconnecting');
-    assert.equal(stops, 0, `${provider}: one error keeps the microphone`);
-    adapter._emit('recoverable_error', {reason: 'provider_error', detail: 'second'});
     assert.equal(controller._state, 'ended');
-    assert.equal(stops, 1, `${provider}: a second error releases the microphone`);
+    assert.ok(!seen.states.includes('reconnecting'));
+    assert.equal(stops, 1, `${provider}: an error releases the microphone`);
+    adapter._emit('recoverable_error', {reason: 'provider_error', detail: 'second'});    // a late one changes nothing
+    assert.equal(stops, 1);
+    assert.equal(seen.errors.length, 1);
     assert.equal(seen.finals.length, 1);
     assert.equal(seen.finals[0].partial_reason, 'recoverable_error_no_retry');
     n++;
@@ -95,29 +96,32 @@ for (const provider of ['openai', 'xai']) {
     n++;
   }
 }
-// A provider error reaches the page in words, after the state it would otherwise overwrite; each adapter's own shape.
+// A provider error reaches the page in words before the call ends, so its result can say why; each adapter's own shape.
 {
   const {seen, adapter} = await session('openai');
   adapter._emit('recoverable_error', {detail: {code: 'server_error', message: 'The server had an error'}});
-  assert.deepEqual(seen.errors, [{reason: 'server_error', detail: 'The server had an error', state: 'reconnecting'}]);
-  adapter._emit('recoverable_error', {detail: {code: 'only_a_code'}});
-  assert.equal(seen.errors[1].detail, 'only_a_code');
+  assert.deepEqual(seen.errors, [{reason: 'server_error', detail: 'The server had an error', state: 'active'}]);
+  const bare = await session('openai');
+  bare.adapter._emit('recoverable_error', {detail: {code: 'only_a_code'}});
+  assert.equal(bare.seen.errors[0].detail, 'only_a_code');
   n++;
 }
 {
   const {seen, adapter} = await session('xai');
   adapter._emit('recoverable_error', {reason: 'provider_error', detail: 'Grok said no'});
-  assert.deepEqual(seen.errors, [{reason: 'provider_error', detail: 'Grok said no', state: 'reconnecting'}]);
+  assert.deepEqual(seen.errors, [{reason: 'provider_error', detail: 'Grok said no', state: 'active'}]);
   n++;
 }
-// A host that passes no callback sees what it saw.
+// A host that passes no callback hears the end alone.
 {
   stops = 0;
   const states = [];
   const controller = new Controller({bootstrapUrl: '/synthetic', onStateChange: s => states.push(s)});
   await controller.startSession({provider: 'xai', persona: 'p', scene: 's'});
   adapter._emit('recoverable_error', {reason: 'provider_error', detail: 'x'});
-  assert.equal(controller._state, 'reconnecting');
+  assert.equal(controller._state, 'ended');
+  assert.equal(stops, 1);
+  assert.deepEqual(states.slice(-2), ['ending', 'ended']);
   n++;
 }
 // Interrupting when nothing is playing is a notice, not a fault: twice must not hang up, and no error is shown.
@@ -130,6 +134,10 @@ for (const provider of ['openai', 'xai']) {
   for (let i = 0; i < 2; i++) adapter._emit('recoverable_error', {reason: 'provider_error', detail: {code: 'response_cancel_not_active'}});
   assert.equal(controller._state, before);
   assert.equal(stops, 0);
+  // xAI hands its words as a string and the code beside them.
+  adapter._connected = true;                       // as its own connect leaves it
+  adapter._handleServerEvent({type: 'error', error: {code: 'response_cancel_not_active', message: 'nothing to cancel'}});
+  assert.equal(controller._state, before);
   assert.deepEqual(errors, []);
   n++;
 }

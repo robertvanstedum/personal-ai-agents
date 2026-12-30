@@ -46,6 +46,10 @@ def mint_ephemeral_credential(
     the browser does not construct it) -- the ephemeral token itself never
     exposes the long-lived XAI_API_KEY.
 
+    ``requested_model`` is what the browser connects with: always a real id.
+    ``served_model`` is for the record: the model the token answer names, or
+    "unknown" where it names none. Never connect with it.
+
     ``transcription_language`` None (a bilingual card, Spec 165 D19): no
     language hint is sent, so xAI transcribes the language spoken (its
     behaviour without a hint is not verified; A4's scripts check it).
@@ -99,6 +103,7 @@ def mint_ephemeral_credential(
         "provider": "xai",
         "ephemeral_token": token,
         "expires_after_seconds": _TOKEN_EXPIRES_AFTER_SECONDS,
-        "model": served,
+        "requested_model": _DEFAULT_MODEL,
+        "served_model": served,
         "session_config": session_config,
     }

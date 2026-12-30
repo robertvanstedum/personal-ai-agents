@@ -92,6 +92,18 @@ function walk() {
   assert.equal(posts.filter((p) => p.url.endsWith('/walk/end')).length, 4, 'every dropped call is kept');
 }
 
+// End pressed while a reconnect is still starting: the session the server had just opened is ended there, and is not used.
+{
+  globalThis.__controllers.length = 0; posts.length = 0;
+  const w = walk();
+  const handle = await w.started;
+  handle.stop('user_ended');
+  posts.length = 0;
+  globalThis.__controllers[0].hooks.onSessionInfo({ voice_session_id: 'vs-late' });
+  await settle();
+  assert.deepEqual(posts.filter((p) => p.url.endsWith('/walk/end')).map((p) => p.body.session), ['vs-late']);
+}
+
 globalThis.setTimeout = realTimeout;
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('walk rejoin: a dropped call is kept and reconnected in the same conversation, End is never a drop, three drops then stop; no provider or microphone.');
