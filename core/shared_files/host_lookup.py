@@ -1,5 +1,6 @@
 """Offline host adapter. Use only sealed host headers, a private dev call
 journal shared by workers, and a trusted synchronous local delivery callback.
+See specs/partner-recall-p2.md for CoS access to the record of builder work.
 """
 from contextlib import contextmanager
 from dataclasses import replace
@@ -110,8 +111,7 @@ def _lookup(adapter, actor, binding, chat, resolve, private_owner, admit, hold,
         return deliver(binding, result)
 
 
-def cos_lookup(adapter, store, sealed, private_owner, limit, arguments, *,
-               calls, deliver, snapshots=None, clock=None, max_age=None, working=None):
+def _cos_identity(store, sealed):
     if backend_session is None:
         raise PermissionError
     headers = dict(sealed)
@@ -133,6 +133,36 @@ def cos_lookup(adapter, store, sealed, private_owner, limit, arguments, *,
         raise PermissionError
 
     identity = {key: headers[key] for key in ('tool_call_id','instance_id','session_user')}
+
+    return bound, chat, resolve, identity
+
+
+def cos_record_lookup(store, sealed, limit, calls, read):
+    """Admit one record read against the shared lookup quota. Only return it to the same live owner turn.
+
+    The host supplies the read operation. No file grant is inferred and the record filters by reader itself.
+    """
+    bound, chat, resolve, identity = _cos_identity(store, sealed)
+    if bound.environment not in ("dev", "prod") or type(chat) is not str or not chat.strip():
+        raise PermissionError
+    calls.claim("CoS", bound.turn_id, identity["tool_call_id"])
+    store.admit(bound, tool="minimoi_shared_lookup", limit=limit, **identity)
+    # Only a deliverable list may advance the partner's place. Search has no such effect.
+    on_delivery = []
+    result = read(on_delivery)
+    with store.hold_live(bound, **identity):
+        if resolve() != bound:
+            raise PermissionError
+        for hand in on_delivery:
+            hand()
+        return result
+
+
+def cos_lookup(adapter, store, sealed, private_owner, limit, arguments, *,
+               calls, deliver, snapshots=None, clock=None, max_age=None, working=None):
+    """Use the caller's bound private conversation for the existing file and snapshot grants."""
+    bound, chat, resolve, identity = _cos_identity(store, sealed)
+    headers = dict(sealed)
 
     def admit():
         store.admit(bound, tool='minimoi_shared_lookup', limit=limit, **identity)

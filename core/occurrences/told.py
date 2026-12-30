@@ -1,6 +1,6 @@
 """What a partner is handed at the start of a turn: what happened since it last read.
 
-Spec v0.2 section 6. The words here are fixed; everything a source wrote is quoted on one line as data. Four things
+See specs/partner-request-evidence-p2.md for exchange guidance. Spec v0.2 section 6. The words here are fixed; everything a source wrote is quoted on one line as data. Four things
 stay apart: a row arrived (the record), was handed (this module, once the turn is answered), was opened (reading.py),
 was acted on (not here). When more arrived than fits, the count that was not shown is said, and nothing unseen is
 marked as handed.
@@ -68,12 +68,17 @@ def _times(row, now) -> str:
 def _quoted(row, room=EXCERPT) -> str:
     words, cut = said(row["excerpt"], room)
     if not words:
+        if not row["whole"]:
+            return " (no visible preview, ending unverified)"
+        if row["body_chars"] and row["source"] != "file":
+            return " (no visible preview, open the original)"
         return ""
     whole = row["body_chars"]
     if not row["whole"]:
-        mark = f"first {len(words)} of {whole} characters; the original was longer than this record could take"
-    elif cut or whole > len(row["excerpt"] or ""):
-        mark = f"first {len(words)} of {whole} characters"
+        mark = "preview only, ending unverified"
+    elif cut or words != row["excerpt"] or whole != len(words):
+        # Flattening whitespace and removing platform-like delimiters changes the text.
+        mark = f"excerpt of {whole} characters"
     else:
         mark = "whole"
     return f": “{words}” ({mark})"
@@ -125,6 +130,9 @@ def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
             order.append(key)
         groups.setdefault(key, []).append(r)
     lines, shown, files, used = [], [], 0, 0
+    advice = ("Open an exchange for related references. A receipt means pickup. A result can report a blocker. "
+              "Check what changed and propose the next step.")
+    has_exchange = False
     for key in order:
         group = groups[key]
         if key[0] == "file":
@@ -133,8 +141,21 @@ def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
             line = _file(group[0], now)
         else:
             line = _exchange(group, now) if key[0] == "exchange" else _note(group[0], now)
-        if used + len(line) > MAX_CHARS - 900 and lines:
+        reserve = len(advice) + 1 if has_exchange or key[0] == "exchange" else 0
+        # A long first exchange must leave space for its guidance. Only mark the rows that fit.
+        if not lines and key[0] == "exchange" and len(line) > MAX_CHARS - 900 - reserve:
+            low, high = 1, len(group)
+            while low + 1 < high:
+                middle = (low + high) // 2
+                if len(_exchange(group[:middle], now)) <= MAX_CHARS - 900 - reserve:
+                    low = middle
+                else:
+                    high = middle
+            group = group[:low]
+            line = _exchange(group, now)
+        if used + len(line) > MAX_CHARS - 900 - reserve and lines:
             break
+        has_exchange |= key[0] == "exchange"
         files += key[0] == "file"
         lines.append(line)
         shown += [r["no"] for r in group]
@@ -147,6 +168,8 @@ def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
     out = [HEAD, f"Read at {now:%H:%M} UTC on {now:%d %B %Y}. " + _presence(sources, now), *reversed(lines)]
     if left > 0:
         out.append(f"{left} more arrived and were not shown here, the oldest at {clock(waiting['oldest'], now)} UTC.")
+    if has_exchange:
+        out.append(advice)
     out += [HINTS[reader].format(ref=f"o-{shown[0]}" if shown else "o-1"), RULE, END[reader]]
     return "\n".join(out), shown
 

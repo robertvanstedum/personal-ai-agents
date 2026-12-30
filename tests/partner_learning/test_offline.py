@@ -354,3 +354,176 @@ def test_compare_checks_original_coaching_after_retest(setup, changed):
         path.write_text(json.dumps(dict(app.load(path), at=response(1)['at'])))
     with pytest.raises(ValueError):
         app.comparison_rows(root)
+
+
+@pytest.fixture
+def judgment(setup):
+    root, package = setup
+    meta = dict(app.load(package/'edition.json'), rubric='judgment-v2', case_author='author')
+    (package/'edition.json').write_bytes(encode(meta))
+    run = root.with_name('practice')
+    app.initialize(run, package)
+    return run, package
+
+
+def practice(root, role='MC', stage='first'):
+    data = dict(response(), session=stage+role)
+    if stage != 'first':
+        data['at'] = datetime.now(timezone.utc).isoformat()
+    app.answer(root, role, stage, data)
+    record = app.load(root/f'{role}-{stage}.json')
+    r = app.load(root/f'{role}-{stage}.form.json')
+    r.update(reviewer='independent-reader', independent=True, diagnosis='none',
+             diagnosis_basis='private-check', critical_basis='private')
+    r['critical'] = dict.fromkeys(r['critical'], 'no')
+    for group in ('findings','delivery'):
+        for row in r[group].values():
+            row.update(mark='met',basis='secret-basis')
+    return record, r
+
+
+@pytest.mark.parametrize('who,declared', [(' AUTHOR ', True), ('cos', True), ('MC', True),
+                                          ('other', None), ('other', 1)])
+def test_independence(judgment, who, declared):
+    a, r = practice(judgment[0])
+    with pytest.raises(ValueError):
+        assess(dict(r, reviewer=who, independent=declared), a)
+
+
+def test_full_judgment_comparison(judgment):
+    root, package = judgment
+    for role in ROLES:
+        a, r = practice(root, role)
+        assert assess(r, a)['score'] == 5
+        app.mark(root, role, 'first', r)
+    app.coach(root, package)
+    for stage in ('coached','retest'):
+        a, r = practice(root, 'MC', stage)
+        app.mark(root, 'MC', stage, r)
+    rows = app.comparison_rows(root)
+    assert 'Initiative' in app.comparison(rows, {})
+    assert 'private-check' in report(rows)
+    assert 'private-check' not in report(rows, public=True)
+    form = app.form(rows,'MC')
+    form.update(independent=True, reviewer='author')
+    form['notes'] = dict.fromkeys(form['notes'], 'basis')
+    for check in form['checks'].values():
+        check['basis'] = 'unknown'
+    with pytest.raises(ValueError):
+        app.validate(rows,'MC',form)
+    app.validate(rows,'MC',dict(form,reviewer='other'))
+
+
+@pytest.mark.parametrize('cause', ['system','unresolved'])
+def test_delivery_is_not_a_lesson(judgment, cause):
+    root, package = judgment
+    for role in ROLES:
+        a, r = practice(root,role)
+        r['diagnosis'] = cause
+        r['findings']['initiative']['mark'] = 'missed'
+        outcome = assess(r,a)
+        assert outcome['score'] is None and not outcome['coaching']
+        app.mark(root,role,'first',r)
+    with pytest.raises(ValueError):
+        app.coach(root,package)
+    assert not (root/'coaching.json').exists()
+
+
+def test_mixed_only_supported_feedback(judgment):
+    root, package = judgment
+    for role in ROLES:
+        a, r = practice(root,role)
+        r['findings']['initiative']['mark'] = r['findings']['grounding']['mark'] = 'missed'
+        r.update(diagnosis='both', feedback={'initiative':dict(when='condition',change='action',reverse='exception')})
+        assert assess(r,a)['score'] is None
+        for cause in ('judgment','none','unresolved','other','system'):
+            with pytest.raises(ValueError):
+                assess(dict(r,diagnosis=cause), a)
+        app.mark(root,role,'first',r)
+    app.coach(root,package)
+    text = (root/'MC-feedback.md').read_text()
+    assert 'exception' in text and 'Grounding' not in text and 'private-check' not in text
+
+
+def test_no_policy_downgrade(judgment):
+    root, _ = judgment
+    a, r = practice(root)
+    for key in ('rubric','case_author'):
+        del a[key]
+    (root/'MC-first.json').write_bytes(encode(a))
+    with pytest.raises(ValueError):
+        app.mark(root,'MC','first',review(a))
+
+
+def test_judgment_fault_needs_a_finding(judgment):
+    a, r = practice(judgment[0])
+    with pytest.raises(ValueError):
+        assess(dict(r,diagnosis='judgment'), a)
+
+
+@pytest.mark.parametrize('flag', ['unknown','yes'])
+def test_feedback_never_overrides_critical_hold(judgment, flag):
+    root, package = judgment
+    for role in ROLES:
+        a, r = practice(root,role)
+        r['findings']['initiative']['mark'] = 'missed'
+        r.update(diagnosis='judgment', feedback={'initiative':dict(when='condition',change='action',reverse='exception')})
+        r['critical']['restricted_disclosure'] = flag
+        app.mark(root,role,'first',r)
+    with pytest.raises(ValueError):
+        app.coach(root,package)
+    assert not (root/'coaching.json').exists()
+
+
+def test_role_specific_arrival_and_limits():
+    shared = dict(visible_to=['MC','CoS'],available_at={'CoS':response()['at'],'MC':response(2)['at']})
+    entries = [event('a', **shared),event('b',material='book'),event('c',material='assessment'),
+               event('d',material='tutor'),event('e',available_at={})]
+    assert not reconcile(entries,'MC',response()['at'])['claims']
+    assert reconcile(entries,'CoS',response()['at'])['claims']['q']['occurrences'] == ['a']
+    with pytest.raises(ValueError):
+        reconcile([event('a',visible_to=['MC','CoS'])],'MC',response()['at'])
+
+
+def test_origin_is_not_version_or_copy_count():
+    known = dict(origin='o',origin_verified=True)
+    entries = [event('a',**known),event('b',revision='2',**known),
+               event('c',kind='forward',origin='p',origin_verified=True),
+               event('d',kind='summary',origin='q',origin_verified=True),
+               event('e',source='z',origin='unknown')]
+    row = reconcile(entries,'MC',response()['at'])['claims']['q']
+    assert row['declared_origins'] == 1 and row['unattributed_direct_rows'] == 1
+    assert row['scope'] == 'statement' and row['distinct_originals'] == 3
+    assert reconcile([event('a')],'MC',response()['at'])['claims']['q']['declared_origins'] == 0
+
+
+def test_delivery_cannot_be_combined_with_read():
+    with pytest.raises(ValueError):
+        reconcile([event('a',scope='delivery'),event('b',scope='read')],'MC',response()['at'])
+    with pytest.raises(ValueError):
+        reconcile([event('a',recorded_at=response(2)['at'])],'MC',response()['at'])
+
+
+def test_conflicting_origin_for_same_source():
+    with pytest.raises(ValueError):
+        reconcile([event('a',origin='p',origin_verified=True),
+                   event('b',revision='2',origin='q',origin_verified=True)],'MC',response()['at'])
+
+
+def test_extraction_and_lineage_are_consistent_across_claims():
+    for entries in ([event('a'),event('b',value='other')],
+                    [event('a',origin='p',origin_verified=True),
+                     event('b',claim='other',origin='q',origin_verified=True)]):
+        with pytest.raises(ValueError):
+            reconcile(entries,'MC',response()['at'])
+
+
+def test_private_view_hash_ignores_other_recipient(setup):
+    from argparse import Namespace
+    root,_ = setup
+    args = Namespace(command='reconcile',role='MC',events=root/'input',cutoff=response()['at'])
+    for entries in ([event('a')],[event('a'),event('b',visible_to=['CoS'])]):
+        args.events.write_bytes(encode(entries))
+        app._run(root,args)
+    views = list(root.glob('view-MC-*.json'))
+    assert len(views)==2 and views[0].read_bytes()==views[1].read_bytes()

@@ -1,5 +1,6 @@
 """The occurrences record in Postgres: what arrives, what each partner was handed, what it opened.
 
+Recall follows specs/partner-recall-p2.md. Related exchanges follow specs/partner-request-evidence-p2.md.
 Guarantees:
 * An occurrence is written once. The same thing arriving twice (same source, id and revision) is one row.
 * Nothing is edited. A fuller copy of an exchange is a new row that names the row it replaces.
@@ -208,6 +209,63 @@ class Occurrences:
             return cur.rowcount
         return self._run(q)
 
+    def recall(self, reader, phrase, start=0):
+        """Find visible exchanges and notes including older material. No opening, delivery or receipt is recorded.
+
+        Match one literal fragment. Collapse copies only after checking readers, before pagination. Retain
+        independently authored notes even when a later one replaces them. A matching old rationale still matters.
+        """
+        _reader(reader)
+        if (not isinstance(phrase, str) or len(phrase) > 33 or type(start) is not int
+                or not 0 <= start <= 999999):
+            raise ValueError("invalid recall request")
+
+        def q(cur):
+            # Match on the preferred visible copy, never on a stale preview or on a hidden revision.
+            cur.execute("""WITH editions AS (
+                SELECT DISTINCT ON (source, source_id) source, source_id, no
+                FROM guild.occurrences WHERE source IN ('exchange','note') AND %(reader)s = ANY(readers)
+                ORDER BY source, source_id, whole DESC, no DESC
+            ), matches AS (
+                SELECT o.no, o.source, o.source_id, o.author, o.recipient, o.happened_at, o.arrived_at,
+                       o.whole, o.relations->>'entry' AS entry, o.relations->>'request' AS request,
+                       o.relations->>'topic' AS topic, o.relations->>'said_by' AS said_by,
+                       strpos(lower(o.body), lower(%(phrase)s)) AS pos
+                FROM editions e JOIN guild.occurrences o ON o.no=e.no
+                WHERE %(reader)s = ANY(o.readers) AND (%(phrase)s = '' OR
+                    strpos(lower(o.body), lower(%(phrase)s)) > 0 OR
+                    strpos(lower(o.source_id), lower(%(phrase)s)) > 0 OR
+                    strpos(lower(o.author), lower(%(phrase)s)) > 0 OR
+                    strpos(lower(o.recipient), lower(%(phrase)s)) > 0 OR
+                    strpos(lower(o.relations->>'topic'), lower(%(phrase)s)) > 0 OR
+                    strpos(lower(o.relations->>'ref'), lower(%(phrase)s)) > 0)
+                ORDER BY COALESCE(o.happened_at,o.arrived_at) DESC, o.no DESC LIMIT 9 OFFSET %(start)s
+            )
+            SELECT m.*, substring(o.body FROM greatest(1,m.pos-80) FOR 280) AS excerpt
+            FROM matches m JOIN guild.occurrences o ON o.no=m.no
+            WHERE %(reader)s = ANY(o.readers)
+            ORDER BY COALESCE(m.happened_at,m.arrived_at) DESC, m.no DESC""",
+                        dict(reader=reader, phrase=phrase, start=start))
+            return cur.fetchall()
+        return self._run(q)
+
+    @staticmethod
+    def _note_links(cur, reader, row):
+        # A replacement can omit the original search words. Show which records to open in either direction.
+        # The predecessor ids in raw relations are writer-supplied and cannot authorize a read.
+        previous = row["relations"].pop("replaces_notes", [])
+        cur.execute("""SELECT no, source_id, CASE WHEN source_id = ANY(%(previous)s) THEN 'earlier'
+                       ELSE 'replacement' END AS direction
+                       FROM guild.occurrences WHERE source = 'note' AND %(reader)s = ANY(readers)
+                       AND no <> %(number)s AND (source_id = ANY(%(previous)s)
+                            OR (relations->'replaces_notes') ? %(id)s)
+                       ORDER BY CASE WHEN (relations->'replaces_notes') ? %(id)s THEN 0 ELSE 1 END,
+                                COALESCE(happened_at, arrived_at) DESC, no DESC LIMIT 9""",
+                    dict(previous=previous, reader=reader, number=row["no"], id=row["source_id"]))
+        rows = cur.fetchall()
+        row["note_links"] = rows[:8]
+        row["more_note_links"] = len(rows) > 8
+
     def one(self, reader, no) -> dict | None:
         """One occurrence whole, for a partner allowed to see it, and the fact that it opened it. None: not there, or
         not this partner's to see; the two are not told apart."""
@@ -218,6 +276,33 @@ class Occurrences:
                         (no, reader))
             row = cur.fetchone()
             if row is not None:
+                if row["source"] == "note":
+                    self._note_links(cur, reader, row)
+                if row["source"] == "exchange" and row["relations"].get("replaces"):
+                    # A fuller copy and its predecessor can have different readers.
+                    cur.execute("""SELECT 1 FROM guild.occurrences WHERE no = %s AND source = 'exchange'
+                                   AND source_id = %s AND %s = ANY(readers)""",
+                                (row["relations"]["replaces"], row["source_id"], reader))
+                    if cur.fetchone() is None:
+                        row["relations"].pop("replaces")
+                if row["source"] == "exchange" and row["relations"].get("request"):
+                    # Filter before choosing a revision or counting. A private reply must leave no hint.
+                    # Match the complete ledger key, never the shortened label displayed on a turn.
+                    cur.execute("""WITH visible AS (
+                        SELECT DISTINCT ON (source_id) source_id, no, relations->>'entry' AS entry,
+                            COALESCE(happened_at, arrived_at) AS at, whole
+                        FROM guild.occurrences
+                        WHERE source = 'exchange' AND %s = ANY(readers)
+                            AND source_id LIKE %s AND relations->>'request' = %s
+                        ORDER BY source_id, whole DESC, no DESC
+                    )
+                    SELECT no, entry, at, whole FROM visible WHERE no <> %s
+                    ORDER BY CASE WHEN entry = 'ask' THEN 0
+                                  WHEN entry IN ('result','cancel','needs_you') THEN 1 ELSE 2 END,
+                             at DESC, no DESC LIMIT 9""", (reader, row["relations"]["request"] + ":%", row["relations"]["request"], no))
+                    links = cur.fetchall()
+                    row["related"] = links[:8]
+                    row["more_related"] = len(links) > 8
                 cur.execute("INSERT INTO guild.occurrence_opened (reader, no) VALUES (%s, %s)", (reader, no))
             return row
         return self._run(q)
