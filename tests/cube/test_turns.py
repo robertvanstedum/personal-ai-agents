@@ -21,13 +21,20 @@ class Hooks(unittest.TestCase):
     def test_the_records_block_is_found_inside_either_partners_state(self):
         from domains.cos.catch_up import Told as CosTold
         from minimoi_portal.guild_ui.api import _WithHappened
+        import inspect
+        takes_shared = "shared" in inspect.signature(_WithHappened).parameters   # the staging line's wrapper says so
+
+        def wrap(state, happened, shared=True):
+            return _WithHappened(state, happened, **({"shared": shared} if takes_shared else {}))
         block, agents = a_told(), SimpleNamespace(text="agents", mark=lambda: None)
         other = told.Told(None, "mc", "initiative evidence", [])                # the staging line nests one with no record
         cos = CosTold("x", lambda arrived: None)
         self.assertIsNone(turns.told_in(cos))
         cos.happened = block
-        for state in (block, _WithHappened(agents, block), _WithHappened(_WithHappened(agents, block), other), cos):
+        for state in (block, wrap(agents, block), wrap(wrap(agents, block), other, shared=False), cos):
             self.assertIs(turns.told_in(state), block)
+        if takes_shared:
+            self.assertIsNone(turns.told_in(wrap(agents, block, shared=False)))      # a test chat leaves no row
         self.assertIsNone(turns.told_in(None))
         self.assertIsNone(turns.told_in(agents))
 

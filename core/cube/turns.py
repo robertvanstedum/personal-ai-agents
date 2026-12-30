@@ -29,7 +29,8 @@ def told_in(state):
     """The record's own block inside a partner's turn state, or None. Only that one names a reader."""
     if getattr(state, "_reader", None) and getattr(state, "_record", None) is not None:
         return state
-    inner = [*getattr(state, "_parts", ()), getattr(state, "happened", None)]
+    # Master Craftsman's wrapper names its parts one way here and another on the staging line; Chief of Staff's says happened.
+    inner = [*getattr(state, "_parts", ()), *(getattr(state, name, None) for name in ("_state", "_happened", "happened"))]
     return next((found for part in inner if part is not None for found in [told_in(part)] if found), None)
 
 
