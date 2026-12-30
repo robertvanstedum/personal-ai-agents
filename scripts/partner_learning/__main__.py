@@ -12,7 +12,7 @@ import sqlite3
 import fcntl
 from datetime import datetime, timezone
 
-from . import competence, corrections, recovery, returns, trace, tutor, transfer
+from . import competence, corrections, effort, recovery, replica, returns, trace, tutor, transfer
 from .opening import opening
 from .continuity import comparison, form, validate
 from .assessment import ROLES, PHASES, template, required, assess, report, policy
@@ -383,6 +383,10 @@ def main():
     sub.add_argument("--include-reply", action="store_true")
     sub.add_argument("reference", type=Path)
     sub.add_argument("edition", type=Path)
+    sub = subs.add_parser("owner-effort", help="Compare authorised production days with matching decision mix")
+    sub.add_argument("input", type=Path)
+    sub.add_argument("--permitted", action="store_true", required=True)
+    subs.add_parser("replica-inventory", help="Check pinned roles and code for local installation assumptions")
     sub = subs.add_parser("answer-evidence", help="Check already captured returns and their sources privately")
     sub.add_argument("input", type=Path)
     sub.add_argument("--permitted", action="store_true", required=True,
@@ -548,6 +552,10 @@ def _run(root, args):
         view = opening(read(args.edition), args.role, reference, sheet, args.cutoff,
                        include_reply=args.include_reply, source=read(args.source) if args.source else None)
         save(root / f"opening-{args.role}-{stamp}.json", view)
+    elif args.command in ("owner-effort", "replica-inventory"):
+        data, summary = effort.review(read(args.input)) if args.command == "owner-effort" else replica.inspect()
+        save(root / f"{args.command}-{stamp}.json", data)
+        save(root / f"{args.command}-{stamp}.md", summary)
     elif args.command == "answer-evidence":
         data, summary = returns.review(read(args.input))
         save(root / f"returns-{stamp}.json", data)
