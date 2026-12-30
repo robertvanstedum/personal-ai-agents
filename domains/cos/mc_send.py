@@ -47,6 +47,9 @@ SCHEMA = "minimoi.cos.to_mc/3"  # whole words and a list of items; MC's side sti
 WORDS_MAX = 4000                 # what the notes table holds for an owner (sql/006). Over it nothing goes: his words are never cut
 ATTACH_MAX = 3000                # each attached item; a longer one is cut visibly
 LOOK_BACK = 6                    # earlier turns read to find what he means
+EXCHANGES_MAX = 3                # how many of them may go when his words lean on the chat (F11): one "thanks" in between lost the subject
+ATTACH_BUDGET = 8000             # bytes of attached text in all; an older exchange that does not fit stays out whole, and is told
+BODY_MAX = 15 * 1024             # the encoded delivery. MC's listener refuses a body over 16 KiB (services/mc_tools/listener.py)
 TIMEOUT_S = 10                   # the plugin allows a tool call 15 s
 REPLY_NOTE_MAX = 8000            # the stream note contract
 NOTE_PREFIX = "consult:mc-"      # MC's answers among a conversation's notes
@@ -99,6 +102,8 @@ LAST_WAS = {
 }
 TOO_LONG = (f"Nothing was sent: Robert's message is over {WORDS_MAX:,} characters, and his words are never cut. Ask him to shorten "
             "it or attach it in MC.")
+TOO_LARGE = ("Nothing was sent: Robert's message is too large to send whole once it is encoded, and his words are never cut. Ask him "
+             "to shorten it or attach it in MC.")
 OLDER_MC = ("Not sent. MC's side did not accept the delivery, so MC received nothing. This happens while a new version is being put "
             "in place. Tell Robert plainly, and that he can send it again in a new message in a few minutes.")
 WHERE = "MC's answer comes back into this CoS chat as a note, and it is always in MC's history under Through CoS."
@@ -566,6 +571,28 @@ class CosMcSend:
         if reply_wanted and has_reply:
             items.append(_item("cos", reply, prior.get("answered_at") or prior["created_at"]))
         missing = ["CoS has no kept reply to it"] if reply_wanted and not has_reply else []
+        if not phrase:
+            # F11: words that lean on the chat bring the exchanges before that one too, for the subject is often one
+            # "Thanks." further back. A pointer ("this", "my last message") still brings exactly what it points at.
+            older = [t for t in page["items"] if t["seq"] < prior["seq"] and not _only_passed_on(t) and not _only_asked_to_send(t)]
+            used, taken, too_long, kept_here = _size(items), 1, False, False
+            for turn_before in reversed(older):
+                if taken >= EXCHANGES_MAX:
+                    break
+                if says_keep_here(str(turn_before.get("user_text") or "")):
+                    kept_here = True                           # his own word on that message; the further exchanges never override it
+                    continue
+                more = _turn_items(turn_before, reply_wanted)
+                if not more:
+                    continue
+                if used + _size(more) > ATTACH_BUDGET:
+                    too_long = True                            # older ones stay out with it: no gap in what he reads
+                    break
+                items, used, taken = more + items, used + _size(more), taken + 1
+            if too_long:
+                missing.append("an earlier exchange was too long to go with it")
+            if kept_here:
+                missing.append("an earlier message he said to keep here did not go")
         if later:
             missing.append("a later note in this chat did not go")
         return items, "; ".join(missing) or None, None
@@ -585,7 +612,19 @@ class CosMcSend:
                 return _refuse(403, "missing_source", "Nothing was sent. The source chat is unavailable.")
             source = digest(["cos-to-mc-source", binding.environment, conversation["conversation_id"]])[7:47]
             record["source"] = source
-        raw = json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        def encoded():
+            return json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        # The whole encoded request is what MC's listener measures: escapes, labels and other scripts count. Older items
+        # go first, and the receipt says so; his own words are never cut, so a message that cannot fit alone is refused.
+        raw, dropped = encoded(), 0
+        while len(raw) > BODY_MAX and record["attachments"]:
+            record["attachments"], dropped = record["attachments"][1:], dropped + 1
+            raw = encoded()
+        if len(raw) > BODY_MAX:
+            return _refuse(422, "words_too_long", TOO_LARGE)
+        if dropped:
+            items = record["attachments"]
+            missing = "; ".join(filter(None, [missing, f"{dropped} earlier message{'s' if dropped > 1 else ''} did not fit and did not go"]))
         cid = conversation["conversation_id"] if conversation else None
         if not self.bindings.claim_delivery(did, binding.turn_id, cid):
             return _from_record(self.bindings.delivery(did), replayed=True)
@@ -758,12 +797,33 @@ def _item(author, text, at):
             "text": kept, "cut": was_cut, "full_chars": len(text)}
 
 
+def _turn_items(turn, with_reply) -> list:
+    """One earlier exchange as quoted items: his message, then CoS's kept reply when replies are wanted."""
+    his, reply = turn.get("user_text"), turn.get("reply_text") if turn.get("status") in ("answered", "recovered") else None
+    items = [_item("robert", his, turn["created_at"])] if isinstance(his, str) and his.strip() else []
+    if with_reply and isinstance(reply, str) and reply.strip():
+        items.append(_item("cos", reply, turn.get("answered_at") or turn["created_at"]))
+    return items
+
+
+def _size(items) -> int:
+    return sum(len(i["text"].encode("utf-8")) for i in items)
+
+
 def _only_passed_on(turn) -> bool:
     """An earlier message that only told CoS to pass something on is not what he means by "it" or "what I asked": the one
     before it is. Not when CoS answered with an offer to send, for then her reply holds the substance."""
     text = turn.get("user_text")
     return parse(text) is not None and _addressed(text) is None and bool(leaning(text)) \
         and not _OFFER_TO_MC.search(str(turn.get("reply_text") or "").strip())
+
+
+def _only_asked_to_send(turn) -> bool:
+    """An earlier message that was nothing but the request to send ("Can you ask MC?", "send this to MC") says nothing about
+    the subject. Left out of the further exchanges only in this plain case: any words of its own keep it in."""
+    text = turn.get("user_text")
+    asked = parse(text) if isinstance(text, str) else None
+    return asked is not None and not asked["words"] and not _OFFER_TO_MC.search(str(turn.get("reply_text") or "").strip())
 
 
 def _attached_words(receipt) -> str:
