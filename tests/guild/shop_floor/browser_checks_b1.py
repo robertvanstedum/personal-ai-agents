@@ -4223,7 +4223,7 @@ def test_r3a_everyone_round_answers_in_order_with_a_round_line(browser, server, 
         expect(page.locator('.rm-msg[data-actor="claude-code"]')).to_contain_text("Claude second, having read MC.", timeout=25000)
         actors = page.locator(".rm-msg").evaluate_all("els => els.map(e => e.dataset.actor)")
         assert actors.index("mc") < actors.index("claude-code")
-        expect(page.locator("[data-rm-turns]")).to_contain_text("Round: Master Craftsman answered · Claude Code answered", timeout=10000)
+        expect(page.locator("[data-rm-turns]")).to_be_hidden(timeout=10000)      # both answers are there: nothing more to say about the round
         _r1_shot(page, "r3a-1-everyone-round")
         ctx.close()
     finally:

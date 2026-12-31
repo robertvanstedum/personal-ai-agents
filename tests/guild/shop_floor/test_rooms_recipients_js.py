@@ -148,7 +148,7 @@ vm.runInContext(String.raw`
   records=async()=>({status:503,body:{}}); await loadMeeting();
   assert.equal(meeting.room,current); assert.equal(meetingStale,true);
   assert.equal($('[data-rm-connection]').hidden,false);
-  assert.ok($('[data-rm-participation]').find('[data-rm-participation-actor]').every(b=>b.disabled));
+  assert.ok($('[data-rm-people]').find('[data-rm-participation-actor]').every(b=>b.disabled));
   meetingStale=false;
   let changed=0;
   records=async()=>{changed++;return {status:200,body:{}};};
@@ -330,11 +330,10 @@ def test_guildhall_reads_the_room_at_once_when_its_tab_shows_again():
     assert "document.addEventListener('visibilitychange', () => { if (!document.hidden && current && !signedOut) loadRoom(current); });" in js
 
 
-def test_agents_waited_for_never_push_the_talk_off_the_page():
-    """31 December: rows for agents that had not answered filled the meeting, and the owner could not write (P3-14).
-    Measured with seven rows at 1280 by 720: 30 pixels of conversation before the limit, 199 with it."""
-    import re
-    from pathlib import Path
-    css = (Path(__file__).resolve().parents[3] / "minimoi_portal/guild_ui/static/css/rooms.css").read_text()
-    rule = re.search(r"^\.rm-turns \{([^}]*)\}", css, re.M).group(1)
-    assert "max-height: 25dvh" in rule and "overflow-y: auto" in rule
+def test_nothing_about_the_agents_stays_fixed_under_the_talk():
+    """31 December: rows about agents filled the meeting, and stayed (P3-14). They now scroll with the talk; an agent's state
+    and its Wait button stand beside its name in the Meeting panel. Drawn for real in browser_checks_rooms_talk.py."""
+    html = (JS.parents[2] / "templates/guild_floor/rooms.html").read_text()
+    scroll = html[html.index("data-rm-scroll"):html.index("data-rm-connection")]
+    assert all(part in scroll for part in ("data-rm-thread", "data-rm-turns", "data-rm-proof-needed"))
+    assert "data-rm-participation>" not in html and "data-rm-participation " not in html
