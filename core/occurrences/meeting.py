@@ -25,8 +25,9 @@ from . import told
 
 SEATS = {"claude-code": ["claude-code"], "codex": ["codex"], "grok-build": ["grok-build", "grok"]}      # a seat and the names it works under
 BUILDERS = ["claude-code", "codex", "grok", "grok-build"]
-PRIVATE = (r"\m(career|careers|recruit(er|ers|ing)|job (application|interview|search|offer)|interview prep\w*|cover letter|curriculum vitae|"
-           r"résumé|linkedin|salary|medical|passport|bank account|tax return|social security)\M")
+PRIVATE = (r"\m(careers?|recruit\w*|interview\w*|job (application|search|offer|description|title)s?|cover letters?|curriculum vitae|employers?|hiring|"
+           r"résumé|linkedin|salary|salaries|compensation|medical|passport|bank accounts?|tax returns?|social security|"
+           r"wife|husband|daughters?|sons?|spouse|divorce)\M")
 WORK = """('mc' = ANY(o.readers) AND 'cos' = ANY(o.readers) AND (
         (o.source = 'exchange' AND (o.author = ANY(%(builders)s) OR o.recipient = ANY(%(builders)s)))
         OR (o.source = 'note' AND o.author = ANY(%(builders)s))

@@ -63,6 +63,7 @@ class Known(PostgresFixture, unittest.TestCase):
         hidden = [self.put("robert", "zebra said by the owner"), self.put("cos", "zebra to mc", source="exchange", to="mc", entry="ask"),
                   self.put("codex", "zebra for one partner only", readers=("mc",)),
                   self.put("codex", "zebra and the owner's career"), self.put("codex", "zebra", topic="Recruiter call"),
+                  self.put("claude-code", "zebra, a job description before an interview"), self.put("claude-code", "zebra: Ann (his wife) helps"),
                   self.put("", "", source="file", name="private/zebra.md")]
         kept = self.put("codex", "zebra crossing in the build")
         text = meeting.view(self.record, "codex", "zebra crossing build", NOW) + meeting.find(self.record, "zebra", now=NOW)
