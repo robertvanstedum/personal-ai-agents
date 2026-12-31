@@ -21,8 +21,17 @@ import secrets
 import time
 from datetime import datetime, timezone
 
-from core import unchanged_files
 from core.agent_requests import parties as _parties
+
+try:
+    from core.unchanged_files import read as _read_file
+except ModuleNotFoundError as gone:                 # only this folder is installed, as beside an agent: read plainly
+    if gone.name != "core.unchanged_files":
+        raise
+
+    def _read_file(path, *, limit: int | None = None, links: bool = True) -> bytes:
+        with open(path, "rb", opener=None if links else (lambda p, flags: os.open(p, flags | getattr(os, "O_NOFOLLOW", 0)))) as fh:
+            return fh.read(-1 if limit is None else limit)
 
 # Who the ledger knows, derived from core/agent_requests/parties.py (one entry per party; INIT-2026-0026 spec section 11, issue 784).
 ACTORS = _parties.actors()
@@ -177,7 +186,7 @@ def _append_line(path: str, line: str) -> None:
 
 def _read_json(path: str):
     try:
-        return json.loads(unchanged_files.read(path, limit=LINE_MAX * 2, links=False).decode("utf-8"))
+        return json.loads(_read_file(path, limit=LINE_MAX * 2, links=False).decode("utf-8"))
     except (OSError, ValueError):
         return None
 
@@ -191,7 +200,7 @@ def _events(root: str, rid: str, *, strict=False) -> list[dict]:
                 raise ValueError("linked event log")
             return out
         limit = 8 * 1024 * 1024
-        data = unchanged_files.read(path, limit=limit + int(strict), links=False)
+        data = _read_file(path, limit=limit + int(strict), links=False)
         if strict and (len(data) > limit or not data.endswith(b"\n")):
             raise ValueError("incomplete event log")
         for raw in data.splitlines():
