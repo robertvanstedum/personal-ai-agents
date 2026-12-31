@@ -59,7 +59,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
 
   function later(ms) {
     window.clearTimeout(timer);
-    timer = window.setTimeout(pump, ms);
+    timer = window.setTimeout(() => pump(), ms);
   }
 
   function chipFor(row) {
@@ -233,7 +233,10 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
   // Send the head while nothing runs and nothing is paused; after each turn, look again. One loop per tab, and it never
   // spins: every path ends in a bounded wait or a stop. A stop lasts until something changes (record mode, the tab
   // shown again, a new message, Continue or Cancel).
-  async function pump() {
+  // ``seen``: a view the caller has read this moment. When it says the head can go, it is not read a second time first:
+  // each read also looks through the saved notes, and the message waited for both. The server still decides.
+  const headWaits = (v) => (Array.isArray(v.running_chats) ? v.ready_id !== v.queued[0].id : Boolean(v.running));
+  async function pump(seen) {
     if (pumping) return;
     pumping = true;
     window.clearTimeout(timer);
@@ -243,7 +246,8 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
         // Backgrounding a phone must not strand messages the owner already
         // queued. Only read-only recovery sleeps when the hidden tab is idle.
         if (document.hidden && view && !view.queued.length) return;
-        const v = await read();
+        const usable = rounds === 0 && seen && !seen.signedOut && !seen.pause && seen.queued.length && !headWaits(seen);
+        const v = usable ? seen : await read();
         if (!v) { delay = nextDelay(delay); later(Math.max(delay, 30000)); return; }   // the view could not be read: look again later
         if (v.signedOut || v.pause) {
           delay = 0;
@@ -257,7 +261,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
           return;
         }
         if (!may()) return;                                              // Private or record mode unknown: nothing is sent from this tab
-        if (Array.isArray(v.running_chats) ? v.ready_id !== v.queued[0].id : v.running) {
+        if (headWaits(v)) {
           later(5000);
           return;
         }
@@ -325,7 +329,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       if (!view) view = { queued: [], recent: [], running: null, pause: null };
       if (follow) follow();
       announce(body.paused ? 'Kept and waiting · sending is paused.' : body.message || 'Kept and waiting to send.');
-      read().then(v => { if (!v?.signedOut) pump(); });                                       // shown at once, even while an earlier answer is still arriving
+      read().then(v => { if (!v?.signedOut) pump(v); });                                       // shown at once, even while an earlier answer is still arriving
     },
     pump,
     get view() { return view; },

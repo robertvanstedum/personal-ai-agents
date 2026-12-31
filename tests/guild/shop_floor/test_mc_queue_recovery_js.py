@@ -122,3 +122,37 @@ const first=sent.length;
 await timers.shift().fn();await flush();
 console.log(JSON.stringify([first,sent]));
 """) == [0,[5]]
+
+
+def test_a_message_just_put_in_line_goes_after_one_look_at_the_queue_and_the_notes(tmp_path):
+    """It used to wait for two of each, one after the other, before anything was sent."""
+    assert run(tmp_path, """
+const head={id:7,conversation_id:'c1',note_request_id:'n7'};
+setViews([view(),{...view(),queued:[head]},view()]);
+const before=[];
+const q=initQueue({page:{conversation:{id:'c1'}},thread,readBack:async()=>{readbacks++;return true},
+  dispatch:async item=>{before.push([item.id,calls.length,readbacks]);return {}}});
+await flush();q.queued({});await flush();
+console.log(JSON.stringify([before,calls.length,timers.length]));
+""") == [[[7, 2, 2]], 3, 0]          # one read when the page opened, one for this message; the last is after its turn
+
+
+@pytest.mark.parametrize("first", ["running:{id:3,conversation_id:'c1'}", "running_chats:[],ready_id:null"])
+def test_a_first_look_that_says_not_yet_is_read_again_before_the_page_waits(tmp_path, first):
+    assert run(tmp_path, """
+const head={id:7,conversation_id:'c1',note_request_id:'n7'};
+setViews([view(),{...view(),queued:[head],FIRST},{...view(),queued:[head]},view()]);
+const sent=[];
+const q=initQueue({page:{conversation:{id:'c1'}},thread,dispatch:async item=>{sent.push(item.id);return {}}});
+await flush();q.queued({});await flush();
+console.log(JSON.stringify([sent,calls.length,timers.length]));
+""".replace("FIRST", first)) == [[7], 4, 0]
+
+
+def test_a_paused_queue_sends_nothing_after_a_message_is_put_in_line(tmp_path):
+    assert run(tmp_path, """
+const paused={...view(),queued:[{id:7,conversation_id:'c1',note_request_id:'n7'}],pause:{reason:'unknown',ledger_id:3}};
+setViews([view(),paused,paused]);
+const q=boot();await flush();q.queued({});await flush();
+console.log(JSON.stringify([dispatches,calls.length]));
+""") == [0, 3]
