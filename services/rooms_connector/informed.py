@@ -14,6 +14,7 @@ import re
 import time
 from uuid import uuid4
 
+from services.rooms_worker.adapter import NAMES
 from services.rooms_worker.clients import Unavailable
 
 LOOKUPS = 3
@@ -82,12 +83,15 @@ class Informed:
         can_look, view = self._read(turn, op="view")
         system = messages[0]["content"] + (GUIDE if can_look else "")
         background = messages[1]["content"] + "\n\n" + view
+        # The runners put the message straight after this. Unmarked, an agent took an earlier question for its own (seen 31 December).
+        ask = (f"\n\n[End of the background. The message for you, {NAMES[turn['addressee']]}, follows; it was put to you even when the same "
+               "question was put to others before. Answer this one.]")
         for left in range(LOOKUPS, -1, -1):
             if not can_look or self.clock() - started > SPEND_S:
                 left = 0
             note = "" if left == LOOKUPS or not can_look else f"\n\n[From the platform: look-ups left: {left}." + (
                 "" if left else " Answer now with what you have, and name whom to ask for the rest.") + "]"
-            out = self.runner.stream([{**messages[0], "content": system}, {**messages[1], "content": background + note}, messages[2]],
+            out = self.runner.stream([{**messages[0], "content": system}, {**messages[1], "content": background + note + ask}, messages[2]],
                                      user, correlation, turn=turn, admit=admit, **more)
             for key, value in (out.get("usage") or {}).items():
                 if isinstance(value, int):

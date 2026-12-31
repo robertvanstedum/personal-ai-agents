@@ -4,7 +4,7 @@ import pytest
 from services.rooms_connector.informed import GUIDE, LOOKUPS, STUCK, UNKNOWN, Informed, lookup
 from services.rooms_worker.clients import Unavailable
 
-TURN = {"id": "t", "claim_id": "c", "room": "r", "brief": {"kind": "meeting"}}
+TURN = {"id": "t", "addressee": "codex", "claim_id": "c", "room": "r", "brief": {"kind": "meeting"}}
 MESSAGES = [{"role": "system", "content": "SYSTEM"}, {"role": "user", "content": "TRANSCRIPT"}, {"role": "user", "content": "codex, what did you build?"}]
 
 
@@ -43,7 +43,7 @@ def test_an_answer_comes_with_the_view_in_one_go():
     runner, records = Runner("I rebuilt the page."), Records("VIEW")
     assert run(runner, records)["text"] == "I rebuilt the page."
     system, background, question = runner.seen[0]
-    assert system == "SYSTEM" + GUIDE and background == "TRANSCRIPT\n\nVIEW" and question == MESSAGES[2]["content"]
+    assert system == "SYSTEM" + GUIDE and background.startswith("TRANSCRIPT\n\nVIEW\n\n[End of the background. The message for you, Codex,") and question == MESSAGES[2]["content"]
     assert records.asked == [("POST", "/meeting-work", {"op": "view"})]
 
 

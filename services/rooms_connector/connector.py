@@ -75,7 +75,8 @@ def build(env=os.environ):
     relay = runner
     if env.get("ROOMS_KNOWS_WORK") == "1":
         from services.rooms_connector.informed import Informed
-        relay = Informed(runner, work, log=log)
+        # Its own connection and patience: a search takes longer than a claim should.
+        relay = Informed(runner, Records(url, lambda: read_secret(secrets / work_token), profile=profile, timeout=30), log=log)
     worker = Worker(work,
                     teammate_records,
                     relay, TurnJournal(state / "journal"), teammate=teammate,
