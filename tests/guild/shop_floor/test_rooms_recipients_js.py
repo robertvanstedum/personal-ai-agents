@@ -33,6 +33,12 @@ const source = fs.readFileSync(process.argv[1], 'utf8').replace(/^import .*;$/mg
 vm.runInContext(source, context);
 vm.runInContext(String.raw`
 (async () => {
+  // One press proves an agent again AND brings it into this meeting; in the meeting already, it only proves.
+  const again={principal:'codex',label:'Codex',connected:true,proven_at:'2026-10-02',proof_needed_here:true};
+  const proveIn=members=>{ room={id:'r',state:'active'}; meeting={turns:[],participants:members}; cards=[again]; renderCards(); return $('[data-rm-cards]').find('[data-rm-prove]')[0]; };
+  assert.equal(proveIn([]).textContent,'Prove again, then invite'); assert.equal(proveIn([]).attrs['data-rm-then-invite'],'yes');
+  assert.equal(proveIn([{id:'codex',rsvp:'accepted'}]).textContent,'Prove again');
+  room=null; cards=[]; meeting={turns:[]};
   // Availability, speaking eligibility, and actual work are separate states.
   meeting={turns:[]};
   const participant={id:'mc',label:'Master Craftsman',rsvp:'accepted',reach:{state:'reachable'}};

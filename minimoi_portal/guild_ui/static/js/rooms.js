@@ -1306,7 +1306,11 @@ function renderCards() {
       unavailable ? 'Not available here: no connector reaches it on this host' : c.connected ? cardState(c) : 'No connector in Rooms yet'));
     const invited = member && member.rsvp !== 'declined';
     if (unavailable && !invited) return li;
-    if (c.connected && c.proven_at && c.proof_needed_here && !unavailable) { li.append(proveButton(c.principal, 'Prove again')); return li; }
+    if (c.connected && c.proven_at && c.proof_needed_here && !unavailable) {
+      // 31 December: "I didn't see Invite". One press proves it and brings it into this meeting, as for a first proof.
+      li.append(!invited && open ? proveButton(c.principal, 'Prove again, then invite', true) : proveButton(c.principal, 'Prove again'));
+      return li;
+    }
     if (c.connected && !c.proven_at && !unavailable) {
       // #548: an unproven teammate is never invited into a silent wait. One button proves it (with Robert's OK for
       // the paid turn) and invites it in the same flow; it joins as soon as the proof is answered.

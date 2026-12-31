@@ -212,7 +212,8 @@ def seat_reason(root: Path, config: dict, agent: str):
     env = environment(root, config, agent)
     if agent == "codex":
         from services.rooms_connector.codex_runner import CodexRunner
-        runner = CodexRunner(cli=env["CODEX_CLI"], home=env["CODEX_HOME"], state_dir=env["ROOMS_CONNECTOR_STATE"], turns_root=env["ROOMS_TURNS"])
+        runner = CodexRunner(cli=env["CODEX_CLI"], home=env["CODEX_HOME"], state_dir=env["ROOMS_CONNECTOR_STATE"], turns_root=env["ROOMS_TURNS"],
+                             catalog=Path(config["release"]) / "services/rooms_connector/codex_catalog.json")      # the proof names the seat's own copy
     else:
         from services.rooms_connector.claude_runner import ClaudeRunner
         runner = ClaudeRunner(cli=env["CLAUDE_CLI"], state_dir=env["ROOMS_CONNECTOR_STATE"])

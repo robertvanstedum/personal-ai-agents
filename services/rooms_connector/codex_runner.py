@@ -94,7 +94,7 @@ class CodexRunner(ClaudeRunner):
     def fingerprint(self):
         out = self.run([self.cli, "--version"], capture_output=True, text=True, timeout=20, env=self.env())
         self.version = ((out.stdout or "").strip().split() or ["unknown"])[-1]
-        profile = hashlib.sha256(json.dumps([flags(), sha256_file(self.catalog)]).encode()).hexdigest()
+        profile = hashlib.sha256(json.dumps([flags(self.catalog), sha256_file(self.catalog)]).encode()).hexdigest()
         return {"binary_sha256": sha256_file(os.path.realpath(self.cli)), "version": self.version,
                 "profile_sha256": profile}
 
