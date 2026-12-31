@@ -846,6 +846,7 @@ async function loadMeeting() {
   renderParticipation();
   renderProofNeeded();
   renderTurns();
+  if ($('[data-rm-invite-dialog]').open) loadCards().then(renderCards);      // an open list says what is true now
   renderTo();
   renderControls();
   const fresh = meeting.turns.some((t) => t.state === 'committed' && !committed.has(t.id));
@@ -925,8 +926,8 @@ function failureText(who, reason, principal) {
     case 'agent_no_answer': return `${who} finished its turn without giving an answer. Nothing was received. A retry may help.`;
     case 'runner_unavailable': return `${who} could not start on your Mac (the app is missing or would not launch). A retry cannot help until that is put right.`;
     case 'startup_inputs': return `${who} did not start: your Mac has settings or files for it that Rooms does not allow. A retry cannot help until they are gone.`;
-    case 'not_proven_with_this_runner': return `${who} is not proven yet. Use Invite → Prove first.`;
-    case 'runner_changed_since_proof': return `${who} was updated since it was proven. Use Invite → Prove again.`;
+    case 'not_proven_with_this_runner': return `${who} has to be proven with the program it runs now (${PROOF_COST}).`;
+    case 'runner_changed_since_proof': return `${who} was updated since it was proven, and has to be proven again (${PROOF_COST}).`;
     case 'agent_budget_limit': return `${who} hit its cost cap for this session, so it did not answer. Nothing is running. The limit is in Operate → Usage & limits; Retry after it is raised or the session restarts.`;
     case 'agent_usage_hold': return `${who} is holding new work because of its usage limits (see Operate → Usage & limits), so it did not answer. Retry once that clears.`;
     case 'agent_turn_failed': return `${who}'s own turn failed before it could answer, and it gave no reason that can be named here. Nothing was received. A retry may help; if it fails again, check its status in Operate.`;
@@ -994,6 +995,7 @@ function isAway(principal) {
   return p?.available_here === false || (p?.reach?.state === 'away' && !String(p.reach.reason || '').startsWith('last reply failed'));
 }
 
+const UNPROVEN = ['not_proven_with_this_runner', 'runner_changed_since_proof'];     // a retry cannot help; a proof does
 function turnLine(t) {
   const who = labelOf(t.addressee);
   const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(t.created)) / 1000));
@@ -1010,7 +1012,7 @@ function turnLine(t) {
       return { text: `Checking whether ${who}'s reply was saved…`, actions: ['continue'] };
     case 'expired': return { text: isAway(t.addressee) ? `Not answered: ${failureText(who, 'agent_not_connected', t.addressee)}`
       : `Not answered: ${who} was busy with an earlier message.`, actions: ['retry', 'continue'] };
-    case 'failed': return { text: `Not answered: ${failureText(who, t.disposition, t.addressee)}`, actions: ['retry', 'continue'] };
+    case 'failed': return { text: `Not answered: ${failureText(who, t.disposition, t.addressee)}`, actions: [UNPROVEN.includes(t.disposition) ? 'prove' : 'retry', 'continue'] };
     case 'cancelled':
       if (['budget_exhausted', 'window_expired'].includes(t.disposition) &&
           Date.parse(meeting?.meeting?.window_expires) > Date.now() && meeting?.meeting?.remaining > 0) return null;
@@ -1084,6 +1086,7 @@ function renderTurns() {
     }
     if (row.turn?.disposition === 'mc_paused') p.append(el('a', {href: pausedReviewUrl(page.urls.floor), class: 'rm-btn'}, 'Review in Craft'));
     for (const a of row.actions || []) {
+      if (a === 'prove') { p.append(proveButton(row.turn.addressee, 'Prove again')); continue; }
       const label = { stop: 'Stop reply', retry: 'Retry', attempt: 'Start a new attempt', continue: `Continue without ${labelOf(row.turn.addressee)}`, end: 'End',
         renew: 'Renew meeting — reset its hour and shared turn budget' }[a];
       p.append(el('button', { type: 'button', class: 'rm-btn', 'data-rm-turn-action': a, 'data-turn': row.turn.id }, label));
@@ -1348,6 +1351,7 @@ function renderProofNeeded() {
 }
 
 function rerenderProof() {
+  renderTurns();
   if ($('[data-rm-invite-dialog]').open) renderCards();
   renderProofNeeded();
 }
@@ -1370,7 +1374,10 @@ async function prove(button, fromDialog = true) {
   proofState.set(principal, 'running');
   rerenderProof();
   const report = proofReport(fromDialog);
-  try { await runProof(principal, button.dataset.rmThenInvite === 'yes', report); }
+  try {
+    await loadCards();                          // whether this is a second proof is read now, not when the list was opened
+    await runProof(principal, button.dataset.rmThenInvite === 'yes', report);
+  }
   finally { proofState.delete(principal); await loadCards(); rerenderProof(); }
 }
 
@@ -1539,6 +1546,7 @@ function bindMeeting() {
   });
   $('[data-rm-people]').addEventListener('click', e => { const b = e.target.closest('[data-rm-participation-actor]'); if (b) changeParticipation(b); });
   $('[data-rm-turns]').addEventListener('click', (e) => { const b = e.target.closest('[data-rm-turn-action]'); if (b) turnAction(b); });
+  $('[data-rm-scroll]').addEventListener('click', (e) => { const p = e.target.closest('[data-rm-turn] [data-rm-prove]'); if (p) prove(p, false); });
   $('[data-rm-continue]').addEventListener('click', continueConversation);
   $('[data-rm-to]').addEventListener('click', (e) => {
     const b = e.target.closest('[data-rm-to-chip], [data-rm-to-all], [data-rm-to-clear]');
