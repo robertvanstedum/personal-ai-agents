@@ -186,6 +186,8 @@ def test_the_vault_feeds_short_lived_container_is_no_deploy(world, tmp_path):
     assert "starting UAT run" in tick()
     assert tick("/dev-memory-feed-20261207T2144 sha256:feed") == ""        # the feed is running: still tested
     assert "starting UAT run" not in tick("/minimoi-uat-1 sha256:uat")      # the runner's own container, as before
+    for _ in range(2):                                                     # every minute, no deploy: never a new set
+        assert "starting UAT run" not in tick("/minimoi-working-files-sync sha256:sync")
     tick("/minimoi-cos sha256:new")                                        # a real change: new set, it waits
     assert "starting UAT run" in tick("/minimoi-cos sha256:new")
 

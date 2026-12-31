@@ -698,3 +698,14 @@ def test_a_reach_that_cannot_be_read_never_costs_the_proposal_or_the_yes():
     w.service.runner_away = w.proposals.runner_away = broken
     code = w.propose()["data"]["code"]
     assert "can't be reached" not in w.card() and w.say(f"yes {code}")["reply"].startswith("Started:")
+
+
+def test_the_descriptions_send_a_described_change_to_the_build_card():
+    """Staging case B6 failed in 4 of 14 runs: asked to save a design and propose its build, MC added a Build Log item and
+    proposed that instead, so no approval card came. Each of the three descriptions must name the right way."""
+    say = {n: " ".join(_tool(n)["description"].split()) for n in
+           ("minimoi_delegate_build", "minimoi_build_log_add", "minimoi_build_item")}
+    assert "needs no Build Log item" in say["minimoi_delegate_build"]
+    assert "that is minimoi_delegate_build" in say["minimoi_build_log_add"]
+    assert "never for an item you added in the same answer" in say["minimoi_build_item"]
+    assert "goes to minimoi_delegate_build" in say["minimoi_build_item"]

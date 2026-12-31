@@ -75,3 +75,8 @@ def test_a_locked_voice_says_why_and_phones_get_new_menu_code_and_an_unclipped_m
     assert 'data-founders-ui="{{ founders_ui_version }}"' in base
     css = (ROOT / "minimoi_portal/guild_ui/static/components.css").read_text()
     assert 'body.gu[data-page="floor"] .mc-dock-bottom:has(.mc-options[open]) { overflow: visible; }' in css
+    # Staging A1: on a 375px phone the MC Model row and footnote must stay inside the screen.
+    assert ".mc-options { position: static; }" in css
+    assert "width: min(320px, calc(100vw - 32px))" in css
+    menu_css = (ROOT / "core/founders_ui/static/partner-menu.css").read_text()
+    assert "max-width: 100%; min-width: 0; box-sizing: border-box;" in menu_css

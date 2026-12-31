@@ -1,7 +1,8 @@
 /* The shared ⋯ menu body (founders_ui/_partner_menu.html), MC's look, for MC and CoS alike. */
 .partner-menu { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: var(--gu-size-xs, 0.8125rem);
   /* It opens upwards over the thread: with every row shown it is taller than a small phone, so it scrolls inside itself. */
-  max-height: 66vh; max-height: 66dvh; overflow-y: auto; overscroll-behavior: contain; }
+  max-height: 66vh; max-height: 66dvh; overflow-y: auto; overscroll-behavior: contain;
+  max-width: 100%; min-width: 0; box-sizing: border-box; }
 .partner-menu [hidden] { display: none !important; }
 .partner-menu label, .partner-menu p { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
 .partner-menu select { font: inherit; max-width: 100%; }

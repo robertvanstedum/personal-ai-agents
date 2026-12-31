@@ -294,6 +294,11 @@ body.gu[data-mc-mode="floating"] .mc-pill, body.gu[data-mc-mode="docked"] .mc-pi
   /* On a phone Voice is its icon; the button's accessible name still states every voice state (voice_button.js). */
   .mc-composer .mc-row .mc-voice { padding: 8px; }
   .mc-row .mc-voice [data-voice-label] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  /* Same phone hang as CoS (staging A1, 28 Nov): the ⋯ sits inset, so a menu that grows with the Model names
+     walks off a 375px screen. Hang it from the tools row and keep CoS's 320px / viewport cap. */
+  .mc-options { position: static; }
+  .mc-options[open] { display: block; width: 100%; }
+  .mc-options-body { box-sizing: border-box; width: min(320px, calc(100vw - 32px)); max-width: 100%; min-width: 0; }
 }
 .mc-record-on[aria-pressed="true"] { background: var(--gu-mark-unknown-bg); }
 .mc-phone-bar { display: none; }

@@ -26,6 +26,7 @@ export const NOT_ACTED_WHY = {
   cut_short: 'its reply was cut short',
   never_started: 'no reply came for it',
   closed: 'the voice ended before it was answered',
+  unconfirmed: 'it was still waiting for your yes',
 };
 export const RECOVERING = 'Voice session ended unexpectedly; recovering what was said.';
 export const DROPPED = 'This voice session ended without closing; some of what was said may not have been kept.';

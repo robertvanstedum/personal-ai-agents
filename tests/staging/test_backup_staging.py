@@ -88,7 +88,7 @@ def test_the_files_piece_tolerates_only_changed_files(monkeypatch):
 
 def test_images_are_kept_only_when_asked(monkeypatch):
     out = {"docker ps": "minimoi-portal minimoi-staging/portal:x\npostgres-ai-agents postgres:latest",
-           "docker volume": "minimoi-mc-state"}
+           "docker inspect": "sha256:" + "a"*64, "docker volume": "minimoi-mc-state"}
     monkeypatch.setattr(backup, "lines", lambda cmd: out[" ".join(cmd[:2])].splitlines())
     daily = [name for name, _, _ in backup.pieces(False)]
     assert daily == ["files/opt-minimoi-staging.tar.gz", "volumes/minimoi-mc-state.tar.gz",
@@ -139,3 +139,82 @@ def test_the_job_is_on_the_master_list_for_dev():
     jobs = {j["id"]: j for j in json.loads((REPO / "config/scheduled_jobs.json").read_text())["jobs"]}
     job = jobs["staging-backup"]
     assert job["host"] == "dev" and job["status_file"] == "staging-backup.json" and job["schedule"]["at"] == "04:40"
+
+
+def test_opaque_portal_image_cannot_skip_volumes(monkeypatch):
+    """INIT-2026-0036. Include all volume names even when image labels contain no hint."""
+    image = "sha256:" + "a"*64
+    volumes = [f"fixture-{n}" for n in range(42)]
+    rows = {"ps": ["minimoi-portal opaque:dev", "postgres-ai-agents postgres:16"],
+            "volume": volumes, "inspect": [image]}
+    monkeypatch.setattr(backup, "lines", lambda args: rows[args[1]])
+    plan = {name: cmd for name, cmd, _ in backup.pieces(False)}
+    assert "databases/postgres-ai-agents.pg_dumpall.sql.gz" in plan
+    for name in volumes:
+        cmd = plan[f"volumes/{name}.tar.gz"]
+        assert image in cmd and "--pull=never" in cmd and f"{name}:/v:ro" in cmd
+        assert cmd[cmd.index("--network")+1] == "none"
+
+
+def test_missing_portal_cannot_report_green_with_missing_volumes(monkeypatch):
+    """A different image with portal in its tag must never receive the mounts."""
+    import pytest
+    rows = {"ps": ["other portal:dev", "postgres-ai-agents postgres:16"], "volume": ["fixture"]}
+    monkeypatch.setattr(backup, "lines", lambda args: rows[args[1]])
+    with pytest.raises(RuntimeError, match="archiver unavailable"):
+        backup.pieces(False)
+    failed = []
+    names = [name for name, *_ in backup.pieces(False, volume_failure=failed.append)]
+    assert failed == ["volume-coverage"]
+    assert "databases/postgres-ai-agents.pg_dumpall.sql.gz" in names
+    assert "files/opt-minimoi-staging.tar.gz" in names
+
+
+def test_only_clean_volume_retry_reaches_manifest(tmp_path):
+    """A transient tar exit must not bless a partial object or retry any other producer."""
+    for name, code, failures, total, success in (
+        ("volumes/v", 1, 1, 2, True), ("volumes/v", 1, 2, 3, True),
+        ("volumes/v", 1, 3, 3, False), ("volumes/v", 2, 1, 1, False),
+        ("databases/sql", 1, 1, 1, False), ("files/data", 1, 1, 1, False),
+    ):
+        root = tmp_path / f"{name}-{code}-{failures}"
+        root.mkdir(parents=True)
+        counter = root / "attempts"
+        command = ["sh", "-c", 'echo x >> "$1"; if [ "$(wc -l < "$1")" -le "$2" ]; then printf partial; exit "$3"; fi; printf complete',
+                   "test", str(counter), str(failures), str(code)]
+        result = backup.run(label="trial", with_images=False, jobs_root=str(root / "jobs"),
+                            prefix="s3://b/test", uploader=file_uploader(root),
+                            plan=lambda _: [(name, command, False)])
+        assert (result == 0) == success and len(counter.read_text().splitlines()) == total
+        manifests = list(root.rglob("MANIFEST.sha256"))
+        assert len(manifests) == int(success)
+        if success:
+            assert manifests[0].read_text().strip() == hashlib.sha256(b"complete").hexdigest() + "  " + name
+            assert (manifests[0].parent / name).read_bytes() == b"complete"
+
+
+def test_volume_capture_only_publishes_a_clean_retry(tmp_path, monkeypatch):
+    """Use the same uncompressed capture and gzip stages as the staging recovery trial."""
+    import pytest
+    from types import SimpleNamespace
+    monkeypatch.setattr(backup, "VOLUME_SCRATCH", tmp_path)
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda _: SimpleNamespace(free=8 * 1024**3))
+    dest = "s3://test/retry"
+    target = tmp_path / "test/retry"
+    for status, limit in ((1, 100), (2, 100), (0, 3)):
+        cmd = ["sh", "-c", f"printf archive; exit {status}", "-czf"]
+        with pytest.raises(RuntimeError):
+            backup._capture_volume(cmd, dest, file_uploader(tmp_path), limit=limit)
+        assert not target.exists()
+    producer = ["sh", "-c", 'if [ "$0" = "-czf" ]; then printf changed; exit 1; fi; printf archive', "-czf"]
+    assert backup.run(label="trial", with_images=False, jobs_root=str(tmp_path / "jobs"),
+                      prefix="s3://test/retry", uploader=file_uploader(tmp_path),
+                      plan=lambda _: [("volumes/db.tar.gz", producer, False)]) == 0
+    saved, = target.rglob("db.tar.gz")
+    assert gzip.decompress(saved.read_bytes()) == b"archive"
+    manifest, = target.rglob("MANIFEST.sha256")
+    assert manifest.read_text().strip() == hashlib.sha256(saved.read_bytes()).hexdigest() + "  volumes/db.tar.gz"
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
+    with pytest.raises(RuntimeError, match="insufficient"):
+        backup._capture_volume(producer, "s3://test/missing", file_uploader(tmp_path))
+    assert not (tmp_path / "test/missing").exists()
