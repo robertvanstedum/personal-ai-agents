@@ -441,5 +441,70 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
             self.assertFalse(self.sql("SELECT * FROM guild."+table))
 
 
+    def test_topic_matches_reader_visible_current_titles_only(self):
+        from unittest.mock import patch
+        from core.occurrences import initiative
+        from core import occurrences
+        import os
+        def item(i,title,project,**more):
+            return dict(id=f"unit-{i}", at=f"2026-01-01T00:00:0{i}Z", by="builder", text=f"body-{i}",
+                        said_by="robert",ref=f"INIT-2026-{project:04d}",topic=title,**more)
+
+        self.record.ingest_notes([item(1,"orchard routes",8),item(2,"orchard",7),item(3,"maple",7),
+                                  item(4,"maple orchard",9),item(5,"cedar",7),item(6,"orchard",7,replaces=["unit-2"])])
+        self.sql("UPDATE guild.occurrences SET readers=ARRAY['mc'] WHERE source_id='unit-4'")
+        with patch.dict(os.environ,MINIMOI_ENV="staging"),patch.object(occurrences,"enabled",return_value=True), \
+                patch.object(occurrences,"record",return_value=self.record):
+            query="What did we decide about maple orchard?"
+            self.assertFalse(initiative.briefing("mc",query))
+            self.assertFalse(initiative.briefing("mc","Where is maple orchard cedar?"))
+            self.record.ingest_notes([item(7,"birch",7)])
+            unique=initiative.briefing("mc","Where is maple orchard cedar birch?")
+            self.assertIn("INIT-2026-0007",unique)
+            self.assertNotIn("INIT-2026-0009",unique)
+            cos=initiative.briefing("cos",query)
+            self.assertIn("Inferred",cos)
+            self.assertIn("body-3",cos)
+            self.assertIn("body-6",cos)
+            self.assertTrue(all(f"body-{n}" not in cos for n in [1,2,4,5]))
+            self.assertFalse(initiative.briefing("cos","Where do initiative 7 and initiative 8 stand on maple orchard?"))
+            self.assertIn("body-4",initiative.briefing("mc","What is initiative 9 doing about maple orchard?"))
+            self.assertFalse(self.sql("SELECT * FROM guild.occurrence_handed"))
+            self.assertFalse(self.sql("SELECT * FROM guild.occurrence_opened"))
+
+    def test_latest_exchange_keeps_request_identity_and_filters_each_event(self):
+        from unittest.mock import patch
+        from core.occurrences import initiative
+        from core import occurrences
+        import os
+        now = datetime.now(timezone.utc)
+        self.report(exchange(text="check original",at=now-timedelta(minutes=6)),
+                    exchange("00aaa001",text="earlier block",kind="progress",actor="codex",to="claude-code",at=now-timedelta(minutes=4)),
+                    exchange("00aaa002",text="latest return",actor="codex",to="claude-code",at=now-timedelta(minutes=3)))
+        self.record.ingest_exchanges()
+        self.sql("UPDATE guild.occurrences SET readers=ARRAY['mc'] WHERE body='latest return'")
+        with patch.dict(os.environ,MINIMOI_ENV="staging"),patch.object(occurrences,"enabled",return_value=True), \
+                patch.object(occurrences,"record",return_value=self.record):
+            query="What is the latest exchange between Codex and Claude Code?"
+            mc,cos=[initiative.briefing(a,query) for a in ("mc","cos")]
+            self.assertIn("check original",mc)
+            self.assertIn("latest return",mc)
+            self.assertNotIn("earlier block",mc)
+            self.assertIn("earlier block",cos)
+            self.assertNotIn("latest return",cos)
+            self.assertFalse(initiative.briefing("mc","what is the latest exchange with Codex?"))
+            self.assertFalse(self.sql("SELECT * FROM guild.occurrence_opened"))
+            for who, event in (("claude-code","00aaa003"), ("robert","00aaa004")):
+                self.report(exchange(event,text="",kind="cancel",actor=who,to="claude-code",at=now))
+                self.record.ingest_exchanges()
+                cancel=initiative.briefing("cos",query)
+                self.assertIn("Cancelled request",cancel)
+                self.assertIn(f"by “{who}”",cancel)
+                self.assertNotIn("earlier block",cancel)
+                self.sql("UPDATE guild.occurrences SET readers=ARRAY['mc'] WHERE relations->>'entry'='cancel'")
+                self.assertIn("earlier block",initiative.briefing("cos",query))
+            self.sql("UPDATE guild.occurrences SET readers=ARRAY['cos'] WHERE body='check original'")
+            self.assertFalse(initiative.briefing("mc",query))
+
 if __name__ == "__main__":
     unittest.main()

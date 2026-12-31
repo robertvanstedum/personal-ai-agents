@@ -49,3 +49,15 @@ def test_kept_mc(monkeypatch):
                 result.mark()
                 assert marks == [1]
                 read.assert_called_once_with("mc", "initiative 2")
+
+
+@pytest.mark.parametrize("words", ["status today", "where does the project stand", "maple orchard",
+                                  "What was decided about orchard orchard?", "latest exchange between others"])
+def test_no_guess_from_one_word_or_unscoped_question(monkeypatch, words):
+    monkeypatch.setenv("MINIMOI_ENV","staging")
+    monkeypatch.setattr(occurrences,"enabled",lambda: True)
+    class Empty:
+        def _run(self, *args):
+            pytest.fail("unexpected search")
+    monkeypatch.setattr(occurrences,"record",Empty)
+    assert not initiative.briefing("mc",words)
