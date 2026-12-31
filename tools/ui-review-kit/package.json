@@ -1,0 +1,17 @@
+{
+  "name": "ui-review-kit",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "description": "Agent-neutral UI review package kit: serve, check, capture, validate. The kit code imports only Node; Playwright is a pinned development dependency.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "selftest": "node test/selftest.mjs",
+    "viewer-proof": "node test/viewer-proof.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "owner": "Owner",
+  "package": "starter",
+  "_comment": "Append-only record of attributed feedback, original owner instructions, alternatives, decisions and human gates. Set owner to the person whose approval counts. Approvals and reviews are written ONLY from something the person actually said or did; cite the source. Tools never write approvals. Entry types: instruction, comment, reply, decision, approval, review, pickup, note. A review entry needs gate (second_agent | device_accessibility), outcome (cleared | changes_requested | rejected), optional blockers [text], source, and counts only for the current revision and only if the reviewer is not the editor. See README 'Ledger'.",
+  "entries": [
+    {
+      "id": "L-001",
+      "type": "note",
+      "by": "ui-review-kit TEMPLATE",
+      "at": "2026-01-01T00:00:00Z",
+      "text": "Starter entry. Replace with the owner's original instruction (verbatim, with its source) when the package begins."
+    }
+  ]
+}

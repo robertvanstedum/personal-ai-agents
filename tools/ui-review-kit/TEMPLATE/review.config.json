@@ -1,0 +1,26 @@
+{
+  "title": "Starter package",
+  "entry": "index.html",
+  "pages": [{ "id": "main", "label": "Starter list" }],
+  "alternatives": [
+    { "id": "a", "label": "A: list" },
+    { "id": "b", "label": "B: cards" }
+  ],
+  "states": [
+    { "id": "default", "label": "Default" },
+    { "id": "empty", "label": "Empty" },
+    { "id": "long", "label": "Long text and filenames" },
+    { "id": "error", "label": "Error (simulated)" }
+  ],
+  "required_states": ["default", "empty", "long", "error"],
+  "widths": [320, 390, 768, 900, 1440],
+  "keyboard_simulation": { "enabled": true, "shrink_px": 300, "applies_to_states": ["default"] },
+  "interactions": "interactions.mjs",
+  "checks": { "min_touch_target_px": 44, "require_accessible_names": true, "tab_order_probe": true, "long_text_state": "long" },
+  "tokens": {
+    "source": "tokens.css (starter snapshot; replace with the application's shared tokens)",
+    "version": "template-0",
+    "hash": "",
+    "deliberate_departures": []
+  }
+}

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Starter package page</title>
+<link rel="stylesheet" href="tokens.css">
+<!-- Contract: honour ?alt=<alternative id>&state=<state id>&bare=1. bare=1 hides this page's own review/lab controls. -->
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important} body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 -apple-system,'Segoe UI',sans-serif}
+main{max-width:760px;margin:0 auto;padding:var(--gap)} h1{font-size:1.25rem;margin:.2em 0 .6em}
+.lab{background:#2a1f14;color:#f5ede0;padding:8px var(--gap);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.lab a{color:#f5ede0;display:inline-flex;align-items:center;min-height:var(--tap);padding:0 10px}
+button,input{font:inherit;min-height:var(--tap);border-radius:var(--radius);border:1px solid var(--border)}
+button{min-width:var(--tap);padding:0 16px;background:var(--accent);color:var(--accent-ink);cursor:pointer}
+input{padding:0 12px;width:100%;background:#fff}
+.row{display:flex;gap:var(--gap);align-items:end;flex-wrap:wrap;margin:var(--gap) 0}.row label{flex:1 1 200px;display:block}
+.items{list-style:none;margin:0;padding:0;display:grid;gap:var(--gap)} .alt-b .items{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
+.item{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--gap);overflow-wrap:anywhere}
+.alt-b .item{border-width:2px}
+.empty{color:var(--muted);border:2px dashed var(--border);border-radius:var(--radius);padding:24px;text-align:center}
+.error{background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger);border-radius:var(--radius);padding:var(--gap);display:flex;gap:var(--gap);align-items:center;flex-wrap:wrap}
+#details{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--gap);margin-top:var(--gap)}
+.note{color:var(--muted);font-size:.85rem}
+</style></head><body>
+<div id="labbar" class="lab" hidden><b>Lab</b><span id="labinfo"></span></div>
+<main id="main">
+  <h1 id="title">Starter list</h1>
+  <p class="note">Sample data. Nothing here is saved. State: <b id="stateName"></b>, alternative: <b id="altName"></b>.</p>
+  <div id="error" class="error" role="alert" hidden><span>Could not load items (simulated error).</span><button id="retry" type="button">Retry</button></div>
+  <div class="row"><label>New item<input id="newItem" type="text" autocomplete="off"></label><button id="add" type="button">Add item</button></div>
+  <ul id="items" class="items" aria-label="Items"></ul>
+  <div id="empty" class="empty" hidden>No items yet. Add the first one above.</div>
+  <p><button id="toggle" type="button" aria-expanded="false" aria-controls="details">Show details</button></p>
+  <div id="details" hidden>Details panel. Opening it must not lose what you typed above.</div>
+</main>
+<script>
+const q = new URLSearchParams(location.search);
+const alt = q.get('alt') === 'b' ? 'b' : 'a', state = ['default', 'empty', 'long', 'error'].includes(q.get('state')) ? q.get('state') : 'default';
+const bare = q.get('bare') === '1';
+document.body.className = 'alt-' + alt;
+document.getElementById('stateName').textContent = state; document.getElementById('altName').textContent = alt;
+if (!bare) { // lab controls: hidden by bare=1 (the review tools always load with bare=1)
+  const lab = document.getElementById('labbar'); lab.hidden = false;
+  lab.append(...['a', 'b'].flatMap((a) => ['default', 'empty', 'long', 'error'].map((s) => Object.assign(document.createElement('a'), { href: `?alt=${a}&state=${s}`, textContent: `${a}/${s}` }))));
+}
+const LONG = 'quarterly-architecture-review-final-FINAL-v7-with-comments-from-everyone-2026-10-07.pdf: ' + 'A deliberately long description that must wrap on a 320px screen without causing sideways scrolling. '.repeat(2);
+const data = { default: ['Release notes', 'Design review', 'Weekly plan'], empty: [], long: [LONG, 'Short one'], error: [] }[state];
+const ul = document.getElementById('items');
+function addItem(t) { const li = document.createElement('li'); li.className = 'item'; li.dataset.item = ''; li.textContent = t; ul.append(li); sync(); }
+function sync() { document.getElementById('empty').hidden = ul.children.length > 0 || state === 'error'; }
+data.forEach(addItem); document.getElementById('error').hidden = state !== 'error'; sync();
+document.getElementById('add').onclick = () => { const i = document.getElementById('newItem'); if (i.value.trim()) { addItem(i.value.trim()); i.value = ''; } };
+document.getElementById('retry').onclick = () => { document.getElementById('error').hidden = true; addItem('Recovered item (simulated retry)'); };
+document.getElementById('toggle').onclick = (e) => { const d = document.getElementById('details'); d.hidden = !d.hidden; e.target.setAttribute('aria-expanded', String(!d.hidden)); e.target.textContent = d.hidden ? 'Show details' : 'Hide details'; };
+</script></body></html>
