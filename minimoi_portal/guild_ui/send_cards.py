@@ -10,7 +10,7 @@ import secrets
 import time
 from datetime import datetime, timezone
 
-from core import owner_referent
+from core import owner_referent, unchanged_files
 
 from . import agent_ask as ask
 
@@ -298,8 +298,7 @@ class Store:
         for name in sorted(os.listdir(self.root)):
             if not name.endswith(".json"):
                 continue
-            with open(os.path.join(self.root, name), "r", encoding="utf-8") as fh:
-                doc = json.load(fh)
+            doc = json.loads(unchanged_files.read(os.path.join(self.root, name)).decode("utf-8"))
             if not isinstance(doc, dict):
                 raise ValueError("send-card file is not an object")
             for card in (doc.get("cards") or {}).values():

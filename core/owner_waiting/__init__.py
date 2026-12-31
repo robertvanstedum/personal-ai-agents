@@ -25,6 +25,8 @@ import re
 import time
 from datetime import datetime, timezone
 
+from core import unchanged_files
+
 SCHEMA = "owner-waiting/1"
 ITEMS_SHOWN = 12
 WORDS_MAX = 160
@@ -221,8 +223,7 @@ def saved_for_approval(root, *, source, partner, where) -> list:
         if not name.endswith(".json"):
             continue
         try:
-            with open(os.path.join(folder, name), encoding="utf-8") as fh:
-                doc = json.load(fh)
+            doc = json.loads(unchanged_files.read(os.path.join(folder, name)).decode("utf-8"))
         except (OSError, ValueError) as exc:
             raise Unreadable(f"a file could not be read ({type(exc).__name__})") from exc
         actions = doc.get("actions") if isinstance(doc, dict) else None

@@ -19,7 +19,7 @@ PLIST="$AGENTS/$LABEL.plist"
 umask 077
 mkdir -p "$APP/core/agent_requests" "$APP/scripts/mc_host" "$LEDGER/pending" "$LEDGER/requests" "$DEV/bin"
 : > "$LEDGER/.dev-grok-only"
-cp "$REPO/core/__init__.py" "$APP/core/"
+cp "$REPO/core/__init__.py" "$REPO/core/unchanged_files.py" "$APP/core/"
 cp "$REPO/core/agent_requests/"*.py "$APP/core/agent_requests/"
 cp "$REPO/scripts/mc_host/grok_responder.py" "$APP/scripts/mc_host/"
 cp "$REPO/scripts/mc_host/supervision_sync.py" "$DEV/bin/supervision_sync.py"
