@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
+import zlib
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
@@ -30,6 +32,39 @@ OPEN_CHARS = 12000
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 _REF = re.compile(r"^wf1-[0-9a-f]{24}$")
 _FILED = re.compile(r"(\w+)=(\S+)")
+
+
+class _SearchText:
+    """Search text already read from verified bytes, kept in this process by the bytes' own digest.
+
+    A search reads every text file of the workspace: about 7,900 files, 4 to 12 s of opening files each time (measured
+    30 Dec 2026). A digest names its bytes for good, so what was verified once needs no second reading. Guarantees:
+    never more than ``limit`` compressed bytes; nothing kept for a file the last searched index no longer has; no text
+    leaves here except to be searched. ``open`` never uses it: it reads and checks the file every time.
+    """
+
+    def __init__(self, limit=48 * 1024 * 1024):
+        self.limit, self._kept, self._size, self._lock = limit, {}, 0, threading.Lock()
+
+    def get(self, digest, read):
+        packed = self._kept.get(digest)
+        if packed is not None:
+            return zlib.decompress(packed).decode()
+        text = read().decode("utf-8", "replace").casefold()
+        packed = zlib.compress(text.encode(), 1)
+        with self._lock:
+            if digest not in self._kept and self._size + len(packed) <= self.limit:
+                self._kept[digest] = packed
+                self._size += len(packed)
+        return text
+
+    def keep_only(self, digests):
+        with self._lock:
+            for gone in [d for d in self._kept if d not in digests]:
+                self._size -= len(self._kept.pop(gone))
+
+
+_SEARCHED = _SearchText()
 
 
 class Unavailable(LookupError):
@@ -214,11 +249,12 @@ class WorkingView:
                 if PurePosixPath(row["path"]).suffix.lower() not in TEXT or row["size"] > SEARCH_BYTES:
                     skipped += 1
                     continue
-                text = self._blob(row).decode("utf-8", "replace").casefold()
+                text = _SEARCHED.get(row.get("sha256"), lambda row=row: self._blob(row))
                 if all(w in text for w in words):
                     total += 1
                     if len(hits) < limit:
                         hits.append(self._hit(row, "text"))
+            _SEARCHED.keep_only({r.get("sha256") for r in rows})
         scope = ("Checked the working view of the %s workspace: %d files by name; text inside all but %d "
                  "(Word, PDF, large or other formats are found by name only). %d paths are not served."
                  % (index.get("workspace"), len(rows), skipped, index.get("excluded", 0)))

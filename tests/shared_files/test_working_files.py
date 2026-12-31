@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 import core.shared_files.host_lookup as host
-from core.shared_files import host_working, working_sync
+from core.shared_files import host_working, working_sync, working_view
 from core.shared_files.dropbox_adapter import CursorExpired, Folder, Gap
 from core.shared_files.host_lookup import mc
 from core.shared_files.working_replica import KEEP_REPLACED, MARKER, content_hash, load_index, sync
@@ -207,6 +207,43 @@ def test_find_by_name_topic_id_and_text_tells_namesakes_apart(world):
     nothing = v.find("zeppelin")
     assert nothing["hits"] == [] and "Checked the working view" in nothing["scope"]
     assert "secret" not in json.dumps(v.find("hidden")) and v.find("hidden")["hits"] == []
+
+
+def test_a_second_search_reads_no_file_again_and_still_follows_changes(world, monkeypatch):
+    s, root, now = world
+    run(world)
+    monkeypatch.setattr(working_view, "_SEARCHED", working_view._SearchText())
+    reads, read = [], WorkingView._blob
+    monkeypatch.setattr(WorkingView, "_blob", lambda self, row: reads.append(row["path"]) or read(self, row))
+    first = view(world).find("autonomous work")
+    assert reads and len(reads) == len(set(reads))
+    reads.clear()
+    assert view(world).find("autonomous work")["hits"] == first["hits"] and reads == []      # a new view, as each call makes
+    s.put(DRAFT, "# v1.3 lighthouse\n")
+    now[0] += 60
+    run(world)
+    assert view(world).find("autonomous work")["hits"] == [] and reads == [DRAFT]             # only what changed is read
+    assert [h["path"] for h in view(world).find("lighthouse")["hits"]] == [DRAFT]
+    s.delete(DRAFT)
+    now[0] += 60
+    run(world)
+    assert view(world).find("lighthouse")["hits"] == []
+    kept = {f["sha256"] for f in load_index(root)["files"]}
+    assert set(working_view._SEARCHED._kept) <= kept                                          # a deleted file's text is let go
+
+
+def test_search_text_stays_within_its_limit_and_damaged_bytes_are_never_kept(world, monkeypatch):
+    _, root, _ = world
+    run(world)
+    small = working_view._SearchText(limit=1)
+    monkeypatch.setattr(working_view, "_SEARCHED", small)
+    assert view(world).find("autonomous work")["hits"] and small._kept == {} and small._size == 0
+    monkeypatch.setattr(working_view, "_SEARCHED", working_view._SearchText())
+    row = next(f for f in load_index(root)["files"] if f["path"] == DRAFT)
+    (root / "blobs" / row["sha256"]).write_text("tampered")
+    with pytest.raises(Unavailable):
+        view(world).find("zeppelin")
+    assert row["sha256"] not in working_view._SEARCHED._kept
 
 
 def test_open_returns_the_verified_text_in_pieces(world):
