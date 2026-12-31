@@ -125,7 +125,7 @@ class RoomsAccess:
             return Decision("unavailable", reason="the Rooms access list cannot be read")
         for r in rows:
             if r["account"] == account:
-                if r.get("kind", "human") != "human" or r["principal"] in {"mc", "codex", "claude-code"}:
+                if r.get("kind", "human") != "human" or r["principal"] in {"mc", "codex", "claude-code", "grok-build"}:
                     return Decision("no_access", reason="agent identity is not a portal account")
                 if r["active"] is not True:
                     return Decision("no_access", reason="access withdrawn")
