@@ -16,7 +16,8 @@ import requests
 
 FILES={'cos':('cos.token','rooms-worker-cos.token'), 'mc':('mc.token','rooms-worker.token'),
        'claude-code':('claude-code.token','rooms-connector-mac.token'),
-       'codex':('codex.token','rooms-connector-codex.token')}
+       'codex':('codex.token','rooms-connector-codex.token'),
+       'grok-build':('grok-build.token','rooms-connector-grok-build.token')}
 
 
 def private_dir(path):

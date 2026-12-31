@@ -91,12 +91,12 @@ MAX_EXCHANGES = 50
 EXCHANGE_TEXT_MAX = 64000     # characters of one exchange a host keeps (core/supervision/store.EXCHANGE_TEXT_MAX)
 EXCHANGE_BYTES = 150000       # one report of whole exchanges stays well under the door's 256 KiB body bound
 # The relay, as production checks it (core/supervision/relay.py).
-RECIPIENTS = ("claude-code", "codex", "grok")
+RECIPIENTS = ("claude-code", "codex", "grok", "grok-build")
 RELAY_ACTORS = ("mc", "claude-code", "codex", "grok", "grok-build")
 # Room handoffs travel on their own route. grok-build is not ordinary work-thread selection.
 ROOM_HANDOFF_ORIGIN = "owner_handoff_from_room"
 ROOM_HANDOFF_RECIPIENTS = ("claude-code", "codex", "grok-build")
-LISTENERS = RECIPIENTS + ("grok-build",)
+LISTENERS = tuple(dict.fromkeys(RECIPIENTS + ("grok-build",)))
 TEXT_KINDS = ("progress", "result", "needs_you")
 TEXT_MAX = 16 * 1024
 ACTION_MAX = 4000

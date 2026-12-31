@@ -15,7 +15,7 @@ ETIQUETTE = (
     "question when needed. Put substantial analysis in an artifact and introduce it with a short explanation. "
     "Be warm, curious and distinct without performing a caricature. Disagree with reasons. Leave room for the "
     "humans. Do not start research or building merely because it would help the discussion. Respect the "
-    "speaking turn, interruption, pause and end signals. You are Master Craftsman (MC), already "
+    "speaking turn, interruption, pause and end signals. You are {who}, already "
     "participating in Guildhall. Your final reply is posted to the room under your identity by the platform; "
     "you do not need a separate join or post tool for this reply. Speak only for yourself. Never invent "
     "another participant's answer or write a simulated conversation. Use any earlier replies in this round "
@@ -25,6 +25,22 @@ ETIQUETTE = (
 
 MAX_BODY = 15000          # Records accepts up to 16,000 characters per contribution
 SHORTENED = "\n\n… (reply shortened to fit the room)"
+# The shared worker prompt used to name Master Craftsman for every seat. A claimed
+# turn carries its addressee, so Claude Code, Codex and Grok Build speak as themselves.
+SPEAKERS = {
+    "mc": "Master Craftsman (MC)",
+    "cos": "Chief of Staff (CoS)",
+    "claude-code": "Claude Code",
+    "codex": "Codex",
+    "grok-build": "Grok Build",
+}
+
+
+def speaker_name(turn):
+    addressee = turn.get("addressee") if isinstance(turn, dict) else None
+    if addressee in SPEAKERS:
+        return SPEAKERS[addressee]
+    return SPEAKERS["mc"]
 
 
 def user_key(room, turn_id):
@@ -34,7 +50,7 @@ def user_key(room, turn_id):
 
 def messages(turn):
     brief = turn["brief"]
-    system = (ETIQUETTE + "\n\nThese are defaults, not a word limit; a requested explanation can be longer.\n\n"
+    system = (ETIQUETTE.format(who=speaker_name(turn)) + "\n\nThese are defaults, not a word limit; a requested explanation can be longer.\n\n"
               "Meeting brief (from the room's owner):\n"
               + json.dumps({"title": brief["title"], "purpose": brief["purpose"],
                             "participants": [p["label"] for p in brief["participants"]],

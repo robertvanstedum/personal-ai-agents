@@ -23,9 +23,9 @@ from core import stop as halt
 
 LOG = logging.getLogger("guild_ui.work_threads")
 OWNER, LEAD = "owner", "mc"
-AGENTS = ("codex", "claude-code", "grok")
+AGENTS = ("codex", "claude-code", "grok", "grok-build")
 EXECUTOR = "merger"                     # the program on the owner's Mac that carries out an approved merge
-NAMES = {"owner": "You", "mc": "Master Craftsman", "codex": "Codex", "claude-code": "Claude Code", "grok": "Grok",
+NAMES = {"owner": "You", "mc": "Master Craftsman", "codex": "Codex", "claude-code": "Claude Code", "grok": "Grok", "grok-build": "Grok Build",
          "merger": "Merge runner"}
 SOURCE = "conversation"
 BODY_MAX = 16000

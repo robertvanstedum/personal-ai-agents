@@ -53,6 +53,34 @@ def test_timeout_stops_the_turn(tmp_path):
     assert time.time() - started < 8
 
 
+def test_a_peer_question_uses_the_talk_only_runner(tmp_path):
+    from services.rooms_connector.grok_build_runner import GrokBuildDiscussion
+    from services.rooms_worker.worker import Worker
+
+    seat = runner(tmp_path)
+    fp = seat.fingerprint()
+    seat.state_dir.mkdir(parents=True, exist_ok=True)
+    (seat.state_dir / "proof-grok-build.json").write_text(
+        __import__("json").dumps({**fp, "proof_turn": "proof-turn", "at": "2026-12-31T00:00:00Z"}))
+    discussion = GrokBuildDiscussion(seat)
+    turn = {"addressee": "grok-build", "brief": {"title": "t", "purpose": "p", "participants": [{"label": "MC"}]},
+            "transcript": [{"speaker": "MC", "kind": "message", "text": "Can you hear me?"}],
+            "discussion_reply": {"actor": "mc", "question_event": "q1",
+                                 "body": "Please confirm in one sentence that you can hear me."}}
+    out = discussion.stream([], "u", "e" * 32, turn=turn, admit=lambda: (True, None))
+    assert out["outcome"] == "done" and "Grok Build" in out["text"]
+
+    class Forbidden:
+        def stream(self, *args, **kwargs):
+            raise AssertionError("peer question reached the owner-turn runner without the discussion transport")
+
+    failures = []
+    bare = Worker(None, None, Forbidden(), None, teammate="grok-build")
+    bare.fail = lambda *args: failures.append(args)
+    assert bare.infer({"discussion_reply": {"body": "Do something"}, "claim_id": "claim"}) is None
+    assert failures[-1][-1] == "discussion_not_configured"
+
+
 def test_cancel_is_a_stop_not_an_answer(tmp_path):
     r = runner(tmp_path, "slow", max_turn_s=8)
     import threading

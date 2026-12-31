@@ -353,6 +353,23 @@ def test_the_prompt_keeps_earlier_round_replies_apart_from_the_history():
     assert payload["history_before_the_message"]["through_seq"] == 4
     assert [r["text"] for r in payload["earlier_in_this_round"]["records"]] == ["MC's answer"]
     assert question == {"role": "user", "content": "@everyone go"} and "@everyone go" not in data["content"]
+    assert "You are Master Craftsman (MC), already" in system["content"]
+
+
+def test_the_prompt_names_the_claimed_teammate_not_master_craftsman():
+    turn = {"addressee": "grok-build",
+            "brief": {"title": "t", "purpose": "p", "participants": [], "facilitator_label": "MC", "language": "en",
+                      "kind": "proof"},
+            "coverage": {"through_seq": 1, "included": 1, "omitted": 0},
+            "transcript": [{"seq": 1, "speaker": "Robert", "kind": "message", "text": "Proof turn"}],
+            "trigger": {"seq": 1, "id": None, "text": "Proof turn"}}
+    system, _data, _question = adapter.messages(turn)
+    assert "You are Grok Build, already" in system["content"]
+    assert "Master Craftsman" not in system["content"]
+    for addressee, name in (("claude-code", "Claude Code"), ("codex", "Codex"), ("mc", "Master Craftsman (MC)")):
+        other = dict(turn, addressee=addressee)
+        text = adapter.messages(other)[0]["content"]
+        assert f"You are {name}, already" in text
 
 
 def test_stop_without_runtime_confirmation_stays_uncertain(env, monkeypatch):

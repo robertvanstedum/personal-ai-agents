@@ -73,6 +73,7 @@ CHIEF_OF_STAFF = Author("chief_of_staff", "agent", "Chief of Staff")
 CLAUDE_CODE = Author("claude_code", "agent", "Claude Code")
 CODEX = Author("codex", "agent", "Codex")
 GROK = Author("grok", "agent", "Grok")
+GROK_BUILD = Author("grok_build", "agent", "Grok Build")
 GUILD_PLATFORM = Author("guild_platform", "platform", "Guild platform")
 
 
@@ -545,4 +546,4 @@ class FloorStores(BoardMixin):
 
 
 __all__ = ["Author", "WriteResult", "FloorStores", "FloorStoreUnavailable", "FloorStoreNotConfigured", "MASTER_CRAFTSMAN", "CHIEF_OF_STAFF", "CLAUDE_CODE", "CODEX",
-           "GROK", "GUILD_PLATFORM", "POSTIT_MAX", "NOTE_MAX", "ATTACHMENT_ONLY", "RAIL_CAP", "DEFAULT_FLOOR", "utc_now"]
+           "GROK", "GROK_BUILD", "GUILD_PLATFORM", "POSTIT_MAX", "NOTE_MAX", "ATTACHMENT_ONLY", "RAIL_CAP", "DEFAULT_FLOOR", "utc_now"]
