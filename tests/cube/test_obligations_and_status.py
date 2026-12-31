@@ -154,7 +154,9 @@ class Followed(PostgresFixture, unittest.TestCase):
     def test_an_action_with_no_confirmed_result_is_not_well(self):
         self.healthy()
         self.record.ingest("guard", "w-1:3", "held", "guard result", relations={"state": "held"})
-        self.assertIs(self.pass_()["status"]["inputs"]["effects"]["ok"], False)
+        effects = self.pass_()["status"]["inputs"]["effects"]
+        self.assertIs(effects["ok"], False)
+        self.assertEqual(effects["why"], f"no confirmed result: work threads (since {effects['since']['work threads'][:10]})")
         self.record.ingest("guard", "w-1:3", "done", "guard result", relations={"state": "done"})
         self.assertIsNone(self.pass_()["status"]["inputs"]["effects"]["ok"])
 

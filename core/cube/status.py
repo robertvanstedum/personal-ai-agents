@@ -71,13 +71,16 @@ def _effects(cur, now):
     if held is not None:
         oldest["work threads"] = held
     not_read.append("task service")                 # its record is in a database this process has no login for
-    why = _effects_why(sorted(oldest), not_read)
+    since = {name: at.isoformat() for name, at in sorted(oldest.items())}
+    why = _effects_why(since, not_read)
     return {"ok": False if oldest else None if not_read else True, "oldest_unconfirmed": min(oldest.values(), default=None),
-            "unconfirmed": sorted(oldest), "not_read": not_read, "why": why}
+            "unconfirmed": sorted(oldest), "since": since, "not_read": not_read, "why": why}
 
 
-def _effects_why(names, not_read):
-    return "no confirmed result: " + ", ".join(names) if names else "not read: " + ", ".join(not_read) if not_read else ""
+def _effects_why(since, not_read):
+    """``since``: {approval system: when its oldest was last heard of}, so an old leftover does not read as new trouble."""
+    said = [f"{name} (since {str(at)[:10]})" if at else name for name, at in since.items()]
+    return "no confirmed result: " + ", ".join(said) if said else "not read: " + ", ".join(not_read) if not_read else ""
 
 
 def _sources(cur, now):
@@ -171,7 +174,7 @@ def for_reader(cur, reader, inputs, now) -> tuple[bool | None, list[str]]:
             cur.execute(NEWEST_SEEN + " AND relations->>'state' = 'held' LIMIT 1", {"reader": reader, "source": "guard"})
             if cur.fetchone() is None:
                 names.remove("work threads")
-        out["effects"] = {"ok": False, "why": _effects_why(names, [])} if names else unsaid
+        out["effects"] = {"ok": False, "why": _effects_why({n: (effects.get("since") or {}).get(n) for n in names}, [])} if names else unsaid
     if inputs.get("backup", {}).get("ok") is False:
         failing = list(inputs["backup"].get("failing") or [])
         cur.execute(NEWEST_SEEN + " AND source_id = ANY(%(ids)s)", {"reader": reader, "source": "job", "ids": failing})
