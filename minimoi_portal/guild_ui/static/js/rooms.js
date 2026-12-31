@@ -202,7 +202,7 @@ function renderList() {
   listPage = Math.min(listPage, Math.max(0, Math.ceil(shown.length / ROOMS_PER_PAGE) - 1));
   const start = listPage * ROOMS_PER_PAGE;
   list.replaceChildren(...shown.slice(start, start + ROOMS_PER_PAGE).map((r) => {
-    const a = el('a', { href: `?view=${archiveView}&room=${encodeURIComponent(r.id)}`, 'data-rm-room': r.id,
+    const a = el('a', { href: roomQuery(r.id, archiveView), 'data-rm-room': r.id,
       title: `${r.state === 'active' ? 'Join' : 'View'} · ${r.archived_at ? 'archived' : r.state === 'active' ? 'recording' : r.state} · ${when(r.updated)}` });
     // Review 06: the row is the title and its time; a meeting that is not recording says so in the time's place.
     a.append(el('span', { class: 'rm-row-t' }, r.title), el('small', { class: 'rm-row-w' }, r.archived_at ? 'archived' : r.state === 'active' ? listWhen(r.updated) : r.state));
@@ -593,10 +593,20 @@ function toggleFiles(open) {
 // ── Take to a Room (a kept note, by id only) ─────────────────────────────────
 const takeKeyName = (noteId) => `${page.storage_ns}.rooms.take.${current}.${noteId}`;
 
+// The address of a meeting. A Chat note on its way to a meeting stays in it: Guildhall opens with no meeting chosen, so
+// the owner opens one with the note in hand.
+function roomQuery(id, view = '') {
+  const to = new URLSearchParams(view ? { view, room: id } : { room: id });
+  const take = new URLSearchParams(window.location.search).get('take');
+  if (take) to.set('take', take);
+  return `?${to}`;
+}
+
 function dropTakeParam() {
   const url = new URL(window.location.href);
   url.searchParams.delete('take');
   window.history.replaceState(null, '', url);
+  if (rooms.length) renderList();                 // its links no longer carry the note
 }
 
 // Switching mode, either way, discards a prepared Take (spec §8, §11): it is
@@ -634,7 +644,7 @@ async function prepareTake() {
   }
   takeNote = r.body.note;
   $('[data-rm-take-text]').textContent = takeNote.text;
-  $('[data-rm-take-meta]').textContent = `${takeNote.author_label} · ${when(takeNote.created_at)} · note #${takeNote.id}. Only this kept note is shared, never a selection or text from the screen.`;
+  $('[data-rm-take-meta]').textContent = `${current ? '' : 'Choose a meeting, or start a new one, to share this note. '}${takeNote.author_label} · ${when(takeNote.created_at)} · note #${takeNote.id}. Only this kept note is shared, never a selection or text from the screen.`;
   $('[data-rm-take-send]').disabled = !current || signedOut || (room && room.state !== 'active');
 }
 
@@ -1392,7 +1402,7 @@ async function runProof(principal, thenInvite, report) {
 // ── New conversation and Continue conversation ──────────────────────────────
 async function openNew() {
   if (cfg.state !== 'on' || cfg.access === 'no_access' || signedOut) { status('Room creation is unavailable on this portal.'); return; }
-  if (createdMeeting) { window.location.search = `?room=${encodeURIComponent(createdMeeting)}`; return; }
+  if (createdMeeting) { window.location.search = roomQuery(createdMeeting); return; }
   roomSidebar?.closeDrawer(true);
   await loadCards();
   const box = $('[data-rm-new-cards]');
@@ -1411,7 +1421,7 @@ async function openNew() {
 
 async function createNew() {
   if (creatingMeeting) return;
-  if (createdMeeting) { window.location.search = `?room=${encodeURIComponent(createdMeeting)}`; return; }
+  if (createdMeeting) { window.location.search = roomQuery(createdMeeting); return; }
   creatingMeeting = true;
   $('[data-rm-new-create]').disabled = true;
   try { await createMeeting(); }
@@ -1438,12 +1448,12 @@ async function createMeeting() {
   keys.delete(name);
   if (invitations.length) {
     out.textContent = `Meeting created. Member connection needs attention: ${invitations.join('; ')}.`;
-    const join = el('a', {href:`?room=${encodeURIComponent(id)}`,class:'btn'}, 'Open meeting');
+    const join = el('a', {href:roomQuery(id),class:'btn'}, 'Open meeting');
     out.append(join);
     $('[data-rm-new-create]').disabled = true;
     return;
   }
-  window.location.search = `?room=${encodeURIComponent(id)}`;
+  window.location.search = roomQuery(id);
 }
 
 async function continueConversation() {
