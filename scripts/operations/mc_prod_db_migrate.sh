@@ -106,6 +106,8 @@ MIGRATIONS=(
   core/occurrences/sql/008_exchange_request.sql
   # What the task service last answered about its unconfirmed effects. Only adds.
   core/occurrences/sql/009_effect_readings.sql
+  # What was decided, judged and learned, on what, and what came of it. Only adds.
+  core/occurrences/sql/010_judgments.sql
   # The partnership worker's: after everything else, 002 then 003 (DispatcherStore needs 002's columns).
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql

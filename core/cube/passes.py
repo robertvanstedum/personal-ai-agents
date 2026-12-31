@@ -11,7 +11,7 @@ import os
 import threading
 import time
 
-from . import OBLIGATIONS, STATUS, enabled, obligations, status, warn
+from . import OBLIGATIONS, STATUS, enabled, judgments, obligations, status, warn
 
 EVERY_S = 300
 LOCK = 731241938
@@ -23,7 +23,7 @@ def host(environ=None) -> str:
     return "prod" if env.get("MINIMOI_ROLE") == "production" else "dev"
 
 
-def once(record, *, owed=True, well=True, where="dev", every_s=EVERY_S):
+def once(record, *, owed=True, well=True, judged=False, where="dev", every_s=EVERY_S):
     """One pass, or None when another process has just made one. The comparison is kept even if the status fails."""
     def turn(cur):
         cur.execute("SELECT pg_try_advisory_xact_lock(%s) AS mine", (LOCK,))
@@ -34,7 +34,7 @@ def once(record, *, owed=True, well=True, where="dev", every_s=EVERY_S):
         if cur.fetchone()["done"]:
             return None
         out = {}
-        for name, on, make in (("verifier", owed, obligations.verify),
+        for name, on, make in (("judgments", judged and judgments.ready(cur), judgments.bring), ("verifier", owed, obligations.verify),
                                ("status", well, lambda c: status.keep(c, status.compute(c, host=where)))):
             if not on:
                 continue
@@ -55,6 +55,7 @@ def start(environ=None, *, every_s=EVERY_S, wait=time.sleep):
     owed, well = enabled(OBLIGATIONS, environ), enabled(STATUS, environ)
     if not (owed or well):
         return None
+    judged = enabled(judgments.JUDGMENTS, environ)
     warned = well and enabled(warn.NOTIFY, environ)
 
     def run():
@@ -62,7 +63,7 @@ def start(environ=None, *, every_s=EVERY_S, wait=time.sleep):
         while True:
             try:
                 record = occurrences.record()
-                made = once(record, owed=owed, well=well, where=host(environ), every_s=every_s)
+                made = once(record, owed=owed, well=well, judged=judged, where=host(environ), every_s=every_s)
                 if warned and made and made.get("status"):          # after the pass is stored; only by who made it
                     warn.after(record, made["status"], where=host(environ), environ=environ)
             except Exception as exc:

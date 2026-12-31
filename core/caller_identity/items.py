@@ -5,7 +5,7 @@ from hashlib import sha256
 
 from core.canonical_json import canonical_bytes
 
-NOTE_ATTRIBUTES = ("said_by", "for", "topic", "ref", "host", "replaces")
+NOTE_ATTRIBUTES = ("said_by", "for", "topic", "ref", "host", "replaces", "kind", "grounds", "outcome_of")
 
 
 def _digest(value) -> str:

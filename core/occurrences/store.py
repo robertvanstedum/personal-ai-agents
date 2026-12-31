@@ -111,8 +111,6 @@ class Occurrences:
                      stays as it is, so a replay never widens who may read it, and what differs is kept in intake_held
         A source's first item that happened more than a day ago is history, as for the other sources."""
         from hashlib import sha256
-
-        from core.canonical_json import canonical_bytes
         digest, readers = sha256(body.encode("utf-8")).hexdigest(), sorted(_reader(r) for r in readers)
 
         def item(row):
@@ -139,10 +137,7 @@ class Occurrences:
             first = item(row)
             differs = [] if new else [k for k in mine if mine[k] != first[k]]
             if differs:
-                cur.execute("""INSERT INTO guild.intake_held (source, source_id, revision, first_sha256, new_sha256, differs)
-                    VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-                            (source, source_id, revision, sha256(canonical_bytes(first)).hexdigest(),
-                             sha256(canonical_bytes(mine)).hexdigest(), differs))
+                self._hold(cur, source, source_id, revision, first, mine, differs)
             return {**{k: row[k] for k in ("no", "source", "source_id", "revision", "body_sha256", "arrived_at")},
                     "state": "recorded" if new else "held" if differs else "same"}
         return self._run(q)
@@ -221,6 +216,22 @@ class Occurrences:
         return self._run(q)
 
     @staticmethod
+    def _hold(cur, source, source_id, revision, first, mine, differs) -> None:
+        """It is here already and came again saying something else: the first stays, and what differs is kept."""
+        from hashlib import sha256
+
+        from core.canonical_json import canonical_bytes
+        cur.execute("""INSERT INTO guild.intake_held (source, source_id, revision, first_sha256, new_sha256, differs)
+            VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                    (source, source_id, revision, sha256(canonical_bytes(first)).hexdigest(),
+                     sha256(canonical_bytes(mine)).hexdigest(), sorted(differs)))
+
+    @staticmethod
+    def _can_hold(cur) -> bool:
+        cur.execute("SELECT to_regclass('guild.intake_held') IS NOT NULL AS there")
+        return bool(cur.fetchone()["there"])
+
+    @staticmethod
     def _refuse(cur, source, source_id, revision, verdict) -> None:
         cur.execute("""INSERT INTO guild.intake_refused (source, source_id, revision, reason, caller) VALUES (%s, %s, %s, %s, %s)
             ON CONFLICT (source, source_id, revision) DO UPDATE SET reason = EXCLUDED.reason,
@@ -246,37 +257,50 @@ class Occurrences:
 
     def ingest_notes(self, notes, judge=None) -> int:
         """``notes``: the register's notes as it reads them (core/mc_notes/register.all_notes). Each is one occurrence;
-        a note is never revised, so its id is enough. The note's own fields travel as they are.
+        a note is never revised, so its id is enough. One that comes again saying anything else is held (``ingest``), not
+        skipped. The note's own fields travel as they are.
         ``judge(note) -> Verdict`` (core/caller_identity) says who wrote it: a refused note is not taken in and is kept as
         a refusal, and what it said of the others is kept beside the row. Without a judge nothing is checked or kept."""
         from hashlib import sha256
 
         def q(cur):
             first = self._first(cur, "note")
-            cur.execute("SELECT source_id FROM guild.occurrences WHERE source = 'note'")
-            held = {r["source_id"] for r in cur.fetchall()}
+            cur.execute("SELECT source_id, author, happened_at, body_sha256, relations FROM guild.occurrences WHERE source = 'note'")
+            here, can_hold = {r["source_id"]: r for r in cur.fetchall()}, self._can_hold(cur)
+
+            def said(author, at, digest, relations):
+                return {"author": author, "happened_at": at and at.astimezone(timezone.utc).isoformat(), "body_sha256": digest,
+                        "relations": relations}
             now, added = datetime.now(timezone.utc), 0
             for n in notes:
-                if n["id"] in held:
-                    continue
-                verdict = judge(n) if judge is not None else None
-                if verdict is not None and verdict.state == "refused":
-                    self._refuse(cur, "note", n["id"], "", verdict)
+                before = here.get(n["id"])
+                if before is not None and not can_hold:
                     continue
                 text = str(n.get("text") or "")
                 try:
                     at = datetime.strptime(str(n.get("at")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
                 except ValueError:
                     at = None
-                own = {k: n[k] for k in ("said_by", "for", "topic", "ref", "host") if isinstance(n.get(k), str) and n[k]}
-                if isinstance(n.get("replaces"), list) and n["replaces"]:
-                    own["replaces_notes"] = [str(i)[:40] for i in n["replaces"][:20]]
+                own = {k: n[k] for k in ("said_by", "for", "topic", "ref", "host", "kind", "outcome_of") if isinstance(n.get(k), str) and n[k]}
+                for key, name in (("replaces", "replaces_notes"), ("grounds", "grounds")):
+                    if isinstance(n.get(key), list) and n[key]:
+                        own[name] = [str(i)[:64 if key == "grounds" else 40] for i in n[key][:20]]
+                author, digest = str(n.get("by") or "")[:64], sha256(text.encode("utf-8", "replace")).hexdigest()
+                if before is not None:
+                    first_said = said(before["author"], before["happened_at"], before["body_sha256"], before["relations"])
+                    mine = said(author, at, digest, own)
+                    if mine != first_said:
+                        self._hold(cur, "note", n["id"], "", first_said, mine, [k for k in mine if mine[k] != first_said[k]])
+                    continue
+                verdict = judge(n) if judge is not None else None
+                if verdict is not None and verdict.state == "refused":
+                    self._refuse(cur, "note", n["id"], "", verdict)
+                    continue
                 cur.execute("""INSERT INTO guild.occurrences (source, source_id, sort, author, happened_at, body, body_chars,
                         body_sha256, whole, pointer, relations, baseline)
                     VALUES ('note', %s, 'note', %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (source, source_id, revision) DO NOTHING RETURNING no""",
-                            (n["id"], str(n.get("by") or "")[:64], at, text[:64000], len(text),
-                             sha256(text.encode()).hexdigest(), len(text) <= 64000,
+                            (n["id"], author, at, text[:64000], len(text), digest, len(text) <= 64000,
                              "the agents' note register, note " + n["id"], json.dumps(own),
                              first and (at is None or now - at > FIRST_CONNECTION)))
                 row = cur.fetchone()

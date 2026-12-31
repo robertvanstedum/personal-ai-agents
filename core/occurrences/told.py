@@ -318,7 +318,7 @@ class Told:
     mark = lambda self: self.settle(True)             # noqa: E731 - Master Craftsman's turn state calls mark()
 
 
-def turn(reader, *, environ=None, notes_root=None, working_root=None, record=None, now=None) -> Told | None:
+def turn(reader, *, environ=None, notes_root=None, working_root=None, record=None, now=None, owner_words=None) -> Told | None:
     """This partner's block for the turn that is starting, or None: switched off, nothing new, or not readable."""
     if record is None and not enabled(environ):
         return None
@@ -326,7 +326,7 @@ def turn(reader, *, environ=None, notes_root=None, working_root=None, record=Non
         from core import cube
         from core.cube import where
         if cube.enabled(where.WHERE, environ):       # how things stand in front of what happened (the cube, slice 3)
-            return where.turn(reader, notes_root=notes_root, working_root=working_root, now=now)
+            return where.turn(reader, notes_root=notes_root, working_root=working_root, now=now, owner_words=owner_words)
     try:
         record = record or open_record()
         if not record.ready():

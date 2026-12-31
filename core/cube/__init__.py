@@ -4,6 +4,7 @@
     status.py        the dated answer to "is it well": yes, no, or cannot say
     warn.py          who is told when it is not, and the signal to the outside service
     where.py         how things stand, in front of what a partner is told on a turn
+    judgments.py     what was decided, judged and learned, what it rested on and what came of it
     turns.py         one row for each partner turn: model, what was handed over, how it ended
     passes.py        the timer that runs them
 

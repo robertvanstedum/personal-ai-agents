@@ -2091,7 +2091,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         return "refused", {"error": "invalid", "message": "This message has no text and no file. Nothing was sent."}, 422
     _hear_marks(conv, principal, note, note_id)
     outside = set()
-    agent_state = _initiative_state(_agent_state(conv), conv, principal, note_id, sent_text, outside)
+    agent_state = _initiative_state(_agent_state(conv, sent_text), conv, principal, note_id, sent_text, outside)
     route, route_refusal = _route_snapshot(services, conv, sent_text,  # unaugmented owner words only
                                            attached=_turn_attached(files, ctx), principal=principal)
     if route_refusal is None:
@@ -3338,7 +3338,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
             return {"error": "invalid", "message": "This message has no text and no file. Nothing was sent."}, 422
         _hear_marks(conv, principal, note, note_id)
         outside = set()
-        agent_state = _agent_state(conv)
+        agent_state = _agent_state(conv, sent_text)
         if not delivery and not voice_only and host_channel is None:
             agent_state = _initiative_state(agent_state, conv, principal, note_id, sent_text, outside)
         # Opt-in on the non-streaming shared CoS transport only. Authority is
@@ -3689,7 +3689,7 @@ def _initiative_state(state, conv, principal, note_id, words, outside):
     return state
 
 
-def _agent_state(conv):
+def _agent_state(conv, owner_words=None):
     """What the agents have reported on THIS conversation's requests, for the next MC turn (None when there is nothing, or the switch is off)."""
     from .agent_ask import turn_state
     state = turn_state(conv)
@@ -3704,7 +3704,8 @@ def _agent_state(conv):
         from core.mc_notes import mirror
         from core.occurrences.told import turn
         notes = mirror.folder(getattr(getattr(cfg().get("services"), "store", None), "folder", None))
-        happened = turn("mc", notes_root=notes, working_root=os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None)
+        happened = turn("mc", notes_root=notes, working_root=os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None,
+                        owner_words=owner_words)
     except Exception:
         _mc_log().warning("what happened since MC last read was not added to a message")
         return state

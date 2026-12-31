@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from core.decision_memory import opening
 from .told import _presence, _quoted, clock, name, said, writer
 
-REF = re.compile(r"^o-(?:([1-9][0-9]{0,11})|(unshown|open))$")
+REF = re.compile(r"^o-(?:([1-9][0-9]{0,11})|(unshown|open|judgments))$")
 PAGE_CHARS = 12000
 LISTED = 20
 LIST_EXCERPT = 300
@@ -39,7 +39,7 @@ class Pending:
 
 
 def parse(reference):
-    """Return a number, literal recall phrase, or which list ("unshown", "open"). Other references stay on their own path."""
+    """Return a number, literal recall phrase, or which list ("unshown", "open", "judgments"). Other references stay on their own path."""
     if isinstance(reference, str) and re.fullmatch(r"o-follow:[1-9][0-9]{0,11}", reference):
         return Follow(int(reference[9:])), False
     if reference == "o-pending":
@@ -273,6 +273,10 @@ def one(record, reader, number, offset=0, now=None) -> tuple[list[str], dict]:
                 lines.append(f"{relation} o-{item['no']}.")
             if row["more_note_links"]:
                 lines.append("More visible notes are related. Only eight are listed.")
+        if own.get("kind"):
+            from core.cube import judgments
+            about = judgments.about(record, reader, row["no"])
+            lines.extend([about] if about else [])
     if own.get("replaces"):
         lines.append(f"It is the fuller copy of o-{own['replaces']}.")
     # A legacy clipped message can carry the copy's length in place of the original length.
@@ -319,7 +323,11 @@ def one(record, reader, number, offset=0, now=None) -> tuple[list[str], dict]:
 
 
 def listed(record, reader, which, start=1, now=None, *, on_delivery=None, preview=False) -> tuple[list[str], dict]:
-    """The list a reference names: what was never shown (o-unshown), or what is waiting for a result (o-open)."""
+    """The list a reference names: what was never shown (o-unshown), what is waiting for a result (o-open), or what
+    was decided, judged and learned (o-judgments)."""
+    if which == "judgments":
+        from core.cube import judgments
+        return judgments.listed(record, reader, start, now)
     if which == "open":
         from core.cube import where
         return where.listed(record, reader, start, now)

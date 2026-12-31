@@ -41,11 +41,14 @@ TEXT_MAX = 2000
 TOPIC_MAX = 80
 REF_MAX = 200
 REPLACES_MAX = 10
+KINDS = ("decision", "assessment", "lesson")   # what the writer marks a note as; most notes carry none
+GROUNDS_MAX = 10
 LINE_MAX = 16 * 1024
 DEFAULT_ROOT = "~/minimoi-staging/data/guild/mc-notes"
 DEFAULT_HOST = "mac"
 
 _ID = re.compile(r"^n-\d{8}T\d{6}Z-[0-9a-f]{6}$")
+_REQUEST = re.compile(r"^r-[0-9a-f]{20,40}$")
 _HOST = re.compile(r"^[a-z][a-z0-9-]{0,15}$")
 _FILE = re.compile(r"^notes-(\d{4}-\d{2})-([a-z][a-z0-9-]{0,15})\.jsonl$")
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -140,7 +143,7 @@ def _append(root: Path, host: str, note: dict) -> dict:
 
 def add(root: str | None, *, by: str, text: str, said_by: str = "robert", topic: str = "", what_for: str = "remember",
         replaces: list[str] | None = None, ref: str = "", host: str | None = None, now: datetime | None = None,
-        sealer=None) -> dict:
+        sealer=None, kind: str = "", grounds: list[str] | None = None, outcome_of: str = "") -> dict:
     """Write one note and return it. ``sealer(note) -> str`` signs it as its writer (scripts/mc_notes.py); without one it is unsealed. ``replaces`` may name notes this copy does not hold yet (they may arrive from another host)."""
     if by not in WRITERS:
         raise Refused("unknown_writer", f"A note is written by one of: {', '.join(WRITERS)}.")
@@ -151,6 +154,16 @@ def add(root: str | None, *, by: str, text: str, said_by: str = "robert", topic:
     replaces = list(dict.fromkeys(replaces or []))
     if len(replaces) > REPLACES_MAX or not all(valid_id(r) for r in replaces):
         raise Refused("bad_replaces", "replaces takes up to 10 note ids like n-20261112T150000Z-1a2b3c.")
+    if kind and kind not in KINDS:
+        raise Refused("unknown_kind", f"A note is marked as one of: {', '.join(KINDS)}.")
+    grounds = list(dict.fromkeys(grounds or []))
+    if len(grounds) > GROUNDS_MAX or not all(isinstance(g, str) and (valid_id(g) or _REQUEST.match(g)) for g in grounds):
+        raise Refused("bad_grounds", "It can rest on up to 10 notes (n-...) or requests (r-...), each named by its whole id. "
+                                     "An o- number is one host's own and names nothing elsewhere.")
+    if grounds and not kind:
+        raise Refused("bad_grounds", "Only a note marked as a decision, an assessment or a lesson rests on something.")
+    if outcome_of and not valid_id(outcome_of):
+        raise Refused("bad_outcome_of", "outcome_of takes the id of the note whose outcome this is.")
     host = host_name(host)
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     note = {
@@ -165,6 +178,8 @@ def add(root: str | None, *, by: str, text: str, said_by: str = "robert", topic:
         "text": _clean(text, TEXT_MAX, "note", multiline=True),
         "replaces": replaces,
         "ref": _clean(ref, REF_MAX, "reference", multiline=False, required=False),
+        **({"kind": kind} if kind else {}), **({"grounds": grounds} if grounds else {}),
+        **({"outcome_of": outcome_of} if outcome_of else {}),
     }
     if sealer is not None:
         note["seal"] = sealer(note)

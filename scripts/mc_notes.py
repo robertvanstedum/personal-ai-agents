@@ -11,6 +11,9 @@
 --by      who writes the note: claude-code | codex | grok | mc | robert
 --said-by who said it (default robert): the note records Robert's words or decision as the writer heard them
 --for     remember (default) | remind (MC should remind people) | act (put it on MC's to-do list)
+--kind    mark it as a decision, an assessment or a lesson, so it can be found as one and followed to what came of it
+--grounds with --kind: what it rests on, a note (n-...) or a request (r-...); may be given more than once
+--outcome-of  this note says what came of an earlier decision, assessment or lesson: that note's id
 --root    the register folder (else $MINIMOI_MC_NOTES_DIR, else ~/minimoi-staging/data/guild/mc-notes)
 --host    the writing host (else $MINIMOI_MC_NOTES_HOST, else mac)
 A note is signed with its writer's own key where MINIMOI_CALLER_KEYS_FILE names the public keys (core/caller_identity/keys.py).
@@ -34,11 +37,13 @@ def _line(n: dict) -> str:
     head = f"{n['id']}  {n['at']}  {n['by']}"
     if n.get("said_by") and n["said_by"] != n["by"]:
         head += f" (said by {n['said_by']})"
-    head += f"  [{n['for']}]"
+    head += f"  [{n['for']}]" + (f"  {n['kind'].upper()}" if n.get("kind") else "")
     if n.get("topic"):
         head += f"  {n['topic']}"
     tail = f"\n    replaces: {', '.join(n['replaces'])}" if n.get("replaces") else ""
     ref = f"\n    ref: {n['ref']}" if n.get("ref") else ""
+    ref += f"\n    rests on: {', '.join(n['grounds'])}" if n.get("grounds") else ""
+    ref += f"\n    outcome of: {n['outcome_of']}" if n.get("outcome_of") else ""
     body = "\n".join("    " + line for line in n["text"].splitlines())
     return f"{head}\n{body}{tail}{ref}"
 
@@ -69,6 +74,9 @@ def main(argv=None) -> int:
     a.add_argument("--text", required=True, help="the note; use - to read it from stdin")
     a.add_argument("--replaces", action="append", default=[])
     a.add_argument("--ref", default="", help="optional pointer: an issue, PR, commit or file")
+    a.add_argument("--kind", default="", choices=("", *R.KINDS))
+    a.add_argument("--grounds", action="append", default=[])
+    a.add_argument("--outcome-of", default="")
     ls = sub.add_parser("list")
     ls.add_argument("--all", action="store_true", help="include replaced notes")
     ls.add_argument("--since", default="", help="YYYY-MM-DD (UTC)")
@@ -81,7 +89,8 @@ def main(argv=None) -> int:
         if args.cmd == "add":
             text = sys.stdin.read() if args.text == "-" else args.text
             note = R.add(args.root, by=args.by, said_by=args.said_by, what_for=args.what_for, topic=args.topic, text=text,
-                         replaces=args.replaces, ref=args.ref, host=args.host, sealer=_sealer(args.by))
+                         replaces=args.replaces, ref=args.ref, host=args.host, sealer=_sealer(args.by),
+                         kind=args.kind, grounds=args.grounds, outcome_of=args.outcome_of)
             print(json.dumps(note, ensure_ascii=False) if args.json else note["id"])
             return 0
         if args.cmd == "verify":
