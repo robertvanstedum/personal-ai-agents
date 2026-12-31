@@ -86,6 +86,22 @@ class Brought(PostgresFixture, unittest.TestCase):
         self.assertIn("A clearer Curator", good)
         self.assertIn("THE CHECK FAILED", bad)
 
+    def test_staging_has_a_delivery_record_in_its_place(self):
+        def promote(minutes_ago, **changed):
+            row = {"name": "minimoi-portal", "promoted": True}
+            (self.dir / "staging-delivery.json").write_text(json.dumps({
+                "format": "minimoi.staging-delivery/1", "recorded_at": iso(minutes_ago), "status": "deployed", "release": "p2-cube",
+                "commit": "a" * 40, "branches": ["claude/x"], "by": "claude-code", "confirmed": True,
+                "containers": [row, {"name": "minimoi-german"}], **changed}))
+            return producers.release(self.record, self.dir)
+        self.assertEqual((promote(9), promote(9), promote(5, status="rolled_back", confirmed=False)), (1, 0, 1))
+        there, back = self.words("release")
+        self.assertIn("Release p2-cube on staging: deployed by claude-code, confirmed by the running images. Containers: minimoi-portal.", there)
+        self.assertIn("ROLLED BACK by claude-code, NOT CONFIRMED", back)
+        with self.assertRaises(ValueError):
+            promote(1, format="something else")
+        self.assertEqual(self.deploy("selected_images_observed"), 1)          # where a deploy leaves its own file, that one counts
+
     def test_a_job_is_news_when_it_breaks_and_when_it_returns(self):
         for code, ago, added in (("ok", 50, 0), ("failed", 40, 1), ("failed", 30, 0), ("ok", 20, 1), ("ok", 10, 0)):
             self.watchdog(code, ago)

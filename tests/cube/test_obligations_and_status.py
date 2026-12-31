@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "tests" / "minimoi_actions"))
 from postgres_fixture_support import DSN, PostgresFixture  # noqa: E402
 
 from core import agent_requests as ar  # noqa: E402
-from core.cube import passes, status  # noqa: E402
+from core.cube import obligations, passes, status  # noqa: E402
 from core.occurrences.store import Occurrences  # noqa: E402
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
@@ -51,7 +51,8 @@ class Rules(unittest.TestCase):
 class Followed(PostgresFixture, unittest.TestCase):
     migrations = ("core/supervision/sql/001_supervision.sql", "core/occurrences/sql/001_occurrences.sql",
                   "core/occurrences/sql/002_callers.sql", "core/occurrences/sql/003_producers.sql",
-                  "core/occurrences/sql/004_obligations_and_status.sql", "core/occurrences/sql/004_obligations_and_status.sql")
+                  "core/occurrences/sql/004_obligations_and_status.sql", "core/occurrences/sql/004_obligations_and_status.sql",
+                  "core/occurrences/sql/008_exchange_request.sql", "core/occurrences/sql/008_exchange_request.sql")
 
     def setUp(self):
         self.sql(f"TRUNCATE guild.{TABLES} RESTART IDENTITY CASCADE")
@@ -110,6 +111,21 @@ class Followed(PostgresFixture, unittest.TestCase):
         self.assertEqual(([f["kind"] for f in got["findings"]], got["clean"]), (["missing_terms"], True))
         self.assertEqual((self.pass_()["verifier"]["new"], len(self.owed())), (0, 1))
 
+    def test_closing_what_arrived_does_not_read_the_whole_record_for_each_ask(self):
+        """Staging, 31 Dec: 328 open asks in 7,600 rows took 11 seconds, over the record's limit, and closed nothing."""
+        self.sql("""INSERT INTO guild.occurrences (source, source_id, revision, sort, author, recipient, happened_at, body, relations)
+            SELECT 'exchange', 'v-' || r || ':' || e, '', 'message', CASE e WHEN 'ask' THEN 'claude-code' ELSE 'codex' END,
+                   CASE e WHEN 'ask' THEN 'codex' ELSE '' END, now() - make_interval(mins => CASE e WHEN 'ask' THEN 60 ELSE 30 END),
+                   'words', jsonb_build_object('request', 'v-' || r, 'entry', e)
+            FROM generate_series(1, 1500) r, unnest(ARRAY['ask', 'progress', 'result']) e""")
+        with self.guard.cursor() as cur:
+            cur.execute(obligations.INTAKE)
+            cur.execute("EXPLAIN " + obligations.SETTLE)
+            self.assertIn("occurrences_exchange_request", "\n".join(r[0] for r in cur.fetchall()))
+        self.guard.rollback()
+        got = self.pass_()["verifier"]
+        self.assertEqual((got["new"], got["closed"], got["clean"]), (1500, 1500, True))
+
     def healthy(self):
         for source in ("producer:release", "producer:job", "producer:backup", "producer:guard"):
             self.record.heard(source)
@@ -138,7 +154,9 @@ class Followed(PostgresFixture, unittest.TestCase):
     def test_an_action_with_no_confirmed_result_is_not_well(self):
         self.healthy()
         self.record.ingest("guard", "w-1:3", "held", "guard result", relations={"state": "held"})
-        self.assertIs(self.pass_()["status"]["inputs"]["effects"]["ok"], False)
+        effects = self.pass_()["status"]["inputs"]["effects"]
+        self.assertIs(effects["ok"], False)
+        self.assertEqual(effects["why"], f"no confirmed result: work threads (since {effects['since']['work threads'][:10]})")
         self.record.ingest("guard", "w-1:3", "done", "guard result", relations={"state": "done"})
         self.assertIsNone(self.pass_()["status"]["inputs"]["effects"]["ok"])
 

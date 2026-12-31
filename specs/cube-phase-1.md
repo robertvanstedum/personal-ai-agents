@@ -58,7 +58,7 @@ session open, nothing recorded them.
 
 | Producer | Reads | Becomes news |
 |---|---|---|
-| release | The deploy's status file | Each finished deploy, passed or failed |
+| release | The deploy's status file; on staging, the delivery record | Each finished deploy, passed or failed; each promotion and rollback |
 | job | Every host's watchdog report | A job that comes to need action, and its return |
 | backup | The same reports | Never. Each completed backup is kept and can be opened; a failing one is a job's news |
 | guard | The work threads' guard | An effect done, failed, lapsed, or with no confirmed result |
@@ -78,7 +78,8 @@ the 40 most recent works.
 ## Slices 2b and 5 · What is owed, and whether all is well
 
 `core/cube/`. One pass every five minutes, in the portal and in the supervisor; a database lock lets one through, so the
-status goes on when either is down. Migration `004_obligations_and_status.sql`. Switches: `MINIMOI_CUBE_OBLIGATIONS=1`,
+status goes on when either is down. Migration `004_obligations_and_status.sql`. Migration `008_exchange_request.sql` adds the
+index the comparison needs at volume (staging: 11.2 s without it, 0.06 s with it, against a limit of 8 s). Switches: `MINIMOI_CUBE_OBLIGATIONS=1`,
 `MINIMOI_CUBE_STATUS=1`.
 
 **Owed.** Every ask in the record is followed. It is closed only by an entry on that same request, dated after the ask: a
