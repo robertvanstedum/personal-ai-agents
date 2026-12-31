@@ -3227,6 +3227,8 @@ def _start_cos():
     _start_tool_listener()
     _start_background_copies()
     _start_queue_send()          # before the guard below: it is part of chat, and staging runs without periodic work
+    from domains.cos import mail_in
+    mail_in.start(os.environ, _history, lambda: _cos_files, os.getenv("COS_MAIL_DIR") or "")   # off unless COS_MAILBOX is set
 
     # Isolated dev proving uses the real chat route without periodic work.
     from domains.cos.runtime_policy import background_jobs_enabled

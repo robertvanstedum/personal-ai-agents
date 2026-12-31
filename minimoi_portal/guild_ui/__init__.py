@@ -335,6 +335,8 @@ def register_guild_ui(app, *, owner_guard, current_user, url_prefix: str, bluepr
     # Last, so what it sends finds this mount complete, MC's tools included.
     from .mc_queue_send import attach as attach_mc_queue_send
     attach_mc_queue_send(app, blueprint_name, services)   # a waiting message goes with no page open: nothing happens unless MINIMOI_MC_QUEUE_SEND is on
+    from .mc_mail_in import attach as attach_mc_mail
+    attach_mc_mail(app, blueprint_name, services)         # what the owner forwards by email: nothing happens unless MINIMOI_MC_MAILBOX is set
     return bp
 
 
