@@ -187,6 +187,7 @@ class CosFiles:
                 for rel, (mtime, size) in sorted(now.items()) if before.get(rel) != (mtime, size)]
 
     def listing(self, limit: int = 50) -> list:
+        os.scandir(self.outbox).close()          # snapshot() skips what it cannot read; an unreadable outbox is an error here, not "no files"
         items = sorted(self.snapshot().items(), key=lambda kv: kv[1][0], reverse=True)[:limit]
         return [{"path": rel, "name": Path(rel).name, "bytes": size,
                  "modified": datetime.fromtimestamp(mtime / 1e9, timezone.utc).isoformat(timespec="seconds"),

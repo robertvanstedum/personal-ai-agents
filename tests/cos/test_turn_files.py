@@ -182,6 +182,31 @@ def cos(monkeypatch, tmp_path, folders):
     sys.modules.pop("domains.cos.chief_of_staff", None)
 
 
+def test_a_refused_or_unreadable_list_is_an_error_never_an_empty_list(cos, monkeypatch):
+    # Issue 971: the page shows an empty list as "no files", so a failure may not look like one.
+    client, url = cos.app.test_client(), "/ui/files?conversation_id=" + cos._history.create("fixture")["conversation_id"]
+    empty = client.get(url, headers=OWNER)
+    assert empty.status_code == 200 and empty.json == {"files": [], "available": True}
+    assert client.get("/ui/files?conversation_id=", headers=OWNER).json["files"] == []          # a new chat has no id yet
+    for headers in ({}, {"X-Minimoi-User-Tier": "owner"}, {**OWNER, "X-Minimoi-User-Tier": "guest"}):
+        refused = client.get(url, headers=headers)
+        assert refused.status_code == 403 and refused.json["error"] and "files" not in refused.json
+    from pathlib import Path
+    Path(turn_files.store_for(cos._cos_files).path).write_bytes(b"not a database" * 100)
+    broken = client.get(url, headers=OWNER)
+    assert broken.status_code == 503 and broken.json["error"] and "files" not in broken.json
+
+
+def test_files_whose_turn_record_cannot_be_read_are_an_error(cos, monkeypatch):
+    monkeypatch.setattr(cos.model_route, "for_turn", lambda *a, **k: None)
+    cid = cos._history.create("fixture")["conversation_id"]
+    sent, _code = cos._ui_turn(dict(conversation_id=cid, text="create report", _owner="fixture"), dict(origin="owner", principal="fixture"))
+    assert sent["files"]
+    with open(cos._history._turns_path(cid), "ab") as record:
+        record.write(b"{broken\n")
+    assert cos.app.test_client().get("/ui/files?conversation_id=" + cid, headers=OWNER).status_code == 503
+
+
 def test_typed_and_voice_http_same_name(cos, monkeypatch):
     assert os.getenv("COS_TURN_OUTPUTS") in (None, "", "0")
     assert getattr(cos._cos_files, "turn_delivery", None) is None

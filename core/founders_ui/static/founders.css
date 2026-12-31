@@ -263,7 +263,7 @@
   .founders-cos #mc-page{width:34px;height:34px;justify-content:center;flex:none}
   .founders-cos .phone-tools{display:flex;align-items:center;flex:none}
   .founders-cos .phone-tools .conv-tools{gap:2px}
-  .founders-cos .phone-tools #files-open{height:30px;padding:0 7px;font-size:13px}
+  .founders-cos .phone-tools #files-open{height:44px;min-width:44px;justify-content:center;padding:0 7px;font-size:13px}
   .founders-cos .phone-tools .conv-more>summary{width:32px;height:32px}
   .founders-cos .phone-tools .conv-menu{right:-4px;min-width:0;width:min(300px,calc(100vw - 16px))}
   .founders-cos .phone-tools .conv-menu>button{min-height:44px;white-space:normal}
@@ -488,7 +488,7 @@ body.gu[data-page=floor] .floor-strip{margin:0;padding:4px 16px;border:0;border-
   body.gu[data-page=floor] .hero-name{display:block;font:600 16px/1.15 var(--r6-serif);color:var(--r6-green);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   body.gu[data-page=floor] .hero-name .fb-title{font:12.5px/1.25 var(--r6-sans);color:var(--r6-mute)}
   body.gu[data-page=floor] .hero-sub{display:none}
-  body.gu[data-page=floor] .mc-floorbar .fb-rail{display:inline-flex;font-size:13px}
+  body.gu[data-page=floor] .mc-floorbar .fb-rail{display:inline-flex;align-items:center;justify-content:center;height:44px;min-height:44px;min-width:44px;font-size:13px}
   body.gu[data-page=floor] .mc-floorbar .fb-rail[data-count="0"]{display:none}
   body.gu[data-page=floor] .fb-cos{display:inline-grid;place-items:center;flex:none;width:36px;height:36px}
   body.gu[data-page=floor] .fb-cos img{width:26px;height:26px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 1px var(--r6-line)}

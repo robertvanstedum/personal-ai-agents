@@ -339,22 +339,25 @@ def replay(history, files, binding, body, early):
 
 
 def listing(history, request):
-    """Current conversation only. Every download rechecks the original turn and bytes."""
+    """Current conversation only. Every download rechecks the original turn and bytes. [] means there are none; a store
+    that cannot be read, or a file that fails its check, raises (issue 971)."""
     from core.identity import resolve_user_id
     principal = str(resolve_user_id(request) or "")
     cid = request.args.get("conversation_id")
     if (not cid or request.headers.get("X-Minimoi-User-Tier") != "owner"
             or not _enabled(history, principal)):
         return []
+    if not (history.base / ".cos-work" / "documents.sqlite").exists():
+        return []                                # nothing was ever saved
     out = []
-    try:
-        with closing(_db(history)) as db:
-            for row in db.execute("SELECT * FROM work WHERE owner=? AND cid=? ORDER BY rowid DESC LIMIT 30",
-                                  (principal, cid)):
+    with closing(_db(history)) as db:
+        for row in db.execute("SELECT * FROM work WHERE owner=? AND cid=? ORDER BY rowid DESC LIMIT 30",
+                              (principal, cid)):
+            try:
                 _, _, turn = _scope(history, dict(origin="owner", principal=principal,
                                     history=dict(conversation_id=cid, turn_id=row["tid"])))
-                if turn["status"] != "pending":
-                    out.append(_verified(row)[0])
-    except (OSError, ValueError, sqlite3.Error, KeyError, TypeError):
-        return []
+            except WorkRefused:
+                continue                         # its turn did not end in a kept answer: not offered, and not a reason to lose the others
+            if turn["status"] != "pending":
+                out.append(_verified(row)[0])
     return out

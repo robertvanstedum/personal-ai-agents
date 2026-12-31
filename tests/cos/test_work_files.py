@@ -96,3 +96,24 @@ def test_prior_reply_and_resume(chat):
     prompt = app._test_sent[-1][1]["system_prompt"]
     assert "brief.md@1" in prompt and "accountable lead" in prompt and "CoS delivery history unavailable" in prompt
     assert len(app._test_sent) == 2
+
+
+def test_an_unreadable_working_file_list_is_an_error_not_an_empty_list(chat):
+    app, say, cid = chat
+    client, url = app.app.test_client(), "/ui/files?conversation_id=" + cid
+    assert client.get(url, headers=HEADERS).json["files"] == []            # nothing saved yet
+    say("/file write plan.txt\nFirst")
+    assert len(client.get(url, headers=HEADERS).json["files"]) == 1
+    (app._history.base / ".cos-work" / "documents.sqlite").write_bytes(b"not a database" * 100)
+    assert client.get(url, headers=HEADERS).status_code == 503
+
+
+def test_the_page_reads_a_failed_list_as_failed_and_the_phone_button_is_a_full_touch_target():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    page = (root / "domains/cos/templates/cos_ui.html").read_text()
+    loader = page[page.index("async function loadCosFiles()"):page.index("getElementById('cos-files').addEventListener")]
+    assert "if (!r.ok) throw" in loader and "dataset.failed = '1'" in loader
+    css = (root / "core/founders_ui/static/founders.css").read_text()
+    assert ".phone-tools #files-open{height:44px;min-width:44px;" in css
+    assert ".mc-floorbar .fb-rail{display:inline-flex;align-items:center;justify-content:center;height:44px;" in css     # Master Craftsman's, the same
