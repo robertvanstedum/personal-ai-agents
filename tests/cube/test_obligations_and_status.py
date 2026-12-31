@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -57,6 +58,10 @@ class Followed(PostgresFixture, unittest.TestCase):
     def setUp(self):
         self.sql(f"TRUNCATE guild.{TABLES} RESTART IDENTITY CASCADE")
         self.record = Occurrences(self.connect)
+        # The approval systems' own tables are another class's to make and fill in this database. Here they are missing.
+        missing = mock.patch.object(status, "EFFECTS", tuple((name, "guild.not_made_here", query) for name, _, query in status.EFFECTS))
+        missing.start()
+        self.addCleanup(missing.stop)
 
     def sql(self, text, *args):
         with self.guard.cursor() as cur:
@@ -137,7 +142,8 @@ class Followed(PostgresFixture, unittest.TestCase):
         inputs = {k: v["ok"] for k, v in doc["inputs"].items()}
         self.assertEqual(inputs, {"verifier": True, "sources": True, "backup": True, "effects": None, "owner_route": None})
         self.assertIsNone(doc["well"])
-        self.assertIn("partner actions", doc["inputs"]["effects"]["not_read"])       # that table is not in this database
+        for name in ("partner actions", "delegated jobs", "supervision decisions"):         # their tables are missing here
+            self.assertIn(name, doc["inputs"]["effects"]["not_read"])
 
     def test_a_silent_producer_and_an_old_backup_cannot_say_and_a_failing_backup_is_not_well(self):
         self.healthy()
