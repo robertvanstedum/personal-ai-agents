@@ -3850,6 +3850,24 @@ class _TurnLaps(_Laps):
                        ", ".join("%s %.1f" % (n, t) for t, n in slowest) or "no slow step")
 
 
+class _PageLaps(_Laps):
+    """One line for each opening of MC's page, quick or slow, with its slowest steps. Step names and seconds, never
+    content."""
+
+    def say(self, end=None):
+        slowest = [(t, n) for t, n in sorted(self._steps, reverse=True)[:6] if t >= 0.05]
+        _mc_log().info("mc page opened in %.1f s: %s", self._last - self._start,
+                       ", ".join("%s %.1f" % (n, t) for t, n in slowest) or "no slow step")
+
+
+def _time_page():
+    """From here this request's _lap() marks are the page's steps. Timing never fails a page."""
+    try:
+        g.mc_turn_laps = _PageLaps()
+    except Exception:
+        pass
+
+
 def _with_context(text: str, owner_text: str, conv, principal: str, *, current_voice=False, direct_voice=False, notice_plan=None,
                   outside=None) -> str:
     """Then, as more marked DATA, what a quick question needs in the SAME turn (#298): the GitHub items the owner's words point at, and the true state of this

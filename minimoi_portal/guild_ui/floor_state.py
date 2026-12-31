@@ -148,27 +148,34 @@ def chat_blockers(mc: dict, cost_level: str | None = None) -> list[dict]:
 
 
 def compute(c: dict, *, notes_limit: int = 0, conversation: dict | None = None) -> dict:
+    from .api import _lap                       # names the page's slow steps in the log; does nothing where nothing is timed
     services, layout = c["services"], c["layout"]
     observed_at = now_iso()
     queue_res = services.queue.list_items()
     checks = services.queue.checks()
+    _lap("build queue")
     lights = derive_lights(layout["floor"]["lights"], services, queue_res)
     for light in lights:
         light["href"] = light_href(light)
+    _lap("status lights")
     needs = needs_you(queue_res, checks, cap=layout["floor"]["max_reminders"], approvals_res=approvals_read())
     for n in needs["items"]:
         n.setdefault("href", item_href(n["item_id"]))
+    _lap("approvals")
     active = [i for i in (queue_res.data or []) if i.get("status_known") and i.get("status") in ("spec_ready", "in_build")] \
         if queue_res.ok else None
     cap = layout["floor"].get("postit_cap", 4)
     floor_res = services.floor.summary(principal_of(c), rail_cap=cap, notes_limit=notes_limit)
+    _lap("floor database")
     mc = mc_view(services, notes_ok=floor_res.ok)
+    _lap("MC readiness")
     notes_res, notes_floor = floor_res, services.floor
     if notes_limit and conversation and conversation.get("notes_floor") not in (None, services.floor.floor):
         # A conversation's own notes (slice 2) live under its own floor key.
         notes_floor = services.floor.for_floor(conversation["notes_floor"])
         conv_res = notes_floor.list_notes(limit=notes_limit)
         notes_res = _NotesRead(conv_res)
+        _lap("chat notes")
     notes = notes_zone(notes_res, mc["notes_text"])
     if notes.get("recent"):
         # A live or recovering voice session's records are withheld in every view (Spec 164 §6).
@@ -178,6 +185,7 @@ def compute(c: dict, *, notes_limit: int = 0, conversation: dict | None = None) 
         turn_log_of(services).annotate(notes["recent"])
         from .markdown_render import with_html
         with_html(notes["recent"])
+        _lap("notes made ready")
     out = {
         "observed_at": observed_at,
         "mc_state": mc["state"],

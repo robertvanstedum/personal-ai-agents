@@ -187,12 +187,14 @@ def _agent_requests_state(c, conversation) -> dict:
 
 
 def _context(page_id: str, area: str, context_item: str, *, conversation_id=None, **extra) -> dict:
+    from .api import _lap
     c = cfg()
     scope = None if page_id == "floor" else (
         "operate" if page_id.startswith("operate") else
         {"workshop": "workshop", "board": "board", "board_popout": "board", "postits": "board",
          "improve": "improve", "experiment": "prototype"}.get(page_id, "build"))
     conversation, conv_notice = _current_conversation(c, scope, force_id=conversation_id)
+    _lap("current conversation")
     state = floor_state.compute(c, notes_limit=NOTES_ON_PAGE, conversation=conversation)
     layout = c["layout"]
     urls = _urls(c)
@@ -214,8 +216,10 @@ def _context(page_id: str, area: str, context_item: str, *, conversation_id=None
         "mc_send_now": _mc_queue_on(c) and send_now.enabled(),
     }
     page.update(extra.pop("page_extra", {}))
+    _lap("agent requests")
     from ..native_review import mc_page_link
     native_review_link = mc_page_link(current_app, conversation, c["url_prefix"])
+    _lap("work link")
     page_open = extra.pop("page_open", False)
     from .work_threads_api import nav_state
     from .action_log_page import nav_state as actions_nav_state
@@ -409,11 +413,14 @@ def floor(*, embedded=False, domain=None):
         # paused turn and Continue are, not whichever chat was used last. Nothing paused: the usual page.
         paused = _paused_conversation(cfg())
         return redirect(url_for(".floor", c=paused) if paused else url_for(".floor"))
+    from .api import _lap, _say_laps, _time_page
+    _time_page()
     domain_label = next((v for k, v in DOMAINS.items() if k.rsplit("/", 1)[-1] == domain), None) if embedded else None
     ctx = _context("floor", domain_label or "Build", domain_label or "Shop floor")
     if embedded:
         ctx["urls"]["floor"] = url_for(".companion", domain=domain)
         ctx["page_json"]["urls"]["floor"] = url_for(".companion", domain=domain)
+    _lap("rest of the page")
     focus = _waiting_focus()
     if focus:
         ctx["page_json"]["waiting_focus"] = focus      # a notice's link: MC opens with W-n in view (notices spec §3.7)
@@ -423,11 +430,13 @@ def floor(*, embedded=False, domain=None):
     try:
         store = conversations_of(cfg()["services"])
         if view == "active":
-            # Empty chats (nothing from Robert, nothing kept) are not listed, and after a day they go (12 Nov 2026).
+            # Empty chats (nothing from the owner, nothing kept) are not listed, and after a day they go (12 Nov 2026).
             try:
-                store.prune_empty(principal, has_notes=_notes_probe(getattr(cfg()["services"], "floor", None)), keep=current_id)
+                if store.housekeeping_due(principal):
+                    store.prune_empty(principal, has_notes=_notes_probe(getattr(cfg()["services"], "floor", None)), keep=current_id)
             except Exception:                          # housekeeping never costs the page
                 pass
+            _lap("housekeeping")
         rows = store.list(principal, archived=view == "archived", hide_empty=True, keep=current_id)
         # The newest chats first, with the open one always on the page; "Show older chats" adds the next ones in place
         # (conversations.js). No archival or deletion is implied.
@@ -437,8 +446,14 @@ def floor(*, embedded=False, domain=None):
                      "more": len(rows) > shown, "shown": min(shown, len(rows))}
     except ConversationStoreUnavailable:
         conv_list = {"state": "unavailable", "rows": [], "unreadable": 0}
-    return render_template("guild_floor/floor.html", floor_cfg=ctx["layout"]["floor"], conv_list=conv_list,
-                           conv_view=view, chat_when=chat_when, topic_link=_topic_link(ctx, principal), bare=embedded, embedded=embedded, **ctx)
+    _lap("chat list")
+    topic_link = _topic_link(ctx, principal)
+    _lap("topic link")
+    page = render_template("guild_floor/floor.html", floor_cfg=ctx["layout"]["floor"], conv_list=conv_list,
+                           conv_view=view, chat_when=chat_when, topic_link=topic_link, bare=embedded, embedded=embedded, **ctx)
+    _lap("render")
+    _say_laps("the page")
+    return page
 
 
 def _waiting_focus():
