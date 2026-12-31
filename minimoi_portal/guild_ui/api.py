@@ -1325,11 +1325,11 @@ def _fresh_kept_owner_conversation(conv, principal, note_id=None):
     """
     scope = getattr(g, 'mc_kept_owner_scope', None)
     sent = _server_turn()
-    mode = sent.record_mode if sent is not None else request.headers.get('X-Record-Mode')
     if (not isinstance(scope, tuple) or len(scope) != 3
             or scope[:2] != (principal, conv['id'])
             or (note_id is not None and scope[2] != note_id)
-            or mode != 'on_record'):
+            # Read last: a platform turn in a worker has no request, and is refused above by its missing scope.
+            or (sent.record_mode if sent is not None else request.headers.get('X-Record-Mode')) != 'on_record'):
         return None
     try:
         fresh = _conversations().get(conv['id'], principal)
@@ -1741,12 +1741,13 @@ def _owner_tool_proposal_command(found):
     """The owner's yes / no for what MC proposed through its tools (core/mc_tools/proposals.py): data-repair tickets,
     delegated research, Meu Português invites. Only while such a proposal waits in this conversation; otherwise the
     model answers. Model output never reaches here: only the owner's own kept note does."""
+    from flask import has_request_context
     from . import feature_environ
     from .mc_tools_wiring import proposal_reader, proposals, runner_away_reader, settings
     environ = feature_environ()
-    cfg = settings(environ)
+    tools = settings(environ)
     services, principal, conv, floor, note, note_id, request_id, attachment_ids = found
-    if cfg is None or principal != cfg["principal"] or attachment_ids or getattr(g, "topic_context", None):
+    if tools is None or principal != tools["principal"] or attachment_ids or getattr(g, "topic_context", None):
         return None
     from core.mc_tools.proposals import parse, spoken_named, unclear_reply
     voice = _voice_named_only()
@@ -1759,7 +1760,8 @@ def _owner_tool_proposal_command(found):
                         start_build=lambda p: _start_proposed_research(found, p, scope="build"),
                         lookup_job=lambda p: _lookup_proposed_job(found, p),
                         job_blocked=_proposed_job_blocked,
-                        runner_away=runner_away_reader(current_app._get_current_object(), cfg()["blueprint_name"]),
+                        runner_away=runner_away_reader(current_app._get_current_object(), request.blueprint
+                                                       if has_request_context() else cfg()["blueprint_name"]),
                         delivery=current_app.extensions.get("mc_invite_delivery"), lessons=_lesson_ledger(principal),
                         read_shown=proposal_reader(services, principal))
     try:

@@ -200,6 +200,33 @@ def test_a_platform_command_is_carried_out_as_from_the_page(held, monkeypatch):
     assert _states(held) == ["answered"] and held.runtime.sent == []
 
 
+def test_a_held_yes_to_a_proposal_is_carried_out_from_the_server(held, monkeypatch):
+    """The owner's written yes, held and then sent with no page open, reaches the proposal it names, once."""
+    from minimoi_portal.guild_ui import mc_tools_wiring
+    done = []
+
+    class Handler:
+        def has_pending(self, cid, note_id):
+            return True
+
+        def handle(self, kind, *, conversation, turn_key, code=None):
+            done.append((kind, code))
+            return {"reply": f"Done: {code}.", "operation": {"type": "mc_tool_proposal", "state": "verified",
+                                                             "operation_id": "op-1"}}
+
+    def proposals(environ, **kw):
+        assert kw["runner_away"]("codex") is None                    # it can be asked without a request
+        return Handler()
+    monkeypatch.setattr(mc_tools_wiring, "settings", lambda environ: {"principal": held.principal})
+    monkeypatch.setattr(mc_tools_wiring, "proposals", proposals)
+    monkeypatch.setattr(mc_tools_wiring, "proposal_reader", lambda services, principal: None)
+    _wait(held, "yes P-7K3M")
+    s = held.sender()
+    _look(held, s)
+    _look(held, s, mqs.GRACE_S)
+    assert done == [("confirm", "P-7K3M")] and _states(held) == ["answered"]
+
+
 @pytest.mark.parametrize("on", [False, True])
 def test_held_lines_are_answered_together_only_as_from_the_page(held, on):
     if on:
