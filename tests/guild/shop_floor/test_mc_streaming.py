@@ -1115,6 +1115,8 @@ def test_a_streamed_turn_looks_for_the_files_of_its_own_ledger_turn(streaming, m
 
 @pytest.mark.parametrize("live,script,outcome,reply", [
     (True, HAPPY, "answered", "Item **12** is in build."),
+    (True, HAPPY, "answered", "Item **12** is in build. The record changed."),
+    (False, None, "answered", "ok The record changed."),
     (True, [nd({"t": "delta", "text": "half an"}), nd({"t": "finish", "reason": "length"})], "cut_off", "half an"),
     (True, [nd({"t": "delta", "text": "half"}), nd({"t": "error", "class": "stopped"})], "stopped", None),
     (True, [nd({"t": "delta", "text": "half"}), nd({"t": "error", "class": "deadline"})], "failed", None),
@@ -1125,6 +1127,8 @@ def test_a_turn_is_kept_once_as_it_ended_with_the_reply_that_was_kept(streaming,
     from core.cube import turns
     from core.occurrences.told import Told
     kept, block = [], Told(object(), "mc", "what happened", [])
+    if reply and reply.endswith("changed."):
+        block.closing_note = lambda: " The record changed."      # added after the guard has seen the reply
     monkeypatch.setattr(api, "_agent_state", lambda conv: block)
     monkeypatch.setattr(turns, "keep", lambda state, **turn: kept.append((state, turn)))
     client = streaming.owner()

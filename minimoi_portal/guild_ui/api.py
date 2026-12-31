@@ -2194,11 +2194,17 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     def guarded(text):
         ended["reply"] = see(guard_card_claims(environ, principal, name_saved_files(text, environ, principal, conv["id"])))
         return ended["reply"]
+
+    def closing():                                   # the platform's line is part of the reply that is kept
+        line = agent_state.closing_note()
+        if ended.get("reply") is not None:
+            ended["reply"] += line
+        return line
     mirror_warnings = []
     hook = make_hook(services, conv, principal, note, note_id, attachment_ids, warnings=mirror_warnings)
     run = StreamRun(StreamContext(
         turn_id=turn_id, principal=principal, backend=services.mc, events=events, floor=floor, reply_key=reply_key,
-        job_hook=hook, closing_note=getattr(agent_state, "closing_note", None),
+        job_hook=hook, closing_note=closing if getattr(agent_state, "closing_note", None) else None,
         mirror_warning=next(iter(mirror_warnings), None),
         guard=guarded,
         saved_files=lambda: [name for _op, name in saved_in_chat(environ, principal, conv["id"], ledger_id)] if ledger_id else [],
