@@ -189,6 +189,37 @@ def test_a_streamed_turn_acks_streams_renders_and_keeps_the_final_text(streaming
     assert usage[0]["cost_usd"] is None and usage[0]["cost_source"] == "none" and usage[0]["status"] == "ok"
 
 
+def test_a_turn_without_files_builds_its_context_once(streaming, monkeypatch, caplog):
+    from minimoi_portal.guild_ui import api
+    built, build = [], api._with_context
+    monkeypatch.setattr(api, "_with_context", lambda *a, **k: built.append(1) or build(*a, **k))
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    note = _keep(client, token, "What is in build?")
+    with caplog.at_level("INFO"):
+        assert _events(_stream(client, token, note["request_id"]))[-1]["status"] == "answered"
+    assert len(built) == 1                         # it was built for the checks, then all over again for the send
+    said = [r.getMessage() for r in caplog.records if " prepared in " in r.getMessage()]
+    assert len(said) == 1 and "What is in build" not in said[0]
+
+
+def test_a_slow_context_names_its_slowest_steps_and_a_quick_one_says_nothing(caplog):
+    from minimoi_portal.guild_ui import api
+    ticks = iter([0.0, 0.2, 6.2, 6.3])
+    laps = api._Laps(clock=lambda: next(ticks))
+    for name in ("board", "supervision", "voice notes"):
+        laps.mark(name)
+    with caplog.at_level("INFO"):
+        laps.say()
+        assert "mc context took 6.3 s: supervision 6.0, board 0.2" in caplog.text
+        caplog.clear()
+        ticks = iter([0.0, 0.4])
+        quick = api._Laps(clock=lambda: next(ticks))
+        quick.mark("board")
+        quick.say()
+    assert not caplog.records
+
+
 def test_ack_is_sent_before_anything_is_dispatched(streaming):
     client = streaming.owner()
     token = streaming.csrf(client)

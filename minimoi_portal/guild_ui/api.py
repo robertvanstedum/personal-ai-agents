@@ -2118,8 +2118,10 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
             413 if exc.failure_class == "request_too_large" else 503
 
     cancel = threading.Event()
+    started = time.monotonic()
     try:
-        getattr(services.mc.stream_turn(request_for(files), cancel), "close", lambda: None)()      # the pre-dispatch checks only (the generator has not started)
+        asked = request_for(files)
+        getattr(services.mc.stream_turn(asked, cancel), "close", lambda: None)()      # the pre-dispatch checks only (the generator has not started)
     except StreamRefused as exc:
         return refused_turn(exc)
     slot = _stream_slot(principal, conv, services.mc, ledger_turn)
@@ -2134,7 +2136,9 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     try:
         files = _turn_files(conversations, conv, principal, attachment_ids, turn_id)
         staged_copy = files.staged if files is not None else None
-        events = services.mc.stream_turn(request_for(files), cancel)
+        if files is not None:                     # the staged copies' own names are in the text; without files it is the same text
+            asked = request_for(files)
+        events = services.mc.stream_turn(asked, cancel)
     except FilesRefused as exc:
         _mc_release(slot)
         DISPATCHED.forget(request_id)
@@ -2151,6 +2155,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         _mc_release(slot)
         DISPATCHED.forget(request_id)
         raise
+    _mc_log().info("mc turn %s prepared in %.1f s", turn_id, time.monotonic() - started)
     events = notice_plan.events(events)
     events = _with_route_receipt(events, route, turn_id, _route_recorder(conversations, conv, principal), note.get("id"))
     if observe is not None:
@@ -3684,6 +3689,26 @@ def _backend_kind():
         return None
 
 
+class _Laps:
+    """How long each step of building a turn's context took, for the log: step names and seconds, never content.
+    Says nothing when the whole took under a second."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock, self._start, self._steps = clock, clock(), []
+        self._last = self._start
+
+    def mark(self, name):
+        now = self._clock()
+        self._steps.append((now - self._last, name))
+        self._last = now
+
+    def say(self):
+        total = self._last - self._start
+        if total >= 1.0:
+            slowest = sorted(self._steps, reverse=True)[:4]
+            _mc_log().info("mc context took %.1f s: %s", total, ", ".join("%s %.1f" % (n, t) for t, n in slowest))
+
+
 def _with_context(text: str, owner_text: str, conv, principal: str, *, current_voice=False, direct_voice=False, notice_plan=None,
                   outside=None) -> str:
     """Then, as more marked DATA, what a quick question needs in the SAME turn (#298): the GitHub items the owner's words point at, and the true state of this
@@ -3705,6 +3730,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     except Exception:
         state_on = False
     waiting_seen = {}
+    laps = _Laps()
     from . import release_context
     release = release_context.block(owner_text) if not trim else "" if state_on else release_context.brief(owner_text)
     if release:
@@ -3752,6 +3778,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             extra.append(register_context)
     except Exception:
         pass
+    laps.mark("release, handoffs and registers")
     # Off by default; imported only when switched on, and never able to fail the turn.
     try:
         if conv and not trim and feature_environ().get('MINIMOI_MC_GITHUB_AWARENESS') == '1':   # trimmed: minimoi_github_get
@@ -3762,6 +3789,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                 extra.append(awareness)
     except Exception:
         pass
+    laps.mark("GitHub awareness")
     # Job health on every host that reports (FF-19, #537): the owner's turn only, never able to fail it.
     try:
         from . import jobs_health
@@ -3771,6 +3799,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             extra.append(job_health)
     except Exception:
         pass
+    laps.mark("job health")
     # The morning record (INIT-2026-0029 block 7): gathered by plain code, attached when he asks how things are.
     try:
         from . import morning_brief
@@ -3782,6 +3811,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                 outside.add("morning record")
     except Exception:
         pass
+    laps.mark("morning record")
     try:
         from . import supervision
         waiting = supervision.context_block(principal, environ=feature_environ(), notice_plan=notice_plan, owner_text=owner_text,
@@ -3790,6 +3820,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             extra.append(waiting)
     except Exception:
         pass
+    laps.mark("supervision")
     # Action-waiting notices (spec v0.2 §3.7): what is waiting on Robert and whether he was told. Off: nothing.
     try:
         from . import action_waiting, feature_environ as _waiting_env, supervision as _supervision
@@ -3802,6 +3833,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             extra.append(block)
     except Exception:
         pass
+    laps.mark("action waiting")
     # #788: one view of everything waiting on Robert, from the records (Chief of Staff answers from the same view).
     try:
         from . import owner_waiting
@@ -3811,6 +3843,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             extra.append(waiting_view)
     except Exception:
         pass
+    laps.mark("waiting on the owner")
     if notice_plan is not None and notice_plan.offers:
         extra.append(notice_plan.instruction())
     from . import feature_environ as _fe
@@ -3857,6 +3890,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                                                origin=cfg().get("base_url", ""), environ=health_env)
         if health:
             extra.append(health)
+    laps.mark("rules, lessons and health")
     # Recent voice evidence is continuity for ordinary follow-up questions too.
     # It remains bounded DATA, never complete native history or write authority.
     from . import mc_voice_transcripts
@@ -3874,6 +3908,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                     extra.append(block)
         except Exception:
             extra.append('[Retained voice notes unavailable; no complete conversation history verified.]')
+    laps.mark("voice notes")
     if here is not None:
         try:
             from . import said_elsewhere
@@ -3882,18 +3917,21 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                 extra.append(scrub(elsewhere))
         except Exception:
             _mc_log().warning("what was said elsewhere was not added to a message")
+    laps.mark("said elsewhere")
     try:
         block = mc_context.board_block(owner_text, _floor(), scrub=scrub)
         if block:
             extra.append(block)
     except Exception:
         pass
+    laps.mark("board")
     try:
         block = mc_context.github_block(owner_text, scrub=scrub, bodies=not trim)
         if block:
             extra.append(block)
     except Exception:
         pass
+    laps.mark("GitHub items")
     try:
         mgr = cfg().get("jobs")
         if mgr is not None and conv:
@@ -3910,11 +3948,14 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                 extra.append(block)
     except Exception:
         pass
+    laps.mark("jobs and proposals")
     if state_on:
         try:
             extra.insert(0, current_state.block(feature_environ(), owner_text=owner_text, seen=waiting_seen))
         except Exception:
             _mc_log().warning("the current state was not added to a message", exc_info=True)
+    laps.mark("current state")
+    laps.say()
     return "\n\n".join([text, *extra]) if extra else text
 
 
