@@ -5,7 +5,9 @@ PRODUCTION_ENDPOINT='https://minimoi.ai/internal/records'
 # profile, so a laptop connector can never select it and nothing on production has to call itself dev.
 PRODUCTION_INTERNAL='production_internal'
 PRODUCTION_INTERNAL_ENDPOINT='http://minimoi-records:18880'
-DEV_ENDPOINTS=frozenset({'http://minimoi-records:18880','http://127.0.0.1:18881','http://localhost:18881'})
+DEV_ENDPOINTS=frozenset({'http://minimoi-records:18880','http://127.0.0.1:18881','http://localhost:18881',
+ # staging's own door for the Claude Code and Codex seats on the workstation (scripts/rooms/staging_seats.py)
+ 'http://127.0.0.1:18882'})
 def validate_endpoint(url,profile='dev'):
  if profile=='production'and url==PRODUCTION_ENDPOINT:return url
  if profile==PRODUCTION_INTERNAL and url==PRODUCTION_INTERNAL_ENDPOINT:return url
