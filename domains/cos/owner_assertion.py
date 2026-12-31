@@ -63,6 +63,13 @@ def _config(environ):
     return keys, env, (PA.NonceFile(nonce_file) if nonce_file else None)
 
 
+def owner_writes_open(environ=None) -> bool:
+    """Whether a page could send at all here now: the portal's key, the environment name and the nonce file are set. It
+    admits nobody. The server's own send asks it, so that closing signed writes closes that too (queue_send.py)."""
+    keys, env, spend = _config(os.environ if environ is None else environ)
+    return bool(env and spend is not None and any(may is _portal_may for _key, may in keys.values()))
+
+
 _CACHE = "minimoi.cos_owner_assertion"
 _UAT_CACHE = "minimoi.cos_owner_assertion.uat"
 MAX_BODY = 1_000_000          # default cap: owner writes are small JSON; uploads and audio pass their own route cap

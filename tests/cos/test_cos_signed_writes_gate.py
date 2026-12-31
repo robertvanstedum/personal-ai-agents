@@ -111,7 +111,7 @@ KNOWN_WRITES = {
     "/internal/model-gateway/receipt": "own token",
     "/internal/cos/v1/mc-reply": "signed service:mc, this exact path, by the portal's key only (test_cos_send_to_mc.py)",
     "/api/realtime-voice/confer/bootstrap": "signed owner",
-    "/ui/queue": "signed owner; a message waits for his page to send it, never sent by the server",
+    "/ui/queue": "signed owner; a message is held; it goes from his page, or from the server when COS_QUEUE_SEND is on (test_queue_send.py)",
     "/ui/queue/cancel": "signed owner",
     "/ui/queue/resume": "signed owner; he resolves a pause on his held lines (retry, drop, send the rest)",
     # Saved for approval (spec 770, slice 1): his typed approval, drop or edit of an action that waits.

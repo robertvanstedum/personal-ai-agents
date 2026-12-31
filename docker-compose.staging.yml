@@ -238,6 +238,9 @@ services:
       # Dev only, with Master Craftsman's direct path on the portal. Production's 1.2 layer already admits hers.
       - MINIMOI_COS_VOICE_DIRECT=1
       - MINIMOI_COS_DIRECT_VOICE_PRODUCTION=1
+      # The server sends a held message when no page is open (specs/in-flight-notes.md, section 18). Staging only; it also
+      # needs COS_OWNER_PRINCIPAL.
+      - COS_QUEUE_SEND=${COS_QUEUE_SEND:-0}
     volumes:
       - ${MINIMOI_ROOT}/data/usage:/app/data/usage:ro
       - ${MINIMOI_ROOT}/data/usage/cos-scheduler:/app/data/usage/cos-scheduler

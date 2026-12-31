@@ -1255,3 +1255,21 @@ It needs `lib.sh` beside it. It keeps folders changed in the last 2 days (`--old
 release file uses, and any you name with `--keep`. It does not look at systemd units or open shells: name those folders
 yourself. `SOURCE_REMOVED` in each folder records the commit of what was removed, so it can be fetched again. Read the
 listing first: it counts uncommitted changes, which are lost.
+
+## Meeting seats of Claude Code and Codex (workstation)
+
+`scripts/rooms/staging_seats.py` sets them up, checks them and removes them; its first lines say how. Production's seats
+(`fresh_seats.py`) and Grok Build's staging seat are other jobs.
+
+| Protection | Where | Attack test (`tests/rooms_connector/test_staging_seats.py`) |
+|---|---|---|
+| Nothing on the internet is opened: the door listens on the workstation's own address only | `serve` | tried on the live door from the network address |
+| A caller is known by a seat's key; none, a wrong one or Grok Build's is refused | `seat_of` | `..._answers_nobody_without_a_seats_key` |
+| Only the routes a seat needs, checked again on the host | `whose_key` | `..._only_the_routes_a_seat_needs_are_carried` |
+| A seat cannot speak or report for another seat | `whose_key`, `carry` | `..._host_refuses_any_other_seat` |
+| Keys never cross the command channel readable; request and answer are encrypted | `seal`, `host_keys` | `..._never_sends_the_key`, `..._is_unreadable_...` |
+| A seat that is not signed in is not started | `install` | `..._leaves_a_seat_out_until_it_is_signed_in...` |
+
+Known gaps: the encrypted requests stay in the cloud provider's command history and are not signed, so whoever may send commands
+to the host could read the keys there anyway. The door uses the host's forwarder on `127.0.0.1:18881`, which is not a service:
+after a restart of the host it has to be started again. A seat is away while the workstation sleeps.
