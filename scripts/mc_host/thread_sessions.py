@@ -5,6 +5,7 @@
   thread_sessions.py off --label ai.minimoi.connection.claude-code            [--apply]
   thread_sessions.py work-on  --label L --work-root DIR --work-repo CHECKOUT --work-base origin/main --work-requests FILE [--apply]
   thread_sessions.py work-off --label L                                       [--apply]
+  thread_sessions.py keep-program --label L [--accept-changed]                [--apply]
 
 Without --apply it prints what it would do and changes nothing. DIR is the folder of the MiniMoi code the connection runs from then on.
 
@@ -17,6 +18,12 @@ work-on:  sets MINIMOI_THREAD_WORK=1 and the four --work options in the launch f
           sync writes FILE (its relayed.json) are done, each in its own worktree. Thread sessions must be on. For production this is the owner's to switch on.
 work-off: takes them out again and restarts it. Worktrees and branches stay.
 
+keep-program: gives the connection its own copy of the program it starts, in ~/.minimoi/programs/, points the launch file at the copy and restarts it. A
+          program inside a desktop application changes with every update of that application; the pin then no longer matches and the connection stops
+          (issue 949). The copy changes only when this is run again. It must be the pinned program: when it has changed since, nothing is copied without
+          --accept-changed, which is the operator's word that the new one is good. The launch file as it was is kept beside the copy. After ``off`` the
+          old launch file names the old program again: run this once more.
+
 Everything else in the launch file stays: the pinned program, the workspace, the tools or sandbox, the cost cap. ``on`` adds no right.
 """
 from __future__ import annotations
@@ -27,6 +34,7 @@ import sys
 sys.path[:] = [p for p in sys.path if not p.rstrip("/").endswith("scripts/mc_host")]
 
 import argparse
+import hashlib
 import os
 import plistlib
 import shutil
@@ -185,14 +193,72 @@ def work(label: str, values: list[str] | None, apply: bool) -> None:
         raise
 
 
+PINNED = (("--codex-bin", "--codex-bin-sha256"), ("--claude-bin", "--claude-bin-sha256"))
+
+
+def digest_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def keep_program(label: str, accept_changed: bool, apply: bool) -> None:
+    """Point the connection at its own copy of its program. A connection that does not start on it gets its launch file from before."""
+    plist, _ = places(label)
+    raw = plist.read_bytes()
+    doc = plistlib.loads(raw)
+    args = list(doc["ProgramArguments"])
+    flag, pin = next(((f, d) for f, d in PINNED if f in args and d in args), (None, None))
+    if flag is None:
+        raise Stop("this launch file names no pinned program")
+    binary, pinned = Path(os.path.realpath(args[args.index(flag) + 1])), args[args.index(pin) + 1]
+    programs = Path(os.path.realpath(Path.home())) / ".minimoi/programs"
+    if binary.is_relative_to(programs):
+        raise Stop(f"the connection runs its own copy already: {binary}")
+    digest = digest_of(binary)
+    if digest != pinned and not accept_changed:
+        raise Stop(f"{binary} is not the pinned program any more: check the new one, then give --accept-changed")
+    bundle = next((d for d in binary.parents if d.suffix == ".app"), binary)      # the nearest bundle: a program needs the files beside it
+    kept = programs / f"{bundle.stem}-{digest[:12]}{bundle.suffix}"
+    own = kept / binary.relative_to(bundle) if bundle != binary else kept
+    print(f"{label}\n  program: {binary}\n  its own copy: {own}\n  pin: {'the same' if digest == pinned else 'the changed program, accepted'}")
+    if not apply:
+        return
+    programs.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not kept.exists():
+        fresh = programs / f".{kept.name}.new-{os.getpid()}"       # half a copy never gets the name a launch file can use
+        try:
+            if bundle == binary:
+                shutil.copy2(binary, fresh)
+            else:
+                shutil.copytree(bundle, fresh, symlinks=True)
+            os.replace(fresh, kept)
+        finally:
+            if fresh.is_dir():
+                shutil.rmtree(fresh)
+            else:
+                fresh.unlink(missing_ok=True)
+    if digest_of(own) != digest:
+        raise Stop(f"the copy in {kept} is not the program it was made from; the connection was not changed")
+    args[args.index(flag) + 1], args[args.index(pin) + 1] = str(own), digest
+    write(programs / f"{label}-{time.strftime('%Y%m%dT%H%M%S')}.plist", raw)
+    stop_job(label)
+    write(plist, plistlib.dumps({**doc, "ProgramArguments": args}))
+    try:
+        start_job(plist)
+    except Stop:
+        write(plist, raw)
+        start_job(plist)
+        raise
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=("on", "off", "work-on", "work-off"))
+    p.add_argument("command", choices=("on", "off", "work-on", "work-off", "keep-program"))
     p.add_argument("--label", required=True)
     p.add_argument("--code", help="folder of the MiniMoi code to run (for on)")
     for name in WORK:
         p.add_argument(name, help="for work-on")
     p.add_argument("--anchor-page", help="absolute path of the page a new session reads first (for on)")
+    p.add_argument("--accept-changed", action="store_true", help="for keep-program: the program differs from the pinned one, and that is known")
     p.add_argument("--apply", action="store_true")
     a = p.parse_args(argv)
     try:
@@ -202,6 +268,8 @@ def main(argv=None) -> int:
             on(a.label, Path(a.code), a.anchor_page and os.path.abspath(a.anchor_page), a.apply)
         elif a.command == "off":
             off(a.label, a.apply)
+        elif a.command == "keep-program":
+            keep_program(a.label, a.accept_changed, a.apply)
         else:
             values = [a.work_root, a.work_repo, a.work_base, a.work_requests] if a.command == "work-on" else None
             if values and not all(values):

@@ -33,6 +33,7 @@ else:                                                      # run as a script
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = "scripts/ci/classify_release.py"
 MARKER = "<!-- merge-effect -->"
+RELEASE_NOTES = "config/release_notes.json"             # what both partners tell the owner is in production
 
 # Containers deploy_scoped_release.sh recreates beside a service because they run its image. Each only where it has
 # been switched on on the host. tests/test_merge_effect.py fails if the release script gains one that is not here.
@@ -69,6 +70,7 @@ def merge_effect(paths: list[str], compose_diff: Optional[Callable] = None, root
         "full_because": [p for p in paths if rules.classify([p], compose_diff)[0] == "full"] if release_class == "full" else [],
         "rule_files": sorted(set(paths) & RELEASE_RULE_FILES),
         "changed_paths": len(paths),
+        "release_notes_changed": RELEASE_NOTES in paths,
     }
 
 
@@ -220,6 +222,9 @@ def render(reading: dict) -> str:
     elif held:
         lines.append(f"- **Master Craftsman's image:** a merge does **not** release it. It holds {len(held)} changed "
                      f"file(s) ({_listed(held, 3)}), which need an `mc-agent-v*` tag.")
+    if effect["services"] and not effect["release_notes_changed"]:
+        lines.append(f"- **Release notes not changed** ({_code(RELEASE_NOTES)}). Both partners tell the owner from them what "
+                     "is in production. Update them if this adds a feature or switches one on or off; a repair alone needs nothing.")
     if reading["deployed_commit"] and reading["waiting_paths"]:
         lines.append(f"- **Already on main, not yet recorded as deployed:** {reading['waiting_paths']} changed file(s). "
                      "The headline counts them as well as this change: unless their deploy finishes first, this merge "
