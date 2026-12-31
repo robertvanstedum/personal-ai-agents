@@ -21,8 +21,17 @@ terminal_failure = ledger.terminal_failure
 
 
 def reason_code(raw: str) -> str:
-    """The short code Records accepts ([a-z_]{1,40}) for why an agent's turn ended: the cost cap and usage holds are named, anything else is the generic code."""
+    """The short code Records accepts ([a-z_]{1,40}) for why an agent's turn ended, for the page to say in plain words; the raw
+    reason never leaves the worker. What is not known by name is the generic code."""
     text = str(raw or "").lower()
+    if text.startswith("signed_out"):
+        return "signed_out"
+    if text in ("turn_failed:out_of_credit", "turn_failed:usage_limit"):
+        return text.partition(":")[2]
+    if text.split(":")[0] in ("session_offline_before_result", "transport_closed", "restart_failing", "identity_mismatch", "blocked"):
+        return "agent_not_connected"
+    if text in ("turn_ended_without_receipt", "acknowledged_without_result"):
+        return "agent_no_answer"
     if "max_budget" in text:
         return "agent_budget_limit"
     if "usage" in text or "daily_ceiling" in text:
@@ -105,6 +114,21 @@ class ManagedRunner:
                         and not status.get("error") and not status.get("attention"))
         except (OSError, ValueError, TypeError):
             return False
+
+    def _not_taken(self, doc):
+        """Why the agent's connection never took this request, as a code, or None when it may have been taken. Read after the
+        request was cancelled, so nothing can take it any more."""
+        if doc is None or doc["stage"] != "queued" or any(e["kind"] == "delivery" and e.get("state") != "queued" for e in doc["events"]):
+            return None
+        if self.ready():
+            return None                                     # a live connection between two notices: it may just have been handed over
+        try:
+            status = json.loads((Path(self.root) / "connection" / self.teammate / "status.json").read_text())
+            at = datetime.fromisoformat(status.get("updated_at", "").replace("Z", "+00:00"))
+            attention = status.get("attention") if (datetime.now(timezone.utc) - at).total_seconds() < 30 else ""
+        except (OSError, ValueError, TypeError, AttributeError):
+            attention = ""
+        return reason_code(attention) if attention else "agent_not_connected"
 
     @staticmethod
     def request_id(turn, teammate):
@@ -201,6 +225,9 @@ class ManagedRunner:
                     if event['kind']=='cancel': break
                     if event['kind']=='result' and event['actor']==self.teammate:
                         return result('done',event['text'],'result_before_timeout')
+            never = self._not_taken(final)
+            if never:                                         # nothing was handed over, so this is a definite "not answered", with its reason
+                return result("refused", detail="not_taken", reason=never)
             return result("error", detail="managed_timeout")
         except (OSError, ValueError, ledger.Refused) as exc:
             return result("error", detail=type(exc).__name__)

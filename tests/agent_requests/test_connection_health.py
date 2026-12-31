@@ -410,6 +410,8 @@ def test_claude_names_a_failed_sign_in_without_copying_its_words(tmp_path):
     assert p.last_turn() == {"n": 2, "ok": False, "reason": "turn_failed:error_during_execution"}
     p._handle(p._proc, {"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.0, "result": "done"})
     assert p.last_turn() == {"n": 3, "ok": True, "reason": ""}
+    p._handle(p._proc, {"type": "result", "subtype": "success", "is_error": True, "total_cost_usd": 0.0, "result": "Credit balance is too low"})
+    assert p.last_turn()["reason"] == "turn_failed:out_of_credit"                    # issue 807: named, its words never copied
 
 
 def test_claude_sign_in_check_reads_auth_status_and_never_runs_a_binary_off_its_pin(tmp_path):
@@ -448,6 +450,8 @@ def test_codex_sign_in_check_and_a_refused_turn(tmp_path):
     assert p.last_turn() == {"n": 1, "ok": False, "reason": "signed_out:sign_in_refused"}
     p._handle(p._proc, {"method": "turn/completed", "params": {"turn": {"status": "completed"}}})
     assert p.last_turn() == {"n": 2, "ok": True, "reason": ""}
+    p._handle(p._proc, {"method": "turn/completed", "params": {"turn": {"status": "failed", "error": {"codexErrorInfo": "usageLimitExceeded"}}}})
+    assert p.last_turn()["reason"] == "turn_failed:usage_limit"
 
 
 def test_pin_failure_stops_launching_and_ack_does_not_suppress_a_new_alarm(root):

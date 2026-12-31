@@ -1315,6 +1315,10 @@ def attention_words(reason: str) -> str:
     if kind == "turn_failed":
         if detail == "error_max_budget_usd":
             return "the session reached its own spending cap during this turn (Claude's estimate, not a bill); the platform restarts it between turns, so ask again"
+        if detail == "out_of_credit":
+            return "the session's account is out of credit, so its turn did not run; asking again does not help until credit is added"
+        if detail == "usage_limit":
+            return "the session has reached its plan's usage limit, so its turn did not run; asking again does not help until the limit resets"
         return f"the session's turn did not complete ({detail})"
     if kind == "daily_ceiling_reached":
         return "the session's daily usage limit has been reached; requests wait until the day rolls over or the limit is raised in Operate"

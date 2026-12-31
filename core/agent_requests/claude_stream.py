@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from core.agent_requests import ledger as L
 from core.agent_requests.connection import Delivery, Probe, Provider, _UUID
 from core.agent_requests import processes
+from core.agent_requests.spent import spent_code
 from core.mc_delegation_runner import launch, launch_env
 
 ROUTE = "claude-code.subscription"                              # the plan sign-in; no key can reach the session (R6.7-e)
@@ -239,7 +240,7 @@ class ClaudeStreamProvider(Provider):
                     if _SIGNED_OUT.search(words):
                         self._attention = "signed_out:" + ("sign_in_expired" if re.search(r"expired|refresh", words, re.I) else "sign_in_refused")
                     else:
-                        self._attention = f"turn_failed:{str(ev.get('subtype') or 'error')[:40]}"
+                        self._attention = "turn_failed:" + (spent_code(words) or str(ev.get("subtype") or "error")[:40])
                 elif denied:
                     self._attention = "permission_denied:" + ",".join(sorted(set(str(x) for x in denied)))[:100]     # the normal approval policy blocked a tool: shown, never auto-approved
                 self._last_text = ev["result"] if isinstance(ev.get("result"), str) else ""

@@ -68,6 +68,12 @@ if mode == "auth_rejected":
     emit({"type": "result", "subtype": "success", "is_error": True, "duration_api_ms": 0, "result": AUTH_401,
           "usage": {"input_tokens": 0, "output_tokens": 0}})
     sys.exit(1)
+SPENT = {"no_credit": "Credit balance is too low", "plan_limit": "You've hit your weekly limit \u00b7 resets 9am"}
+if mode in SPENT or mode == "plan_limit_late":
+    late = mode == "plan_limit_late"
+    emit({"type": "result", "subtype": "success", "is_error": True, "result": SPENT.get(mode, SPENT["plan_limit"]),
+          "usage": {"input_tokens": 100 if late else 0, "output_tokens": 12 if late else 0}})
+    sys.exit(1)
 if mode == "auth_late":
     emit({"type": "assistant", "message": {"model": "claude-sonnet-4-6", "content": [{"type": "text", "text": "Partly"}]}})
     emit({"type": "result", "subtype": "success", "is_error": True, "result": AUTH_401,
