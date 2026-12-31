@@ -85,7 +85,8 @@ class Informed:
         system = messages[0]["content"] + (GUIDE if can_look else "")
         background = messages[1]["content"] + "\n\n" + view
         # The runners put the message straight after this. Unmarked, an agent took an earlier question for its own (seen 31 December).
-        ask = (f"\n\n[End of the background. The message for you, {NAMES[turn['addressee']]}, follows. Answer it.]")
+        ask = (f"\n\n[End of the background. The message for you, {NAMES[turn['addressee']]}, follows. Answer it. If it asks what you think, "
+               "say what you think and why: a view needs no record, and you do not pass it on.]")
         for left in range(LOOKUPS, -1, -1):
             if not can_look or self.clock() - started > SPEND_S:
                 left = 0
