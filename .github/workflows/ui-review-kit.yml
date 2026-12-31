@@ -50,10 +50,10 @@ jobs:
       # Outside the checkout, so the kit cannot lean on another file of this repository.
       - name: Copy the kit out of the repository
         run: |
-          mkdir -p "$RUNNER_TEMP/kit" "$RUNNER_TEMP/proof"
+          mkdir -p "$RUNNER_TEMP/kit" proof
           cp -R tools/ui-review-kit "$RUNNER_TEMP/kit/"
-          cp -R tools/ui-review-kit/TEMPLATE "$RUNNER_TEMP/proof/package"
-          rm "$RUNNER_TEMP/proof/package/ADOPT.md"
+          cp -R tools/ui-review-kit/TEMPLATE "proof/package"
+          rm "proof/package/ADOPT.md"
 
       - name: Install from the README
         run: |
@@ -65,10 +65,15 @@ jobs:
         run: node "$RUNNER_TEMP/kit/ui-review-kit/test/selftest.mjs"
 
       - name: Check, capture and validate a copy of the template
-        run: node "$RUNNER_TEMP/kit/ui-review-kit/bin/run.mjs" "$RUNNER_TEMP/proof/package"
+        run: node "$RUNNER_TEMP/kit/ui-review-kit/bin/run.mjs" "proof/package"
 
       - name: Use the viewer
-        run: node "$RUNNER_TEMP/kit/ui-review-kit/test/viewer-proof.mjs" "$RUNNER_TEMP/proof/package" "$RUNNER_TEMP/proof/viewer"
+        run: node "$RUNNER_TEMP/kit/ui-review-kit/test/viewer-proof.mjs" "proof/package" "proof/viewer"
+
+      # In the workspace, not runner.temp: inside a container that name points at the host's folder, and the upload
+      # step stayed green while it left the pictures out.
+      - name: Phone and desktop captures are there
+        run: ls -l proof/package/screens/{a,b}-default-{390,1440}.png proof/viewer/viewer-{phone,desktop}-*.png
 
       - name: Keep the captures
         if: always()
@@ -76,7 +81,7 @@ jobs:
         with:
           name: ui-review-kit-${{ matrix.name }}
           path: |
-            ${{ runner.temp }}/proof/package/results.json
-            ${{ runner.temp }}/proof/package/screens/
-            ${{ runner.temp }}/proof/viewer/
+            proof/package/results.json
+            proof/package/screens/
+            proof/viewer/
           if-no-files-found: error
