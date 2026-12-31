@@ -229,6 +229,17 @@ class TurnLedger:
         self._connect = connect or _default_connect
         self.lease_s = int(lease_s)
         self.worker = (worker or "worker")[:80]
+        # Called, with nothing, after a message starts to wait or a pause is lifted in this process: the server's
+        # sender (mc_queue_send.py) sleeps, without a query, until then.
+        self.on_waiting: Callable | None = None
+
+    def _tell_waiting(self):
+        """After the commit only: a query made on this word must see the row. Never fails what was just recorded."""
+        try:
+            if self.on_waiting is not None:
+                self.on_waiting()
+        except Exception:
+            pass
 
     # ── connection ────────────────────────────────────────────────────────────
     @contextmanager
@@ -340,7 +351,10 @@ class TurnLedger:
         active = [_entry(row) for row in cur.fetchall()]
         cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger "
                     "WHERE principal=%s AND state='queued' ORDER BY " + _ORDER, (principal,))
-        waiting = [_entry(row) for row in cur.fetchall()]
+        return active, self._in_order(active, [_entry(row) for row in cur.fetchall()])
+
+    def _in_order(self, active, waiting):
+        """The waiting entries in the order they may go, given what runs. ``waiting`` comes in _ORDER."""
         if self.split:
             # Each chat keeps its own order, with a line sent ahead (_ORDER) at its front, so Send now is next in its
             # chat. Between chats, one that cannot start now ranks last: this list says who may go next, and must
@@ -358,7 +372,49 @@ class TurnLedger:
                 waiting.append(by_chat[cid].pop(0))
                 if not by_chat[cid]:
                     del by_chat[cid]
-        return active, waiting
+        return waiting
+
+    def heads(self, active, waiting, paused):
+        """The message at the front of each line, in the order they may go: [{"entry", "rest", "can"}]. ``rest``: what
+        waits behind it in its line. ``can``: "ready", "busy" or "paused", by the rules claim_queued applies.
+        ``paused``: the chats with a pause. One line per chat under split admission, one for the owner otherwise.
+        A hint, never a permission: claim_queued decides again under the owner's lock."""
+        waiting = self._in_order(active, waiting)
+        lines = {}
+        for row in waiting:
+            lines.setdefault(row["conversation_id"] if self.split else None, []).append(row)
+        out = []
+        for head, *rest in lines.values():
+            can = ("paused" if head["conversation_id"] in paused
+                   else "busy" if self._blocked(active, head["conversation_id"]) else "ready")
+            out.append({"entry": head, "rest": rest, "can": can})
+        return out
+
+    def waiting_heads(self, principal: str) -> list:
+        """What waits and whether it could go now (``heads``), by one plain SELECT on one connection. It takes no lock
+        and changes nothing: an abandoned claim is not released here, only read as what it will become (nothing
+        running, and a pause where turn_ledger.pauses says so), so it cannot hold up the owner's other chats."""
+        url = self._database_url()
+        if not url:
+            raise LedgerUnavailable("not_configured")
+        try:
+            conn = self._connect(url)
+        except Exception as exc:
+            raise LedgerUnavailable("unavailable") from exc
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("SELECT " + _COLS + ", (state = 'claimed' AND lease_until < now()), EXISTS (SELECT 1 FROM "
+                            "guild.mc_turn_barrier b WHERE b.principal = l.principal AND b.conversation_id = l.conversation_id) "
+                            "FROM guild.mc_turn_ledger l WHERE principal = %s AND state IN ('queued', 'claimed') "
+                            "ORDER BY " + _ORDER, (principal,))
+                rows = [(_entry(r[:-2]), r[-2], r[-1]) for r in cur.fetchall()]
+        except Exception as exc:
+            raise LedgerUnavailable("unavailable") from exc
+        finally:
+            conn.close()
+        active = sorted((e for e, over, _ in rows if e["state"] == "claimed" and not over), key=lambda e: e["id"])
+        paused = {e["conversation_id"] for e, over, barred in rows if barred or (over and pauses(e))}
+        return self.heads(active, [e for e, _, _ in rows if e["state"] == "queued"], paused)
 
     def review_available(self, principal, cid):
         """A scheduling hint only. Never claim, expire or settle a turn here."""
@@ -518,8 +574,10 @@ class TurnLedger:
                 entry = self._prioritize(cur, principal, entry, interrupt=False)
             elif send_now is True:
                 entry = self._prioritize(cur, principal, entry)
-            return Admission("queued", entry=entry, position=self._position(cur, principal, entry["id"]),
-                             barrier=barrier, released=released)
+            admission = Admission("queued", entry=entry, position=self._position(cur, principal, entry["id"]),
+                                  barrier=barrier, released=released)
+        self._tell_waiting()
+        return admission
 
     @staticmethod
     def _prioritize(cur, principal, entry, *, interrupt=True):
@@ -657,7 +715,10 @@ class TurnLedger:
                         "updated_at = now() WHERE id = %s AND state = 'claimed' AND claim_token = %s "
                         "AND claim_generation = %s AND queued_at IS NOT NULL RETURNING id",
                         (claim.ledger_id, claim.token, claim.generation))
-            return cur.fetchone() is not None
+            back = cur.fetchone() is not None
+        if back:
+            self._tell_waiting()
+        return back
 
     def cancel(self, principal: str, ledger_id: int) -> dict:
         """Cancel a waiting turn. Anything already claimed, finished or unknown cannot be cancelled.
@@ -676,9 +737,15 @@ class TurnLedger:
                             "WHERE principal = %s AND state = 'joined' AND (outcome->>'joined_to')::bigint = %s RETURNING id",
                             (principal, ledger_id))
                 released = [int(r[0]) for r in cur.fetchall()]
-                return {"result": "cancelled", "ledger_id": ledger_id, **({"released": released} if released else {})}
-            cur.execute("SELECT state FROM guild.mc_turn_ledger WHERE id = %s AND principal = %s", (ledger_id, principal))
-            row = cur.fetchone()
+                row = None
+            else:
+                released = None
+                cur.execute("SELECT state FROM guild.mc_turn_ledger WHERE id = %s AND principal = %s", (ledger_id, principal))
+                row = cur.fetchone()
+        if released is not None:
+            if released:
+                self._tell_waiting()
+            return {"result": "cancelled", "ledger_id": ledger_id, **({"released": released} if released else {})}
         return {"result": "not_queued", "ledger_id": ledger_id, "state": row[0] if row else None}
 
     # ── while running ─────────────────────────────────────────────────────────
@@ -857,8 +924,9 @@ class TurnLedger:
             if cur.rowcount != 1:
                 return {"result": "unknown_outcome", "reason": pause[0]}
             cur.execute("DELETE FROM guild.mc_turn_barrier WHERE principal = %s AND ledger_id = %s", (principal, ledger_id))
-            return {"result": "retrying", "ledger_id": ledger_id, "retries": outcome["retries"], "turn_request_id": row[2],
-                    "message": "Retrying the failed message first. The messages held behind it follow."}
+        self._tell_waiting()
+        return {"result": "retrying", "ledger_id": ledger_id, "retries": outcome["retries"], "turn_request_id": row[2],
+                "message": "Retrying the failed message first. The messages held behind it follow."}
 
     def continue_after(self, principal: str, ledger_id: int) -> dict:
         """Lift the pause that names this entry. Other chats were never held by it. The earlier
@@ -871,6 +939,7 @@ class TurnLedger:
             row = cur.fetchone()
         if row is None:
             return {"result": "not_paused"}
+        self._tell_waiting()
         return {"result": "continued", "ledger_id": int(row[0]), "reason": row[1],
                 "message": ("Continuing. The earlier message's outcome is still unknown: it may have run, "
                             "or may still be running.") if row[1] == "unknown" else "Continuing after the failed message."}

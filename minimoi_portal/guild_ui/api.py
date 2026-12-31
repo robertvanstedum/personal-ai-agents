@@ -60,7 +60,35 @@ def save_message(result: str, item_id, receipt=None, audit=None) -> str:
     return text
 
 
+class ServerTurn:
+    """What the platform established before it sends a waiting message of the owner's with no page open
+    (mc_queue_send.py; specs/in-flight-notes.md, section 17). It stands where a page's request would carry the same
+    facts: who the owner is, the name his kept note was written under, and that the message is on the record. It is
+    not a sign-in: no route accepts it, and a request, where there is one, always wins."""
+
+    def __init__(self, principal, name, record_mode):
+        if not principal or record_mode != "on_record":
+            raise ValueError("a server turn needs its owner, on the record")
+        self.principal, self.name, self.record_mode = principal, name or principal, record_mode
+
+
+def _server_turn():
+    """The ServerTurn this worker is sending, or None: inside any request, and in every other worker."""
+    from flask import has_app_context, has_request_context
+    return g.get("mc_server_turn") if has_app_context() and not has_request_context() else None
+
+
+def _owner_turn_bound() -> bool:
+    """Whether this is the owner's own turn: his request, or his waiting message sent by the server. A platform turn
+    in a worker (mc_wake.py) is neither, and gets no tools."""
+    from flask import has_request_context
+    return has_request_context() or _server_turn() is not None
+
+
 def _principal() -> str:
+    sent = _server_turn()
+    if sent is not None:
+        return sent.principal
     user = cfg()["current_user"]() or {}
     return user.get("username") or "owner"
 
@@ -68,6 +96,9 @@ def _principal() -> str:
 def _author() -> Author:
     """The signed-in owner as a writer. The API never lets a caller write as
     anyone else: Master Craftsman's post-its come through its own tool (B3)."""
+    sent = _server_turn()
+    if sent is not None:
+        return Author(sent.principal, "owner", sent.name)
     user = cfg()["current_user"]() or {}
     username = user.get("username") or "owner"
     return Author(username, "owner", user.get("display_name") or username)
@@ -417,7 +448,7 @@ def _conversation(cid):
     Shop floor thread, as before conversations existed (older clients, the
     old thread); the page always names its conversation."""
     from .conversations import LEGACY_ID, ConversationNotFound, ConversationStoreUnavailable
-    body = request.get_json(silent=True)
+    body = request.get_json(silent=True) if _server_turn() is None else None
     if not cid and isinstance(body, dict) and body.get("chat_scope"):
         return None, json_error("unavailable", "This area conversation is unavailable. Reload to retry.", 503)
     try:
@@ -917,9 +948,8 @@ def _tool_binder(services, ledger_turn, conv, principal, note_id, outside=None):
     from flask import has_app_context
     # g lives in the app context: a worker's voiced turn (mc_wake.py) has no request, and must not get tools either.
     if has_app_context() and getattr(g, "mc_platform_outcome", None) is not None:
-        from flask import has_request_context
         claim = getattr(ledger_turn, "claim", None)
-        if (not has_request_context() or not claim or getattr(g, "mc_card_reads", None) !=
+        if (not _owner_turn_bound() or not claim or getattr(g, "mc_card_reads", None) !=
                 (claim.ledger_id, claim.generation)):
             return NO_BINDING
     return binder(services, ledger_turn, environ=environ, principal=principal, conversation_id=conv["id"],
@@ -1294,10 +1324,12 @@ def _fresh_kept_owner_conversation(conv, principal, note_id=None):
     Never invent a mode from stored content or a model-provided assertion.
     """
     scope = getattr(g, 'mc_kept_owner_scope', None)
+    sent = _server_turn()
+    mode = sent.record_mode if sent is not None else request.headers.get('X-Record-Mode')
     if (not isinstance(scope, tuple) or len(scope) != 3
             or scope[:2] != (principal, conv['id'])
             or (note_id is not None and scope[2] != note_id)
-            or request.headers.get('X-Record-Mode') != 'on_record'):
+            or mode != 'on_record'):
         return None
     try:
         fresh = _conversations().get(conv['id'], principal)
@@ -1583,12 +1615,11 @@ def _voiced_turn(found, turn, outcome):
     """MC answers in its own voice with the verified outcome as trusted context; buffered, so nothing about an
     effect is streamed before it is complete. If MC does not answer, the platform's note reports the outcome."""
     services, principal, conv, floor, note, note_id, request_id, attachment_ids = found
-    from flask import has_request_context
     from core.mc_tools import card_reads
     g.mc_platform_outcome = outcome
     g.mc_card_reads = None
     try:
-        if has_request_context() and not attachment_ids:
+        if _owner_turn_bound() and not attachment_ids:
             g.mc_card_reads = card_reads.restrict(turn, note, outcome)
         answer, status = run_mc_turn(services, conversations=_conversations(), floor=floor, conv=conv,
                                      principal=principal, note=note, note_id=note_id, request_id=request_id,
@@ -1728,7 +1759,7 @@ def _owner_tool_proposal_command(found):
                         start_build=lambda p: _start_proposed_research(found, p, scope="build"),
                         lookup_job=lambda p: _lookup_proposed_job(found, p),
                         job_blocked=_proposed_job_blocked,
-                        runner_away=runner_away_reader(current_app._get_current_object(), request.blueprint),
+                        runner_away=runner_away_reader(current_app._get_current_object(), cfg()["blueprint_name"]),
                         delivery=current_app.extensions.get("mc_invite_delivery"), lessons=_lesson_ledger(principal),
                         read_shown=proposal_reader(services, principal))
     try:
@@ -2523,8 +2554,6 @@ def mc_turn_queue_dispatch(ledger_id):
     files or topic items), it is recorded failed, which pauses: nothing later is sent until
     Continue. If it cannot be sent right now (MC or a store unavailable), it stays first in line.
     The same rule holds for every refusal before dispatch further on (ledger_gate.transient)."""
-    from . import feature_environ
-    from .mc import ledger_gate
     if request.content_length is not None and request.content_length > MAX_BODY:
         return _too_large()
     refusal = check_write(cfg()["base_url"])
@@ -2540,8 +2569,16 @@ def mc_turn_queue_dispatch(ledger_id):
             or not isinstance(offered, list) or len(offered) > 4 or any(type(i) is not int or i <= 0 for i in offered)):
         return json_error("invalid", "Dispatch takes {stream: true|false} and up to four held lines to answer "
                                      "with it. Nothing was sent.", 422)
-    principal = _principal()
     _lap("request checks")
+    return _send_waiting(services, _principal(), ledger_id, offered, stream=body.get("stream", False))
+
+
+def _send_waiting(services, principal, ledger_id, offered, *, stream):
+    """Claim this waiting message and send it: the one way it is sent, for the page's request and for the server
+    (send_waiting_for_owner). The caller has established who the owner is and that he is on the record. The ledger's
+    atomic claim decides alone whether it goes; a refusal before that changes nothing."""
+    from . import feature_environ
+    from .mc import ledger_gate
     together = _held_followers(services, principal, ledger_id, offered)
     _lap("held lines")
     try:
@@ -2562,7 +2599,40 @@ def mc_turn_queue_dispatch(ledger_id):
         turn.finish_not_sent(_json_body(refusal))   # transient: stays first in line; otherwise failed, which pauses
         return refusal
     _lap("the kept note")
-    return _stream_turn(found, turn) if body.get("stream") else _answer_turn(found, turn)
+    return _stream_turn(found, turn) if stream else _answer_turn(found, turn)
+
+
+def server_send_needs_page(principal) -> bool:
+    """Whether a reply here may act through a line only a page's request can carry out (jobs_api.JobHook: a meeting,
+    or evidence beside an ASK). True when that cannot be told: the server then leaves the message to the page."""
+    try:
+        from .agent_ask import service
+        from .jobs_api import manager
+        return not _tools_own_actions(principal) and (manager() is not None or service() is not None)
+    except Exception:
+        return True
+
+
+def send_waiting_for_owner(services, sent: ServerTurn, ledger_id, offered):
+    """Send the owner's waiting message from a worker, as the turn a page would have started, and stay with it to its
+    end. Needs the mount's worker configuration and an app context; refuses inside a request, where the page's own
+    route belongs. Streams where the page would, so Send now and Stop reach this reply too."""
+    from flask import has_request_context
+    if has_request_context():
+        raise RuntimeError("a request sends through the dispatch route")
+    g.mc_server_turn = sent
+    try:
+        stream = bool(getattr(services, "mc_stream", False) and getattr(services.mc, "supports_streaming", False))
+        response = current_app.make_response(_send_waiting(services, sent.principal, ledger_id, offered, stream=stream))
+        try:
+            if response.is_streamed:
+                for _part in response.response:       # the model is asked only once the stream is read (mc/streaming.py)
+                    pass
+        finally:
+            response.close()
+        return response
+    finally:
+        g.mc_server_turn = None
 
 
 @owner_api
