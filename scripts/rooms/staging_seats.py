@@ -48,6 +48,7 @@ PORT = 18882
 HOST_HOME = "/opt/minimoi-staging/rooms-seats"
 INSTANCE, REGION = "i-01a9760fa8a4008e2", "us-east-1"
 CODE = ("services", "core", "scripts", "config")
+IDLE_CLAIM_S = 3.0                            # a claim waits on the host for a turn (relay.HOLD_S); a turn found sooner is seen then
 LIST_KEPT_S = 30                              # "who is invited" is asked every 10 s; the door answers from its last reading
 
 
@@ -83,13 +84,17 @@ class Channel:
     def __init__(self, call=aws, sleep=time.sleep, clock=time.monotonic):
         self.call, self.sleep, self.clock = call, sleep, clock
 
-    def run(self, command: str, timeout: int = 30) -> str:
+    def run(self, command: str, timeout: int = 30, first: float = 0.4) -> str:
+        """`first`: how long the command surely takes. Each question is a program of its own on the workstation, and it may be on a
+        cafe's network, so nothing is asked before there can be an answer."""
         params = json.dumps({"commands": [command], "executionTimeout": [str(timeout)]})
         cid = self.call("send-command", "--instance-ids", INSTANCE, "--document-name", "AWS-RunShellScript", "--comment",
                         "staging meeting seats", "--parameters", params)["Command"]["CommandId"]
         until = self.clock() + timeout + 5
+        wait = first
         while self.clock() < until:
-            self.sleep(0.2)
+            self.sleep(wait)
+            wait = 1.0
             try:
                 got = self.call("get-command-invocation", "--command-id", cid, "--instance-id", INSTANCE)
             except OSError:                          # asked before the host had it, or one lost question: ask again
@@ -102,7 +107,7 @@ class Channel:
 
     def ask(self, request: dict, key_file) -> dict:
         tool = f"python3 {HOST_HOME}/relay.py"
-        kind, _, rest = self.run(f"{tool} {relay.seal(request, key_file)}").strip().partition(" ")
+        kind, _, rest = self.run(f"{tool} {relay.seal(request, key_file)}", first=IDLE_CLAIM_S if request.get("path") == "/api/v1/turns/claim" else 0.4).strip().partition(" ")
         if kind == "parts":
             name, count = rest.split()
             rest = "".join(self.run(f"{tool} part {name} {n}").strip() for n in range(int(count)))

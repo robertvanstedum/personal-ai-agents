@@ -11,6 +11,8 @@ stdio. Behaviour is chosen by FAKE_CODEX_MODE:
   unauthorized   turn failed, codexErrorInfo unauthorized, no output, no usage
   late_unauth    an agentMessage and usage, then turn failed unauthorized
   usage_limit    turn failed, usageLimitExceeded, no output
+  no_model       turn failed, modelNotFound: the plan no longer offers the seat's model (31 December)
+  overloaded     turn failed for a reason with no meaning of its own here
   slow           turn started, then nothing (still reads: answers turn/interrupt)
   silent         never answers initialize (a stalled handshake)
   delta_unauth   an agentMessage delta, then turn failed unauthorized (no item, no usage)
@@ -110,6 +112,8 @@ for line in sys.stdin:
             completed("failed", {"message": "401", "codexErrorInfo": "unauthorized"})
         elif mode == "usage_limit":
             completed("failed", {"message": "limit", "codexErrorInfo": "usageLimitExceeded"})
+        elif mode in ("no_model", "overloaded"):
+            completed("failed", {"message": "refused", "codexErrorInfo": "modelNotFound" if mode == "no_model" else "serverOverloaded"})
         elif mode == "slow":
             pass                                           # keep reading; only turn/interrupt ends it
         elif mode == "malformed":

@@ -25,7 +25,7 @@ import time
 from services.rooms_connector.claude_runner import OUTPUT_CAP, ClaudeRunner, sha256_file
 
 CATALOG = Path(__file__).with_name("codex_catalog.json")
-MODEL = "gpt-5.5"
+MODEL = "gpt-6.3-astra"      # the plan withdraws old models: then a turn ends "model_unavailable"; change it here and in the catalog, and prove again
 DISABLED = ["shell_tool", "unified_exec", "apps", "plugins", "browser_use", "browser_use_external", "computer_use",
             "in_app_browser", "image_generation", "multi_agent", "hooks", "skill_search",
             "skill_mcp_dependency_install", "tool_suggest", "goals", "code_mode_host", "workspace_dependencies",
@@ -326,7 +326,11 @@ class CodexRunner(ClaudeRunner):
             return {"outcome": "refused", "text": "", "usage": None, "detail": "signed_out", "reason": "signed_out"}
         if info == "usageLimitExceeded" and not generated:
             return {"outcome": "refused", "text": "", "usage": None, "detail": "usage_limit", "reason": "usage_limit"}
-        return {"outcome": "error", "text": "", "usage": usage, "detail": f"turn_{status or 'incomplete'}"}
+        if info == "modelNotFound" and not generated:
+            return {"outcome": "refused", "text": "", "usage": None, "detail": "model_unavailable", "reason": "model_unavailable"}
+        code = info if isinstance(info, str) else next(iter(info), "") if isinstance(info, dict) else ""
+        code = re.sub(r"[^A-Za-z]", "", code)[:40]                      # Codex's own word for it, never its message
+        return {"outcome": "error", "text": "", "usage": usage, "detail": f"turn_{status or 'incomplete'}" + (f":{code}" if code else "")}
 
     def stop(self, correlation):
         """C3: the app-server's own interruption first when the turn's ids are

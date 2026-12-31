@@ -94,6 +94,20 @@ def test_usage_limit_is_named(tmp_path):
     assert out["outcome"] == "refused" and out["reason"] == "usage_limit"
 
 
+def test_a_withdrawn_model_is_named_and_any_other_failure_keeps_codexs_own_word(tmp_path):
+    out = runner(tmp_path, "no_model").stream(MESSAGES, "u", "1" * 32, turn=PROOF)
+    assert out["outcome"] == "refused" and out["reason"] == "model_unavailable"
+    out = runner(tmp_path, "overloaded").stream(MESSAGES, "u", "2" * 32, turn=PROOF)
+    assert out["outcome"] == "error" and out["detail"] == "turn_failed:serverOverloaded"
+
+
+def test_the_seats_model_and_its_catalog_entry_are_the_same_and_offer_no_extras():
+    entry, = json.loads(XR.CATALOG.read_text())["models"]
+    assert entry["slug"] == XR.MODEL
+    assert entry["apply_patch_tool_type"] is None and not entry["supports_search_tool"] and entry["experimental_supported_tools"] == []
+    assert "tool_mode" not in entry and "multi_agent_version" not in entry
+
+
 def test_empty_answer_and_malformed_stream(tmp_path):
     assert runner(tmp_path, "empty").stream(MESSAGES, "u", "g" * 32, turn=PROOF)["detail"] == "empty"
     out = runner(tmp_path, "malformed").stream(MESSAGES, "u", "h" * 32, turn=PROOF)

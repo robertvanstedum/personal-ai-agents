@@ -201,3 +201,18 @@ def test_the_connector_admits_this_door_for_staging_only():
     for profile in ("production", "production_internal"):
         with pytest.raises(ValueError):
             validate_endpoint(url, profile)
+
+
+def test_an_idle_seat_asks_seldom(root):
+    """31 December, on a cafe's network: a claim that waits seven seconds on the host was asked about five times a second."""
+    now, calls = [0.0], []
+
+    def call(what, *args):
+        calls.append(what)
+        if what == "send-command":
+            return {"Command": {"CommandId": "c"}}
+        key = root / "rooms-seats/channel.key"
+        return {"Status": "Success", "StandardOutputContent": "whole " + R.seal({"status": 200}, key)} if now[0] >= R.HOLD_S else {"Status": "InProgress"}
+    channel = S.Channel(call, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+    assert channel.ask({"path": "/api/v1/turns/claim"}, root / "rooms-seats/channel.key") == {"status": 200}
+    assert len(calls) <= 7 and now[0] < 10

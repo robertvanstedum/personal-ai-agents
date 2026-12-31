@@ -920,6 +920,7 @@ function failureText(who, reason, principal) {
   const signIn = SIGN_IN[principal] || 'sign it in again';
   switch (reason) {
     case 'signed_out': return `${who} is signed out (its sign-in was rejected). To fix: ${signIn}, then Retry. A retry before that cannot help.`;
+    case 'model_unavailable': return `${who}'s seat asks for a model its plan no longer offers. A retry cannot help until the seat is updated.`;
     case 'usage_limit': return `${who} has reached its plan's usage limit. A retry cannot help until the limit resets.`;
     case 'out_of_credit': return `${who}'s account is out of credit. A retry cannot help until credit is added.`;
     case 'agent_not_connected': return `${who} is not connected right now, so it never took the message. A retry cannot help until it shows Available again.`;
