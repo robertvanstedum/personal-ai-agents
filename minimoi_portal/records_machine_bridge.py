@@ -17,7 +17,7 @@ TOKEN=re.compile(r'Bearer [A-Za-z0-9_-]{32,256}\Z')
 KEY=re.compile(r'[A-Za-z0-9_.:-]{1,200}\Z')
 ROUTES=(
  ('GET',re.compile(r'/api/v1/hosted-teammates\Z')),
- ('POST',re.compile(r'/api/v1/hosted-teammates/(?:mc|codex|claude-code)/reachable\Z')),
+ ('POST',re.compile(r'/api/v1/hosted-teammates/(?:mc|codex|claude-code|grok-build)/reachable\Z')),
  ('POST',re.compile(r'/api/v1/turns/claim\Z')),
  ('POST',re.compile(r'/api/v1/turns/'+UUID+r'/(?:start|heartbeat|fail|cancel-ack|recover|reconciled)\Z')),
  ('POST',re.compile(r'/api/v1/rooms/'+UUID+r'/(?:rsvp|events)\Z')),

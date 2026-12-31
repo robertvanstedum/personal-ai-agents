@@ -884,6 +884,7 @@ function renderPeople() {
 const SIGN_IN = {
   'claude-code': 'run "claude auth login" in Terminal',
   codex: 'run "scripts/staging/codex-room.sh login" in Terminal',
+  'grok-build': 'sign in the Grok Build meeting program chosen for this seat',
 };
 
 // #699: connected and holding for the owner. A paused MC is reachable; it waits for Continue in Craft.

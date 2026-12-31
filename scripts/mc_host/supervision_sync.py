@@ -89,7 +89,11 @@ EXCHANGE_TEXT_MAX = 64000     # characters of one exchange a host keeps (core/su
 EXCHANGE_BYTES = 150000       # one report of whole exchanges stays well under the door's 256 KiB body bound
 # The relay, as production checks it (core/supervision/relay.py).
 RECIPIENTS = ("claude-code", "codex", "grok")
-RELAY_ACTORS = ("mc", "claude-code", "codex", "grok")
+RELAY_ACTORS = ("mc", "claude-code", "codex", "grok", "grok-build")
+# Room handoffs travel on their own route. grok-build is not ordinary work-thread selection.
+ROOM_HANDOFF_ORIGIN = "owner_handoff_from_room"
+ROOM_HANDOFF_RECIPIENTS = ("claude-code", "codex", "grok-build")
+LISTENERS = RECIPIENTS + ("grok-build",)
 TEXT_KINDS = ("progress", "result", "needs_you")
 TEXT_MAX = 16 * 1024
 ACTION_MAX = 4000
@@ -338,15 +342,22 @@ def create_relayed(root, r):
         digest, created_at = r["content_sha256"], r["created_at"]
     except (KeyError, TypeError):
         return False
-    if (type(rid) is not str or not _RID.match(rid) or to not in RECIPIENTS or type(action) is not str
+    origin = r.get("origin", RELAYED_ORIGINS[0]) if isinstance(r, dict) else None
+    room = origin == ROOM_HANDOFF_ORIGIN
+    allowed = ROOM_HANDOFF_RECIPIENTS if room else RECIPIENTS
+    sender = "robert" if room else "mc"
+    if room and r.get("from") not in (None, "robert"):
+        return False
+    if (type(rid) is not str or not _RID.match(rid) or to not in allowed or type(action) is not str
             or not action.strip() or len(action) > ACTION_MAX or action != action.strip() or "\r" in action
             or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", action)
             or not (cid is None or (type(cid) is str and _CID.match(cid)))):
         return False
-    origin = r.get("origin", RELAYED_ORIGINS[0])
-    if origin not in RELAYED_ORIGINS:
+    if not room and origin not in RELAYED_ORIGINS:
         return False
-    body = {"v": 1, "request_id": rid, "from": "mc", "to": to, "action": action, "conversation_id": cid,
+    if room and origin != ROOM_HANDOFF_ORIGIN:
+        return False
+    body = {"v": 1, "request_id": rid, "from": sender, "to": to, "action": action, "conversation_id": cid,
             "topic_id": None, "pointer": None, "origin": origin}
     envelope = r.get("envelope")
     if envelope is not None:                                  # a typed request: review or analysis only, never a build
@@ -418,16 +429,17 @@ def create_relayed(root, r):
     _append(folder / "events.jsonl", _delivery())
     _dir(root / "pending")
     _append(root / "pending" / f"{to}.log",
-            f"REQUEST {rid} from mc to {to}{f' · work thread {thread}' if thread else ''}"
-            " · agent-authored, not a message or approval from Robert"
-            f" · read it with the helper: scripts/agent_requests.py show {rid}")
+            f"REQUEST {rid} from {sender} to {to}{f' · work thread {thread}' if thread else ''}"
+            + (" · owner handoff from a Rooms meeting"
+               if room else " · agent-authored, not a message or approval from Robert")
+            + f" · read it with the helper: scripts/agent_requests.py show {rid}")
     return True
 
 
 def listeners(now):
     """Seconds since each agent's watcher last said it was listening in the shared ledger, for those seen lately."""
     out = {}
-    for agent in RECIPIENTS:
+    for agent in LISTENERS:
         if agent == "grok" and GROK_BROKEN:
             continue
         try:

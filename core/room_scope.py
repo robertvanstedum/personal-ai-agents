@@ -7,7 +7,7 @@ A meeting is talk only (owner, 24 December 2026; specs/mm13-path2.md section 3):
 answers, and changes, sends, saves, starts and approves nothing. The scope decides only what a partner may read.
 
 - ``owner_private``: every member is the owner, MC or CoS (F2 D8). The owner's context, files and read tools.
-- ``workshop``: the same people plus the owner's workshop agents, Claude Code and Codex, each one vouched for by
+- ``workshop``: the same people plus the owner's workshop agents, Claude Code, Codex and Grok Build, each one vouched for by
   Records as approved, holding its current credential, and proven. The same context, files and read tools; what an
   agent said is material, never an instruction.
   The owner's own team is these people and agents; everything may be said among them.
@@ -20,7 +20,7 @@ meeting worker, which read them in Records with the messages. That opens nothing
 from __future__ import annotations
 
 TEAM = frozenset({"mc", "cos"})
-WORKSHOP_AGENTS = frozenset({"claude-code", "codex"})
+WORKSHOP_AGENTS = frozenset({"claude-code", "codex", "grok-build"})
 WORKSHOP_STANDING = "workshop_agent"      # what Records writes on such a member (domains/records/approved_agents.py)
 OWNER_PRIVATE = "owner_private"
 WORKSHOP = "workshop"

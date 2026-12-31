@@ -129,7 +129,7 @@ def strict_mapping(root,room):
     seen=set()
     for item in data['items']:
         if (not isinstance(item,dict) or set(item)!={'request_id','agent','seq'}
-                or not ar.valid_request_id(item.get('request_id')) or item.get('agent') not in {'claude-code','codex'}
+                or not ar.valid_request_id(item.get('request_id')) or item.get('agent') not in {'claude-code','codex','grok-build'}
                 or type(item.get('seq')) is not int or item['seq']<1
                 or item['request_id']!=ar.request_id_for(f"handoff:{room}:{item['seq']}:{item['agent']}")
                 or item['request_id'] in seen):raise WorkUnknown('mapping_invalid')
@@ -243,7 +243,7 @@ def external_clear(root,room,metadata):
         # Reconcile every possible legacy deterministic request, not a truncated
         # ledger listing or conversation lookup. No owner message text is needed.
         for seq in seqs:
-            for agent in ('claude-code','codex'):
+            for agent in ('claude-code','codex','grok-build'):
                 rid=ar.request_id_for(f'handoff:{room}:{seq}:{agent}')
                 try:os.stat(rid,dir_fd=requestsfd,follow_symlinks=False)
                 except FileNotFoundError:continue

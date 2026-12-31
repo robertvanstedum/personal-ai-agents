@@ -28,7 +28,11 @@ MAX_EVENTS = 20
 PULL_BYTES, READ_MAX = 196608, 262144
 LISTENING_S = 120
 KINDS = ("receipt", "progress", "result", "needs_you", "cancel")
-ACTORS = ("mc", "claude-code", "codex", "grok")          # never "robert": the worker cannot act as Robert
+ACTORS = ("mc", "claude-code", "codex", "grok", "grok-build")          # never "robert": the worker cannot act as Robert
+# Room handoffs are Robert's own click, origin owner_handoff_from_room, from robert. They are not ordinary work-thread
+# selection (claude-code, codex, grok) and they do not add grok-build to that path.
+ROOM_HANDOFF_ORIGIN = "owner_handoff_from_room"
+ROOM_HANDOFF_RECIPIENTS = ("claude-code", "codex", "grok-build")
 TEXT_KINDS = ("progress", "result", "needs_you")
 MARKER, APPLIED, LOCK = "relayed.json", "relay-events.log", ".relay-lock"
 EVENT_ID = re.compile(r"^[0-9a-f]{8,40}$")
@@ -98,8 +102,10 @@ class Relay:
 
     def _eligible(self, doc) -> bool:
         r = doc["request"]
-        return (r.get("origin") in L.RELAYED_ORIGINS and r.get("from") == "mc" and r.get("to") in L.RECIPIENTS
-                and r.get("topic_id") is None and r.get("pointer") is None)
+        work_thread = (r.get("origin") in L.RELAYED_ORIGINS and r.get("from") == "mc" and r.get("to") in L.RECIPIENTS)
+        room_handoff = (r.get("origin") == ROOM_HANDOFF_ORIGIN and r.get("from") == "robert"
+                        and r.get("to") in ROOM_HANDOFF_RECIPIENTS)
+        return ((work_thread or room_handoff) and r.get("topic_id") is None and r.get("pointer") is None)
 
     def pull(self) -> list[dict]:
         """Open requests for the Mac to take, oldest first, at most MAX_PULL."""
@@ -117,7 +123,9 @@ class Relay:
             item = {"request_id": r["request_id"], "to": r["to"], "action": r["action"], "conversation_id": r["conversation_id"],
                     "created_at": r["created_at"], "content_sha256": r["content_sha256"], **({"envelope": r["envelope"]} if r.get("envelope") else {}),
                     # Named only when it is not the owner's words. A Mac without this change fails the hash check and leaves it here.
-                    **({"origin": r["origin"]} if r["origin"] != ORIGIN else {})}
+                    **({"origin": r["origin"]} if r["origin"] != ORIGIN else {}),
+                    # Room handoffs keep Robert as sender. A Mac without this field would rebuild from mc and fail the hash.
+                    **({"from": r["from"]} if r.get("from") != "mc" else {})}
             if L.thread_of(r):
                 item["thread"] = L.thread_of(r)               # the work thread it comes from (specs/mm13-path2.md section 2); an older Mac sync ignores it
             if L.kind_of(r) != "ask":

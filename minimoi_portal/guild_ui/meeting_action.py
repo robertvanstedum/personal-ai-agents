@@ -13,9 +13,14 @@ class RoomsUnavailable(RuntimeError):
 
 REMINDER = ('When the owner explicitly asks to start, arrange, or set up a meeting, propose exactly '
             'MEETING mc,claude-code,codex: Short title as your entire reply. Include only named participants; '
-            'all three means mc,claude-code,codex. The platform checks access and returns the link and status. '
+            'all three means mc,claude-code,codex. Four explicit participants may include grok-build. '
+            'Bare Grok does not mean Grok Build. All or everyone without naming Grok Build still means the current three. '
+            'The platform checks access and returns the link and status. '
             'Never say participants have joined before actual room replies. This is a recorded session.')
-_PATTERN = re.compile(r'^MEETING (mc|claude-code|codex)(?:,(mc|claude-code|codex)){0,2}: ([^\r\n]{1,120})$')
+_PATTERN = re.compile(r'^MEETING (mc|claude-code|codex|grok-build)(?:,(mc|claude-code|codex|grok-build)){0,3}: ([^\r\n]{1,120})$')
+_GROK_BUILD = re.compile(r'\b(grok[\s-]*build|@grok-build)\b')
+_ALL_FOUR = re.compile(r'\ball four\b')
+_BARE_GROK = re.compile(r'\bgrok\b')
 
 
 def enabled():
@@ -44,8 +49,20 @@ def execute(text, note, note_id, conv):
         return 'No meeting was created. Please explicitly ask to start a recorded meeting.'
     participants,title=parse(text)
     owner_text=note['text'].lower()
+    named_grok_build=bool(_GROK_BUILD.search(owner_text))
+    all_four=bool(_ALL_FOUR.search(owner_text))
+    if 'grok-build' in participants:
+        if _BARE_GROK.search(owner_text) and not named_grok_build:
+            return 'No meeting was created. Did you mean Grok Build? Name Grok Build if that is who should join.'
+        if re.search(r'\b(all|everyone)\b', owner_text) and not named_grok_build and not all_four:
+            return 'No meeting was created. All or everyone still means MC, Claude Code and Codex. Name Grok Build, or say all four, to add Grok Build.'
+        if not named_grok_build and not all_four:
+            return 'No meeting was created: the proposed participants do not match your request.'
     for name in participants:
-        words={'mc':r'\b(mc|craftsman|you|all|everyone)\b','claude-code':r'\b(claude|all|everyone)\b','codex':r'\b(codex|all|everyone)\b'}
+        words={'mc':r'\b(mc|craftsman|you|all|everyone|all four)\b','claude-code':r'\b(claude|all|everyone|all four)\b',
+               'codex':r'\b(codex|all|everyone|all four)\b','grok-build':r'\b(grok[\s-]*build|all four)\b'}
+        if name=='grok-build':
+            continue
         if not re.search(words[name],owner_text):
             return 'No meeting was created: the proposed participants do not match your request.'
     decision,_=current_app.extensions['rooms_who']()
