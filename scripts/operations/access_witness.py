@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The copy, outside the database, of every withdrawn access (core/cube/restore.py). Needs DATABASE_URL.
+"""The copy, outside the database, of every withdrawn access (core/restore.py). Needs DATABASE_URL.
 
     access_witness.py --file F create      once per host, while the database is known to be right; before MINIMOI_GRANT_WITNESS_FILE is set
     access_witness.py --file F check       is every withdrawal in this database? Exit 1 when that is not known
@@ -14,8 +14,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from core import occurrences  # noqa: E402
-from core.cube import restore  # noqa: E402
+from core import occurrences, restore  # noqa: E402
 
 
 def main(argv=None) -> int:

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # The restore drill on a real copy (docs/HARDENING.md): dump this host's database, put it in a throwaway PostgreSQL with no
 # network, withdraw access after "the backup", restore the backup, and see that nothing opens until the withdrawals are back.
 # The live database is only read. The copy and its container are removed at the end, also after a failure.

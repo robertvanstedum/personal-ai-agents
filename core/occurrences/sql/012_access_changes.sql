@@ -1,6 +1,6 @@
 -- Pillar 2 cube, Phase 1 slice 9 (INIT-2026-0038; contracts section 10): every change of who may read or do something is
 -- numbered here, each number sealed with the one before it, so that a database restored to an earlier moment can be told from
--- the one that was lost. A copy is kept outside the database (core/cube/restore.py). Adds one table and triggers. Safe to
+-- the one that was lost. A copy is kept outside the database (core/restore.py). Adds one table and triggers. Safe to
 -- re-run; run it again where guild.mc_action_grants is made later.
 -- The functions run as their owner: whoever may withdraw access need not be able to write, or change, this record of it.
 BEGIN;

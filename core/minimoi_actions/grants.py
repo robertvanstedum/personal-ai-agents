@@ -30,7 +30,7 @@ import json
 import re
 from types import MappingProxyType
 
-from core.cube import restore
+from core import restore
 
 from .context import ActionContext, ActionContractError, _aware, _identifier, served_action_environment
 from .receipts import EffectIntent, ReceiptStore, _cursor, _uuid

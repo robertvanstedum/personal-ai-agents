@@ -44,7 +44,7 @@ class Occurrences:
             with conn:
                 with conn.cursor(cursor_factory=RealDictCursor) as cur:
                     if serves:
-                        from core.cube import restore
+                        from core import restore
                         restore.require(cur)
                     return fn(cur)
         finally:

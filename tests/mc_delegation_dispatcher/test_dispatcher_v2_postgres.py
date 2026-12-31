@@ -169,7 +169,7 @@ class DispatcherV2(PostgresFixture, unittest.TestCase):
             self.assertFalse(asked())                                         # and nothing killed on one
 
     def test_while_a_restored_database_is_not_confirmed_queued_work_waits_and_running_work_is_not_killed(self):
-        from core.cube import restore
+        from core import restore
         with tempfile.TemporaryDirectory() as folder:
             self.beat()
             job, closed = self.item(), mock.patch.dict(os.environ, {restore.FILE: folder + "/witness.json"})   # no such file: not confirmed

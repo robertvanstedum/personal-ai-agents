@@ -261,6 +261,6 @@ The guard's turn asks the task service once a minute how many effects have no co
 
 ## Slice 9 · Hardening and the drilled restore
 
-`core/cube/restore.py`, migration `012`, `MINIMOI_GRANT_WITNESS_FILE`. How each protection holds, the test that attacks it and
+`core/restore.py`, migration `012`, `MINIMOI_GRANT_WITNESS_FILE`. How each protection holds, the test that attacks it and
 what it does not cover: `docs/HARDENING.md`. The drill is a real dump and restore in `tests/cube/test_restore.py`; the
 attacks are in `tests/cube/test_probes.py`.

@@ -13,8 +13,8 @@ from uuid import uuid4
 
 from tests.cube.test_obligations_and_status import DSN, Followed, ago
 
-from core import stop
-from core.cube import restore, where
+from core import restore, stop
+from core.cube import where
 from core.occurrences import reading
 from core.occurrences.store import Occurrences
 

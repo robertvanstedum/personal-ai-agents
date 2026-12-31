@@ -81,7 +81,7 @@ fi
 install -d -m 0700 "$BASE" "$BASE/work" "$BASE/artifacts" "$BASE/mirrors"
 git -C "$REPO_DIR" fetch --quiet origin main
 rm -rf "$BUNDLE.new" && mkdir -p "$BUNDLE.new"
-git -C "$REPO_DIR" archive origin/main core/__init__.py core/canonical_json.py core/stop.py core/mc_delegation_runner core/mc_delegation_dispatcher \
+git -C "$REPO_DIR" archive origin/main core/__init__.py core/canonical_json.py core/restore.py core/stop.py core/mc_delegation_runner core/mc_delegation_dispatcher \
   | tar -x -C "$BUNDLE.new"
 # Since the 10 Dec release main's runner no longer opens a build's draft pull request: publishing moved to a separate
 # publisher that is not set up yet (INIT-2026-0024). Installing it would stop draft pull requests without saying so.

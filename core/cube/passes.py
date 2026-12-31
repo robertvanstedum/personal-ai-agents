@@ -11,7 +11,9 @@ import os
 import threading
 import time
 
-from . import OBLIGATIONS, STATUS, enabled, judgments, obligations, restore, status, warn
+from core import restore
+
+from . import OBLIGATIONS, STATUS, enabled, judgments, obligations, status, warn
 
 EVERY_S = 300
 LOCK = 731241938

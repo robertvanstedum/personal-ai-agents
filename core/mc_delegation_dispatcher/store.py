@@ -156,7 +156,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from core import stop as _halt
-from core.cube import restore as _restore
+from core import restore as _restore
 from core.mc_delegation_dispatcher import cards as card_mod, snapshot as snap
 from core.mc_delegation_runner import census as census_mod, envelope as env_mod
 

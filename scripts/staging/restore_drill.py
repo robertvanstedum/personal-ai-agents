@@ -12,8 +12,8 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from core import occurrences  # noqa: E402
-from core.cube import restore, where  # noqa: E402
+from core import occurrences, restore  # noqa: E402
+from core.cube import where  # noqa: E402
 
 FOLDER = Path(os.environ.get("DRILL_FOLDER", "/drill"))
 WITNESS, NOTES = FOLDER / "witness.json", FOLDER / "drill.json"

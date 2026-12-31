@@ -11,7 +11,8 @@ from unittest import mock
 from tests.cube.test_obligations_and_status import DSN, NOW, ago
 from tests.cube.test_restore import Restored as _Restored
 
-from core.cube import judgments, obligations, restore, where  # noqa: E402
+from core import restore  # noqa: E402
+from core.cube import judgments, obligations, where  # noqa: E402
 from core.occurrences import reading, told  # noqa: E402
 
 SECRET = "zirconium"
