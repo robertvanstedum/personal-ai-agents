@@ -487,6 +487,8 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
                 patch.object(occurrences,"record",return_value=self.record):
             query="What is the latest exchange between Codex and Claude Code?"
             mc,cos=[initiative.briefing(a,query) for a in ("mc","cos")]
+            self.assertIn(f"Request reference {RID}.", mc)
+            self.assertIn(f"Request reference {RID}.", cos)
             self.assertEqual(mc.closing_note(), "")
             self.assertEqual(cos.closing_note(), "")
             self.sql("UPDATE guild.occurrences SET readers=ARRAY['mc','cos'] WHERE body='latest return'")
