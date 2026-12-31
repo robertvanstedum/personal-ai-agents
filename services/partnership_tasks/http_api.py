@@ -473,6 +473,15 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
         out = outbox_queue(svc, t)
         return _json(out) if out is not None else (jsonify(error="not_found"), 404)
 
+    @app.get("/v1/effects/unconfirmed")
+    def effects_unconfirmed():
+        t = authenticated()
+        if t is None:
+            return jsonify(error="not_authenticated"), 401
+        from services.partnership_tasks.reconstruct import unconfirmed_effects
+        out = unconfirmed_effects(svc, t)
+        return _json(out) if out is not None else (jsonify(error="not_found"), 404)
+
     @app.get("/v1/history")
     def recall():
         t = authenticated()

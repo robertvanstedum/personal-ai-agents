@@ -86,3 +86,10 @@ def test_token_file_must_be_private(tmp_path):
         read_token(f)
     os.chmod(f, 0o600)
     assert read_token(f) == "secret-token"
+
+
+def test_the_client_reads_what_is_unconfirmed_and_an_unknown_caller_gets_no_answer(rig):
+    svc, s, c = rig
+    assert c.unconfirmed_effects() == {"unconfirmed": 0, "oldest_at": None, "complete": True}
+    with pytest.raises(TaskServiceUnavailable):
+        TaskClient("http://tasks:8772", "tok-nobody", session=s).unconfirmed_effects()

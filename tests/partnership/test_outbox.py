@@ -454,3 +454,30 @@ def test_init0024_lookup_failure_preserves_uncertainty(rig, monkeypatch, failure
     monkeypatch.setattr(h, "lookup", unavailable)
     assert drain_once(svc, D, h, "OB-syn-0001") == "unknown"
     assert h.admissions() == []
+
+
+def test_any_seat_may_ask_what_has_no_confirmed_result_and_learns_only_a_count_and_a_time(rig):
+    from services.partnership_tasks.reconstruct import unconfirmed_effects
+    svc, f, tid, h = rig
+    nothing = {"unconfirmed": 0, "oldest_at": None, "complete": True}
+    request_admission(svc, tid)
+    assert unconfirmed_effects(svc, "tok-mc") == nothing                # queued, not sent
+    approve_admission(svc, "OB-syn-0001")
+    ob = outbox(svc)
+    sent = svc.submit(cmd("outbox.record", "outbox", "OB-syn-0001", {"observation": "attempted", "code": "send",
+                      "destination_receipt": None}, expected=ob["revision"]), D)
+    assert sent["outcome"] == "accepted", sent
+    assert unconfirmed_effects(svc, "tok-mc") == {"unconfirmed": 1, "oldest_at": outbox(svc)["updated_at"], "complete": True}
+    assert unconfirmed_effects(svc, "tok-nobody") is None
+    drain(svc, D, h, "OB-syn-0001")
+    assert outbox(svc)["state"] not in ("attempted", "unknown", "conflict") and unconfirmed_effects(svc, "tok-mc") == nothing
+
+
+def test_entries_outside_the_callers_scopes_are_never_counted_as_none(rig, monkeypatch):
+    from dataclasses import replace
+    from services.partnership_tasks.reconstruct import unconfirmed_effects
+    svc, f, tid, h = rig
+    request_admission(svc, tid)
+    real = svc.bindings.resolve
+    monkeypatch.setattr(svc.bindings, "resolve", lambda t, at: replace(real(t, at), read_scopes=frozenset()))
+    assert unconfirmed_effects(svc, "tok-mc") == {"unconfirmed": 0, "oldest_at": None, "complete": False}

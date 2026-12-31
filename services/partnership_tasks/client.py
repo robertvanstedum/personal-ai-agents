@@ -399,6 +399,13 @@ class TaskClient:
             raise TaskServiceUnavailable(f"outbox read failed: HTTP {r.status_code}")
         return r.json()
 
+    def unconfirmed_effects(self) -> dict:
+        """{unconfirmed, oldest_at, complete}: what the service sent and has no confirmed result for."""
+        r = self._call("GET", "/v1/effects/unconfirmed")
+        if r.status_code != 200:
+            raise TaskServiceUnavailable(f"effects not readable: HTTP {r.status_code}")
+        return r.json()
+
     def held(self, *, helper_candidates=False) -> list:
         """Older servers ignore the filter and return all holds, still checked by the worker."""
         path = "/v1/work?helper_candidates=1" if helper_candidates else "/v1/work"
