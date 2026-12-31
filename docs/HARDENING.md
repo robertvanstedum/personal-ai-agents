@@ -18,6 +18,7 @@ day. Nothing here is on in production.
 
 | Threat | What happens | Attacked by |
 |---|---|---|
+| A role that may only withdraw access tries to rewrite the record of it | The mark is made for it by the database; it can neither write nor delete one | `tests/cube/test_probes.py` |
 | A database is restored from a backup, and access withdrawn since then works again | Every change of access is numbered and sealed to the one before, and copied to a file outside the database, the witness. A database without the witness's last change, or with another seal, stays closed: no partner reads from it and no approved action goes out | `tests/cube/test_restore.py` (a real dump and restore), `tests/cube/test_probes.py` |
 | The lost withdrawals must be put back | `scripts/operations/access_witness.py replay` makes them again in one transaction and proves the result by the seal, or changes nothing | same |
 | An entry that was hidden or deleted comes back through the sync | It gets the readers it was last given | same |
@@ -40,6 +41,13 @@ day. Nothing here is on in production.
 4. `access_witness.py check` says why it is closed.
 5. `access_witness.py replay` puts the lost withdrawals back. If it refuses, the histories differ and a person looks at both.
 6. `access_witness.py check` again: open. What was asked or answered after the backup shows as missed work.
+
+## The drill
+
+`scripts/staging/restore_drill.sh <image>` does all of the above on a copy of the host's own database: it dumps it, withdraws
+access after the backup, restores the backup, and checks that nothing opens until the withdrawals are back. The live database
+is only read. Each step prints HOLDS or FAILED with its time. Run it after a change to the record or its migrations, and
+before a release to production.
 
 ## What it does not cover
 

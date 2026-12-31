@@ -112,6 +112,21 @@ class Probes(Rig):
                          (24, list(range(1, 25))))
         self.assertIsNone(self.record._run(lambda c: restore.why(c, self.env)))
 
+    def test_a_role_that_may_only_revoke_leaves_its_mark_and_cannot_write_the_record_itself(self):
+        import psycopg2
+        no = self.entry("r-1")
+        self.sql("DROP ROLE IF EXISTS cube_probe")
+        self.sql("CREATE ROLE cube_probe")
+        self.addCleanup(self.sql, "DROP OWNED BY cube_probe; DROP ROLE cube_probe")
+        self.sql("GRANT USAGE ON SCHEMA guild TO cube_probe")
+        self.sql("GRANT SELECT, UPDATE ON guild.occurrences TO cube_probe")
+        self.sql("SET LOCAL ROLE cube_probe; UPDATE guild.occurrences SET readers = '{cos}' WHERE no = %s", no)
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.access_changes")[0][0], 1)
+        for attack in ("DELETE FROM guild.access_changes", "SELECT guild.access_changed('revoked', '{}')"):
+            with self.assertRaises(psycopg2.errors.InsufficientPrivilege):
+                self.sql("SET LOCAL ROLE cube_probe; " + attack)
+            self.guard.rollback()
+
     def test_a_withdrawal_struck_from_the_database_closes_it(self):
         for n in range(3):
             self.hide(self.entry(f"r-{n}"))
