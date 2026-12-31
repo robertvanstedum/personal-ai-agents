@@ -240,6 +240,24 @@ def test_a_picture_turn_stages_a_verified_copy_and_the_relay_message_names_it(tu
     assert "cannot see inside images" not in content and "opened" in content
 
 
+def test_a_picture_reaches_master_craftsman_in_his_own_container(turned, tmp_path, monkeypatch):
+    # Issue 759: production sets only the folder his meetings use; a chat picture goes there too, at the path HE sees.
+    portal, seen = tmp_path / "guild" / M.AGENT_FOLDER, "/home/node/.openclaw/workspace-mc/mc-evidence"
+    monkeypatch.delenv(M.ENV, raising=False)
+    for name, value in ((M.ENV_AGENT_DIR, str(portal)), (M.ENV_AGENT_MC_DIR, seen),
+                        (M.ENV_AGENT_UID, str(os.geteuid() or 1000)), (M.ENV_AGENT_GID, str(os.getegid() or 1000))):
+        monkeypatch.setenv(name, value)
+    client, token, cid, asset, _png, ledger = _with_picture(turned, tmp_path)
+    body = _ask(client, token, _note(client, token, cid)["request_id"], cid, [asset]).get_json()
+    assert body["status"] == "answered" and body["files"][0]["status"] == "staged"
+    content = _sent(turned)
+    [copy] = [p for p in portal.glob("r-*/*") if p.name != "MANIFEST.json"]
+    assert f"{seen}/{copy.parent.name}/{copy.name}" in content and "view_image" in content
+    assert hashlib.sha256(copy.read_bytes()).hexdigest()[:16] in content
+    assert str(tmp_path) not in content and M.AGENT_FOLDER not in content and "cannot see inside images" not in content
+    assert not (ledger / "evidence").exists()
+
+
 def test_without_the_host_root_the_turn_is_exactly_the_old_one(turned, tmp_path, monkeypatch):
     monkeypatch.delenv(M.ENV, raising=False)
     client, token, cid, asset, _png, ledger = _with_picture(turned, tmp_path)
