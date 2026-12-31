@@ -338,9 +338,21 @@ def test_a_stale_dispatch_answer_is_asked_again_before_sending(env, monkeypatch)
 
 
 
+def test_every_agent_is_told_its_own_name_and_never_another_s():
+    """31 December: asked "codex you here?", Codex answered "MC here. Codex, are you online?", because all were told they were MC."""
+    turn = {"brief": {"title": "t", "purpose": "p", "participants": [], "language": "en"}, "coverage": {"through_seq": 0}, "transcript": [],
+            "trigger": {"text": "codex you here?"}}
+    for who, name in adapter.NAMES.items():
+        system = adapter.messages({**turn, "addressee": who})[0]["content"]
+        assert f"You are {name}, already participating" in system and "{name}" not in system
+        assert not any(other in system for other in adapter.NAMES.values() if other != name)
+    with pytest.raises(KeyError):
+        adapter.messages({**turn, "addressee": "somebody"})
+
+
 def test_the_prompt_keeps_earlier_round_replies_apart_from_the_history():
     """Rooms R3a review A3-02: the label reaches the model, not only the claim."""
-    turn = {"brief": {"title": "t", "purpose": "p", "participants": [], "facilitator_label": "MC", "language": "en",
+    turn = {"addressee": "mc", "brief": {"title": "t", "purpose": "p", "participants": [], "facilitator_label": "MC", "language": "en",
                       "kind": "meeting"},
             "coverage": {"through_seq": 4, "included": 2, "omitted": 0, "earlier_in_round": 1},
             "transcript": [{"seq": 3, "speaker": "Robert", "kind": "message", "text": "context"},

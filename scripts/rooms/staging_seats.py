@@ -48,6 +48,7 @@ PORT = 18882
 HOST_HOME = "/opt/minimoi-staging/rooms-seats"
 INSTANCE, REGION = "i-01a9760fa8a4008e2", "us-east-1"
 CODE = ("services", "core", "scripts", "config")
+CODEX_CATALOG = "services/rooms_connector/codex_catalog.json"
 IDLE_CLAIM_S = 3.0                            # a claim waits on the host for a turn (relay.HOLD_S); a turn found sooner is seen then
 LIST_KEPT_S = 30                              # "who is invited" is asked every 10 s; the door answers from its last reading
 
@@ -194,12 +195,23 @@ def serve(root: Path) -> int:
 
 # ── the seats ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+def catalog(config: dict) -> str:
+    """Codex's model list for the seat. Its path is part of what the owner's proof covers, so new code keeps the old path while the
+    list itself is unchanged (prepare); otherwise every update would cost the owner another proof."""
+    return config.get("catalog") or str(Path(config["release"]) / CODEX_CATALOG)
+
+
+def kept_catalog(config_file: Path, new: str) -> str:
+    before = catalog(json.loads(config_file.read_text())) if config_file.is_file() else new
+    return before if os.path.isfile(before) and sha256_file(before) == sha256_file(new) else new
+
+
 def environment(root: Path, config: dict, agent: str) -> dict:
     here = base(root)
     env = {"PYTHONPATH": config["release"], "RECORDS_URL": f"http://127.0.0.1:{PORT}", "ROOMS_RECORDS_PROFILE": "dev",
            "ROOMS_TEAMMATE": agent, "ROOMS_CONNECTOR_SECRETS": str(keys(root, agent)), "ROOMS_CONNECTOR_STATE": str(here / "state" / agent)}
     if agent == "codex":
-        env.update(CODEX_CLI=config["codex"], CODEX_HOME=str(here / "codex-home"), ROOMS_TURNS=str(here / "turns"))
+        env.update(CODEX_CLI=config["codex"], CODEX_HOME=str(here / "codex-home"), ROOMS_TURNS=str(here / "turns"), CODEX_CATALOG=catalog(config))
     else:
         env["CLAUDE_CLI"] = config["claude"]
     return env
@@ -213,7 +225,7 @@ def seat_reason(root: Path, config: dict, agent: str):
     if agent == "codex":
         from services.rooms_connector.codex_runner import CodexRunner
         runner = CodexRunner(cli=env["CODEX_CLI"], home=env["CODEX_HOME"], state_dir=env["ROOMS_CONNECTOR_STATE"], turns_root=env["ROOMS_TURNS"],
-                             catalog=Path(config["release"]) / "services/rooms_connector/codex_catalog.json")      # the proof names the seat's own copy
+                             catalog=env["CODEX_CATALOG"])
     else:
         from services.rooms_connector.claude_runner import ClaudeRunner
         runner = ClaudeRunner(cli=env["CLAUDE_CLI"], state_dir=env["ROOMS_CONNECTOR_STATE"])
@@ -304,7 +316,7 @@ def prepare(root: Path, python: str, claude: str, codex_app: Path, apply: bool) 
                 f.write(secrets.token_hex(32))
         host_keys(root, Channel())
         (here / "config.json").write_text(json.dumps({"release": str(release), "python": python, "claude": claude,
-                                                      "codex": str(program / CODEX_BUNDLE_BINARY)}, indent=2) + "\n")
+                                                      "codex": str(program / CODEX_BUNDLE_BINARY), "catalog": kept_catalog(here / "config.json", str(release / CODEX_CATALOG))}, indent=2) + "\n")
     print("done" if apply else "nothing changed (no --apply)")
     return 0
 

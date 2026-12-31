@@ -46,7 +46,8 @@ def build(env=os.environ):
         url = env.get("RECORDS_URL", "http://minimoi-records:18880")
         runner = CodexRunner(cli=env.get("CODEX_CLI", "/usr/local/bin/codex"),
                              home=env.get("CODEX_HOME", "/codex-home"), state_dir=state,
-                             turns_root=env.get("ROOMS_TURNS", "/turns"))
+                             turns_root=env.get("ROOMS_TURNS", "/turns"),
+                             **({"catalog": env["CODEX_CATALOG"]} if env.get("CODEX_CATALOG") else {}))
         work_token, runtime_name = "rooms-connector-codex.token", "Codex CLI"
     elif teammate == "grok-build":
         from services.rooms_connector.grok_build_runner import GrokBuildRunner

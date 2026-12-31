@@ -216,3 +216,13 @@ def test_an_idle_seat_asks_seldom(root):
     channel = S.Channel(call, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
     assert channel.ask({"path": "/api/v1/turns/claim"}, root / "rooms-seats/channel.key") == {"status": 200}
     assert len(calls) <= 7 and now[0] < 10
+
+
+def test_new_code_keeps_the_proven_model_list_until_the_list_itself_changes(tmp_path):
+    old, new, config = tmp_path / "old.json", tmp_path / "new.json", tmp_path / "config.json"
+    old.write_text("list"); new.write_text("list"); config.write_text(json.dumps({"catalog": str(old)}))
+    assert S.kept_catalog(config, str(new)) == str(old)
+    new.write_text("another list")
+    assert S.kept_catalog(config, str(new)) == str(new)
+    old.unlink()
+    assert S.kept_catalog(config, str(new)) == S.kept_catalog(tmp_path / "none", str(new)) == str(new)
