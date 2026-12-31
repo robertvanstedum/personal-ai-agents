@@ -156,3 +156,15 @@ def test_a_damaged_copy_is_never_used_and_a_failed_start_goes_back(app, monkeypa
     monkeypatch.setattr(S, "start_job", lambda p: started.append(named(p)[0]) or (len(started) == 1 and (_ for _ in ()).throw(S.Stop("no"))))
     assert S.main(["keep-program", "--label", LABEL, "--apply"]) == 2
     assert plist.read_bytes() == before and started[0] != binary and started[1] == binary
+
+
+def test_a_newer_program_is_taken_by_name_after_the_first_copy(app):
+    plist, binary, calls = app
+    assert S.main(["keep-program", "--label", LABEL, "--apply"]) == 0
+    first, _ = named(plist)
+    binary.write_bytes(b"version 2")
+    assert S.main(["keep-program", "--label", LABEL, "--program", str(binary), "--apply"]) == 2 and named(plist)[0] == first
+    assert S.main(["keep-program", "--label", LABEL, "--program", str(binary) + "-gone", "--accept-changed", "--apply"]) == 2
+    assert S.main(["keep-program", "--label", LABEL, "--program", str(binary), "--accept-changed", "--apply"]) == 0
+    own, pin = named(plist)
+    assert own.read_bytes() == b"version 2" and S.digest_of(own) == pin and first.read_bytes() == b"version 1"

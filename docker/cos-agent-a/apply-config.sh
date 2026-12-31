@@ -61,6 +61,14 @@ if [ "${COS_PARTNER_CURATOR:-0}" = 1 ]; then
   echo "cos-agent-a: saving to Curator is on" >&2
 fi
 
+# Reading the owner's business mailbox, the same way. The key itself is with cos-scheduler, never here.
+if [ "${COS_BUSINESS_MAIL:-0}" = 1 ]; then
+  node -e 'const fs=require("fs"),p=process.argv[1],c=JSON.parse(fs.readFileSync(p));
+  c.plugins.entries["cos-bound"].config.businessMailEnabled=true;
+  fs.writeFileSync(p,JSON.stringify(c,null,2)+"\n",{mode:0o600});' "$dest"
+  echo "cos-agent-a: reading business mail is on" >&2
+fi
+
 if [ "${MINIMOI_DEPTH_PROOF:-0}" = 1 ]; then
   node -e 'const fs=require("fs"),p=process.argv[1],c=JSON.parse(fs.readFileSync(p));
   c.plugins.entries["cos-bound"].hooks={...c.plugins.entries["cos-bound"].hooks,allowConversationAccess:true};

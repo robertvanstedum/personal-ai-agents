@@ -106,3 +106,14 @@ def test_a_page_and_two_processes_send_it_once(floored, owner):
     finally:
         _sql("DELETE FROM guild.mc_turn_barrier WHERE principal = %s", (h.principal,))
         _sql("DELETE FROM guild.mc_turn_ledger WHERE principal = %s", (h.principal,))
+
+
+def test_the_line_takes_the_same_forwarded_email_once(owner):
+    """What mc_mail_in.py relies on after a stop: the same ids find the same entry, waiting or answered."""
+    from uuid import uuid4
+    line, key = ledger(), str(uuid4())
+    ask = dict(principal=owner, conversation_id="c-mail", note_request_id=key, turn_request_id=key, attachment_ids=["d-1"])
+    first = line.enqueue(**ask)
+    assert line.enqueue(**ask).entry["id"] == first.entry["id"]
+    line.finish(line.claim_queued(owner, first.entry["id"]).claim, "answered", {"status": "answered"})
+    assert line.enqueue(**ask).result == "done"
