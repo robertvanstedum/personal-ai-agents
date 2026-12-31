@@ -95,12 +95,13 @@ def attach(app, environ, *, records_for=None, open_record=None) -> bool:
             turn = admitted(records_for(auth[7:]), body)
             text = answer(open_record(), turn, body)
         except Refused as no:
-            _log.info("meeting work: refused %s", no.code)
+            print(f"meeting work: refused {no.code}", flush=True)
             return said(no.status, error=no.code)
         except Exception as exc:
             _log.warning("meeting work: not read (%s)", type(exc).__name__)
             return said(503, error="not_readable")
-        _log.info("meeting work: %s %s%s", turn["addressee"], body["op"], f" o-{body['number']}" if body["op"] == "open" else "")
+        # Printed, because the portal's log takes only warnings from a logger.
+        print(f"meeting work: {turn['addressee']} {body['op']}" + (f" o-{body['number']}" if body["op"] == "open" else ""), flush=True)
         return said(200, text=text)
     app.add_url_rule(PATH, "meeting_work", meeting_work, methods=["POST"])
     return True

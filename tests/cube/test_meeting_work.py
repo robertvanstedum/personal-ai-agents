@@ -1,5 +1,7 @@
 """Builders in a meeting know the ongoing work, and nothing that is not theirs to know (core/occurrences/meeting.py and its door).
 The first class needs a disposable PostgreSQL (MC_BINDING_TEST_DSN, an mc12_test_* database)."""
+import contextlib
+import io
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
@@ -145,8 +147,9 @@ class Door(unittest.TestCase):
         return self.client.post(meeting_work.PATH, json=body, headers={"Authorization": "Bearer " + "k" * 40, **(headers or {})})
 
     def test_records_is_asked_with_the_callers_own_key(self):
-        r = self.ask()
-        self.assertEqual(r.status_code, 200)
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            r = self.ask()
+        self.assertEqual((r.status_code, log.getvalue()), (200, "meeting work: codex view\n"))
         self.assertEqual(self.asked, [("k" * 40, "POST", f"/turns/{TURN}/heartbeat", {"claim_id": CLAIM, "intent": "dispatch", "snapshot": True})])
         self.assertIn("unknown, not nothing", r.get_json()["text"])          # every part unreadable, and said so
 
