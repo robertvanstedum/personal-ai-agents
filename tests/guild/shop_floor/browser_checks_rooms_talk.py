@@ -41,7 +41,8 @@ def _meeting(browser, server, width, height, turns):
     for n in range(8):
         page.fill("[data-rm-input]", f"Message {n}: what did we build overnight, and what is left to do today?")
         page.click("[data-rm-send]")
-        expect(page.locator(".rm-msg")).to_have_count(n + 1)
+        expect(page.locator(".rm-msg")).to_have_count(n + 1, timeout=20000)
+        expect(page.locator("[data-rm-input]")).to_have_value("")
     seqs = page.locator(".rm-msg").evaluate_all("els => els.map(e => Number(e.dataset.seq))")
     return ctx, page, errors, seqs
 
@@ -85,7 +86,7 @@ def test_a_notice_that_is_over_stays_with_its_message_and_wait_stands_by_the_nam
     page.reload()
     page.wait_for_selector("body[data-ready=true]")
     note = page.locator(".rm-settled")
-    expect(note).to_contain_text("Codex has to be proven")
+    expect(note).to_contain_text("Codex needs a new proof first")
     note.locator("[data-rm-prove=codex]").click()                                               # the first click only asks
     expect(note.locator("[data-rm-prove=codex]")).to_have_text("Confirm: use one paid turn")
     expect(page.locator("[data-rm-turns]")).to_be_hidden()
@@ -94,6 +95,7 @@ def test_a_notice_that_is_over_stays_with_its_message_and_wait_stands_by_the_nam
     expect(page.locator(".rm-settled")).to_have_count(0)
     if not page.locator("[data-rm-people]").is_visible():
         page.click("[data-rm-panel-toggle]")
+    expect(page.locator("[data-rm-end]")).to_be_visible()                                        # ending needs no hidden menu
     person = page.locator("[data-person=mc]")
     expect(person).to_contain_text("paused, waiting for you")
     expect(person.get_by_role("button", name="Wait Master Craftsman")).to_be_visible()

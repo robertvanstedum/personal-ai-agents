@@ -1649,3 +1649,16 @@ def test_the_host_half_counts_the_stored_requests_and_their_rules():
     for attached in (True, None, "unread: Refused"):
         assert failed(stored(six, seven, attached)) == ["T7 minimoi_work_threads reads the career rules as not attached"]
     assert len(failed({})) == 5 and host.request_checks({}, {}, {}) == {}
+
+
+def test_a_run_ends_the_meetings_it_opened():
+    """31 December: 907 meetings of finished runs stood open on staging, among the owner's own."""
+    from types import SimpleNamespace
+    asked, states = [], {"a": "active", "b": "closed"}
+
+    def records(method, path, body=None):
+        asked.append((method, path, body))
+        return {"status": 200, "body": {"state": states[path.split("/")[2]], "version": 4}}
+    uat.end_meetings(SimpleNamespace(run_id="r1", meetings={"main": {"id": "a"}, "-txt": {"id": "b"}}, records=records))
+    posts = [(p, b["state"], b["version"]) for m, p, b in asked if m == "POST"]
+    assert posts == [("/rooms/a/state", "closed", 4)]                       # one already ended is left as it is

@@ -926,8 +926,8 @@ function failureText(who, reason, principal) {
     case 'agent_no_answer': return `${who} finished its turn without giving an answer. Nothing was received. A retry may help.`;
     case 'runner_unavailable': return `${who} could not start on your Mac (the app is missing or would not launch). A retry cannot help until that is put right.`;
     case 'startup_inputs': return `${who} did not start: your Mac has settings or files for it that Rooms does not allow. A retry cannot help until they are gone.`;
-    case 'not_proven_with_this_runner': return `${who} has to be proven with the program it runs now (${PROOF_COST}).`;
-    case 'runner_changed_since_proof': return `${who} was updated since it was proven, and has to be proven again (${PROOF_COST}).`;
+    case 'not_proven_with_this_runner': return `${who} needs a new proof first.`;
+    case 'runner_changed_since_proof': return `${who} was updated and needs a new proof first.`;
     case 'agent_budget_limit': return `${who} hit its cost cap for this session, so it did not answer. Nothing is running. The limit is in Operate → Usage & limits; Retry after it is raised or the session restarts.`;
     case 'agent_usage_hold': return `${who} is holding new work because of its usage limits (see Operate → Usage & limits), so it did not answer. Retry once that clears.`;
     case 'agent_turn_failed': return `${who}'s own turn failed before it could answer, and it gave no reason that can be named here. Nothing was received. A retry may help; if it fails again, check its status in Operate.`;

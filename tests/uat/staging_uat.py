@@ -1343,6 +1343,17 @@ def cos_ask(s: Session, text: str, title: str) -> dict:
 AVAILABLE_REACH = ("here", "reachable", "answering")      # rooms.js participantState
 
 
+def end_meetings(s: Session) -> None:
+    """The run ends the meetings it opened: 907 stood open on staging on 31 December. Their records stay."""
+    for m in s.meetings.values():
+        room = (s.records("GET", f"/rooms/{m['id']}").get("body") or {})
+        if room.get("state") in ("active", "paused"):
+            got = s.records("POST", f"/rooms/{m['id']}/state", {"state": "closed", "version": room.get("version"),
+                                                                 "checkpoint": f"Automatic staging UAT, run {s.run_id}: ended."})
+            if got.get("status") != 200:
+                print(f"meeting {m['id']} was not ended: {got.get('status')}", flush=True)
+
+
 def meeting(s: Session, suffix: str = "") -> dict:
     """The run's meeting (created once): ``uat-<run id>``, members Robert, MC and CoS only. Waits for both partners to
     accept. Returns {id, title, participants}."""
@@ -3503,6 +3514,10 @@ def main(argv=None) -> int:
                 conclude_thread(session)
             except Exception as e:
                 print(f"the run's work thread was not concluded: {e.__class__.__name__}", flush=True)
+            try:
+                end_meetings(session)
+            except Exception as e:
+                print(f"the run's meetings were not ended: {e.__class__.__name__}", flush=True)
             try:
                 session.close()
             except Exception:
