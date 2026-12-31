@@ -896,6 +896,7 @@ def _keep_turn(state, binding, started, *, result=None, turn_id=None) -> None:
     """The cube's turn record (INIT-2026-0038, slice 4). Only a turn in a saved chat; ``turns.write`` reads that chat's record
     and keeps nothing of a Private or test one, nor of one it cannot read."""
     from core.cube import turns
+    calls = turns.taken("cos", result.turn_id if result else turn_id, started)
     if state is None or not turns.enabled(turns.TURNS):
         return
     try:
@@ -907,7 +908,7 @@ def _keep_turn(state, binding, started, *, result=None, turn_id=None) -> None:
                    outcome="failed" if result is None else "cut_off" if result.output_limit_reached else "answered",
                    model_requested=result and result.configured_primary, model_served=(f"{result.served_provider}/{result.model_label}"      # without a provider the label is only the setting
                                  if result and result.served_provider else None),
-                   reply=result and result.reply)
+                   reply=result and result.reply, calls=calls)
     except Exception as exc:
         log.warning("the turn record was not kept (%s)", type(exc).__name__)
 

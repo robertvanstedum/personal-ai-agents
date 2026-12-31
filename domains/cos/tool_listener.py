@@ -34,8 +34,9 @@ import logging
 import re
 import secrets
 import time
+from datetime import datetime, timezone
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, g, jsonify, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from domains.cos import action_log_tool
@@ -199,6 +200,15 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             raise RequestEntityTooLarge()
         return None
 
+    @app.after_request
+    def noted(response):
+        """The cube's turn record: this call belonged to a turn. Read from the answer that is sent; never changes it."""
+        call = g.pop("turn_call", None)
+        if call is not None:
+            from core.cube import turns
+            turns.called("cos", *call[:3], response.get_json(silent=True), call[3])
+        return response
+
     @app.errorhandler(RequestEntityTooLarge)
     def too_large(_error):
         return jsonify(error="tool_request_too_large"), 413
@@ -307,6 +317,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
 
     @app.post(PREFIX + "/tools/<name>")
     def call(name):
+        began = datetime.now(timezone.utc)
         body, refused = preflight()
         if refused:
             return refused
@@ -343,6 +354,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                                        instance_id=ids["instance_id"], agent_id=ids["agent_id"],
                                        session_user=user, **kwargs)
             args = dict(body["arguments"])
+            g.turn_call = (binding.turn_id, name, dict(args), began)
             if name == "cos_shared_lookup":
                 op = args.get("operation", "lookup")
             else:

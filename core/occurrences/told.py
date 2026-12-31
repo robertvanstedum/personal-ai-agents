@@ -43,6 +43,15 @@ _log = logging.getLogger("occurrences.told")
 _refreshed = {}
 
 
+def guidance(reader) -> str:
+    """Which wording of the platform's own fixed sentences this partner's block uses, as a fingerprint."""
+    from hashlib import sha256
+
+    from core.cube import where
+    fixed = "\n".join((HEAD, RULE, WRITERS, END[reader], HINTS[reader], where.HEAD, where.RULE))
+    return "platform-words:" + sha256(fixed.encode()).hexdigest()[:16]
+
+
 def said(text, room: int) -> tuple[str, bool]:
     """A source's words on one line, between marks they cannot write themselves; and whether they were cut."""
     text = " ".join(_UNSAFE.sub(" ", str(text or "")).split())

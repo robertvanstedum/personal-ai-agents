@@ -186,3 +186,19 @@ def test_an_accepted_write_is_reported_as_her_own_change(tmp_path):
     tool(client, {"operation": "update", "item_id": item, "revision": 99, "status": "doing"}, call="c3")
     tool(client, {"operation": "close", "item_id": item, "revision": 2, "outcome": "dropped"}, call="c4")
     assert [(op, args.get("outcome"), r["item_id"]) for op, args, r in own] == [("open", None, item), ("close", "dropped", item)]
+
+
+def test_a_live_turns_call_is_noted_for_the_turn_record_without_its_words_and_no_other_is(rig, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from core.cube import turns
+    for name in ("MINIMOI_OCCURRENCES", "MINIMOI_CUBE_TURNS"):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("DATABASE_URL", "x")
+    client, bindings, _ = rig
+    since = datetime.now(timezone.utc) - timedelta(seconds=1)
+    live(bindings)
+    assert tool(client, {"operation": "open", "title": "PRIVATE deck"})["status"] == "done"
+    assert tool(client, {"operation": "open", "title": "PRIVATE"}, run=2)["code"] == "run_unattached"
+    noted = turns.taken("cos", "t1", since)
+    assert [(c["tool"], c["operation"], c["names"], c["ok"]) for c in noted] == [("cos_actions", "open", ["operation", "title"], True)]
+    assert "PRIVATE" not in str(noted) and not turns._calls

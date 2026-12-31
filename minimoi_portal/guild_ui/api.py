@@ -2194,7 +2194,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         if dispatched:
             word = ("answered" if ended.get("whole") else "cut_off") if status == "answered" else "stopped" if status == "stopped" else "failed"
             _keep_turn(conversations, agent_state, conv, turn_id, turn_started, ended.get("route") or route, ended.get("served"), word,
-                       ended.get("reply") if status == "answered" else None)
+                       ended.get("reply") if status == "answered" else None, note_id)
 
     def guarded(text):
         ended["reply"] = see(guard_card_claims(environ, principal, name_saved_files(text, environ, principal, conv["id"])))
@@ -3516,7 +3516,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
     ran = result.trace or {}
     _keep_turn(conversations, agent_state, conv, turn_id, turn_started, ran.get("route") or route, ran.get("served"),
                "failed" if result.status != "answered" else "answered" if ran.get("finish_reason", "stop") == "stop" else "cut_off",
-               result.text if result.status == "answered" else None)
+               result.text if result.status == "answered" else None, note_id)
     if result.status == "answered":
         try:
             # The model packet is deliberately not kept as conversational prose. The verified
@@ -3729,16 +3729,17 @@ class _WithHappened:
             self._happened.mark()
 
 
-def _keep_turn(conversations, state, conv, turn_id, started, route, served, outcome, reply):
+def _keep_turn(conversations, state, conv, turn_id, started, route, served, outcome, reply, note_id=None):
     """The cube's turn record (INIT-2026-0038, slice 4). Only a saved, ordinary chat; after the turn, and never in its way."""
     from core.cube import turns
+    calls = turns.taken("mc", note_id, started)
     if state is None or not turns.filed(conv):
         return
 
     def model(of):
         return f"{of['provider']}/{of['model']}" if of and of.get("provider") and of.get("model") else None
     turns.keep(state, chat=lambda: conversations.get(conv["id"], conv["principal"]), turn_id=turn_id, started_at=started, outcome=outcome,
-               model_requested=model(route), model_served=model(served), reply=reply)
+               model_requested=model(route), model_served=model(served), reply=reply, calls=calls)
 
 
 def _hear_marks(conv, principal, note, note_id):

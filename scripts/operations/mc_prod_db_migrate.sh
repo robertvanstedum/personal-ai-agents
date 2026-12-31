@@ -108,6 +108,8 @@ MIGRATIONS=(
   core/occurrences/sql/009_effect_readings.sql
   # What was decided, judged and learned, on what, and what came of it. Only adds.
   core/occurrences/sql/010_judgments.sql
+  # A kept turn's tool calls, guidance and cited references, without their words. Only adds.
+  core/occurrences/sql/011_turn_detail.sql
   # The partnership worker's: after everything else, 002 then 003 (DispatcherStore needs 002's columns).
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql

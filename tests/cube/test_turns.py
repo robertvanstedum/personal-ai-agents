@@ -1,5 +1,6 @@
 """Each partner turn leaves one row, and no second copy of what was said (cube slice 4). The second class needs a disposable
 PostgreSQL (MC_BINDING_TEST_DSN, an mc12_test_* database)."""
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 import unittest
@@ -106,10 +107,54 @@ class Hooks(unittest.TestCase):
                           for c in keep.call_args_list], [(True, "t-9", "answered", "p/b", "hi"), (True, "t-10", "failed", None, None)])
 
 
+    @mock.patch.dict("os.environ", ON)
+    def test_a_tool_call_is_held_without_its_words_and_let_go_with_its_turn(self):
+        answer = {"status": "done", "code": "ok", "message": "SECRET ANSWER", "data": {}}
+        turns.called("mc", "note-1", "minimoi_agent_notes", {"note": "o-12", "query": "SECRET QUESTION"}, answer, NOW, environ=ON)
+        turns.called("mc", "note-1", "minimoi_x", {"operation": "find SECRET", "SECRET NAME": 1}, {"status": "refused"}, NOW, environ=ON)
+        turns.called("mc", "note-1", "minimoi_x", {}, None, NOW - timedelta(seconds=5), environ=ON)          # an earlier try's
+        self.assertEqual(turns.taken("cos", "note-1", NOW), [])
+        with mock.patch.dict(turns._calls):
+            self.assertNotIn("SECRET", str(turns._calls))
+        first, second = turns.taken("mc", "note-1", NOW)
+        self.assertEqual((first["opened"], first["names"], first["ok"], second["operation"], second["names"], second["ok"]),
+                         (["o-12"], ["note", "query"], True, None, ["operation"], False))
+        self.assertEqual(turns.taken("mc", "note-1", NOW), [])
+
+    @mock.patch.dict("os.environ", ON)
+    def test_a_tool_call_never_fails_for_the_record_and_memory_is_bounded(self):
+        for turn, args, environ in ((None, {}, ON), ("t", {}, {}), ("t", {}, {**ON, "MINIMOI_CUBE_TURNS": "0"})):
+            turns.called("mc", turn, "x", args, {}, NOW, environ=environ)
+        self.assertEqual(turns.taken("mc", "t", NOW), [])
+        with self.assertLogs("cube.turns", "WARNING"):
+            turns.called("mc", "t", "x", {}, {}, "not a time", environ=ON)
+        for n in range(turns.TURNS_HELD + 5):
+            turns.called("cos", f"t-{n}", "x", {}, {}, NOW, environ=ON)
+        self.assertEqual((len(turns._calls), turns.taken("cos", "t-0", NOW)), (turns.TURNS_HELD, []))
+        turns._calls.clear()
+
+    def test_master_craftsmans_calls_reach_their_own_turn(self):
+        import threading
+        from core.mc_tools.service import ToolService
+        service = object.__new__(ToolService)
+        service._admitted = threading.local()
+
+        def one(*args, **kw):
+            service._admitted.note = "note-1"                                # what _bind does once the turn is known
+            return {"status": "done", "code": "ok", "message": "", "data": {}}
+        with mock.patch.dict("os.environ", ON), mock.patch.object(service, "_call", side_effect=one, create=True):
+            service.call("minimoi_agent_notes", {"note": "o-7"}, session_key="s", agent_id="a")
+        self.assertEqual([c["opened"] for c in turns.taken("mc", "note-1", NOW)], [["o-7"]])
+        with mock.patch.object(turns, "called") as called, mock.patch.object(service, "_call", return_value={"status": "done"}, create=True):
+            service.call("x", {}, session_key="s", agent_id="a")             # refused before a turn was known: no turn to hold it for
+        self.assertIsNone(called.call_args.args[1])
+
+
 @unittest.skipUnless(DSN, "requires disposable MC_BINDING_TEST_DSN")
 class Kept(PostgresFixture, unittest.TestCase):
     migrations = ("core/supervision/sql/001_supervision.sql", "core/occurrences/sql/001_occurrences.sql",
-                  "core/occurrences/sql/007_turn_records.sql", "core/occurrences/sql/007_turn_records.sql")
+                  "core/occurrences/sql/007_turn_records.sql", "core/occurrences/sql/007_turn_records.sql",
+                  "core/occurrences/sql/011_turn_detail.sql", "core/occurrences/sql/011_turn_detail.sql")
 
     def setUp(self):
         self.sql("TRUNCATE guild.turn_records CASCADE")
@@ -151,6 +196,26 @@ class Kept(PostgresFixture, unittest.TestCase):
         turns.keep(a_told(self.record), chat=lambda: CHAT, **turn).join(5)
         turns.keep(a_told(self.record, "cos"), chat=lambda: SAVED, **turn).join(5)
         self.assertEqual(self.sql("SELECT reader, conversation FROM guild.turn_records ORDER BY 1"), [("cos", "cosc-1"), ("mc", "c")])
+
+    @mock.patch.dict("os.environ", ON)
+    def test_what_the_tools_did_and_what_the_answer_names_are_kept_apart_from_what_was_handed(self):
+        turns.called("mc", "note-1", "minimoi_agent_notes", {"note": "o-12", "query": "PRIVATE"}, {"status": "done", "code": "ok", "message": "PRIVATE"},
+                     ago(0), environ=ON)
+        self.write(calls=turns.taken("mc", "note-1", ago(1)), reply="As o-12 and n-20261231T000000Z-abcdef say, o-12; not foo-o-9 or o-9x.")
+        self.assertEqual(self.sql("SELECT seq, tool, argument_names, opened, status, ok FROM guild.turn_tool_calls"),
+                         [(1, "minimoi_agent_notes", ["note", "query"], ["o-12"], "done", True)])
+        self.assertEqual(self.sql("SELECT ref FROM guild.turn_cited ORDER BY 1"), [("n-20261231T000000Z-abcdef",), ("o-12",)])
+        (role, guidance), = self.sql("SELECT role_revision, guidance_revisions FROM guild.turn_records")
+        self.assertEqual((role, guidance), (None, [told.guidance("mc")]))
+        self.assertNotIn("PRIVATE", str(self.sql("SELECT c::text FROM guild.turn_tool_calls c")))
+        self.assertNotEqual(told.guidance("mc"), told.guidance("cos"))
+        self.assertFalse(self.write(calls=[]))                                  # again: nothing is added
+        self.sql("UPDATE guild.turn_records SET finished_at = clock_timestamp() - interval '31 days'")
+        self.write("next")
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.turn_tool_calls")[0][0], 0)
+        self.assertEqual(self.sql("SELECT turn_id FROM guild.turn_records WHERE detail_expired_at IS NOT NULL"), [("t-1",)])
+        self.sql("DELETE FROM guild.turn_records WHERE turn_id = 't-1'")
+        self.assertEqual(self.sql("SELECT count(*) FROM guild.turn_cited")[0][0], 0)
 
     def test_a_turn_without_a_reply_is_kept_as_what_it_was(self):
         for n, outcome in enumerate(("cut_off", "stopped", "failed")):
