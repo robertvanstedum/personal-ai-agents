@@ -957,6 +957,16 @@ def test_the_wait_is_bounded_and_then_it_says_another_turn_is_still_running(monk
     assert now["t"] >= 45 and len(runtime.posts) < 60                          # it waited about the limit, not forever and not in a hot loop
 
 
+def test_a_turn_can_ask_for_a_longer_wait_and_a_meeting_does():
+    runtime = _busy_then_free(80)                                              # 80 polls of 1.5 s: two minutes on another turn
+    b = _backend(runtime)
+    now = {"t": 0.0}
+    b.clock = lambda: now["t"]
+    b.sleep = lambda s: now.__setitem__("t", now["t"] + s)
+    out = list(b._stream(b'{"model":"m","messages":[]}', {}, None, 240))
+    assert len(runtime.posts) == 81 and not any(type(x).__name__ == "Failure" for x in out)
+
+
 def test_a_real_rate_limit_is_not_waited_out_and_the_owner_can_stop_the_wait(monkeypatch):
     monkeypatch.setattr("minimoi_portal.guild_ui.mc.openclaw.IN_FLIGHT_WAIT_S", 45)
     runtime = StreamRuntime()

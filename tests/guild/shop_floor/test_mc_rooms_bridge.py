@@ -33,6 +33,7 @@ class Ledger:
     def __init__(self, events): self.events = events
     def mark_started(self): self.started = True; self.events.append('started')
     def finish_not_sent(self, *a): self.events.append('not_sent')
+    def finish_turned_away(self): self.events.append('turned_away')
     def finish_unknown(self, *a): self.events.append('unknown')
     def finish_stream(self, *a): self.events.append(a[0])
 
@@ -429,3 +430,39 @@ def test_a_guest_who_joins_while_the_last_words_are_written_never_gets_the_answe
     assert 'Issue read' not in str(output) and not w.notes and w.backend.calls == 1
     w.records.turn['room_members'].pop()
     assert 'Issue read' not in str(w.bridge.run(IDS)) and w.backend.calls == 1
+
+
+def _busy(world, *, ran=False, then=None):
+    from minimoi_portal.guild_ui.mc.stream import Failure
+    def stream(req, cancel=None):
+        world.asked = req
+        def generate():
+            if ran: yield RunStarted('run-1')
+            if then: then()
+            yield Failure('one_turn_in_flight', 'duplicate_in_progress', http_status=429)
+        return generate()
+    world.backend.stream_turn = stream
+
+
+def test_mc_still_on_another_turn_took_nothing_and_the_room_hears_that(world):
+    """The owner's meeting of 31 December: MC was answering a chat for 108 s, and the room said "it may have answered"."""
+    from minimoi_portal.guild_ui import mc_rooms_bridge as M
+    from services.rooms_worker.portal_mc import ANSWER_S
+    _busy(world)
+    out = world.bridge.run(IDS)
+    assert (out['outcome'], out['reason'], out['nothing_sent']) == ('refused', 'mc_busy', True)
+    assert 'turned_away' in world.events and 'unknown' not in world.events          # no pause, nothing to clear up
+    assert world.bridge.run(IDS) == out                                             # and it says the same when asked again
+    assert world.asked.in_flight_wait_s == M.WAIT_S > 108 and M.WAIT_S + 310 <= ANSWER_S < 600
+
+
+def test_a_stop_while_mc_is_on_another_turn_is_a_plain_stop(world):
+    _busy(world, then=lambda: world.bridge.stop('call-1'))
+    out = world.bridge.run(IDS)
+    assert out['nothing_sent'] is True and 'unknown' not in world.events
+
+
+def test_busy_after_a_run_began_is_still_unknown(world):
+    _busy(world, ran=True)
+    out = world.bridge.run(IDS)
+    assert out['outcome'] == 'error' and 'nothing_sent' not in out and 'unknown' in world.events

@@ -139,6 +139,7 @@ def _portal(e, tmp_path, *, fail_after_dispatch=False):
         def mark_started(self): self.started=True
         def finish_not_sent(self,*a): seen.ledger.append('not_sent')
         def finish_unknown(self,*a): seen.ledger.append('unknown')
+        def finish_turned_away(self): seen.ledger.append('turned_away')
         def finish_stream(self,*a): seen.ledger.append(a[0])
     class Binding:
         def __call__(self): pass
@@ -434,3 +435,20 @@ def test_a_worker_cannot_use_a_holding_reason_to_hide_an_unknown_outcome(env):
     assert e.turns()[0]['state']=='uncertain'
     assert _mc_in_the_room(e)!='reachable'
     assert work.call('POST','/hosted-teammates/mc/reachable',{'readyz_at':'2026-11-28T00:00:00+00:00','held':'Not A Code'},key=str(uuid4()))[0]==400
+
+
+def test_a_chat_that_outlasts_the_wait_is_mc_busy_in_the_room_and_can_be_tried_again(env, tmp_path):
+    from minimoi_portal.guild_ui.mc.stream import Failure
+    e=env;e.prove();e.join()
+    seen=_portal(e,tmp_path)
+    backend=seen.bridge.services.mc
+    answers=backend.stream_turn
+    backend.stream_turn=lambda req,cancel=None: iter([Failure('one_turn_in_flight','duplicate_in_progress',http_status=429)])
+    e.say('MC, read issue 469')
+    assert e.worker.run_once() is True
+    turn=e.turns()[0]
+    assert (turn['state'],turn['disposition'])==('failed','mc_busy') and seen.ledger==['turned_away']
+    assert _reach(e)=={'state':'reachable','reason':None}
+    backend.stream_turn=answers
+    e.say('MC, try again')
+    assert e.worker.run_once() is True and e.turns()[0]['state']=='committed'

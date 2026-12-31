@@ -94,3 +94,26 @@ def test_the_portal_signs_the_uat_claim_for_cos_only_for_the_uat_session(tmp_pat
     assert "uat" not in claims(dict(OWNER))
     _door(monkeypatch, MINIMOI_ENV="production")
     assert "uat" not in claims({**OWNER, **uat_signin.owner_session_user()})
+
+
+def _opened(portal, client, page="build"):
+    import re
+    html = client.get(f"/guild-next/guild/{page}").get_data(as_text=True)
+    return re.search(r'"conversation": ?\{[^{}]*?"id": ?"([^"]+)"', html).group(1)
+
+
+@pytest.mark.parametrize("page", ["build", "improve"])
+def test_the_owner_is_never_put_in_a_chat_a_test_made_nor_a_test_in_his(floored, monkeypatch, page):
+    """31 December: the test made a chat, the owner opened the page seconds later, and his words became a test's."""
+    _door(monkeypatch)
+    owner, test = floored.owner(), floored.client()
+    assert test.post("/uat/sign-in", headers={uat_signin.HEADER: TOKEN}).status_code == 200
+    his = _create(floored, owner)["id"]
+    of_test = _create(floored, test)["id"]
+    kept = lambda cid: json.loads((_records(floored) / f"{cid}.json").read_text())           # noqa: E731
+    mine, theirs = _opened(floored, owner, page), _opened(floored, test, page)
+    assert mine != theirs and "uat" not in kept(mine) and kept(theirs)["uat"] is True
+    if page == "build":
+        assert (mine, theirs) == (his, of_test)
+    asked = owner.get(f"/guild-next/guild/build?c={of_test}").get_data(as_text=True)
+    assert of_test in asked                                                # one he asks for by name still opens
