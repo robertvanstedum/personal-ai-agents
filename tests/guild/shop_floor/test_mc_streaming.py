@@ -1160,7 +1160,7 @@ def test_a_turn_is_kept_once_as_it_ended_with_the_reply_that_was_kept(streaming,
     kept, block = [], Told(object(), "mc", "what happened", [])
     if reply and reply.endswith("changed."):
         block.closing_note = lambda: " The record changed."      # added after the guard has seen the reply
-    monkeypatch.setattr(api, "_agent_state", lambda conv: block)
+    monkeypatch.setattr(api, "_agent_state", lambda conv, owner_words=None: block)
     monkeypatch.setattr(turns, "keep", lambda state, **turn: kept.append((state, turn)))
     client = streaming.owner()
     token = streaming.csrf(client)
