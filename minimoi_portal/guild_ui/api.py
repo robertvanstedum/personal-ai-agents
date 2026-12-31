@@ -3873,8 +3873,20 @@ def _initiative_state(state, conv, principal, note_id, words, outside):
 def _agent_state(conv, owner_words=None):
     """What the agents have reported on THIS conversation's requests, for the next MC turn (None when there is nothing, or the switch is off)."""
     from .agent_ask import turn_state
+    happening = _what_happened(owner_words)          # read while the requests and the tracked work are read
     state = turn_state(conv)
     _lap("agents' requests")
+    try:
+        happened = happening()
+    except Exception:
+        _mc_log().warning("what happened since MC last read was not added to a message")
+        return state
+    return state if happened is None else _WithHappened(state, happened, shared=conv.get("uat") is not True)
+
+
+def _what_happened(owner_words=None):
+    """What the development team did since MC last read, being read from now on; the callable gives the block or None."""
+    from core import side_by_side
     # Central information flow, step 0 (INIT-2026-0038, spec v0.2 section 6): what the development team did since he
     # last read rides with the agents' status and is marked with it. Not in a turn that only voices a platform
     # outcome, and never a reason for a turn to fail.
@@ -3882,16 +3894,15 @@ def _agent_state(conv, owner_words=None):
         from flask import has_app_context
         from core import occurrences
         if not occurrences.enabled() or (has_app_context() and getattr(g, "mc_platform_outcome", None) is not None):
-            return state
+            return lambda: None
         from core.mc_notes import mirror
         from core.occurrences.told import turn
         notes = mirror.folder(getattr(getattr(cfg().get("services"), "store", None), "folder", None))
-        happened = turn("mc", notes_root=notes, working_root=os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None,
-                        owner_words=owner_words)
+        working = os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None
+        return side_by_side.start(lambda: turn("mc", notes_root=notes, working_root=working, owner_words=owner_words))
     except Exception:
         _mc_log().warning("what happened since MC last read was not added to a message")
-        return state
-    return state if happened is None else _WithHappened(state, happened, shared=conv.get("uat") is not True)
+        return lambda: None
 
 
 class _WithHappened:

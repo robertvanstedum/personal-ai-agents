@@ -178,15 +178,25 @@ def _find(client, now=None):
     return None                           # a null or odd body is a read error, never a baseline
 
 
-def line(root: str, client, *, establish=True) -> tuple[str, dict | None, dict | None]:
+def find(client):
+    """The find view for ``line``; None when the service is off or cannot be read."""
+    try:
+        return None if client is None else _find(client)
+    except Exception:
+        return None
+
+
+_NOT_READ = object()
+
+
+def line(root: str, client, found=_NOT_READ, *, establish=True) -> tuple[str, dict | None, dict | None]:
     """(text, signatures to mark as told once the answer is confirmed, the whole snapshot). ("", None, None) when the task
-    service is off, cannot be read, or nothing changed."""
+    service is off, cannot be read, or nothing changed. ``found``: what ``find(client)`` gave, where the caller read it
+    ahead; else it is read here."""
     if client is None:
         return "", None, None
-    try:
-        found = _find(client)
-    except Exception:
-        return "", None, None
+    if found is _NOT_READ:
+        found = find(client)
     if found is None:
         return "", None, None
     items = _items(found)

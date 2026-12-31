@@ -21,6 +21,7 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 
+from core import unchanged_files
 from core.agent_requests import parties as _parties
 
 # Who the ledger knows, derived from core/agent_requests/parties.py (one entry per party; INIT-2026-0026 spec section 11, issue 784).
@@ -176,10 +177,7 @@ def _append_line(path: str, line: str) -> None:
 
 def _read_json(path: str):
     try:
-        if os.path.islink(path):
-            return None
-        with open(path, "rb") as fh:
-            return json.loads(fh.read(LINE_MAX * 2).decode("utf-8"))
+        return json.loads(unchanged_files.read(path, limit=LINE_MAX * 2, links=False).decode("utf-8"))
     except (OSError, ValueError):
         return None
 
@@ -192,22 +190,21 @@ def _events(root: str, rid: str, *, strict=False) -> list[dict]:
             if strict:
                 raise ValueError("linked event log")
             return out
-        with open(path, "rb") as fh:
-            limit = 8 * 1024 * 1024
-            data = fh.read(limit + int(strict))
-            if strict and (len(data) > limit or not data.endswith(b"\n")):
-                raise ValueError("incomplete event log")
-            for raw in data.splitlines():
-                try:
-                    ev = json.loads(raw.decode("utf-8"))
-                except ValueError:
-                    if strict:
-                        raise
-                    continue                                  # a damaged line is skipped, never guessed at
-                if isinstance(ev, dict) and ev.get("kind") in EVENT_KINDS:
-                    out.append(ev)
-                elif strict:
-                    raise ValueError("invalid handoff event")
+        limit = 8 * 1024 * 1024
+        data = unchanged_files.read(path, limit=limit + int(strict), links=False)
+        if strict and (len(data) > limit or not data.endswith(b"\n")):
+            raise ValueError("incomplete event log")
+        for raw in data.splitlines():
+            try:
+                ev = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                if strict:
+                    raise
+                continue                                  # a damaged line is skipped, never guessed at
+            if isinstance(ev, dict) and ev.get("kind") in EVENT_KINDS:
+                out.append(ev)
+            elif strict:
+                raise ValueError("invalid handoff event")
     except OSError:
         if strict:
             raise

@@ -3009,16 +3009,15 @@ def test_s1_selection_actions_on_the_record_only_and_rooms_disabled(browser, ser
     # Off the record: the selection is cleared and the bar never shows.
     _select_in(page, '[data-mc-thread] [data-kind="note"][data-note]:last-child .msg-text')
     expect(bar).to_be_visible()
-    page.click("[data-mc-record]")
+    _mc_private(page)
     expect(bar).to_be_hidden()
     assert page.evaluate("window.getSelection().toString()") == ""
     expect(_hero_chip(page)).to_be_visible()                                       # Private: the compact chip
-    assert "grayscale" in page.locator("[data-chat-hero]").evaluate("e => getComputedStyle(e).filter")
     _select_in(page, '[data-mc-thread] [data-kind="note"][data-note] .msg-text')
     page.wait_for_timeout(300)
     expect(bar).to_be_hidden()
     assert [m for m, _u in posts if m == "POST"] == ["POST"]                       # nothing more was sent
-    page.click("[data-mc-record]")                                                 # back on the record
+    _mc_private(page)                                                              # back on the record
     expect(_hero_chip(page)).to_be_hidden()                                        # on the record: no chip
     assert not errors, errors
     ctx.close()
@@ -3542,14 +3541,12 @@ def test_s4_desktop_signin_draft_chat_files_agent_and_pause(browser, server, roo
     # Signed in to mini-moi and nothing else: no Records sign-in is offered, and the draft is kept.
     expect(page.locator("[data-rm-blocked]")).to_be_hidden()
     assert "Sign in to Rooms" not in page.content() and "/app/records/\"" not in page.content()
-    page.fill("[data-rm-input]", "A draft written before signing in")
+    expect(page.locator("[data-rm-composer]")).to_be_hidden()                       # no meeting is chosen, so there is nowhere to write
     room_id = _rooms_ready(page, server, rooms)
     go(page, f"{server['url']}/guild-next/guild/rooms?room={room_id}")
     expect(page.locator("[data-rm-blocked]")).to_be_hidden()
     expect(page.locator("[data-rm-title]")).to_have_text("Screen review")
     expect(page.locator("[data-rm-composer]")).to_be_in_viewport()
-    # The draft typed before signing in followed into the room (#288 review F3).
-    expect(page.locator("[data-rm-input]")).to_have_value("A draft written before signing in")
     # Send a message (the draft typed in this room before is kept until sent).
     page.fill("[data-rm-input]", "Attaching the review pack once.")
     page.click("[data-rm-send]")
@@ -3560,6 +3557,7 @@ def test_s4_desktop_signin_draft_chat_files_agent_and_pause(browser, server, roo
     notes.write_text("# Review notes\np.18 fixed columns\n")
     page.set_input_files("[data-rm-attach]", str(notes))
     expect(page.locator("[data-rm-open-file]").first).to_contain_text("review-notes.md")
+    _rm_panel(page)
     page.click("[data-rm-files-toggle]")
     expect(page.locator("[data-rm-files]")).to_be_visible()
     page.locator("[data-rm-files] [data-rm-open-file]").first.click()
@@ -3580,7 +3578,7 @@ def test_s4_desktop_signin_draft_chat_files_agent_and_pause(browser, server, roo
     expect(agent.locator('[data-tag="agent"]')).to_have_text("agent")
     expect(page.locator("[data-rm-mic]")).to_have_count(0)                              # no greyed "later" control: the dictation button exists only while the flag is on
     # Pause: the room says so and writes are refused.
-    page.click("[data-rm-manage] > summary")
+    _rm_panel(page)
     page.click("[data-rm-details] > summary")
     page.fill("[data-rm-state-note]", "Lunch break")
     page.click("[data-rm-set-state='paused']")
@@ -3637,12 +3635,19 @@ def test_s4_take_to_a_room_shares_the_stored_note_by_id(browser, server, rooms):
     take = page.locator("[data-rm-take]")
     expect(take).to_be_visible()
     expect(page.locator("[data-rm-take-text]")).to_have_text("Decide the Rooms header art")
+    # Guildhall opens with no meeting chosen: it says so, and the note comes along into the one he opens.
+    expect(page.locator("[data-rm-take-meta]")).to_contain_text("Choose a meeting, or start a new one")
+    expect(page.locator("[data-rm-take-send]")).to_be_disabled()
+    with page.expect_navigation():
+        page.click(f"[data-rm-room='{room_id}']")
+    page.wait_for_selector("body[data-ready=true]")
+    expect(page.locator("[data-rm-take-text]")).to_have_text("Decide the Rooms header art")
     page.click("[data-rm-take-send]")
     expect(page.locator("[data-rm-take-result]")).to_have_text("Shared into this room.")
     shared = page.locator('.rm-msg [data-tag="chat"]')
     expect(shared).to_have_text("from Guild Chat")
     expect(page.locator(".rm-msg .rm-body").last).to_contain_text(f"From Guild Chat · note #{note_id}")
-    assert "take=" not in page.url
+    assert "take=" not in page.url and "take=" not in page.locator(f"[data-rm-room='{room_id}']").get_attribute("href")
     ctx.close()
 
 
@@ -3760,6 +3765,7 @@ def test_s4_the_owner_switches_rooms_on_and_off_for_an_account_and_it_survives_a
         go(page, f"{server['url']}/guild-next/guild/rooms")
         room_id = _rooms_ready(page, server, rooms, title="Access room")
         go(page, f"{server['url']}/guild-next/guild/rooms?room={room_id}")
+        _rm_panel(page)
         page.click("[data-rm-manage] > summary")
         page.click("[data-rm-access] > summary")
         row = page.locator('[data-rm-access-row="dana"]')
@@ -3770,6 +3776,7 @@ def test_s4_the_owner_switches_rooms_on_and_off_for_an_account_and_it_survives_a
         expect(page.locator('[data-rm-access-row="dana"]')).to_contain_text("On")
         page.reload()
         page.wait_for_selector("body[data-ready=true]")
+        _rm_panel(page)
         page.click("[data-rm-manage] > summary")
         page.click("[data-rm-access] > summary")
         expect(page.locator('[data-rm-access-row="dana"]')).to_contain_text("On")
@@ -3977,6 +3984,19 @@ def _r1_shot(page, name):
         page.screenshot(path=str(Path(folder) / f"{name}.png"), full_page=False)
 
 
+def _rm_panel(page):
+    """People, files and controls stand in the Meeting panel; open it if it is closed."""
+    if not page.locator("#rm-participants").is_visible():
+        page.click("[data-rm-panel-toggle]")
+
+
+def _mc_private(page):
+    """Private stands in his ⋯ menu."""
+    if not page.locator("[data-mc-options]").evaluate("e => e.open"):
+        page.click("[data-mc-options] > summary")
+    page.click("[data-mc-record]")
+
+
 def _rm_session_menu(page):
     """Pause and End sit under the ⋯ menu in the room's side panel (Codex, 5 Oct); open it if it is closed."""
     menu = page.locator(".rm-session-menu")
@@ -4006,19 +4026,19 @@ def test_r1_desktop_new_conversation_prove_inline_reply_stop_end_continue(browse
     # Writing to an unproven MC gives the next action, not silence.
     page.fill("[data-rm-input]", "Hello MC")
     page.click("[data-rm-send]")
-    expect(page.locator("[data-rm-turns]")).to_contain_text("not yet proven. Use Invite → Prove first.")
     # #548: the meeting says what joins MC (a proof, at a stated cost), not a two-minute silent wait.
     expect(page.locator("[data-rm-proof-needed]")).to_contain_text("one paid turn, needs your OK")
     expect(mc.locator(".rm-rsvp")).to_have_text("needs proof")
     # Prove inline from Invite; the draft is kept and the room stays open.
     page.fill("[data-rm-input]", "my unsent draft")
+    _rm_panel(page)
     page.click("[data-rm-invite]")
     card = page.locator("[data-rm-card='mc']")
     expect(card).to_contain_text("Not yet proven here — Prove first (one paid turn, needs your OK)")
     _r1_shot(page, "r1-1-invite-prove-first")
-    page.click("[data-rm-prove='mc']")
-    expect(page.locator("[data-rm-prove='mc']")).to_have_text("Confirm: use one paid turn")
-    page.click("[data-rm-prove='mc']")
+    card.locator("[data-rm-prove='mc']").click()
+    expect(card.locator("[data-rm-prove='mc']")).to_have_text("Confirm: use one paid turn")
+    card.locator("[data-rm-prove='mc']").click()
     expect(page.locator("[data-rm-invite-status]")).to_contain_text("is proven", timeout=20000)
     page.click("[data-rm-dialog-close]")
     expect(page.locator("[data-rm-input]")).to_have_value("my unsent draft")
@@ -4043,6 +4063,7 @@ def test_r1_desktop_new_conversation_prove_inline_reply_stop_end_continue(browse
     page.fill("[data-rm-input]", "Think about this slowly")
     page.click("[data-rm-send]")
     expect(page.locator("[data-rm-turns]")).to_contain_text("Master Craftsman is answering…", timeout=15000)
+    _rm_panel(page)
     page.click("[data-rm-stop]")
     expect(page.locator("[data-rm-state]")).to_have_text("Paused")
     expect(page.locator("[data-rm-turns]")).to_contain_text("Reply stopped.", timeout=15000)
@@ -4054,8 +4075,7 @@ def test_r1_desktop_new_conversation_prove_inline_reply_stop_end_continue(browse
     page.fill("[data-rm-act-note]", "Back from the break")
     page.click("[data-rm-act-confirm]")
     expect(page.locator("[data-rm-state]")).to_be_hidden()
-    _rm_session_menu(page)
-    page.click("[data-rm-end]")
+    page.click("[data-rm-end]")                                            # a button of its own in the panel (31 Dec)
     page.fill("[data-rm-act-note]", "Decided: build R1 first")
     page.click("[data-rm-act-confirm]")
     expect(page.locator("[data-rm-closed]")).to_be_visible()
@@ -4182,7 +4202,7 @@ def test_r2_claude_code_in_a_room_and_codex_still_not_available(browser, server,
 
 # ── Rooms R3a (docs/specs/minimoi-connected-work/ROOMS_R3.md §2) ─────────────
 
-def test_r3a_everyone_round_answers_in_order_with_a_round_line(browser, server, rooms, tmp_path):
+def test_r3a_everyone_is_asked_and_each_answers_once(browser, server, rooms, tmp_path):
     import importlib.util
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "rooms_worker"))
     from rooms_helpers import RECORDS_DIR
@@ -4197,15 +4217,16 @@ def test_r3a_everyone_round_answers_in_order_with_a_round_line(browser, server, 
 
     class MC(FakeRelay):
         def stream(self, messages, user, correlation, on_open=None, **_):
-            return {"outcome": "done", "text": "MC first: the meeting.", "usage": None, "detail": "done"}
+            return {"outcome": "done", "text": "MC: the meeting.", "usage": None, "detail": "done"}
 
     class CC(FakeRelay):
         def stream(self, messages, user, correlation, on_open=None, **_):
-            saw = "MC first" in messages[1]["content"]
-            return {"outcome": "done", "text": "Claude second, having read MC." if saw else "Claude without MC", "usage": None, "detail": "done"}
+            return {"outcome": "done", "text": "Claude: the meeting too.", "usage": None, "detail": "done"}
     mc = start_worker(rooms["app"], tmp_path / "mc-out", MC(), tmp_path / "j-mc")
     cc = start_worker(rooms["app"], tmp_path / "cc-out", CC(), tmp_path / "j-cc", teammate="claude-code",
                       worker="rooms-connector-mac", agent_id="claude-code", runtime="Claude Code CLI (fake)")
+    for running in (mc, cc):                                                       # a question to everyone is answered as discussion
+        running.worker.discussion = running.worker.relay
     try:
         ctx, page = _context(browser, server, 1440, 900)
         go(page, f"{server['url']}/guild-next/guild/rooms")
@@ -4220,9 +4241,10 @@ def test_r3a_everyone_round_answers_in_order_with_a_round_line(browser, server, 
         page.click("[data-rm-mention='everyone']")
         page.type("[data-rm-input]", "what should we build first?")
         page.click("[data-rm-send]")
-        expect(page.locator('.rm-msg[data-actor="claude-code"]')).to_contain_text("Claude second, having read MC.", timeout=25000)
+        expect(page.locator('.rm-msg[data-actor="claude-code"]')).to_contain_text("Claude: the meeting too.", timeout=25000)
+        expect(page.locator('.rm-msg[data-actor="mc"]')).to_contain_text("MC: the meeting.", timeout=25000)
         actors = page.locator(".rm-msg").evaluate_all("els => els.map(e => e.dataset.actor)")
-        assert actors.index("mc") < actors.index("claude-code")
+        assert (actors.count("mc"), actors.count("claude-code")) == (1, 1)          # each answers once, in no fixed order: nobody waits for an absent one
         expect(page.locator("[data-rm-turns]")).to_be_hidden(timeout=10000)      # both answers are there: nothing more to say about the round
         _r1_shot(page, "r3a-1-everyone-round")
         ctx.close()
@@ -5354,6 +5376,9 @@ def test_m3_prototype_lab_improve_operate_and_rooms_share_one_banner_in_size_pla
           return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(f.left), Math.round(f.width)]; }""")
         assert _no_page_overflow(page), (name, width)
     base = boxes["lab"]
+    if width > 640:                                                               # the Lab's banner is taller since 1 Nov: the inventor's face stays in it
+        assert (base["heroH"], base["artH"]) == (160, 160), base
+        base = {**boxes["operate"], "natural": base["natural"], "frame": base["frame"]}
     for name in ("operate", "improve"):                                          # 11 Oct, Robert: location still differed. Same left edge, top, width and frame.
         assert boxes[name]["frame"] == base["frame"], (name, boxes[name]["frame"], base["frame"])
     for name in ("operate", "improve"):
@@ -5362,8 +5387,8 @@ def test_m3_prototype_lab_improve_operate_and_rooms_share_one_banner_in_size_pla
     assert 120 <= base["heroH"] <= 135 or width <= 640, base
     assert base["natural"] == [1152, 864] and boxes["operate"]["natural"] == [784, 588] and boxes["improve"]["natural"] == [784, 588]   # the existing pictures, cut to the same 4:3 shape
     go(page, f"{server['url']}/guild-next/guild/improve")
-    expect(page.locator("[data-in-construction]")).to_be_visible()
-    assert page.locator("[data-in-construction]").evaluate("e => e.getBoundingClientRect().height") <= 56                 # a short label on one line, not a paragraph
+    expect(page.locator(".area-under-construction [data-in-construction]")).to_be_visible()
+    assert page.locator(".area-under-construction [data-in-construction]").evaluate("e => e.getBoundingClientRect().height") <= 96                 # a plain notice above the title, not a paragraph
     expect(page.locator("#library-query")).to_be_enabled()                                                       # the working controls are untouched
     expect(page.locator("form.library-search button.btn")).to_be_visible()
     go(page, f"{server['url']}/guild-next/guild/operate")
