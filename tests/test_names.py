@@ -14,6 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 def test_listed_names_are_accepted():
     assert names.require_caller_kind("person") == "person"
     assert names.require_seat("grok") == "grok"
+    assert names.require_seat("grok-build") == "grok-build"
     assert names.require_seat("apprentice") == "apprentice"
     assert names.require_seat("ea") == "ea"
     assert names.require_principal("robert") == "robert"

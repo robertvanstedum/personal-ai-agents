@@ -76,7 +76,7 @@ def test_duplicates_are_refused():
         assert "Duplicate" in str(exc)
 
 
-def test_work_thread_ask_still_excludes_grok_build():
+def test_work_thread_ask_names_grok_build_but_all_stays_the_three():
     from minimoi_portal.guild_ui import agent_ask
-    assert "grok-build" not in agent_ask.NAMES
+    assert agent_ask.NAMES["grok-build"] == "Grok Build"        # the owner's decision of 31 December 2026
     assert agent_ask.GROUPS["all"] == ["claude-code", "codex", "grok"]

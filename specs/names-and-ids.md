@@ -35,7 +35,7 @@ The `cos-scheduler` image already copies `core/` whole (`docker/Dockerfile.cos-s
 
 **Caller kinds.** `person`, `agent`, `program`.
 
-**Seats.** `owner`, `mc`, `cos`, `claude-code`, `codex`, `grok`, plus helper seats found in use: `apprentice`, `ea`, and the production seats-file program `merger`.
+**Seats.** `owner`, `mc`, `cos`, `claude-code`, `codex`, `grok`, `grok-build` (added 31 December 2026: Grok Build is an agent of its own, not another spelling of `grok`), plus helper seats found in use: `apprentice`, `ea`, and the production seats-file program `merger`.
 
 **Principal.** `robert`. Distinct from the seat `owner`.
 
