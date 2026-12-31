@@ -273,7 +273,7 @@ function eventBody(e) {
 
 function eventLine(e) {
   if (SYSTEM.includes(e.kind)) return systemLine([e]);
-  const li = el('li', { class: 'rm-msg', 'data-rm-event': e.id, 'data-kind': e.kind, 'data-actor': e.actor, 'data-actor-kind': e.actor_kind });
+  const li = el('li', { class: 'rm-msg', 'data-rm-event': e.id, 'data-seq': e.seq, 'data-kind': e.kind, 'data-actor': e.actor, 'data-actor-kind': e.actor_kind });
   li.append(el('span', { class: 'rm-av', 'data-kind': e.actor_kind, 'aria-hidden': 'true' }, initial(e.actor_label)));
   const card = el('div', { class: 'rm-card' });
   const meta = h('p', { class: 'rm-meta' }, face(e.actor, e.actor_label, e.actor_kind), el('b', { 'data-rm-actor': e.actor }, e.actor_label), el('span', { class: 'rm-when', title: when(e.created) }, shortWhen(e.created)));
@@ -303,6 +303,14 @@ function eventLine(e) {
   return li;
 }
 
+// The talk, and what is said about who is answering, scroll together; someone reading at its end stays there.
+function keepEnd(draw) {
+  const box = $('[data-rm-scroll]');
+  const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
+  draw();
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+
 function renderRoom() {
   renderParticipation();
   const thread = $('[data-rm-thread]');
@@ -317,10 +325,8 @@ function renderRoom() {
   const files = $('[data-rm-files-toggle]');
   files.disabled = false;
   files.textContent = `Files · ${(room.documents || []).length}`;
-  const stick = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 40;
   // Artwork belongs on the welcome page, leaving the meeting itself for conversation.
-  thread.replaceChildren(...threadLines(room.events));
-  if (stick) thread.scrollTop = thread.scrollHeight;
+  keepEnd(() => { thread.replaceChildren(...threadLines(room.events)); renderTurns(); });
   const writable = room.state === 'active' && !signedOut;
   $('[data-rm-send]').disabled = !writable;
   $('[data-rm-attach]').disabled = !writable;
@@ -810,7 +816,8 @@ function roundLine() {
   const effective = members.map(original => (meeting.turns || []).filter(t =>
     t.addressee === original.addressee && t.trigger_seq === original.trigger_seq
   ).reduce((latest, t) => (t.attempt || 0) > (latest.attempt || 0) ? t : latest, original));
-  return { text: `${meeting.turns.length >= 20 ? 'Round (recent activity; earlier turns may be omitted)' : 'Round'}: ${effective.map((t) => `${labelOf(t.addressee)} ${ROUND_WORD(t)}`).join(' · ')}`, ids: new Set(members.map((t) => t.id)) };
+  return { text: `${meeting.turns.length >= 20 ? 'Round (recent activity; earlier turns may be omitted)' : 'Round'}: ${effective.map((t) => `${labelOf(t.addressee)} ${ROUND_WORD(t)}`).join(' · ')}`, ids: new Set(members.map((t) => t.id)),
+    over: !effective.some((t) => ACTIVE.includes(t.state)) };
 }
 
 function earlier() {
@@ -864,6 +871,9 @@ function renderPeople() {
   const people = $('[data-rm-people]');
   const list = meeting && meeting.room === current ? meeting.participants
     : (room?.members || []).filter((m) => m.kind === 'human').map((m) => ({ ...m, rsvp: 'accepted', reach: { state: 'away' } }));
+  const live = meeting?.room === current && room?.id === current && !signedOut && room.state !== 'closed';
+  const focused = document.activeElement?.dataset?.participationRoom === current ? document.activeElement.dataset.rmParticipationActor : null;
+  let restoreFocus;
   people.replaceChildren(...list.map((p) => {
     const reach = p.reach || { state: 'away' };
     const why = reach.state === 'away' && reach.reason ? `away: ${reach.reason}`
@@ -874,9 +884,18 @@ function renderPeople() {
     chip.append(key ? el('img', { class: 'rm-av rm-av-face', src: FACES[key], alt: '', 'aria-hidden': 'true' }) : el('span', { class: 'rm-av', 'data-kind': p.kind, 'aria-hidden': 'true' }, initial(p.label)),
       el('span', { class: 'rm-dot', 'aria-hidden': 'true' }), el('span', { class: 'rm-pname' }, p.label));
     if (p.rsvp && p.rsvp !== 'accepted') chip.append(el('span', { class: 'rm-rsvp' }, p.needs_proof ? 'needs proof' : p.rsvp === 'no_response' ? 'no response' : p.rsvp));
-    chip.append(el('span', { class: 'visually-hidden' }, `: ${why}`));
+    if (live && p.teammate) chip.append(el('span', { class: 'rm-pstate' }, participantState(p)));
+    else chip.append(el('span', { class: 'visually-hidden' }, `: ${why}`));
+    if (live && p.teammate && p.rsvp === 'accepted' && room.state === 'active') {
+      const b = el('button', { type: 'button', class: 'rm-btn', 'data-rm-participation-actor': p.id, 'data-waiting': String(!p.waiting),
+        'data-participation-room': current, 'aria-label': `${p.waiting ? 'Resume' : 'Wait'} ${p.label}` }, p.waiting ? 'Resume' : 'Wait');
+      b.disabled = meetingStale || participationPending.has(`${current}:${p.id}`);
+      chip.append(b);
+      if (p.id === focused && !b.disabled) restoreFocus = b;
+    }
     return chip;
   }));
+  restoreFocus?.focus();
   renderFaces();
 }
 
@@ -943,28 +962,12 @@ function participantState(p) {
   return ['here','reachable','answering'].includes(p.reach?.state) ? 'Available' : 'Not reachable';
 }
 
+// The meeting's connection, and each teammate's state with its Wait button beside the name in the Meeting panel.
 function renderParticipation() {
-  const box = $('[data-rm-participation]'), connection = $('[data-rm-connection]');
-  const focusActor = document.activeElement?.dataset?.participationRoom === current ? document.activeElement.dataset.rmParticipationActor : null;
-  let restoreFocus;
-  const valid = meeting?.room === current && room?.id === current && !signedOut;
-  connection.hidden = !valid || !meetingStale;
+  const connection = $('[data-rm-connection]');
+  connection.hidden = !(meeting?.room === current && room?.id === current && !signedOut) || !meetingStale;
   connection.textContent = meetingConnectionMessage;
-  box.hidden = !valid || room.state === 'closed';
-  if (!valid) { box.replaceChildren(); return; }
-  box.replaceChildren(...meeting.participants.filter(p => p.teammate).map(p => {
-    const row = el('div', {class:'rm-participant-state'});
-    row.append(el('span', {}, `${shortName(p.id,p.label)} · ${participantState(p)}`));
-    if (p.rsvp === 'accepted' && room.state === 'active') {
-      const b = el('button', {type:'button',class:'rm-btn','data-rm-participation-actor':p.id,
-        'data-waiting':String(!p.waiting),'data-participation-room':current,'aria-label':`${p.waiting ? 'Resume' : 'Wait'} ${p.label}`}, p.waiting ? 'Resume' : 'Wait');
-      b.disabled = meetingStale || participationPending.has(`${current}:${p.id}`);
-      row.append(b);
-      if (p.id === focusActor && !b.disabled) restoreFocus = b;
-    }
-    return row;
-  }));
-  restoreFocus?.focus();
+  renderPeople();
 }
 
 async function changeParticipation(button) {
@@ -996,9 +999,9 @@ function turnLine(t) {
   const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(t.created)) / 1000));
   const elapsed = Number.isFinite(seconds) ? ` (${seconds}s since your message)` : '';
   switch (t.state) {
-    case 'queued': return { text: `${who} is queued${elapsed}…`, wait: true, actions: ['stop'] };
-    case 'claimed': case 'running': return { text: `${who} is working${elapsed}…`, wait: true, actions: ['stop'] };
-    case 'recovering': return { text: `Checking ${who}'s saved reply${elapsed}…`, wait: true, actions: ['stop'] };
+    case 'queued': return { text: `${who} is queued…${elapsed}`, wait: true, actions: ['stop'] };
+    case 'claimed': case 'running': return { text: `${who} is answering…${elapsed}`, wait: true, actions: ['stop'] };
+    case 'recovering': return { text: `Checking ${who}'s saved reply…${elapsed}`, wait: true, actions: ['stop'] };
     case 'cancel_requested': return { text: `Stopping ${who}'s reply…`, wait: true };
     case 'uncertain':
       if (t.disposition === 'stop_unconfirmed') return { text: failureText(who, t.disposition, t.addressee), actions: ['continue'] };
@@ -1006,8 +1009,8 @@ function turnLine(t) {
       if (['unresolved_started', 'signed_out_after_start'].includes(t.disposition)) return { text: failureText(who, t.disposition, t.addressee), actions: ['attempt', 'continue'] };
       return { text: `Checking whether ${who}'s reply was saved…`, actions: ['continue'] };
     case 'expired': return { text: isAway(t.addressee) ? `Not answered: ${failureText(who, 'agent_not_connected', t.addressee)}`
-      : `Not answered: ${who} was busy with an earlier message.`, actions: ['retry', 'continue', 'end'] };
-    case 'failed': return { text: `Not answered: ${failureText(who, t.disposition, t.addressee)}`, actions: ['retry', 'continue', 'end'] };
+      : `Not answered: ${who} was busy with an earlier message.`, actions: ['retry', 'continue'] };
+    case 'failed': return { text: `Not answered: ${failureText(who, t.disposition, t.addressee)}`, actions: ['retry', 'continue'] };
     case 'cancelled':
       if (['budget_exhausted', 'window_expired'].includes(t.disposition) &&
           Date.parse(meeting?.meeting?.window_expires) > Date.now() && meeting?.meeting?.remaining > 0) return null;
@@ -1038,12 +1041,14 @@ function noteLine(n) {
   return `Not sent to ${n.label}: not in this meeting.`;
 }
 
+const settledNotes = [];
 function renderTurns() {
-  const box = $('[data-rm-turns]');
+  const box = $('[data-rm-turns]'), thread = $('[data-rm-thread]');
   const rows = [];
+  let lastMine;
   if (meeting && meeting.room === current) {
     const round = roundLine();
-    if (round) rows.push({ text: round.text, round: true });
+    if (round && !round.over) rows.push({ text: round.text, round: true });
     const latest = new Map();
     for (const t of meeting.turns) if (!latest.has(t.addressee)) latest.set(t.addressee, t);   // newest first
     // An unresolved earlier turn stays visible beside newer ones (review F9).
@@ -1055,11 +1060,12 @@ function renderTurns() {
       const line = turnLine(t);
       if (line) rows.push({ ...line, turn: t });
     }
-    const lastMine = [...(room?.events || [])].reverse().find((e) => e.actor === 'robert' && e.kind === 'message');
+    // Every member of the round has a line of its own: the round's line would only say the same again.
+    if (rows[0]?.round && [...round.ids].every((id) => rows.some((row) => row.turn?.id === id))) rows.shift();
+    lastMine = [...(room?.events || [])].reverse().find((e) => e.actor === 'robert' && e.kind === 'message');
     for (const n of meeting.routing_notes) if (lastMine && n.trigger_seq === lastMine.seq) rows.push({ text: noteLine(n), note: n });
   }
-  box.hidden = !rows.length;
-  box.replaceChildren(...rows.map((row) => {
+  const draw = (row) => {
     const p = el('p', { class: 'rm-turn', 'data-rm-turn': row.turn ? row.turn.id : '', 'data-state': row.turn ? row.turn.state : (row.round ? 'round' : 'note') });
     p.append(el('span', {}, row.text));
     if (row.note?.disposition === 'wait_needs_choice') {
@@ -1083,7 +1089,23 @@ function renderTurns() {
       p.append(el('button', { type: 'button', class: 'rm-btn', 'data-rm-turn-action': a, 'data-turn': row.turn.id }, label));
     }
     return p;
-  }));
+  };
+  // What is over stays with the message it was about, and moves up with it; only what the owner's last message is waiting
+  // for stands at the end of the talk (the owner, 31 December: nothing about the agents stays fixed under it).
+  keepEnd(() => {
+    for (const li of settledNotes.splice(0)) li.remove();
+    const after = new Map(), end = [];
+    for (const row of rows) {
+      const seq = row.turn && !row.wait && row.turn.state !== 'uncertain' && row.turn.trigger_seq < lastMine?.seq ? row.turn.trigger_seq : null;
+      const place = seq === null ? null : after.get(seq) || thread.querySelector(`[data-seq="${seq}"]`);
+      if (!place) { end.push(draw(row)); continue; }
+      const li = el('li', { class: 'rm-settled' });
+      li.append(draw(row));
+      place.after(li); after.set(seq, li); settledNotes.push(li);
+    }
+    box.hidden = !end.length;
+    box.replaceChildren(...end);
+  });
 }
 
 async function turnAction(button) {
@@ -1515,7 +1537,7 @@ function bindMeeting() {
     if (!note || !pendingAct) return;
     if (await setState(pendingAct, note)) { $('[data-rm-act]').hidden = true; $('[data-rm-act-note]').value = ''; pendingAct = null; }
   });
-  $('[data-rm-participation]').addEventListener('click', e => { const b = e.target.closest('[data-rm-participation-actor]'); if (b) changeParticipation(b); });
+  $('[data-rm-people]').addEventListener('click', e => { const b = e.target.closest('[data-rm-participation-actor]'); if (b) changeParticipation(b); });
   $('[data-rm-turns]').addEventListener('click', (e) => { const b = e.target.closest('[data-rm-turn-action]'); if (b) turnAction(b); });
   $('[data-rm-continue]').addEventListener('click', continueConversation);
   $('[data-rm-to]').addEventListener('click', (e) => {
@@ -1681,6 +1703,7 @@ export function initRooms(p) {
   loadAgents();
   const threadEl = $('[data-rm-thread]');
   if (threadEl) threadEl.addEventListener('click', (e) => { const b = e.target.closest('[data-rm-handoff]'); if (b) openHandoff(b); });
+  if (threadEl) threadEl.addEventListener('click', (e) => { const b = e.target.closest('[data-rm-turn-action]'); if (b) turnAction(b); });
   const hform = $('[data-rm-handoff-form]');
   if (hform) { hform.addEventListener('submit', sendHandoff); $('[data-rm-handoff-cancel]').addEventListener('click', () => $('[data-rm-handoff-dialog]').close()); }
   const agentsBox = $('[data-rm-agents]');

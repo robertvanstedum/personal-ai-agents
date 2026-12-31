@@ -112,11 +112,12 @@
         <div class="rm-hero-copy"><p class="rm-eyebrow">Guildhall</p><h2>Meet with your Guild</h2><p>Robert, MC and CoS. Start a meeting, or pick one from the list.</p>
           <p><button type="button" class="btn" data-rm-start>Start meeting</button></p></div>
       </div>
-    </div><ol class="rm-thread" data-rm-thread role="log" aria-live="polite" aria-label="Room conversation"></ol>
+    </div><div class="rm-scroll" data-rm-scroll>
+      <ol class="rm-thread" data-rm-thread role="log" aria-live="polite" aria-label="Room conversation"></ol>
+      <div class="rm-turns" data-rm-turns role="status" aria-live="polite" hidden></div>
+      <div class="rm-proof-needed" data-rm-proof-needed role="group" aria-label="Teammates waiting for a proof" hidden></div>
+    </div>
     <div class="rm-connection" data-rm-connection role="status" hidden></div>
-    <div class="rm-proof-needed" data-rm-proof-needed role="group" aria-label="Teammates waiting for a proof" hidden></div>
-    <div class="rm-participation" data-rm-participation role="group" aria-label="Agent participation" hidden></div>
-    <div class="rm-turns" data-rm-turns role="status" aria-live="polite" hidden></div>
     <div class="rm-closed" data-rm-closed hidden>
       <span>This conversation is closed; its record is kept.</span>
       <button type="button" class="btn" data-rm-continue>Continue conversation</button>

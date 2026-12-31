@@ -43,7 +43,9 @@ body.gu[data-page="rooms"] .mc-pill, body.gu[data-page="rooms"] .mc-phone-bar { 
 .rm-take-h { flex-basis: 100%; font: 700 var(--gu-size-xs) var(--gu-font-body); text-transform: uppercase; letter-spacing: 0.1em; color: var(--gu-zone-h-ink); }
 .rm-take-text { flex-basis: 100%; margin: 0; padding-left: var(--gu-s3); border-left: 3px solid var(--gu-accent); white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .rm-take [data-rm-take-meta], .rm-take [data-rm-take-result] { flex-basis: 100%; }
-.rm-thread { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--gu-s4); display: flex; flex-direction: column; gap: var(--gu-s3); }
+/* Everything in the meeting but the message box scrolls in here: the talk, then who is answering. */
+.rm-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.rm-thread { flex: none; padding: var(--gu-s4); display: flex; flex-direction: column; gap: var(--gu-s3); }
 .rm-msg { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; max-width: 760px; }
 .rm-msg .rm-av { margin: 0; width: 32px; height: 32px; }
 .rm-card { background: var(--gu-surface); border: 1px solid var(--gu-border); border-radius: 12px; padding: 8px 12px; min-width: 0; }
@@ -95,8 +97,7 @@ body.gu[data-page="rooms"] .mc-pill, body.gu[data-page="rooms"] .mc-phone-bar { 
 .rm-act { margin: var(--gu-s2) var(--gu-s4) 0; display: flex; flex-wrap: wrap; gap: 6px var(--gu-s2); align-items: center; font-size: var(--gu-size-sm); }
 .rm-act input { flex: 1 1 220px; min-width: 0; font: inherit; min-height: 32px; padding: 3px 8px; border: 1px solid var(--gu-border-strong); border-radius: var(--gu-radius); }
 /* However many agents are waited for, these rows scroll in a quarter of the window: the talk and the box to write in stay. */
-.rm-turns { flex: none; margin: 0 var(--gu-s4) 6px; display: flex; flex-direction: column; gap: 4px; max-height: 25dvh; overflow-y: auto; overscroll-behavior: contain; }
-.rm-turns > * { flex: none; }
+.rm-turns { flex: none; margin: 0 var(--gu-s4) 6px; display: flex; flex-direction: column; gap: 2px; }
 .rm-turn { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; padding: 6px 10px; border-radius: var(--gu-radius); background: var(--gu-surface); border: 1px solid var(--gu-border); font-size: var(--gu-size-sm); }
 .rm-turn[data-state="failed"], .rm-turn[data-state="uncertain"], .rm-turn[data-state="expired"] { border-color: var(--gu-mark-blocker-ink); }
 .rm-turn[data-state="note"] { background: var(--gu-banner-bg); color: var(--gu-banner-ink); }
@@ -330,7 +331,8 @@ body.gu[data-page=rooms] .rm-welcome .rm-hero{width:min(640px,100%);margin:8px a
 
 /* One rounded composer: the words; ＋, To ▾, then 🎙 and Send. The round's lines and a closed meeting sit just above it. */
 body.gu[data-page=rooms] .rm-turns,body.gu[data-page=rooms] .rm-closed,body.gu[data-page=rooms] .rm-mentions{width:min(760px,calc(100% - 48px));margin:0 auto 6px}
-body.gu[data-page=rooms] .rm-turn{background:rgba(251,247,240,.85);border-color:var(--r6-line);border-radius:8px;font-size:13.5px}
+body.gu[data-page=rooms] .rm-turn{padding:2px 0;background:none;border:0;color:var(--r6-mute);font-size:13px}
+body.gu[data-page=rooms] .rm-turn .rm-btn{min-height:26px;padding:1px 9px;border-color:var(--r6-line);font-size:12.5px}
 body.gu[data-page=rooms] .rm-composer{width:min(760px,calc(100% - 48px));margin:0 auto 12px;align-items:center;gap:6px;padding:10px 10px 8px 14px;background:var(--r6-field);border:1px solid var(--r6-line-strong);border-radius:16px;box-shadow:0 2px 10px rgba(18,59,48,.06)}
 body.gu[data-page=rooms] .rm-composer:focus-within{border-color:rgba(18,59,48,.45)}
 body.gu[data-page=rooms] .rm-composer .rm-input{order:-1;flex:1 0 100%;min-height:26px;padding:0;font:16px/1.5 var(--r6-sans);color:var(--r6-ink)}
@@ -421,11 +423,10 @@ body.gu[data-page=rooms] .rm-head-menu .rm-about>summary::-webkit-details-marker
 body.gu[data-page=rooms] .rm-welcome{background:transparent}
 
 /* Presence and speaking eligibility stay separate from the transcript. */
-body.gu[data-page=rooms] .rm-participation,body.gu[data-page=rooms] .rm-connection{width:calc(100% - 40px);max-width:760px;margin:0 auto 6px}
-body.gu[data-page=rooms] .rm-participation{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--r6-muted,#575950)}
-body.gu[data-page=rooms] .rm-participation[hidden],body.gu[data-page=rooms] .rm-connection[hidden]{display:none}
-body.gu[data-page=rooms] .rm-participant-state{display:flex;align-items:center;gap:8px}
-body.gu[data-page=rooms] .rm-participant-state .rm-btn{padding:3px 9px;min-height:32px}
+body.gu[data-page=rooms] .rm-connection{width:calc(100% - 40px);max-width:760px;margin:0 auto 6px}
+body.gu[data-page=rooms] .rm-connection[hidden]{display:none}
+.rm-pstate{color:var(--gu-text-muted);font-size:12px;margin-left:auto;text-align:right}
+body.gu[data-page=rooms] .rm-participants .rm-person .rm-btn{align-self:center;min-height:26px;padding:1px 9px;font-size:12.5px}
 body.gu[data-page=rooms] .rm-connection{padding:8px 12px;box-sizing:border-box;background:#fff4df;border-radius:8px;font-size:14px}
 body.gu[data-page=rooms] .rm-proof-needed{width:calc(100% - 40px);max-width:760px;margin:0 auto 6px;padding:8px 12px;box-sizing:border-box;background:#fff4df;border-radius:8px;font-size:14px}
 body.gu[data-page=rooms] .rm-proof-needed[hidden]{display:none}
@@ -433,4 +434,4 @@ body.gu[data-page=rooms] .rm-proof-row{margin:0 0 4px;display:flex;flex-wrap:wra
 body.gu[data-page=rooms] .rm-proof-needed [data-rm-proof-status]{margin:0}
 body.gu[data-page=rooms] .rm-proof-needed [data-rm-proof-status]:empty{display:none}
 @media(max-width:600px){body.gu[data-page=rooms] .rm-proof-needed{width:calc(100% - 20px)}body.gu[data-page=rooms] .rm-proof-row .rm-btn{min-height:44px}}
-@media(max-width:600px){body.gu[data-page=rooms] .rm-participation,body.gu[data-page=rooms] .rm-connection{width:calc(100% - 20px)}body.gu[data-page=rooms] .rm-participant-state .rm-btn{min-height:44px}}
+@media(max-width:600px){body.gu[data-page=rooms] .rm-connection{width:calc(100% - 20px)}body.gu[data-page=rooms] .rm-participants .rm-person .rm-btn,body.gu[data-page=rooms] .rm-turn .rm-btn{min-height:44px}}
