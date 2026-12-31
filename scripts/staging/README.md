@@ -1272,7 +1272,8 @@ listing first: it counts uncommitted changes, which are lost.
 
 Known gaps: the encrypted requests stay in the cloud provider's command history and are not signed, so whoever may send commands
 to the host could read the keys there anyway. The door uses the host's forwarder on `127.0.0.1:18881`, which is not a service:
-after a restart of the host it has to be started again. A seat is away while the workstation sleeps.
+after a restart of the host it has to be started again. A seat is away while the workstation sleeps. Codex's proof names the model list it
+was given with, so the code folder that `catalog` in `rooms-seats/config.json` points to must stay, also when it is an old one.
 
 ## Builders in a meeting know the ongoing work
 

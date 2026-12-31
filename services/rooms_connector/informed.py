@@ -18,6 +18,7 @@ from services.rooms_worker.adapter import NAMES
 from services.rooms_worker.clients import Unavailable
 
 LOOKUPS = 3
+ADMISSIONS = 5                         # how often one start is asked for again when the permission came back too late
 SPEND_S = 120                          # no new look-up after this long: the owner is waiting
 ASK = re.compile(r"^[ \t`*>]*LOOKUP[ \t]*:?[ \t]*(\{.*\})[ \t`*]*$", re.M)
 GUIDE = """
@@ -85,15 +86,21 @@ class Informed:
         system = messages[0]["content"] + (GUIDE if can_look else "")
         background = messages[1]["content"] + "\n\n" + view
         # The runners put the message straight after this. Unmarked, an agent took an earlier question for its own (seen 31 December).
-        ask = (f"\n\n[End of the background. The message for you, {NAMES[turn['addressee']]}, follows. Answer it. If it asks what you think, "
-               "say what you think and why: a view needs no record, and you do not pass it on.]")
+        name = NAMES[turn["addressee"]]
+        ask = f"\n\n[End of the background. The message to answer, put to you, {name}:]"
+        after = (f"\n\n[That message was put to you, {name}. Answer it yourself, whoever else was asked the same before. If it asks what you "
+                 "think, say what you think and why: a view needs no record.]")
         for left in range(LOOKUPS, -1, -1):
             if not can_look or self.clock() - started > SPEND_S:
                 left = 0
             note = "" if left == LOOKUPS or not can_look else f"\n\n[From the platform: look-ups left: {left}." + (
                 "" if left else " Answer now with what you have, and name whom to ask for the rest.") + "]"
-            out = self.runner.stream([{**messages[0], "content": system}, {**messages[1], "content": background + note + ask}, messages[2]],
-                                     user, correlation, turn=turn, admit=admit, **more)
+            given = [{**messages[0], "content": system}, {**messages[1], "content": background + note + ask},
+                     {**messages[2], "content": messages[2]["content"] + after}]
+            for _ in range(ADMISSIONS):          # "stale": nothing started, only the permission was slow. Keep what was looked up.
+                out = self.runner.stream(given, user, correlation, turn=turn, admit=admit, **more)
+                if (out["outcome"], out.get("state")) != ("not_admitted", "stale"):
+                    break
             for key, value in (out.get("usage") or {}).items():
                 if isinstance(value, int):
                     spent[key] = spent.get(key, 0) + value

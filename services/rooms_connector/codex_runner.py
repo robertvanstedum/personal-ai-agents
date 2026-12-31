@@ -128,7 +128,9 @@ class CodexRunner(ClaudeRunner):
                 return False, "startup_inputs", fp
             if not self.signed_in():
                 return False, "signed_out", fp
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError) as error:
+            # Named, because "startup_inputs" alone once hid a file that had been moved away.
+            print(json.dumps({"event": "codex_check", "error": type(error).__name__, "file": getattr(error, "filename", None)}), flush=True)
             return False, "startup_inputs", None
         if self.probe_ok is None:
             self.probe_ok = self.boundary_probe()

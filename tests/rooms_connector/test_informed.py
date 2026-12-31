@@ -43,7 +43,8 @@ def test_an_answer_comes_with_the_view_in_one_go():
     runner, records = Runner("I rebuilt the page."), Records("VIEW")
     assert run(runner, records)["text"] == "I rebuilt the page."
     system, background, question = runner.seen[0]
-    assert system == "SYSTEM" + GUIDE and background.startswith("TRANSCRIPT\n\nVIEW\n\n[End of the background. The message for you, Codex,") and question == MESSAGES[2]["content"]
+    assert system == "SYSTEM" + GUIDE and background.startswith("TRANSCRIPT\n\nVIEW\n\n[End of the background. The message to answer, put to you, Codex:]") \
+        and question.startswith(MESSAGES[2]["content"] + "\n\n[That message was put to you, Codex.")
     assert records.asked == [("POST", "/meeting-work", {"op": "view"})]
 
 
@@ -88,3 +89,13 @@ def test_a_proof_and_a_failed_turn_are_the_runners_own():
 
 def test_words_about_a_lookup_are_an_answer():
     assert lookup("I did a LOOKUP yesterday.") is None and lookup("") is None
+
+
+def test_a_slow_permission_does_not_throw_away_what_was_looked_up():
+    late = {"outcome": "not_admitted", "state": "stale", "text": "", "usage": None, "detail": "stale"}
+    runner, records = Runner('LOOKUP {"find": "cube"}', late, late, "Found it."), Records("VIEW", "FOUND")
+    assert run(runner, records)["text"] == "Found it." and len(records.asked) == 2 and "FOUND" in runner.seen[-1][1]
+    always, records = Runner(late), Records("VIEW")
+    assert run(always, records)["state"] == "stale" and len(always.seen) == 5                 # then the worker decides
+    gone = Runner({**late, "state": "cancel_requested"})
+    assert run(gone, Records("VIEW"))["state"] == "cancel_requested" and len(gone.seen) == 1
