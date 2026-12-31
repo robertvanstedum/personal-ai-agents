@@ -50,7 +50,7 @@ SIGNIN_CHECK_S = 600        # the sign-in is checked at start and this often whi
 SIGNIN_RECHECK_S = 60       # and this often while it is missing
 REALERT_S = 900             # the same failure, again within this long after an alert, is recorded but not sent again (a flapping connection never floods Telegram)
 MC_GRACE_S = 300            # Master Craftsman has this long to acknowledge a failure before it goes to the owner on Telegram (owner, 4 Dec 2026)
-AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
+AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok-build": "Grok Build"}
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-]{7,99}$")       # any provider's plain session/thread id (Claude: a UUID; Codex: its thread id)
 
@@ -239,7 +239,7 @@ class ConnectionManager:
     def __init__(self, root: str, agent: str, provider: Provider, *, session_id: str, clock=time.time, helper: str = DEFAULT_HELPER, python: str = sys.executable,
                  adopt_identity: bool = False, limits=None, census_dir: str | None = None, alert=None, relay_manifest=None, held_ids=(), threads=None):
         if agent not in L.CONNECTED:
-            raise L.Refused("invalid", "A connection is for claude-code or codex.")
+            raise L.Refused("invalid", "A connection is for claude-code, codex or grok-build.")
         if not isinstance(session_id, str) or not _SESSION_ID.fullmatch(session_id):
             raise L.Refused("invalid", "Name the session this connection is for (a session id). A fresh session is never started silently.")
         if not os.path.isabs(root) or not os.path.isabs(helper) or not os.path.isabs(python) or not os.path.isfile(helper) or not os.access(python, os.X_OK):
@@ -1270,7 +1270,7 @@ def acknowledge_alert(root: str, agent: str, alert_id: str, by: str = "mc") -> N
     """Master Craftsman has taken this failure and will tell the owner (#778): its Telegram backstop is not sent. Appended to
     connection/<agent>/alerts-ack.jsonl, fsynced; acknowledging twice is harmless."""
     if agent not in L.CONNECTED or not isinstance(alert_id, str) or not re.fullmatch(r"[0-9a-f]{12}", alert_id) or by not in ("mc", "owner"):
-        raise ValueError("an alert is acknowledged by its id, for claude-code or codex, by mc or the owner")
+        raise ValueError("an alert is acknowledged by its id, for claude-code, codex or grok-build, by mc or the owner")
     folder = os.path.join(root, "connection", agent)
     line = json.dumps({"alert_id": alert_id, "by": by, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, sort_keys=True)
     fd = os.open(os.path.join(folder, "alerts-ack.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)

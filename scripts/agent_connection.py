@@ -45,13 +45,15 @@ import xml.sax.saxutils as xml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.agent_requests.claude_stream import ClaudeStreamProvider, LaunchRefused, helper_selector  # noqa: E402
 from core.agent_requests.codex_app_server import CodexAppServerProvider  # noqa: E402
+from core.agent_requests.grok_build_session import GrokBuildSessionProvider  # noqa: E402
 from core.agent_requests import ledger as L, thread_sessions as T  # noqa: E402
 from core.agent_requests.work_trees import WorkTrees, claude_launch  # noqa: E402
 from core.mc_delegation_runner.commands import builder_tmp  # noqa: E402
 from core.agent_requests.connection import (DEFAULT_HELPER, RESTART_BACKOFF_S, ConnectionManager, IdentityMismatch, LeaseHeld, StateUnreadable,  # noqa: E402
                                             read_identity, run_forever)
 
-LAUNCH_LABEL = {"claude-code": "ai.minimoi.connection.claude-code", "codex": "ai.minimoi.connection.codex"}
+LAUNCH_LABEL = {"claude-code": "ai.minimoi.connection.claude-code", "codex": "ai.minimoi.connection.codex",
+                "grok-build": "ai.minimoi.connection.grok-build"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -60,8 +62,8 @@ def build_parser() -> argparse.ArgumentParser:
     # (--thread-id, --thread-sessions), and `cut --work` likewise (the --work-... options). Without allow_abbrev=False both break again there.
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     p.add_argument("--root", required=True, help="the ledger folder (absolute); a managed session never falls back to a default ledger")
-    p.add_argument("--agent", required=True, choices=["claude-code", "codex"])
-    p.add_argument("--provider", required=True, choices=["claude-stream", "codex-app-server"])
+    p.add_argument("--agent", required=True, choices=["claude-code", "codex", "grok-build"])
+    p.add_argument("--provider", required=True, choices=["claude-stream", "codex-app-server", "grok-build-session"])
     p.add_argument("--cwd", required=True)
     p.add_argument("--relay-manifest", help="Only accept owner MC requests acknowledged by this relay")
     p.add_argument("--hold-id", action="append", default=[], help="Keep an earlier request queued")
@@ -74,6 +76,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limits-dir", help="the limits registry folder (absolute): the session cap and the daily ceiling are read from it (#296); a changed cap applies at the next restart")
     p.add_argument("--codex-bin")
     p.add_argument("--codex-bin-sha256", help="the pinned SHA-256 of --codex-bin (launch contract); a start without it, or with another digest, is refused")
+    p.add_argument("--grok-build-bin", help="absolute path of the Grok Build program chosen for this seat; not /usr/local/bin/grok-build and not the work-thread CLI")
+    p.add_argument("--grok-build-bin-sha256", help="the pinned SHA-256 of --grok-build-bin")
     p.add_argument("--thread-id", help="Codex: the stored thread id (omit on a later run to use the recorded one)")
     p.add_argument("--create", action="store_true", help="Codex: create the first thread (refused when one is already recorded)")
     p.add_argument("--approval-policy", default="on-request")
@@ -131,6 +135,13 @@ def session_maker(a):
         if a.agent != "claude-code" or not a.claude_bin:
             raise ValueError("claude-stream needs --agent claude-code and --claude-bin")
         return claude
+    if a.provider == "grok-build-session":
+        if a.agent != "grok-build" or not a.grok_build_bin:
+            raise ValueError("grok-build-session needs --agent grok-build and --grok-build-bin")
+        def grok_build(*, session_id, cwd, thread):
+            return GrokBuildSessionProvider(grok_build_bin=a.grok_build_bin, cwd=cwd, ledger_root=root,
+                                            session_id=session_id, binary_sha256=a.grok_build_bin_sha256)
+        return grok_build
     if a.agent != "codex" or not a.codex_bin:
         raise ValueError("codex-app-server needs --agent codex and --codex-bin")
     return codex
@@ -158,7 +169,7 @@ def work_maker(a, trees):
 
 def build_threads(a, identity: dict):
     """(the thread sessions, or None without --thread-sessions; whether the connection has no standing session)."""
-    given = a.session_id if a.provider == "claude-stream" else (a.thread_id or a.create or identity.get("session_id") not in (None, L.ON_DEMAND))
+    given = a.session_id if a.provider in ("claude-stream", "grok-build-session") else (a.thread_id or a.create or identity.get("session_id") not in (None, L.ON_DEMAND))
     work = (a.work_root, a.work_repo, a.work_base, a.work_requests)
     if not a.thread_sessions:
         if any(work) or L.work_on():
@@ -181,6 +192,11 @@ def build_threads(a, identity: dict):
 def build_provider(a, identity: dict):
     root = os.path.abspath(a.root)
     created = bool(identity.get("created"))
+    if a.provider == "grok-build-session":
+        if a.agent != "grok-build" or not a.session_id or not a.grok_build_bin:
+            raise ValueError("grok-build-session needs --agent grok-build, --session-id and --grok-build-bin")
+        return GrokBuildSessionProvider(grok_build_bin=a.grok_build_bin, cwd=a.cwd, ledger_root=root,
+                                        session_id=a.session_id, binary_sha256=a.grok_build_bin_sha256)
     if a.provider == "claude-stream":
         if a.agent != "claude-code" or not a.session_id or not a.claude_bin:
             raise ValueError("claude-stream needs --agent claude-code, --session-id and --claude-bin")
@@ -205,7 +221,9 @@ def build_provider(a, identity: dict):
 def check_start(a, provider) -> None:
     """The plist's ``run --start`` must be able to start: the whole pre-start check of the launch contract, now (the pin, the plan sign-in and the key settings,
     from the same environment the start builds). A refusal names the check, never a value."""
-    binary, flag = (a.claude_bin, "--claude-bin-sha256") if a.provider == "claude-stream" else (a.codex_bin, "--codex-bin-sha256")
+    binary, flag = ((a.claude_bin, "--claude-bin-sha256") if a.provider == "claude-stream"
+                    else (a.grok_build_bin, "--grok-build-bin-sha256") if a.provider == "grok-build-session"
+                    else (a.codex_bin, "--codex-bin-sha256"))
     try:
         provider.launch_record(provider.child_env())
     except ValueError as exc:                                  # launch.LaunchRefused, or the policy refusing an environment name
@@ -307,7 +325,7 @@ def main(argv=None) -> int:
             provider.start(create=True)
             session_id = provider.thread_id
         else:
-            session_id = a.session_id if a.provider == "claude-stream" else provider.thread_id
+            session_id = a.session_id if a.provider in ("claude-stream", "grok-build-session") else provider.thread_id
         # Failures are recorded in connection/<agent>/alerts.jsonl. Master Craftsman reads them first and tells the owner; one it has not acknowledged
         # within 5 minutes goes to Telegram, the backstop (owner, 4 Dec 2026). --no-telegram-backstop turns the backstop off.
         alert = None

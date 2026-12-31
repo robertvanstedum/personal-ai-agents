@@ -18,8 +18,8 @@ from flask import current_app, jsonify
 
 from .security import json_error
 
-AGENTS = ("claude-code", "codex")
-NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
+AGENTS = ("claude-code", "codex", "grok-build")
+NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok-build": "Grok Build"}
 DEFAULT_SCOPE = "Spec, build and review as discussed; Dev only; nothing to production; no push or merge."
 SCOPE_MAX = 600
 INLINE_MAX = 1800          # a message up to this length goes into the request whole; longer ones go as a verified file, with only an excerpt inline
@@ -43,7 +43,7 @@ def handoff():
     room,seq,agents=body.get('room'),body.get('seq'),body.get('agents')
     scope=str(body.get('scope') or DEFAULT_SCOPE).strip();tickets=str(body.get('tickets') or '').strip()
     if (not isinstance(room,str) or not _ROOM.fullmatch(room) or type(seq) is not int or seq<1
-            or not isinstance(agents,list) or not agents or len(agents)>2
+            or not isinstance(agents,list) or not agents or len(agents)>3
             or any(a not in AGENTS for a in agents) or len(set(agents))!=len(agents)
             or not scope or len(scope)>SCOPE_MAX or not _TICKETS.fullmatch(tickets)):
         return json_error('invalid','Choose one owner message, approved agents and a short scope.',422)
@@ -79,9 +79,9 @@ def _handoff_locked():
     room, seq, agents, scope = body.get("room"), body.get("seq"), body.get("agents"), str(body.get("scope") or DEFAULT_SCOPE).strip()
     tickets = str(body.get("tickets") or "").strip()
     if (not isinstance(room, str) or not _ROOM.fullmatch(room) or isinstance(seq, bool) or not isinstance(seq, int) or seq < 1
-            or not isinstance(agents, list) or not agents or len(agents) > 2 or any(a not in AGENTS for a in agents) or len(set(agents)) != len(agents)
+            or not isinstance(agents, list) or not agents or len(agents) > 3 or any(a not in AGENTS for a in agents) or len(set(agents)) != len(agents)
             or not scope or len(scope) > SCOPE_MAX or not _TICKETS.fullmatch(tickets)):
-        return json_error("invalid", "Choose Claude Code and/or Codex, one of your own messages, and a short scope. Nothing was sent.", 422)
+        return json_error("invalid", "Choose Claude Code, Codex and/or Grok Build, one of your own messages, and a short scope. Nothing was sent.", 422)
     call = current_app.extensions.get("rooms_call")
     who = current_app.extensions.get("rooms_who")
     if call is None or who is None:

@@ -42,6 +42,7 @@ class Party:
 PARTIES = (
     Party("claude-code", "Claude Code", "session"),
     Party("codex", "Codex", "session"),
+    Party("grok-build", "Grok Build", "session", can_attend_meetings=True),
     Party("grok", "Grok", "plan_app"),
     Party("claude-chat", "Claude Chat", "plan_app", needs_connected_folder=True),
 )

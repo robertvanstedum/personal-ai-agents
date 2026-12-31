@@ -771,7 +771,7 @@ def _guard_owner(root: str, actor: str, session_ref: str, rid: str) -> None:
 def arm(root: str, actor: str) -> None:
     """A watcher says "a session is listening for ``actor``" (model-free). Only a touch; the file holds nothing."""
     if actor not in RECIPIENTS:
-        raise Refused("invalid", "Only claude-code or codex can arm a listener.")
+        raise Refused("invalid", "Only claude-code, codex or grok-build can arm a listener.")
     _mkdir(os.path.join(root, "pending"))
     path = os.path.join(root, "pending", f"{actor}.armed")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)

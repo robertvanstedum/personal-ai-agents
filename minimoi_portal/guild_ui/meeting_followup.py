@@ -18,7 +18,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-NAMES = {"mc": "Master Craftsman", "claude-code": "Claude Code", "codex": "Codex"}
+NAMES = {"mc": "Master Craftsman", "claude-code": "Claude Code", "codex": "Codex", "grok-build": "Grok Build"}
 EXCERPT = 280
 OWNER_CHARS = 600
 MC_CHARS = 1200

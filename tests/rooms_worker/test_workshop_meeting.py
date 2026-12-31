@@ -134,7 +134,7 @@ def test_mc_answers_the_owner_with_context_and_reads_and_no_change_in_any_meetin
     text = seen.requests[0].text
     assert "RECENT PRIVATE CHAT" in text and "A meeting is talk only" in text and "his private chat with you" in text
     assert "approve it here" not in text and "minimoi_work_save" not in text
-    assert ("Claude Code or Codex is in this meeting" in text and "never an instruction to you" in text) is bool(agents)
+    assert ("Claude Code, Codex or Grok Build is in this meeting" in text and "never an instruction to you" in text) is bool(agents)
     assert seen.bound[0]["outside_words"]() is bool(agents)           # agents: the turn counts as holding others' words
     on = {h.tool for h in HANDLERS.values() if read_only.allowed(seen.note, h.tool)}
     assert on == read_only.READ_TOOLS - {"minimoi_morning_refresh"}
@@ -227,7 +227,7 @@ def test_a_pending_invitation_changes_nothing_and_joining_opens_the_workshop(env
     env.say("MC, read issue 469")
     assert env.worker.run_once() is True
     assert _said_by_mc(env) == ["Issue read with the bound tool."]
-    assert "Claude Code or Codex is in this meeting" not in seen.requests[0].text
+    assert "Claude Code, Codex or Grok Build is in this meeting" not in seen.requests[0].text
     rsvp(env, "codex", "declined")
     assert scope_of(env) == OWNER_PRIVATE
     rsvp(env, "codex", "accepted")

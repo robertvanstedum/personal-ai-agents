@@ -24,6 +24,7 @@ def test_principal_is_not_hardcoded():
 
 
 BOTH = ('claude-code', 'codex')
+THREE = ('claude-code', 'codex', 'grok-build')
 
 
 @pytest.mark.parametrize('members,expected', [
@@ -43,6 +44,13 @@ BOTH = ('claude-code', 'codex')
 def test_a_workshop_meeting_needs_every_other_member_vouched_for(members, expected):
     assert meeting_scope(members) == expected
     assert owner_private(members) is (expected == OWNER_PRIVATE)                    # what it means is unchanged
+
+
+def test_grok_build_opens_workshop_only_when_vouched_for():
+    assert meeting_scope(room('robert', 'mc', 'grok-build', standing=THREE)) == WORKSHOP
+    assert meeting_scope(room('robert', 'mc', 'grok-build')) == CLOSED
+    assert meeting_scope(room('robert', 'mc', 'cos', *THREE, standing=THREE)) == WORKSHOP
+    assert meeting_scope(room('robert', 'mc', 'cos', *THREE, standing=BOTH)) == CLOSED
 
 
 def test_a_turn_goes_on_only_in_front_of_the_owners_own_team():
