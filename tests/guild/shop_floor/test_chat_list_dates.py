@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import datetime, timezone
@@ -276,3 +277,138 @@ def test_the_list_shows_dates_and_one_show_older_control(floored):
 def test_bad_paging_is_refused(floored, query):
     client = floored.owner()
     assert client.get(f"{API}/conversations?{query}").status_code == 422
+
+
+# ── opening the page with thousands of chats: unchanged files are not parsed again, housekeeping is hourly ─────
+
+@pytest.fixture
+def parsed(monkeypatch):
+    """The chat files that were opened and parsed, by id, since the last clear()."""
+    seen, real = [], ConversationStore._read
+
+    def read(self, cid, principal=None, *, path=None):
+        if path:                                              # a pass over the folder, not one chat asked for by id
+            seen.append(cid)
+        return real(self, cid, principal, path=path)
+    monkeypatch.setattr(ConversationStore, "_read", read)
+    return seen
+
+
+def _titles(tmp_path):
+    return {c["id"]: c["title"] for c in _store(tmp_path).list("owner")}       # a new store object, as every request makes
+
+
+def test_only_new_and_changed_chats_are_parsed_and_every_change_is_seen_at_once(tmp_path, parsed):
+    store = _store(tmp_path)
+    a, b = (store.create("owner", key=f"k-kept-{n}-0001")[0]["id"] for n in "ab")
+    first = _titles(tmp_path)
+    parsed.clear()
+    assert _titles(tmp_path) == first and store.current("owner") and len(store._all()) == 3 and parsed == []
+
+    store.rename(a, "owner", "Renamed")
+    assert _titles(tmp_path)[a] == "Renamed" and parsed == [a]                 # changed
+    parsed.clear()
+    c = store.create("owner", key="k-kept-c-0001")[0]["id"]
+    assert c in _titles(tmp_path) and parsed == [c]                            # new
+    parsed.clear()
+    os.unlink(os.path.join(store.dir, f"{b}.json"))
+    assert b not in _titles(tmp_path) and parsed == []                         # removed
+    path = os.path.join(store.dir, f"{a}.json")
+    with open(path) as f:
+        whole = f.read()
+    kept = os.stat(path)
+    with open(path, "w") as f:                                                 # by another program, in place, same size and time
+        f.write(whole.replace("Renamed", "Changed"))
+    os.utime(path, ns=(kept.st_atime_ns, kept.st_mtime_ns))
+    assert _titles(tmp_path)[a] == "Changed"
+
+
+def test_a_damaged_chat_is_counted_tried_again_and_back_when_repaired(tmp_path, parsed):
+    store = _store(tmp_path)
+    cid = store.create("owner", key="k-damag-0001")[0]["id"]
+    assert cid in {c["id"] for c in store.list("owner")} and store.unreadable == 0
+    path = os.path.join(store.dir, f"{cid}.json")
+    with open(path) as f:
+        whole = f.read()
+    with open(path, "w") as f:
+        f.write("{")
+    for _ in range(2):
+        parsed.clear()
+        assert cid not in {c["id"] for c in store.list("owner")}
+        assert store.unreadable == 1 and store.damaged_at == os.stat(path).st_mtime and parsed == [cid]
+    with open(path, "w") as f:
+        f.write(whole)
+    assert cid in {c["id"] for c in store.list("owner")} and (store.unreadable, store.damaged_at) == (0, 0.0)
+
+
+def test_changing_a_returned_chat_never_changes_the_next_answer(tmp_path):
+    store = _store(tmp_path)
+    cid = store.create("owner", key="k-copy--0001", scope="board")[0]["id"]
+    store.record_route_turn(cid, "owner", "mc", {"route_id": "x"})
+    store.touch(cid, "owner")
+    plain = store.create("owner", key="k-copy--0002")[0]["id"]
+    before = json.dumps(store._all(), sort_keys=True)
+    for got in (store.list("owner"), store._all(), [store.current("owner")], [store.current_for_scope("owner", "board")],
+                [store.create("owner", key="k-copy--0001")[0]]):
+        assert got[0]["id"] in (cid, plain, LEGACY_ID)
+        for conv in got:
+            for route in (conv.get("routes") or {}).values():
+                route["turns"].append("spoiled")
+            conv["title"] = "spoiled"
+    assert json.dumps(store._all(), sort_keys=True) == before
+    _age(store, plain, 3)
+    seen = []
+    store.prune_empty("owner", has_notes=lambda c: seen.append(c.update(title="spoiled")))
+    assert seen and "spoiled" not in json.dumps(store._all())
+
+
+def test_housekeeping_is_due_once_an_hour_for_each_owner(tmp_path):
+    now = [5.0]                                                                # a clock that starts near zero, as after a reboot
+    due = lambda who: _store(tmp_path).housekeeping_due(who, clock=lambda: now[0])
+    assert [due("owner"), due("owner"), due("someone"), due("someone")] == [True, False, True, False]
+    now[0] += 3599
+    assert not due("owner")
+    now[0] += 1
+    assert due("owner") and not due("owner")
+
+
+def test_opening_the_page_again_reads_no_old_empty_chat_and_shows_the_same(floored, monkeypatch, caplog):
+    client = floored.owner()
+    token = floored.csrf(client)
+    chat = _new(client, token)["id"]
+    _note(client, token, "Words only the owner may see", chat)
+    monkeypatch.setattr("minimoi_portal.guild_ui.conversations._HOUSEKEPT", {})
+    monkeypatch.setattr("minimoi_portal.guild_ui.conversations._KEPT", {})
+    runs = []
+    monkeypatch.setattr(ConversationStore, "prune_empty", lambda self, principal, **kw: runs.append(principal))
+    with caplog.at_level("INFO", logger="guild_ui.mc"):
+        shown = [client.get(f"/guild-next/guild/build?c={chat}").get_data(as_text=True) for _ in range(2)]
+    assert len(runs) == 1
+    # The second opening used the kept records; only the moment of reading may differ.
+    plain = [re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+(\+00:00|Z)|\d\d:\d\d UTC", "T", page) for page in shown]
+    assert plain[0] == plain[1]
+    assert all(f'data-conv="{chat}"' in page and "Words only the owner may see" in page for page in shown)
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("mc page opened in ")]
+    assert len(lines) == 2 and not any("Words only" in line or chat in line for line in lines)
+
+
+def test_the_page_line_names_the_slowest_steps_only():
+    import logging
+    from minimoi_portal.guild_ui import api
+    now, said = [0.0], []
+    laps = api._PageLaps(clock=lambda: now[0])
+    for name, took in (("current conversation", 1.6), ("chat list", 0.01), ("housekeeping", 2.4)):
+        now[0] += took
+        laps.mark(name)
+    handler = logging.Handler()
+    handler.emit = lambda r: said.append(r.getMessage())
+    log = api._mc_log()
+    level = log.level
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    try:
+        laps.say()
+    finally:
+        log.removeHandler(handler)
+        log.setLevel(level)
+    assert said == ["mc page opened in 4.0 s: housekeeping 2.4, current conversation 1.6"]

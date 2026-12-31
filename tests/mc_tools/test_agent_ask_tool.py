@@ -222,6 +222,17 @@ class AgentAskToolTests(unittest.TestCase):
                       "Master Craftsman's reply at 03:01 UTC.", r["message"])
         self.assertNotIn("Only the words of his message went", r["message"])
 
+    def test_all_three_issues_go_written_out_or_not_at_all(self):                 # issue 756
+        said = {"author_kind": "owner", "text": "1. No content.\n2. Wrong wording.\n3. Unclear receipt.", "created_at": "2026-12-03T15:15:00+00:00"}
+        self.say("Ask Claude Code to fix all 3 issues.")
+        r = self.call(self.service_with_history([]), {"to": "claude-code", "title": "Fix"})
+        self.assertEqual((r["status"], r["code"], self.requests()), ("refused", "no_subject", []))
+        self.assertIn("write it out, or paste it", r["message"])
+        r = self.call(self.service_with_history([said, self.TALK[1]]), {"to": "claude-code", "title": "Fix again"})
+        self.assertEqual(r["code"], "asked")
+        self.assertIn("2. Wrong wording.", self.requests()[0]["action"])
+        self.assertEqual(r["data"]["went_with"], ["Robert's message at 15:15 UTC"])
+
     def test_an_ask_that_stands_alone_takes_nothing_and_says_so(self):
         self.say("Ask Codex whether the nightly export job has a retry.")
         r = self.call(self.service_with_history(list(self.TALK)), {"to": "codex", "title": "Retry"})

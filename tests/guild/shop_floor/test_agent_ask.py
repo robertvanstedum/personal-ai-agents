@@ -289,7 +289,7 @@ def _open_one(asks, to="claude-code", seed="seed"):
 def test_a_turn_with_no_requests_sends_the_owners_words_and_only_the_first_turn_of_a_conversation_carries_the_one_time_reminder(asks):
     client, token, cid, note, events = _plain_turn(asks, None, "How is the build?")
     [first] = _sent_texts(asks)
-    assert first.startswith("How is the build?\n\n[Platform reminder from the portal, not from the owner") and "ASK <claude-code|codex|grok|both|all>" in first
+    assert first.startswith("How is the build?\n\n[Platform reminder from the portal, not from the owner") and "ASK <claude-code|codex|grok|grok-build|both|all>" in first
     assert "Status of the requests" not in first and "not read-only" in first
     _plain_turn(asks, cid, "And again?")
     assert _sent_texts(asks)[-1] == "And again?\n\n" + input_context()                                                      # ASK reminder once; exact owner words plus independent modality metadata

@@ -324,6 +324,19 @@ def test_dispatch_sends_the_head_exactly_as_queued(turned):
     assert q.finished[0][0] == "answered" and q.rows[0]["state"] == "answered"
 
 
+def test_a_dispatched_turn_says_how_long_it_waited_and_queuing_it_says_nothing(turned, caplog):
+    q = FakeQueue()
+    _ledger_on(turned, q)
+    client, token = owner(turned)
+    with caplog.at_level("INFO"):
+        lid = _queue(client, token, _keep(client, token, "a private matter")["request_id"], stream=True).get_json()["ledger_id"]
+        assert not [r for r in caplog.records if " from request to " in r.getMessage()]
+        assert _dispatch(client, token, lid).status_code == 200
+    [line] = [r.getMessage() for r in caplog.records if " from request to " in r.getMessage()]
+    assert " s from request to the model call, after " in line and " s in the queue: " in line   # queued in October
+    assert "private matter" not in line
+
+
 def test_dispatch_is_refused_without_the_write_guard_and_claims_nothing(turned):
     q = FakeQueue()
     _ledger_on(turned, q)

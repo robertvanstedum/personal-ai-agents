@@ -796,6 +796,55 @@ def _mc_log():
     return logging.getLogger("guild_ui.mc")
 
 
+def _timed_turn(view):
+    """Times one turn from its request's arrival, for one log line (_TurnLaps). Outside the owner guard, so the guard's
+    own time is in it. Timing never changes the answer and never fails a turn."""
+    import functools
+
+    @functools.wraps(view)
+    def timed(*args, **kwargs):
+        try:
+            g.mc_turn_laps = _TurnLaps()
+        except Exception:
+            pass
+        try:
+            return view(*args, **kwargs)
+        finally:
+            laps = _turn_laps()
+            if laps is not None and not laps.handed:      # no stream was started: a refusal, or the platform's own answer
+                _lap("the answer")
+                _say_laps("its answer")
+    return timed
+
+
+def _turn_laps():
+    """This request's _TurnLaps, or None: an operator probe, a worker, or a route that is not timed."""
+    try:
+        from flask import has_app_context
+        return g.get("mc_turn_laps") if has_app_context() else None
+    except Exception:
+        return None
+
+
+def _lap(name):
+    """The step that just ended, by name. Names only, never content."""
+    try:
+        laps = _turn_laps()
+        if laps is not None:
+            laps.mark(name)
+    except Exception:
+        pass
+
+
+def _say_laps(end):
+    try:
+        laps = _turn_laps()
+        if laps is not None:
+            laps.say(end)
+    except Exception:
+        pass
+
+
 def _stream_slot(principal, conv, backend, turn):
     # Only a host-issued typed claim for the canonical chat stream can share.
     # An opaque turn identity prevents an old worker releasing a newer claim.
@@ -1039,6 +1088,11 @@ def _send_card_reply(found, svc, text):
     if (page != "voice" and len(drafts) == len(recipients)
             and agent_ask.owner_ask_proposal(text, {"to": recipients}, ())[0] is not None):
         return None
+    from .send_cards import completed
+    drafts, missing = completed(drafts, earlier, text)
+    if missing:                                    # a card never stands for content it does not show (issue 756)
+        result = {"reply": missing, "operation": {"type": "send_card", "state": "refused"}}
+        return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
     issued = store.issue(conv["id"], drafts)
     from core.mc_tools import card_reads
     offers = ""
@@ -1058,10 +1112,13 @@ def _platform_command(found):
         if tools and name == "_owner_guest_command":
             continue
         result = globals()[name](found)
+        _lap(name.replace("_owner_", "").replace("_", " "))       # "send card command": each one is its own step
         if result is not None:
             return _recognised(name, found, result)
     from .jobs_api import job_command
-    return _recognised("job_command", found, job_command(found))   # "run this as a job" / "stop": the server decides, no model is asked
+    result = job_command(found)
+    _lap("job command")
+    return _recognised("job_command", found, result)   # "run this as a job" / "stop": the server decides, no model is asked
 
 
 # The owner's platform commands, in the order they are tried. Each has a recogniser of the same name in
@@ -1970,6 +2027,7 @@ def _repeated_answer(services, existing) -> dict:
             "mc_state": shown["state"], "mc_header": shown["header"], "message": MC_WORDS["already"]}
 
 
+@_timed_turn
 @owner_api
 def mc_turn_stream():
     """The streamed Master Craftsman turn (streaming spec v0.2 §3, v0.3):
@@ -1982,12 +2040,17 @@ def mc_turn_stream():
     if refusal is not None:
         return refusal
     if _queue_requested():
+        laps = _turn_laps()
+        if laps is not None:
+            laps.drop()                      # only put in line here: its turn is timed when it is sent
         return _queue_turn(found)
+    _lap("the kept note")
     from .mc.ledger_gate import Refusal
     try:
         turn = _ledger_turn(found)           # None when the turn ledger is off: everything below is unchanged
     except Refusal as refused:
         return jsonify(refused.body), refused.status
+    _lap("turn claim")
     return _stream_turn(found, turn)
 
 
@@ -2073,14 +2136,19 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     except FloorStoreUnavailable as exc:
         return "refused", {"error": "unavailable", "message": MC_WORDS["notes_down"],
                            "reason": "not_configured" if isinstance(exc, FloorStoreNotConfigured) else "unavailable"}, 503
+    _lap("earlier reply")
     if existing is not None:
         return "refused", _repeated_answer(services, existing), 200
     shown = floor_state.mc_view(services, notes_ok=True)
+    _lap("MC readiness")                             # asks the runtime when the last answer is over a minute old
     if not shown["turns"]:
         return "refused", {"error": "mc_unavailable", "mc_state": shown["state"], "reason": shown["reason"],
                            "message": f"{shown['header']}. Your note is kept; nothing was sent to Master Craftsman."}, 503
     from .turn_files import FilesRefused
     turn_id = uuid.uuid4().hex
+    laps = _turn_laps()
+    if laps is not None:
+        laps.turn_id = turn_id
     try:
         files = _turn_files(conversations, conv, principal, attachment_ids)           # validates the WHOLE selection; copies nothing
     except FilesRefused as exc:
@@ -2089,21 +2157,29 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     sent_text = _owner_words(note["text"])      # the owner's own words, as he wrote them (#406); a file-only note has none (#335)
     if note["text"] == ATTACHMENT_ONLY and files is None:
         return "refused", {"error": "invalid", "message": "This message has no text and no file. Nothing was sent."}, 422
+    _lap("files")
     _hear_marks(conv, principal, note, note_id)
+    _lap("career mark")
     outside = set()
-    agent_state = _initiative_state(_agent_state(conv, sent_text), conv, principal, note_id, sent_text, outside)
+    agent_state = _agent_state(conv, sent_text)
+    _lap("what happened since")
+    agent_state = _initiative_state(agent_state, conv, principal, note_id, sent_text, outside)
+    _lap("goal briefing")
     route, route_refusal = _route_snapshot(services, conv, sent_text,  # unaugmented owner words only
                                            attached=_turn_attached(files, ctx), principal=principal)
+    _lap("model route")
     if route_refusal is None:
         carried, route_refusal = _carried_history(services, conv, principal, route, note)
     if route_refusal is not None:
         return "refused", {"error": route_refusal.code, "message": route_refusal.message}, 409
 
+    _lap("carried history")
     tools_binding = _tool_binder(services, ledger_turn, conv, principal, note_id, outside)
 
     from .pending_notices import Plan as PendingNotices
     notice_plan = PendingNotices(conversations, conv, principal, floor, reply_key)
     route_notice = _route_notice(conversations, conv, principal, floor, reply_key, route, notice_plan=notice_plan)
+    _lap("tools and notices")
 
     def request_for(built):
         notice_plan.reset()
@@ -2123,6 +2199,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     started = time.monotonic()
     try:
         asked = request_for(files)
+        _lap("context")
         getattr(services.mc.stream_turn(asked, cancel), "close", lambda: None)()      # the pre-dispatch checks only (the generator has not started)
     except StreamRefused as exc:
         return refused_turn(exc)
@@ -2158,6 +2235,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         DISPATCHED.forget(request_id)
         raise
     _mc_log().info("mc turn %s prepared in %.1f s", turn_id, time.monotonic() - started)
+    _lap("checks and file copies")
     events = notice_plan.events(events)
     ended, turn_started = {}, datetime.now(timezone.utc)      # what the turn record needs, known only as the reply ends
     keep_route = _route_recorder(conversations, conv, principal)
@@ -2207,7 +2285,12 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         return line
     mirror_warnings = []
     hook = make_hook(services, conv, principal, note, note_id, attachment_ids, warnings=mirror_warnings)
+
+    def stream_started():                        # in the worker, which has no request: the laps go with it
+        laps.mark("handing over to the stream")
+        laps.say("stream start")
     run = StreamRun(StreamContext(
+        on_start=stream_started if laps is not None else lambda: None,
         turn_id=turn_id, principal=principal, backend=services.mc, events=events, floor=floor, reply_key=reply_key,
         job_hook=hook, closing_note=closing if getattr(agent_state, "closing_note", None) else None,
         mirror_warning=next(iter(mirror_warnings), None),
@@ -2228,6 +2311,8 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         on_answered=answered,
         capture=(capturer(turn_id=turn_id, conversation_id=conv.get("id"), note=note, note_id=note_id,
                           user_text=sent_text, backend_kind=getattr(services.mc, "kind", None)) if capture else None)))
+    if laps is not None:
+        laps.handed = True
     return "stream", run, browser_events(run, render=render_markdown.__wrapped__)
 
 
@@ -2458,6 +2543,7 @@ def _held_followers(services, principal, ledger_id, offered):
         return []
 
 
+@_timed_turn
 @owner_api
 def mc_turn_queue_dispatch(ledger_id):
     """Send the owner's next waiting turn. Only the head of the queue, only when nothing is running
@@ -2484,11 +2570,18 @@ def mc_turn_queue_dispatch(ledger_id):
         return json_error("invalid", "Dispatch takes {stream: true|false} and up to four held lines to answer "
                                      "with it. Nothing was sent.", 422)
     principal = _principal()
+    _lap("request checks")
+    together = _held_followers(services, principal, ledger_id, offered)
+    _lap("held lines")
     try:
         turn = ledger_gate.claim_queued(services, feature_environ(), principal=principal, ledger_id=ledger_id,
-                                        together=_held_followers(services, principal, ledger_id, offered))
+                                        together=together)
     except ledger_gate.Refusal as refused:
         return jsonify(refused.body), refused.status
+    _lap("turn claim")
+    laps = _turn_laps()
+    if laps is not None:
+        laps.waited_since(turn.entry.get("queued_at"))
     try:
         refusal, found = _queued_found(services, principal, turn.entry)
     except BaseException:
@@ -2497,6 +2590,7 @@ def mc_turn_queue_dispatch(ledger_id):
     if refusal is not None:
         turn.finish_not_sent(_json_body(refusal))   # transient: stays first in line; otherwise failed, which pauses
         return refusal
+    _lap("the kept note")
     return _stream_turn(found, turn) if body.get("stream") else _answer_turn(found, turn)
 
 
@@ -3290,7 +3384,9 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
             except Exception:
                 answer["board_outcome"] = {"state":"unknown"}
         return answer, 200
+    _lap("earlier reply")
     shown = floor_state.mc_view(services, notes_ok=True)
+    _lap("MC readiness")
     if not shown["turns"]:
         return {"error": "mc_unavailable", "message": f"{shown['header']}. Your note is kept; nothing was sent to Master Craftsman.",
                 "mc_state": shown["state"], "reason": shown["reason"]}, 503
@@ -3336,11 +3432,15 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         if note["text"] == ATTACHMENT_ONLY and files is None:
             DISPATCHED.forget(request_id)
             return {"error": "invalid", "message": "This message has no text and no file. Nothing was sent."}, 422
+        _lap("files, model route and history")
         _hear_marks(conv, principal, note, note_id)
+        _lap("career mark")
         outside = set()
         agent_state = _agent_state(conv, sent_text)
+        _lap("what happened since")
         if not delivery and not voice_only and host_channel is None:
             agent_state = _initiative_state(agent_state, conv, principal, note_id, sent_text, outside)
+            _lap("goal briefing")
         # Opt-in on the non-streaming shared CoS transport only. Authority is
         # this authenticated kept owner turn; Board/model text grants nothing.
         from .mc import board_outcomes
@@ -3360,6 +3460,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                                      current_voice=host_channel is MANAGED_VOICE_CHANNEL,
                                      direct_voice=host_channel is VOICE_MARKER, notice_plan=notice_plan,
                                      outside=outside)
+        _lap("context")
         context_text += send_now.guidance(ledger_turn, floor, principal) + held_lines.guidance(ledger_turn)
         if board_plan is not None:
             context_text += "\n\n" + board_plan.contract()
@@ -3386,6 +3487,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         tools()
         from dataclasses import replace
         req = replace(req, prepare_depth=getattr(tools, "prepare_depth", None))
+        _lap("tools and notices")
+        _say_laps("the model call")                     # before the reply, so its time is never in the line
         from .mc_tools_wiring import NO_BINDING
         if tools is not NO_BINDING and hasattr(services.mc, "stream_turn"):
             # Tools on: stream internally so the run can be bound, then answer buffered as before (spec §7.1 step 1).
@@ -3596,8 +3699,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
 def _stage_for_mc(conv, ids, principal, turn_id):
     """(staged copies, reason a wanted copy failed) for this turn (mc_files). ({}, None) when staging is not configured, nothing needs a copy or no server turn id
     exists, so a turn without it is exactly what it was. A failure never stops the turn: the text path still works, and the report says what was not offered.
-    Master Craftsman's relay reads the host ledger folder (MINIMOI_MC_FILES_HOST_ROOT); the shared Chief of Staff agent reads one private folder under the portal's
-    shared data mount (MINIMOI_MC_COS_FILES_DIR / _AGENT_DIR)."""
+    Master Craftsman's relay reads the host ledger folder (MINIMOI_MC_FILES_HOST_ROOT); in his own container he reads the folder his meetings use
+    (MINIMOI_MC_AGENT_FILES_*); the shared Chief of Staff agent reads one private folder under the portal's shared data mount (MINIMOI_MC_COS_FILES_DIR / _AGENT_DIR)."""
     if not ids or not conv or not turn_id:
         return {}, None
     from . import feature_environ, mc_files
@@ -3616,11 +3719,17 @@ def _stage_for_mc(conv, ids, principal, turn_id):
             return mc_files.stage(os.path.dirname(portal_dir), os.path.dirname(agent_dir), channel="portal-chat", scope=conv["id"], principal=principal, owner=_owner(),
                                   turn_id=turn_id, chosen=chosen, store=_conversations(), media=_media(), folder=mc_files.COS_FOLDER, copy_owner=mc_files.cos_owner(environ)), None
         host = mc_files.host_root(environ)
-        if host is None:
+        agent = None if host is not None else mc_files.agent_dirs(environ)       # the same order as his meetings (mc_rooms_bridge.meeting_files)
+        if host is None and agent is None:
             return {}, None
         chosen = mc_files.picks(conv, ids)
         if not chosen:
             return {}, None
+        if agent is not None:
+            portal_dir, mc_dir, copy_owner = agent
+            return mc_files.stage(os.path.dirname(portal_dir), os.path.dirname(mc_dir), channel="portal-chat", scope=conv["id"], principal=principal, owner=_owner(),
+                                  turn_id=turn_id, chosen=chosen, store=_conversations(), media=_media(), folder=mc_files.AGENT_FOLDER,
+                                  seen_as=os.path.basename(mc_dir), copy_owner=copy_owner), None
         folder = getattr(services.store, "folder", None)
         if not folder:
             return {}, "no copy could be placed just now"
@@ -3693,6 +3802,7 @@ def _agent_state(conv, owner_words=None):
     """What the agents have reported on THIS conversation's requests, for the next MC turn (None when there is nothing, or the switch is off)."""
     from .agent_ask import turn_state
     state = turn_state(conv)
+    _lap("agents' requests")
     # Central information flow, step 0 (INIT-2026-0038, spec v0.2 section 6): what the development team did since he
     # last read rides with the agents' status and is marked with it. Not in a turn that only voices a platform
     # outcome, and never a reason for a turn to fail.
@@ -3784,6 +3894,58 @@ class _Laps:
         if total >= 1.0:
             slowest = sorted(self._steps, reverse=True)[:4]
             _mc_log().info("mc context took %.1f s: %s", total, ", ".join("%s %.1f" % (n, t) for t, n in slowest))
+
+
+class _TurnLaps(_Laps):
+    """One line for a whole turn: from its request's arrival until the stream starts, with the slowest steps, and how long
+    the message had waited in the queue when the request arrived (the page's and the network's share, not the portal's).
+    Step names, seconds and the turn's id. Says nothing when all of it took under a second."""
+
+    def __init__(self, clock=time.monotonic, now=time.time):
+        super().__init__(clock)
+        self._arrived, self._waited, self._said = now(), None, False
+        self.turn_id, self.handed = None, False          # handed: the stream's worker says the line
+
+    def waited_since(self, queued_at):
+        """``queued_at`` is the claimed ledger entry's own; unreadable means the wait is left out."""
+        from datetime import datetime
+        try:
+            self._waited = max(0.0, self._arrived - datetime.fromisoformat(queued_at.replace("Z", "+00:00")).timestamp())
+        except Exception:
+            self._waited = None
+
+    def drop(self):
+        self._said = True
+
+    def say(self, end):
+        if self._said:
+            return
+        self._said = True
+        total = self._last - self._start
+        if total + (self._waited or 0.0) < 1.0:
+            return
+        slowest = [(t, n) for t, n in sorted(self._steps, reverse=True)[:6] if t >= 0.05]
+        _mc_log().info("mc turn%s took %.1f s from request to %s%s: %s", " " + self.turn_id if self.turn_id else "", total, end,
+                       "" if self._waited is None else ", after %.1f s in the queue" % self._waited,
+                       ", ".join("%s %.1f" % (n, t) for t, n in slowest) or "no slow step")
+
+
+class _PageLaps(_Laps):
+    """One line for each opening of MC's page, quick or slow, with its slowest steps. Step names and seconds, never
+    content."""
+
+    def say(self, end=None):
+        slowest = [(t, n) for t, n in sorted(self._steps, reverse=True)[:6] if t >= 0.05]
+        _mc_log().info("mc page opened in %.1f s: %s", self._last - self._start,
+                       ", ".join("%s %.1f" % (n, t) for t, n in slowest) or "no slow step")
+
+
+def _time_page():
+    """From here this request's _lap() marks are the page's steps. Timing never fails a page."""
+    try:
+        g.mc_turn_laps = _PageLaps()
+    except Exception:
+        pass
 
 
 def _with_context(text: str, owner_text: str, conv, principal: str, *, current_voice=False, direct_voice=False, notice_plan=None,

@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 
 from core.agent_requests import ledger as L, processes
 from core.agent_requests.connection import Delivery, Probe, Provider
+from core.agent_requests.spent import spent_code
 from core.mc_delegation_runner import launch, launch_env
 
 ROUTE = "codex.subscription"                                   # the ChatGPT plan sign-in; no key can reach the app-server (R6.7-e)
@@ -255,7 +256,7 @@ class CodexAppServerProvider(Provider):
                     err = turn.get("error")
                     words = json.dumps(err) if err is not None else ""
                     self._attention = ("signed_out:sign_in_refused" if _SIGNED_OUT.search(words)        # named with a fixed code; the error text is never copied
-                                       else f"turn_failed:{str(status or 'error')[:40]}")
+                                       else "turn_failed:" + (spent_code(words) or str(status or "error")[:40]))
                 self._turns += 1
                 self._last_turn = {"n": self._turns, "ok": not failed, "reason": self._attention if failed else ""}
 

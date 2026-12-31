@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, copy_current_request_context, g, has_request_context, jsonify, request
 
+from core.pending_actions.classify import asks_agent, not_english_line
 from core.realtime_voice import budget as shared_budget
 from core.realtime_voice.client_diagnostics import MAX_BYTES as CLIENT_DIAGNOSTIC_MAX_BYTES, client_line
 from core.realtime_voice.quiet import quiet_check
@@ -488,7 +489,7 @@ def fast_label(adapter, grammar, text, waiting):
         kind = None
     if kind in ("note", "postit"):
         return kind
-    if explicit_consult(grammar, text):
+    if explicit_consult(grammar, text) or asks_agent(text):
         return "consult"
     if getattr(adapter, "status_lookups", False) and status_question(text):
         return "lookup"                                 # #542 (MC only): read-only, at once, through his work runtime
@@ -1636,7 +1637,7 @@ class DirectSessions(ConsultLedger):
                 # or a yes or no must be an English command heard with confidence (#776).
                 if label in ("note", "postit", "consult", "yes", "no") and blocks(text, confidence):
                     decision = {"decision": "chat", "heard": "chat", "reason": "not_a_command"}
-                    line = refusal_line(text)
+                    line = not_english_line(text) or refusal_line(text)
                     if line:
                         decision["line"] = line
                     meta["decided"][item] = decision
@@ -3284,7 +3285,7 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
 
         def hear(words, waiting, pending):
             label = fast_label(adapter, grammar, words, waiting)
-            if label == "consult":
+            if label == "consult" and not asks_agent(words):
                 # "Ask MC whether …": the grammar heard a request; only the understanding call can say it is a lookup.
                 # Anything else it says (or no key, or a failure: chat) keeps it a request, which asks for his yes.
                 return "lookup" if understand(words, waiting, pending) == "lookup" else "consult"

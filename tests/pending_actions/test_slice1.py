@@ -504,7 +504,7 @@ def test_the_saved_action_is_the_command_and_approval_binds_to_that_text(stores)
 def test_an_unrecognised_agent_line_is_saved_and_a_ticket_is_not(stores):
     from core.pending_actions.classify import classify, unrecognised_send
     line = "Loop in Codex on the release plan for Friday."
-    assert classify(line) is None
+    assert classify(line).text == unrecognised_send(line).text == line      # known as a loop-in since issue 779
     reading = unrecognised_send(line)
     assert reading is not None and reading.kind == "send" and reading.addressee == "Codex" and reading.text == line
     made = flow.consider(stores["mc"], conversation="loop", partner="mc", owner="owner", text=line)

@@ -899,15 +899,18 @@ function failureText(who, reason, principal) {
   if (reason === 'stop_unconfirmed') return `${who}: stop requested; tool activity could not be confirmed stopped. Check the outcome before retrying.`;
   const signIn = SIGN_IN[principal] || 'sign it in again';
   switch (reason) {
-    case 'signed_out': return `${who} is signed out (its sign-in was rejected). To fix: ${signIn}, then Retry.`;
-    case 'usage_limit': return `${who} has reached its plan's usage limit. Try again later.`;
-    case 'runner_unavailable': return `${who} could not start on your Mac (the app is missing or would not launch).`;
-    case 'startup_inputs': return `${who} did not start: your Mac has settings or files for it that Rooms does not allow.`;
+    case 'signed_out': return `${who} is signed out (its sign-in was rejected). To fix: ${signIn}, then Retry. A retry before that cannot help.`;
+    case 'usage_limit': return `${who} has reached its plan's usage limit. A retry cannot help until the limit resets.`;
+    case 'out_of_credit': return `${who}'s account is out of credit. A retry cannot help until credit is added.`;
+    case 'agent_not_connected': return `${who} is not connected right now, so it never took the message. A retry cannot help until it shows Available again.`;
+    case 'agent_no_answer': return `${who} finished its turn without giving an answer. Nothing was received. A retry may help.`;
+    case 'runner_unavailable': return `${who} could not start on your Mac (the app is missing or would not launch). A retry cannot help until that is put right.`;
+    case 'startup_inputs': return `${who} did not start: your Mac has settings or files for it that Rooms does not allow. A retry cannot help until they are gone.`;
     case 'not_proven_with_this_runner': return `${who} is not proven yet. Use Invite → Prove first.`;
     case 'runner_changed_since_proof': return `${who} was updated since it was proven. Use Invite → Prove again.`;
     case 'agent_budget_limit': return `${who} hit its cost cap for this session, so it did not answer. Nothing is running. The limit is in Operate → Usage & limits; Retry after it is raised or the session restarts.`;
     case 'agent_usage_hold': return `${who} is holding new work because of its usage limits (see Operate → Usage & limits), so it did not answer. Retry once that clears.`;
-    case 'agent_turn_failed': return `${who}'s own turn failed before it could answer. Nothing was received. Retry, or check its status in Operate.`;
+    case 'agent_turn_failed': return `${who}'s own turn failed before it could answer, and it gave no reason that can be named here. Nothing was received. A retry may help; if it fails again, check its status in Operate.`;
     case 'mc_paused': return `${who} is paused after an earlier failed or uncertain action in this conversation. Review the saved result in Craft and use Continue there before retrying this message. Other chats stay sendable. The earlier action is not replayed.`;
     case 'mc_busy': return `${who} did not take this message: it is still answering an earlier one of yours (in Craft, voice or another meeting). Nothing was sent. Retry when that answer is in.`;
     case 'mc_queue_pending': return `${who} did not take this message: you have messages waiting to be sent in Craft, and they go first. Nothing was sent. Retry once they have gone.`;
@@ -917,7 +920,8 @@ function failureText(who, reason, principal) {
     case 'empty_reply': return `${who} answered with nothing.`;
     case 'signed_out_after_start': return `${who}'s sign-in was rejected partway through. It may have started answering; nothing was received. To fix: ${signIn}, then Retry.`;
     case 'unresolved_started': return `${who} started but no reply arrived in time. It may still have answered; nothing was received.`;
-    default: return `${who}'s reply failed (${(reason || 'unknown').replace(/_/g, ' ')}).`;
+    // A code no line above names stays out of the room: it says nothing to the owner, and the worker's log keeps it.
+    default: return `${who}'s reply failed, and the reason is not one that can be named here. A retry may help; if it fails again, check its status in Operate.`;
   }
 }
 
@@ -980,6 +984,13 @@ async function changeParticipation(button) {
   } finally { participationPending.delete(pending); if (current === roomId) renderParticipation(); }
 }
 
+// Records says no connection of this teammate has checked in lately. Not away: one that is unknown here (not in the list), or
+// one whose last reply failed, which Records also marks away although its connection works.
+function isAway(principal) {
+  const p = (meeting?.participants || []).find((m) => m.id === principal);
+  return p?.available_here === false || (p?.reach?.state === 'away' && !String(p.reach.reason || '').startsWith('last reply failed'));
+}
+
 function turnLine(t) {
   const who = labelOf(t.addressee);
   const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(t.created)) / 1000));
@@ -994,7 +1005,8 @@ function turnLine(t) {
       if (t.disposition === 'confirmed_absent') return { text: `Not answered: ${who}'s worker stopped before answering.`, actions: ['retry', 'continue'] };
       if (['unresolved_started', 'signed_out_after_start'].includes(t.disposition)) return { text: failureText(who, t.disposition, t.addressee), actions: ['attempt', 'continue'] };
       return { text: `Checking whether ${who}'s reply was saved…`, actions: ['continue'] };
-    case 'expired': return { text: `Not answered: ${who} was busy with an earlier message.`, actions: ['retry', 'continue', 'end'] };
+    case 'expired': return { text: isAway(t.addressee) ? `Not answered: ${failureText(who, 'agent_not_connected', t.addressee)}`
+      : `Not answered: ${who} was busy with an earlier message.`, actions: ['retry', 'continue', 'end'] };
     case 'failed': return { text: `Not answered: ${failureText(who, t.disposition, t.addressee)}`, actions: ['retry', 'continue', 'end'] };
     case 'cancelled':
       if (['budget_exhausted', 'window_expired'].includes(t.disposition) &&
@@ -1289,9 +1301,11 @@ async function inviteCard(principal) {
   if (r.status !== 201 && r.status !== 200) { out.textContent = `Not invited: ${r.body.error || 'Rooms answered with an error'}.`; return; }
   const rsvp = r.body.result.rsvp;
   const name = (cards.find((c) => c.principal === principal) || {}).label || principal;
+  await loadMeeting();                          // its connection as Records sees it now, before saying when it joins
   out.textContent = rsvp.rsvp === 'accepted' ? `${name} joined.` : rsvp.rsvp_reason === 'not_proven'
-    ? `${name} is invited and joins once proven: Prove first (${PROOF_COST}).` : `${name} is invited and joins within a few seconds.`;
-  await loadMeeting();
+    ? `${name} is invited and joins once proven: Prove first (${PROOF_COST}).` : isAway(principal)
+      ? `${name} is invited, but it is not connected right now. It joins when its connection is back; until then it cannot answer.`
+      : `${name} is invited and joins within a few seconds.`;
   renderCards();
 }
 

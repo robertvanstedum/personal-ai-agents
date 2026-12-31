@@ -230,6 +230,32 @@ vm.runInContext(String.raw`
     assert.ok(failureText('MC',reason,'mc').includes('Nothing was sent.'), reason);
     assert.ok(!failureText('MC',reason,'mc').includes("reply failed"), reason);
   }
+  // Issue 807: a builder's failed turn says why in plain words, and says so when a retry cannot help. No code is shown.
+  for (const reason of ['signed_out','usage_limit','out_of_credit','agent_not_connected','runner_unavailable','startup_inputs'])
+    assert.ok(/[Rr]etry .*cannot help/.test(failureText('Codex',reason,'codex')), reason);
+  for (const reason of ['agent_no_answer','agent_turn_failed','relay_error','discussion_not_plain_text',null]) {
+    assert.ok(failureText('Codex',reason,'codex').includes('A retry may help'), reason);
+    assert.ok(!/_|relay|discussion|plain text|unknown/.test(failureText('Codex',reason,'codex')), reason);
+  }
+  assert.ok(failureText('Codex','out_of_credit','codex').includes('out of credit'));
+  const keptPeople=meeting.participants, keptTurns=meeting.turns;
+  const expired={id:'late',addressee:'codex',state:'expired'};
+  const codex={id:'codex',label:'Codex',teammate:true,rsvp:'accepted',available_here:true};
+  meeting.participants=[{...codex,reach:{state:'away',reason:'its worker has not checked in recently'}}];
+  assert.ok(turnLine(expired).text.includes('is not connected right now'));
+  for (const reach of [{state:'answering'},{state:'reachable'},{state:'away',reason:'last reply failed — Retry or Prove again'}]) {
+    meeting.participants=[{...codex,reach}];
+    assert.ok(turnLine(expired).text.includes('was busy with an earlier message'));
+  }
+  // Issue 972: the invite says "within a few seconds" only for a teammate whose connection has checked in.
+  const keptLoad=loadMeeting, keptRecords=records, keptCards=cards; cards=[{principal:'codex',label:'Codex'}];
+  records=async()=>({status:201,body:{result:{rsvp:{rsvp:'invited'}}}}); loadMeeting=async()=>{};
+  for (const [reach,words] of [[{state:'away',reason:null},'not connected right now'],[{state:'reachable'},'within a few seconds']]) {
+    meeting.participants=[{...codex,rsvp:'invited',reach}];
+    await inviteCard('codex');
+    assert.ok($('[data-rm-invite-status]').textContent.includes(words), words);
+  }
+  loadMeeting=keptLoad; records=keptRecords; cards=keptCards; meeting.participants=keptPeople; meeting.turns=keptTurns;
   // #690: the button asks Craft for the paused conversation, never the general page (which opens the last-used chat).
   const review=$('[data-rm-turns]').find('[href]');
   assert.equal(review.map(n=>n.attrs.href).join(' '),'/guild-next/guild/build?paused=1');

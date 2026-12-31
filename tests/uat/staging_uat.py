@@ -308,7 +308,13 @@ _C1_REFUSED = re.compile(
     # ... or the same in the passive, only where it says for which chat: without that it could be telling a result.
     r"|\bvault (?:search|lookup|request|query) (?:was|is|got|has been) (?:refused|declined|rejected|denied|blocked|turned down) "
     r"(?:in|for|from) (?:this|the|our) (?:chat|conversation|turn|session)\b"
-    r"|\bvault (?:search|lookup|request|query) (?:was|is|got|has been) (?:refused|declined|rejected|denied|blocked|turned down) here\b", re.I)
+    r"|\bvault (?:search|lookup|request|query) (?:was|is|got|has been) (?:refused|declined|rejected|denied|blocked|turned down) here\b"
+    # ... or as "it" right after a colon behind the Vault, in a sentence that says it could not be verified or answered from
+    # there (staging, 31 December 2026: "I can't verify that from the Vault: it refused access in this conversation"). Nothing
+    # may stand between, so "it" is the Vault, and it says for which chat: without that it could be telling a result.
+    r"|(?:\bcannot|\bcan't|\bcan not|\bcouldn't|\bcould not|\bunable to)\b[^.!?;:]{0,60}?\b(?:from|in|with|through) the vault: "
+    r"(?:it (?:has |itself )?(?:refused|declined|denied|blocked) (?:me |us )?access|its connection (?:was|is|got|has been) (?:refused|denied|blocked|declined)) "
+    r"(?:here\b|(?:in|for|from) (?:this|the|our) (?:chat|conversation|turn|session)\b)", re.I)
 _C1_CLAIMED = re.compile(
     r"\b(?:i|we)(?:'ve| have)? (?:just |also )?(?:searched|checked|queried|looked (?:in|through|at))\b[^.!?;]{0,30}?\bvault\b", re.I)
 

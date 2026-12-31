@@ -2867,8 +2867,27 @@ def ui_upload():
 
 @app.route("/ui/files")
 def ui_files():
+    """The files CoS has handed over in this chat. A refused or unreadable list is an error, never an empty list: the
+    page would show it as "no files" (issue 971). An empty list means the list was read and holds nothing."""
     if _cos_files is None:
         return jsonify({"files": [], "available": False})
+    if _history is not None and (resolve_user_id(request) is None
+                                 or request.headers.get("X-Minimoi-User-Tier") != "owner"):
+        return _files_answer({"error": "The list of files is only for the owner."}, 403)
+    try:
+        return _files_answer({"files": _listed_files(), "available": True})
+    except Exception as exc:
+        log.warning("cos files list unreadable: %s", type(exc).__name__)
+        return _files_answer({"error": "The list of files could not be read."}, 503)
+
+
+def _files_answer(body, code=200):
+    response = jsonify(body)
+    response.headers["Cache-Control"] = "no-store, private"
+    return response, code
+
+
+def _listed_files():
     delivery = getattr(_cos_files, "turn_delivery", None)
     rows = []
     if os.getenv("MINIMOI_COS_FLOW") == "1":
@@ -2881,9 +2900,7 @@ def ui_files():
         rows = rows + turn_files.listing(_cos_files, _history, request, bindings=_bindings)
     else:
         rows = rows + list(_cos_files.listing())
-    response = jsonify(files=rows, available=True)
-    response.headers["Cache-Control"] = "no-store, private"
-    return response
+    return rows
 
 
 @app.route("/ui/files/<path:rel>")

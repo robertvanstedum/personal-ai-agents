@@ -1123,7 +1123,7 @@ async function loadCosFiles() {
   const note = text => { list.textContent = ''; const li = document.createElement('li'); li.className = 'muted'; li.textContent = text; list.appendChild(li); };
   try {
     const cid = window.cosHistory?.conversationId || '';
-    const d = await fetch(UI_BASE + 'files?conversation_id=' + encodeURIComponent(cid)).then(r => r.json());
+    const d = await fetch(UI_BASE + 'files?conversation_id=' + encodeURIComponent(cid)).then(r => { if (!r.ok) throw new Error('files list'); return r.json(); });
     if (cid !== (window.cosHistory?.conversationId || '')) return;
     delete list.dataset.failed;
     if (!d.available) return note('Not available here yet.');

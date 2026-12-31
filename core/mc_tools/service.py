@@ -50,7 +50,7 @@ _SPACED = re.compile(r"(?<![A-Za-z])(?:[A-Za-z][\s.\-_'*]+){2,}[A-Za-z](?![A-Za-
 # §2, §5): on prod MC may only offer these as a standard change Robert pre-approved, each use logged on its ticket.
 PROD_CHANGE_KINDS = {"guest_reject": "production data change", "access_invite": "production access change"}
 _CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # no 0/O or 1/I/L: Robert types it back
-AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}
+AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok", "grok-build": "Grok Build"}
 ASK_FOLLOW_UP = ("Pickup and each report come back into this conversation on their own. minimoi_agent_status and minimoi_agent_watch "
                  "are for minimoi_agent_contact requests and refuse these ids; that says nothing about this request.")
 _NOT_TEXT = frozenset({"revision", "sha256", "note", "conversation", "via", "kind", "by", "at", "status"})
@@ -94,7 +94,8 @@ def _request_id_for(seed):
 
 SEARCH_STOP = frozenset({"this", "that", "with", "have", "want", "would", "could", "should", "about", "from", "they", "them", "there", "then", "what", "when", "where", "which", "will", "your", "just", "like", "some", "more", "need", "make"})
 BUILD_LOG_EXCERPT = 1500                                     # the display excerpt; his whole message is kept on the item
-ASK_AGENTS = ("claude-code", "codex", "grok")                # minimoi_agent_ask: who can be asked; "all" is the three
+ASK_AGENTS = ("claude-code", "codex", "grok")                # "all" stays the three
+ASK_NAMED = ASK_AGENTS + ("grok-build",)                    # named asks may include Grok Build
 REFUSED_WORDS = {
     "tool_refused": "MiniMoi refused that safely. Nothing was done.",
     "agent_requests_off": "Asking the agents is switched off here, so nothing was recorded or sent.",
@@ -1840,7 +1841,7 @@ class ToolService:
             return refused("tool_unavailable")
         if "all" in args["to"] and len(args["to"]) > 1:
             return refused("tool_argument_invalid")
-        to = list(ASK_AGENTS) if args["to"] == ["all"] else [a for a in ASK_AGENTS if a in args["to"]]
+        to = list(ASK_AGENTS) if args["to"] == ["all"] else [a for a in ASK_NAMED if a in args["to"]]
         with self._tx() as conn:
             b = self._bind(conn, caller)
         whole, refusal = self._owner_words(b)
@@ -2014,7 +2015,7 @@ class ToolService:
         refusal = refusal or self._kept_here(note, "nothing was sent to anyone")
         if refusal:
             return refusal
-        targets = [a for a in ASK_AGENTS if a in args.get("to", ())]
+        targets = [a for a in ASK_NAMED if a in args.get("to", ())]
         words = args.get("text", "")
         work = {"request_kind": "work"} if args.get("kind") == "work" else {}
         canonical = {"thread": ref, **work, "to": targets, "text": hashlib.sha256(words.encode("utf-8")).hexdigest(),

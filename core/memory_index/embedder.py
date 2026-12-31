@@ -15,8 +15,9 @@ exactly ``PIN_DIGEST_FULL``, and once per process per server a **known-answer pr
 the reference vector made on the workstation's pinned model (``embedder_probe.json``). A server that names the right digest but
 serves other weights or another quantization is refused (``PinMismatch``).
 
-Batches: ``BATCH`` (16) texts per request on the workstation, ``SERVER_BATCH`` (8) on the server's CPU embedder; one request may take
-``request_timeout(batch)`` = max(120 s, 20 s x batch).
+Batches: ``BATCH`` (16) texts per request on the workstation, ``SERVER_BATCH`` (1) on the server's CPU embedder; one request may take
+``request_timeout(batch)`` = max(120 s, 20 s x batch). The server's embedder answers one request at a time, and people search while it
+indexes: a question waits for the whole request in front of it, so an index run there sends one text per request (issues 979, 1027).
 
 ``release`` unloads the model (``keep_alive=0``) unless ``MOI_OLLAMA_IDLE_KEEP_ALIVE`` says how long to keep it: the shared
 workstation unloads at once; the server's dedicated embedder keeps it loaded between queries.
@@ -46,7 +47,9 @@ DIMS = 768
 DOC_PREFIX, QUERY_PREFIX = "search_document: ", "search_query: "
 DEFAULT_URL = "http://127.0.0.1:11434"
 BATCH = 16                        # small batches: the Mac is 8 GB and shared
-SERVER_BATCH = 8                  # the server's CPU embedder (1.5 CPUs): 8 long texts stay well inside one request's timeout (#660)
+# The server's CPU embedder serves one request at a time, so this is how many texts a question can wait behind. With 8, a request
+# took 44 s (median; 90 s at most) and every question asked during an index run gave up at its 8 s and lost its meaning half.
+SERVER_BATCH = 1
 TIMEOUT_FLOOR_S, TIMEOUT_PER_TEXT_S = 120.0, 20.0     # one request's timeout: max(floor, per text x batch)
 RUN_KEEP_ALIVE = "2m"             # keep the model loaded between batches of one run...
 # ...and unload it when the run ends (``release``), so the ~300 MB embedder is resident only while it works.
