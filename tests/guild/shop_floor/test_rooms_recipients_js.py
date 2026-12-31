@@ -328,3 +328,13 @@ def test_guildhall_reads_the_room_at_once_when_its_tab_shows_again():
     from pathlib import Path
     js = (Path(__file__).resolve().parents[3] / "minimoi_portal/guild_ui/static/js/rooms.js").read_text()
     assert "document.addEventListener('visibilitychange', () => { if (!document.hidden && current && !signedOut) loadRoom(current); });" in js
+
+
+def test_agents_waited_for_never_push_the_talk_off_the_page():
+    """31 December: rows for agents that had not answered filled the meeting, and the owner could not write (P3-14).
+    Measured with seven rows at 1280 by 720: 30 pixels of conversation before the limit, 199 with it."""
+    import re
+    from pathlib import Path
+    css = (Path(__file__).resolve().parents[3] / "minimoi_portal/guild_ui/static/css/rooms.css").read_text()
+    rule = re.search(r"^\.rm-turns \{([^}]*)\}", css, re.M).group(1)
+    assert "max-height: 25dvh" in rule and "overflow-y: auto" in rule

@@ -94,7 +94,9 @@ body.gu[data-page="rooms"] .mc-pill, body.gu[data-page="rooms"] .mc-phone-bar { 
 .rm-stop { color: var(--gu-mark-blocker-ink); border-color: var(--gu-mark-blocker-ink); background: transparent; }
 .rm-act { margin: var(--gu-s2) var(--gu-s4) 0; display: flex; flex-wrap: wrap; gap: 6px var(--gu-s2); align-items: center; font-size: var(--gu-size-sm); }
 .rm-act input { flex: 1 1 220px; min-width: 0; font: inherit; min-height: 32px; padding: 3px 8px; border: 1px solid var(--gu-border-strong); border-radius: var(--gu-radius); }
-.rm-turns { flex: none; margin: 0 var(--gu-s4) 6px; display: flex; flex-direction: column; gap: 4px; }
+/* However many agents are waited for, these rows scroll in a quarter of the window: the talk and the box to write in stay. */
+.rm-turns { flex: none; margin: 0 var(--gu-s4) 6px; display: flex; flex-direction: column; gap: 4px; max-height: 25dvh; overflow-y: auto; overscroll-behavior: contain; }
+.rm-turns > * { flex: none; }
 .rm-turn { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; padding: 6px 10px; border-radius: var(--gu-radius); background: var(--gu-surface); border: 1px solid var(--gu-border); font-size: var(--gu-size-sm); }
 .rm-turn[data-state="failed"], .rm-turn[data-state="uncertain"], .rm-turn[data-state="expired"] { border-color: var(--gu-mark-blocker-ink); }
 .rm-turn[data-state="note"] { background: var(--gu-banner-bg); color: var(--gu-banner-ink); }
