@@ -33,7 +33,7 @@ def test_mc_continues_only_with_exact_unused_receipt(monkeypatch, receipt, prepa
     monkeypatch.setattr(mc, "uuid4", lambda: SimpleNamespace(hex=NONCE))
     backend = OpenClawMasterCraftsman("http://relay/v1", "synthetic-token")
     posts, transitions = [], []
-    def stream(payload, headers, cancel):
+    def stream(payload, headers, cancel, wait_s=None):
         posts.append(json.loads(payload))
         if len(posts) == 1:
             yield RunStarted(RUN)
@@ -108,7 +108,7 @@ def test_cos_continuation_keeps_binding_until_deep_finishes(monkeypatch, prepare
 def test_mc_explicit_depth_instruction_only_on_deep(monkeypatch, kind):
     backend = OpenClawMasterCraftsman("http://relay/v1", "synthetic-token")
     posts = []
-    def stream(payload, headers, cancel):
+    def stream(payload, headers, cancel, wait_s=None):
         posts.append(json.loads(payload))
         yield Delta("Answer")
         yield Finish("stop")
@@ -144,7 +144,7 @@ def test_mc_phrase_only_quick_turn_still_fails_over(monkeypatch):
     from minimoi_portal.guild_ui.mc.stream import Switched
     backend = OpenClawMasterCraftsman("http://relay/v1", "synthetic-token")
     posts = []
-    def stream(payload, headers, cancel):
+    def stream(payload, headers, cancel, wait_s=None):
         posts.append(headers.get("X-MC-Route"))
         if len(posts) == 1:
             yield Failure("rate_limited", plan_signal="rate_limit", tools="none")
@@ -175,7 +175,7 @@ def test_mc_light_turn_goes_out_on_the_light_route_with_no_closer_look_line(monk
     route = for_owner_turn(load_catalogue(template), "mc-conversation", {}, "Good morning!", attached=False)
     backend = OpenClawMasterCraftsman("http://relay/v1", "synthetic-token")
     posts = []
-    def stream(payload, headers, cancel):
+    def stream(payload, headers, cancel, wait_s=None):
         posts.append((headers.get("X-MC-Route"), json.loads(payload)))
         if len(posts) == 1:
             yield Failure("rate_limited", plan_signal="rate_limit", tools="none")
