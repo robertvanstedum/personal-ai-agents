@@ -579,23 +579,10 @@ def subject_missing(words, earlier) -> bool:
                    for n in earlier or ())
 
 
-CONTEXT_EXCHANGES = 3      # as a hand-over from CoS to MC: the last three exchanges, whole, newest kept first
-
-
-def carried_context(words, earlier):
-    """Pillar 3 finding F1 (owner's decision, 30 Dec): an ask whose words lean on what was said before ("confirm it",
-    "what do you think about this") takes the subject with it without his having to point. The last exchanges kept on
-    the record of this conversation go beside his words, each labelled with its true author and marked as quoted
-    material. Never: a message he said to keep here, the reply to it, a message that was itself only an order to send
-    something, a platform line. A private question is never on the record, so it cannot be taken. Only the newest item
-    may be cut, visibly; an older one that does not fit stays out whole. None when his words stand alone or nothing is
-    on record: the ask then goes as his words only, and the receipt says so."""
+def _on_record(earlier):
+    """[(note, text)] of his messages and the agents' replies that may travel, oldest first. Never: a message he said to
+    keep here, the reply to it, a message that was itself only an order to send something, a platform line."""
     from core.mc_tools.keep_here import says_keep_here
-    if not isinstance(words, str):
-        return None
-    leans = owner_referent.leans_on(words, to_partner=False)
-    if not (_STANDS_FOR_EARLIER_OTHER.search(words) or (leans and (_STANDS_FOR_EARLIER.search(words) or leans == {"owner"}))):
-        return None
     usable, kept_back = [], False
     for note in earlier or ():
         if not isinstance(note, dict) or note.get("author_kind") not in ("owner", "agent"):
@@ -610,11 +597,80 @@ def carried_context(words, earlier):
         elif kept_back or says_keep_here(text):
             continue
         usable.append((note, text))
+    return usable
+
+
+def _said_by(note) -> str:
+    return ("Robert's message" if note["author_kind"] == "owner" else f"{note.get('author_label') or 'An agent'}'s reply"
+            ) + owner_referent.time_label(note.get("created_at"))
+
+
+def set_missing(phrase) -> str:
+    return (f'Not sent. "{phrase}" points at something said before, and no one earlier message in this conversation clearly holds '
+            "it, so the agent would get a request without its content. Nothing was put to any agent. The content has to be in the "
+            "message itself: write it out, or paste it, right after the agent's name.")
+
+
+_AGENT_NAME = re.compile(r"\b(?:claude|codex|grok)\b", re.I)
+_SPELLED_OUT = re.compile(r"[.:;\n]\s*(?:the\s+)?(?:first(?:ly)?|one)\b|\bnamely\b|\b(?:erstens|primeiro|primeira)\b", re.I)
+SET_TOO_LONG = ("Not sent. The earlier message those words point at is too long to go whole with the request. Nothing was put to any "
+                "agent. The items have to be written out in the message itself, or saved as a file and sent.")
+
+
+def written_out(words, earlier, said=None):
+    """Issue 756: an ask that counts or points at a set ("pass all 3 issues") carries the message that holds that set, whole
+    and quoted. Returns (the text to send, None), or (None, plain refusal) when the record does not make it certain: a
+    hand-off never goes without its content. Words that point at no set come back unchanged. ``said`` is his whole message
+    where ``words`` is only a part of it: what he wrote before naming the agent is then the content.
+
+    Certain means: the last exchange holds a list of that size, or exactly one earlier message does. With no number, the
+    last exchange is what "these" means. What he spelled out in this same message is content too, and then his words go."""
+    reference = owner_referent.set_reference(words)
+    if reference is None:
+        return words, None
+    if _SPELLED_OUT.search(words):
+        return words, None
+    said = said or words
+    agent = _AGENT_NAME.search(said)
+    before = re.split(r"[.!?;:\n]", said[:agent.start()])[:-1] if agent else []
+    told_before = len(" ".join(before).split()) >= 6 or owner_referent.list_sizes(said)
+    if told_before:
+        words = said                               # a card's words start after the agent's name: take what he said before it along
+    phrase, count = reference
+    usable = _on_record(earlier)
+    holds = [item for item in usable if (count in owner_referent.list_sizes(item[1]) if count else owner_referent.list_sizes(item[1]))]
+    last = [item for item in holds if item in usable[-2:]]
+    if not last and not told_before:
+        last = usable[-2:] if count is None else holds if len(holds) == 1 else []
+    if not last and told_before:
+        return words, None
+    if not last:
+        return None, set_missing(phrase)
+    labels = [_said_by(note) for note, _ in last]
+    text = f"{words}\n\n" + "\n\n".join(f"{owner_referent.ATTACH_PREFACE}{label}\n\n{body}" for label, (_, body) in zip(labels, last))
+    return (None, SET_TOO_LONG) if len(text) > ar.ACTION_MAX else (Carried(text, labels), None)
+
+
+CONTEXT_EXCHANGES = 3      # as a hand-over from CoS to MC: the last three exchanges, whole, newest kept first
+
+
+def carried_context(words, earlier):
+    """Pillar 3 finding F1 (owner's decision, 30 Dec): an ask whose words lean on what was said before ("confirm it",
+    "what do you think about this") takes the subject with it without his having to point. The last exchanges kept on
+    the record of this conversation go beside his words, each labelled with its true author and marked as quoted
+    material. Never: a message he said to keep here, the reply to it, a message that was itself only an order to send
+    something, a platform line. A private question is never on the record, so it cannot be taken. Only the newest item
+    may be cut, visibly; an older one that does not fit stays out whole. None when his words stand alone or nothing is
+    on record: the ask then goes as his words only, and the receipt says so."""
+    if not isinstance(words, str):
+        return None
+    leans = owner_referent.leans_on(words, to_partner=False)
+    if not (_STANDS_FOR_EARLIER_OTHER.search(words) or (leans and (_STANDS_FOR_EARLIER.search(words) or leans == {"owner"}))):
+        return None
     room, picked, owners = ar.ACTION_MAX - len(words) - 2, [], 0
-    for note, text in reversed(usable):
+    for note, text in reversed(_on_record(earlier)):
         own = note["author_kind"] == "owner"
-        label = ("Robert's message" if own else f"{note.get('author_label') or 'An agent'}'s reply") + owner_referent.time_label(
-            note.get("created_at"))
+        label = _said_by(note)
         need = len(owner_referent.ATTACH_PREFACE) + len(label) + 2 + len(text)
         if room < 200 or (picked and need > room):
             break

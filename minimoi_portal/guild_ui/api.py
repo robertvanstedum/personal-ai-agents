@@ -1037,6 +1037,11 @@ def _send_card_reply(found, svc, text):
     if (page != "voice" and len(drafts) == len(recipients)
             and agent_ask.owner_ask_proposal(text, {"to": recipients}, ())[0] is not None):
         return None
+    from .send_cards import completed
+    drafts, missing = completed(drafts, earlier, text)
+    if missing:                                    # a card never stands for content it does not show (issue 756)
+        result = {"reply": missing, "operation": {"type": "send_card", "state": "refused"}}
+        return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
     issued = store.issue(conv["id"], drafts)
     from core.mc_tools import card_reads
     offers = ""

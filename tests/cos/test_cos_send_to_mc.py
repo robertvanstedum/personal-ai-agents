@@ -1131,7 +1131,7 @@ def _sent(rig):
     return json.loads(rig.posts[-1])
 
 
-@pytest.mark.parametrize("text", [DO_IT, EVALUATE, WHAT_I_ASKED, BY_NAME])
+@pytest.mark.parametrize("text", [DO_IT, EVALUATE, WHAT_I_ASKED, BY_NAME, "Tell MC to pass all 3 issues to Codex"])
 def test_his_whole_message_and_the_exchange_it_leans_on_reach_mc(rig, text):
     rig.turn(POST, tid="1", reply=VIEW)
     out = rig.send(text)

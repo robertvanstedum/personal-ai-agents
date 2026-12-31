@@ -29,6 +29,27 @@ _OWN_EARLIER = re.compile(r"\bwhat\s+i(?:['\u2019]ve)?\s+(?:(?:have|had|just|alr
                           r"|\bmy\s+(?:(?:own|last|previous|earlier|first|original|latest)\s+)*(?:questions?|messages?|requests?)\b", re.I)
 _PARTNERS = re.compile(r"\byour\s+(?:(?:own|last|previous|earlier|latest)\s+)*(?:answer|reply|response|message|opinion|view|take|thoughts?|"
                        r"assessment|analysis|point\s+of\s+view)\b|\bwhat\s+you\s+(?:just\s+)?(?:said|wrote|think)\b", re.I)
+# A set he counts or points at without saying what is in it: "all 3 issues", "these points", "the two bugs above" (issue 756).
+# "All 3 issues in PR 12" and "these issues: ..." say it themselves, so a word that goes on to describe the set ends the match.
+_NUMBER = r"(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)"
+_NUMBERS = {w: n for n, w in enumerate("two three four five six seven eight nine ten".split(), 2)}
+_THINGS = (r"(?:issues|problems|points|items|questions|findings|bugs|defects|things|topics|tasks|steps|comments|requests|"
+           r"suggestions|ideas|changes|fixes|corrections|errors)")
+_SET = re.compile(r"\b(?:all\s+(?:of\s+)?(?:(?:the|these|those|my|your)\s+)?(?P<n1>" + _NUMBER + r")(?:\s+of\s+(?:them|these|those)|\s+" + _THINGS + r")"
+                  r"|all\s+(?:of\s+)?(?:these|those)\s+" + _THINGS + r"|both\s+(?:of\s+(?:the|these|those)\s+)?(?P<both>" + _THINGS + r")"
+                  r"|(?:these|those)\s+(?:(?P<n2>" + _NUMBER + r")\s+)?" + _THINGS
+                  + r"|(?:the|my|your)\s+(?P<n3>" + _NUMBER + r")\s+" + _THINGS + r"|the\s+" + _THINGS + r"(?=\s+above\b))"
+                  r"(?:\s+above)?(?=\s*(?:[.,;!?)]|$)|\s+(?:and|or|then|now|please|today|first|again|over|along|one\s+by\s+one|"
+                  r"before|after|as\s+well|too|to\s+(?:mc|master\s+craftsman|claude|codex|grok|him|her|it|them))\b)", re.I)
+# The same in German and Portuguese: he mixes them into an ask ("Frag Codex nach allen 3 Punkten", "esses 3 pontos").
+_SET_OTHER = re.compile(r"\b(?:alle[nr]?\s+(?P<n1>\d{1,2}|zwei|drei|vier|fünf|sechs)|diese[nr]?(?:\s+(?P<n2>\d{1,2}|zwei|drei|vier|fünf|sechs))?)\s+"
+                        r"(?:Punkte|Probleme|Fragen|Fehler|Themen|Aufgaben|Sachen)n?(?=\s*(?:[.,;!?)]|$)|\s+(?:und|oder|bitte|an|jetzt|weiter)\b)"
+                        r"|\b(?:tod[oa]s\s+[oa]s\s+(?P<n3>\d{1,2}|dois|duas|três|quatro|cinco|seis)|(?:est|ess)[ea]s(?:\s+(?P<n4>\d{1,2}|dois|duas|três|quatro|cinco|seis))?)\s+"
+                        r"(?:pontos|problemas|perguntas|questões|erros|temas|tarefas|coisas)(?=\s*(?:[.,;!?)]|$)|\s+(?:e|ou|agora|por\s+favor)\b)", re.I)
+_NUMBERS.update(zwei=2, drei=3, vier=4, fünf=5, sechs=6, dois=2, duas=2, três=3, quatro=4, cinco=5, seis=6)
+_NUMBERED = re.compile(r"(?:^|(?<=\s))\(?(\d{1,2})[.)]\s+(?=\S)")
+_BULLET = re.compile(r"(?m)^(?:[-*\u2022])\s+\S")
+
 # A request that names no subject: "too for a technical evaluation?", "to take a look", "what he thinks".
 _NO_SUBJECT = re.compile(
     r"\W*(?:(?:to|and|too|also|please|just)\W+)*(?:"
@@ -49,6 +70,31 @@ def pointer_inside(words) -> str | None:
     return (found.group("p") or found.group("q")) if found else None
 
 
+def set_reference(words):
+    """(the phrase, how many or None) when the words count or point at a set of things said earlier without saying them;
+    None when they stand alone, or carry the list themselves."""
+    found = (_SET.search(words) or _SET_OTHER.search(words)) if isinstance(words, str) else None
+    if found is None or list_sizes(words):
+        return None
+    named = found.groupdict()
+    number = next((named[k] for k in ("n1", "n2", "n3", "n4") if named.get(k)), None)
+    count = 2 if named.get("both") else None if number is None else _NUMBERS.get(number.lower()) or int(number)
+    return " ".join(found.group(0).split()), count
+
+
+def list_sizes(text) -> frozenset:
+    """How many items each list in a message has (numbered 1, 2, 3 ..., or bulleted at the margin); empty when it has none."""
+    sizes, run = set(), 0
+    for number in [int(m[1]) for m in _NUMBERED.finditer(str(text or ""))] + [1]:
+        if number == run + 1:
+            run = number
+        elif number == 1:
+            sizes.add(run)
+            run = 1
+    sizes |= {run, len(_BULLET.findall(str(text or "")))}
+    return frozenset(n for n in sizes if n >= 2)
+
+
 def author_hint(phrase) -> str | None:
     """Whose message the phrase names: "agent" ("your answer"), "owner" ("my last message"), or None (the latest of either)."""
     low = " ".join(str(phrase or "").casefold().split())
@@ -67,7 +113,7 @@ def leans_on(words, visible=None, *, to_partner=True) -> frozenset:
     the partner whose chat this is. A hint about what to quote beside his words, never permission to send."""
     words = words if isinstance(words, str) else ""
     text = words if visible is None else visible
-    if _LEANS.search(text) or (to_partner and _PARTNERS.search(text)) or (words.strip() and _NO_SUBJECT.fullmatch(words)):
+    if _LEANS.search(text) or set_reference(text) or (to_partner and _PARTNERS.search(text)) or (words.strip() and _NO_SUBJECT.fullmatch(words)):
         return frozenset(("owner", "agent"))
     return frozenset(("owner",)) if _OWN_EARLIER.search(text) else frozenset()
 
