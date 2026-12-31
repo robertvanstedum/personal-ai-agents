@@ -99,3 +99,11 @@ def test_a_slow_permission_does_not_throw_away_what_was_looked_up():
     assert run(always, records)["state"] == "stale" and len(always.seen) == 5                 # then the worker decides
     gone = Runner({**late, "state": "cancel_requested"})
     assert run(gone, Records("VIEW"))["state"] == "cancel_requested" and len(gone.seen) == 1
+
+
+def test_a_planning_file_is_opened_by_its_path_or_reference():
+    path, ref = "initiatives/INIT-1/handoff.md", "wf1-" + "a" * 24
+    assert lookup('LOOKUP {"open": "%s", "offset": 8000}' % path) == {"op": "open", "number": path, "offset": 8000}
+    assert lookup('LOOKUP {"open": "%s"}' % ref)["number"] == ref
+    with pytest.raises(ValueError):
+        lookup('LOOKUP {"open": "handoff"}')

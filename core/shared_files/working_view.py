@@ -278,6 +278,25 @@ class WorkingView:
             raise ValueError
         return self._on_one_index(lambda index: self._open(index, reference.strip(), offset, length))
 
+    def whole(self, reference) -> dict:
+        """As open(), with the whole text at once, for a reader that must see all of a file before it may show any."""
+        if type(reference) is not str or not reference.strip() or len(reference) > 400:
+            raise ValueError
+        return self._on_one_index(lambda index: self._open(index, reference.strip(), 0, 64 * 1024 * 1024))
+
+    def several(self, references) -> dict:
+        """whole() for a few files on one index, by reference: loading the index once for each took 0.3 s a file. One that is not
+        current or has no readable text is left out."""
+        def read(index):
+            out = {}
+            for reference in references:
+                try:
+                    out[reference] = self._open(index, reference, 0, 64 * 1024 * 1024)
+                except NotCurrent:
+                    pass
+            return out
+        return self._on_one_index(read)
+
     def _open(self, index, wanted, offset, length):
         changed = False
         if _REF.match(wanted):

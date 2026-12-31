@@ -5,7 +5,7 @@
 Records decides, this door only asks it, with the caller's own work credential and nothing of the portal's: is this that agent's own
 running turn, and who is in the room. The answer names the agent; the caller never does. Only with the owner's own team in the room
 (core/room_scope.py) is anything read, asked again for every look-up, so it ends when a guest joins. Read only. A browser gets nothing.
-Off unless MINIMOI_MEETING_WORK=1. What was asked is logged by agent, kind and entry number, without its words.
+Off unless MINIMOI_MEETING_WORK=1; the planning files besides only with MINIMOI_MEETING_FILES=1. What was asked is logged by agent, kind and entry number, without its words.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from uuid import uuid4
 
 PATH = "/internal/meeting/v1/work"
 FLAG = "MINIMOI_MEETING_WORK"
+FILES_FLAG = "MINIMOI_MEETING_FILES"
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 TOKEN = re.compile(r"Bearer [A-Za-z0-9_-]{32,256}")
 BODY_MAX = 20_000
@@ -47,16 +48,31 @@ def admitted(records, body, principal="robert") -> dict:
     return turn
 
 
-def answer(record, turn, body) -> str:
+def planning_files(environ, principal="robert"):
+    """The planning files for this meeting, or None while they are not switched on for builders or not on this host."""
+    if environ.get(FILES_FLAG) != "1":
+        return None
+    from core.occurrences.meeting_files import Files
+    from core.shared_files import host_working
+    try:
+        return Files(host_working.working(environ), principal)
+    except PermissionError:
+        print("meeting work: planning files are on for builders but not set up on this host", flush=True)
+        return None
+
+
+def answer(record, turn, body, files=None) -> str:
     from core.occurrences import meeting
     op = body.get("op")
     try:
         if op == "view":
+            if files is not None:
+                files.warm()
             return meeting.view(record, turn["addressee"], (turn.get("trigger") or {}).get("text") or "")
         if op == "find":
-            return meeting.find(record, body.get("words"), body.get("offset", 0))
+            return meeting.find(record, body.get("words"), body.get("offset", 0), files=files)
         if op == "open":
-            return meeting.entry(record, body.get("number"), body.get("offset", 0))
+            return meeting.entry(record, body.get("number"), body.get("offset", 0), files=files)
     except ValueError:
         pass
     raise Refused(400, "invalid_request")
@@ -93,7 +109,7 @@ def attach(app, environ, *, records_for=None, open_record=None) -> bool:
             return said(400, error="invalid_request")
         try:
             turn = admitted(records_for(auth[7:]), body)
-            text = answer(open_record(), turn, body)
+            text = answer(open_record(), turn, body, planning_files(environ))
         except Refused as no:
             print(f"meeting work: refused {no.code}", flush=True)
             return said(no.status, error=no.code)
@@ -101,7 +117,7 @@ def attach(app, environ, *, records_for=None, open_record=None) -> bool:
             _log.warning("meeting work: not read (%s)", type(exc).__name__)
             return said(503, error="not_readable")
         # Printed, because the portal's log takes only warnings from a logger.
-        print(f"meeting work: {turn['addressee']} {body['op']}" + (f" o-{body['number']}" if body["op"] == "open" else ""), flush=True)
+        print(f"meeting work: {turn['addressee']} {body['op']}" + (f" {str(body['number'])[:160]!r}" if body["op"] == "open" else ""), flush=True)
         return said(200, text=text)
     app.add_url_rule(PATH, "meeting_work", meeting_work, methods=["POST"])
     return True
