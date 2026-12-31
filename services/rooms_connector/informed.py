@@ -23,6 +23,9 @@ SPEND_S = 120                          # no new look-up after this long: the own
 ASK = re.compile(r"^[ \t`*>]*LOOKUP[ \t]*:?[ \t]*(\{.*\})[ \t`*]*$", re.M)
 GUIDE = """
 
+You are called only for a message that was put to you, so answer it yourself: never say that it was meant for someone else, even when the \
+transcript shows the same question put to another member.
+
 What you know of the ongoing work. The meeting's subject and the message come first; the ongoing work is background, for when the talk turns to it. \
 Below the transcript is a short view of it. What it says you did, you did in your own build sessions: speak of it as your own work, with its time. \
 About what was done, decided or is going on, say only what the view, a look-up or this meeting shows, never a guess, and tell a report from \

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.occurrences import meeting_files as F
-from core.occurrences.meeting_files import CLOSED, GAP, SLOW, Files
+from core.occurrences.meeting_files import CLOSED, GAP, Files
 from minimoi_portal.guild_ui import meeting_work
 from tests.shared_files.test_working_files import env_for, run, view, world  # noqa: F401  (world is a fixture)
 
@@ -36,7 +36,7 @@ def test_career_files_and_files_full_of_it_stay_closed_and_unnamed(files):
     assert "INIT-2026-0003" not in found
     for name in ("career-review-zebra.md", "notes_career_zebra.md", "people.md"):
         assert files.open("initiatives/INIT-2026-0003-x/" + name) == CLOSED
-    assert "none that you may read" in files.find(["giraffe"])          # it stands only in a private line: the name is not given either
+    assert "none found" in files.find(["giraffe"])          # it stands only in a private line: the name is not given either
 
 
 def test_the_excerpt_is_where_the_words_meet_last():
@@ -56,40 +56,40 @@ def test_withdrawing_it_from_one_partner_ends_it_for_builders(files):
         assert "not open to you now" in files.find(["zebra"]) and "not open to you now" in files.open(PLAN)
 
 
-def test_a_slow_search_is_unknown_not_nothing_and_goes_on(files):
-    hold, done = threading.Event(), threading.Event()
-    real = files.working.view.find
-
-    def slow(*a):
-        hold.wait(5)
-        try:
-            return real(*a)
-        finally:
-            done.set()
-    files.working.view.find, files.wait_s = slow, 0.05
-    assert files.find(["zebra"]) == SLOW
-    assert files.find(["zebra"]) == SLOW                                # waits for the one that runs, starts no second reading
-    hold.set()
-    assert done.wait(5)
-    files.wait_s = 5
-    assert PLAN in files.find(["zebra"])
+def test_a_search_answers_in_time_and_says_how_far_it_came(files, monkeypatch):
+    files.look_s = -1                                                     # no time for any text: names only, and said so
+    by_name = files.find(["cube", "plan"])
+    assert PLAN in by_name and "only the newest 0 of" in by_name
+    assert "what the older ones hold is unknown" in files.find(["drill"])
+    files.look_s = 5
+    assert PLAN in files.find(["drill"]) and "unknown" not in files.find(["drill"])
+    files.working.view.look = lambda *a: 1 / 0
+    assert "unknown, not nothing" in files.find(["drill"])
 
 
-def test_warming_reads_once_and_not_without_the_right(files, monkeypatch):
-    read = threading.Event()
+def test_most_of_the_words_are_enough_and_the_best_comes_first(files):
+    found = files.find(["cube", "zebra", "guests"])
+    assert PLAN in found and "none found" in files.find(["zebra", "guests", "lions"])
+
+
+def test_reading_ahead_happens_once_and_not_without_the_right(files, monkeypatch):
     calls = []
-    files.working.view.find = lambda *a: (calls.append(a), read.set())
-    monkeypatch.setattr(F, "_searched", [float("-inf")])
-    files.working.allowed = lambda *a: False
-    files.warm()
-    assert not read.wait(0.2)
-    files.working.allowed = lambda *a: True
-    files.warm()
-    assert read.wait(5)
-    with F._ONE:
-        pass
-    files.warm()
-    assert len(calls) == 1
+    files.working.view.look = lambda *a: calls.append(a) or {"read": 1, "texts": 1}
+    monkeypatch.setattr(F, "_warmed", [float("-inf")])
+    for allowed, seen in ((False, 0), (True, 1), (True, 1)):
+        files.working.allowed = lambda *a, allowed=allowed: allowed
+        files.warm()
+        for t in threading.enumerate():
+            if t.name == "meeting-files-warm":
+                t.join(5)
+        assert len(calls) == seen
+
+
+def test_a_long_file_opens_with_its_beginning_and_its_latest_part(world):  # noqa: F811
+    world[0].put(PLAN, "OLDEST " + "a" * (4 * F.PAGE) + " LATEST")
+    run(world)
+    text = Files(SimpleNamespace(view=view(world), allowed=lambda *a: True), "robert").open(PLAN)
+    assert "OLDEST" in text and text.endswith("LATEST") and "may be long out of date" in text and len(text) < F.PAGE + 600
 
 
 def test_long_files_come_in_parts(world):  # noqa: F811

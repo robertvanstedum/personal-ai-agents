@@ -1298,6 +1298,6 @@ With `MINIMOI_MEETING_FILES=1` in the portal they also search and open the plann
 | Planning only, from the verified copy, while both partners hold read on it | `test_withdrawing_it_from_one_partner_ends_it_for_builders`, `test_the_switch_and_the_register_decide` |
 | No path outside the copy | `test_nothing_outside_the_copy_and_no_made_up_name` |
 | Career and professional papers are never named or opened; private lines are left out and the gap is shown | `test_career_files_and_files_full_of_it_stay_closed_and_unnamed`, `test_a_file_is_found_and_opened_without_its_private_line` |
-| A slow search is unknown, never "nothing", and only one runs at a time | `test_a_slow_search_is_unknown_not_nothing_and_goes_on` |
+| A search answers in seconds and says how far it looked; the rest is unknown, never "nothing" | `test_a_search_answers_in_time_and_says_how_far_it_came` |
 
 Known gaps: the private words are a word list, a second fence and not a judgement; an entry or line worded otherwise would pass it. An instruction hidden in an entry is marked as data, which lowers the risk and does not remove it; the agent can only talk.

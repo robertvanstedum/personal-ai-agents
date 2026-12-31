@@ -2,10 +2,12 @@
 The first class needs a disposable PostgreSQL (MC_BINDING_TEST_DSN, an mc12_test_* database)."""
 import contextlib
 import io
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -86,6 +88,31 @@ class Known(PostgresFixture, unittest.TestCase):
         for bad in ("", None, "x"):
             with self.assertRaises(ValueError):
                 meeting.find(self.record, bad)
+
+    def test_the_planning_files_come_with_the_record_and_never_hold_it_up(self):
+        no = self.put("codex", "the zebra step")
+        named = self.put("", "", source="file", name="initiatives/INIT-1/zebra.md")
+
+        class Files:
+            wait = 0
+
+            def find(self, words):
+                time.sleep(self.wait)
+                return "FILES " + " ".join(words)
+
+            def open(self, path, offset):
+                return f"OPENED {path} {offset}"
+        files = Files()
+        text = meeting.find(self.record, "zebra step", now=NOW, files=files)
+        self.assertIn(f"o-{no}", text)
+        self.assertIn("FILES zebra step", text)
+        self.assertIn("FILES giraffe", meeting.find(self.record, "giraffe", now=NOW, files=files))
+        self.assertNotIn("FILES", meeting.find(self.record, "zebra", 6, now=NOW, files=files))
+        self.assertIn("OPENED initiatives/INIT-1/zebra.md 0", meeting.entry(self.record, named, now=NOW, files=files))
+        self.assertEqual("OPENED a/b.md 9", meeting.entry(self.record, "a/b.md", 9, files=files))
+        files.wait = 0.5
+        with mock.patch.object(meeting, "FILES_S", 0.05):
+            self.assertIn("unknown, not nothing", meeting.find(self.record, "zebra", now=NOW, files=files))
 
     def test_an_entry_is_read_whole_in_parts_and_nothing_is_marked(self):
         no = self.put("codex", "a" * meeting.PAGE + "THE END")
