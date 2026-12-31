@@ -28,13 +28,16 @@ def build(env=os.environ):
     # Refuse cross-profile URLs before reading credentials or creating ledgers.
     admit_runtime(env, kind="connector")
     teammate = env.get("ROOMS_TEAMMATE", "claude-code")
+    if teammate not in ("claude-code", "codex", "grok-build"):
+        raise ValueError("Invalid teammate")
     if env.get("ROOMS_MANAGED_LEDGER"):
         from services.rooms_connector.managed_runner import ManagedRunner
         secrets = Path(env.get("ROOMS_CONNECTOR_SECRETS", os.path.expanduser("~/minimoi-staging/secrets/rooms-connector")))
         state = Path(env.get("ROOMS_CONNECTOR_STATE", os.path.expanduser("~/minimoi-staging/data/rooms-managed/" + teammate)))
         url = env.get("RECORDS_URL", "http://127.0.0.1:18881")
         runner = ManagedRunner(env["ROOMS_MANAGED_LEDGER"], teammate)
-        work_token = "rooms-connector-codex.token" if teammate == "codex" else "rooms-connector-mac.token"
+        work_token = {"codex": "rooms-connector-codex.token", "grok-build": "rooms-connector-grok-build.token"}.get(
+            teammate, "rooms-connector-mac.token")
         runtime_name = "Managed " + teammate
     elif teammate == "codex":                     # R2 v0.4 §3.6: inside the rooms-codex container
         from services.rooms_connector.codex_runner import CodexRunner
@@ -45,6 +48,13 @@ def build(env=os.environ):
                              home=env.get("CODEX_HOME", "/codex-home"), state_dir=state,
                              turns_root=env.get("ROOMS_TURNS", "/turns"))
         work_token, runtime_name = "rooms-connector-codex.token", "Codex CLI"
+    elif teammate == "grok-build":
+        from services.rooms_connector.grok_build_runner import GrokBuildRunner
+        secrets = Path(env.get("ROOMS_CONNECTOR_SECRETS", os.path.expanduser("~/minimoi-staging/secrets/rooms-connector-grok-build")))
+        state = Path(env.get("ROOMS_CONNECTOR_STATE", os.path.expanduser("~/minimoi-staging/data/rooms-connector-grok-build")))
+        url = env.get("RECORDS_URL", "http://127.0.0.1:18881")
+        runner = GrokBuildRunner(cli=env.get("GROK_BUILD_CLI"), state_dir=state)
+        work_token, runtime_name = "rooms-connector-grok-build.token", "Grok Build"
     else:
         secrets = Path(env.get("ROOMS_CONNECTOR_SECRETS", os.path.expanduser("~/minimoi-staging/secrets/rooms-connector")))
         state = Path(env.get("ROOMS_CONNECTOR_STATE", os.path.expanduser("~/minimoi-staging/data/rooms-connector")))
@@ -78,7 +88,7 @@ def main():
         folder=Path(os.environ['ROOMS_MANAGED_LEDGER'])/'room-workers'
         folder.mkdir(mode=0o700,parents=True,exist_ok=True)
         teammate=os.environ.get('ROOMS_TEAMMATE','claude-code')
-        if teammate not in ('claude-code','codex'): raise ValueError('Invalid teammate')
+        if teammate not in ('claude-code','codex','grok-build'): raise ValueError('Invalid teammate')
         managed_lock=open(folder/(teammate+'.lock'),'a')
         fcntl.flock(managed_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     worker, state = build()

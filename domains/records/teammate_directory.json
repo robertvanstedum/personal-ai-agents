@@ -1,4 +1,5 @@
 {
   "mc": {"spoken_aliases": ["M.C.", "emcee"]},
-  "cos": {"spoken_aliases": ["Cos", "C.O.S.", "chief of staff"]}
+  "cos": {"spoken_aliases": ["Cos", "C.O.S.", "chief of staff"]},
+  "grok-build": {"spoken_aliases": ["Grok Build"]}
 }

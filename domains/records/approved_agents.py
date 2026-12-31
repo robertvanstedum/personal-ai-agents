@@ -9,8 +9,8 @@ import secrets
 from uuid import uuid4
 from domains.records.platform_access import PlatformAccess, AccessError, hashed, stamp
 
-AGENTS = {'cos': 'Chief of Staff', 'mc': 'Master Craftsman', 'claude-code': 'Claude Code', 'codex': 'Codex'}
-WORKSHOP_AGENTS = ('claude-code', 'codex')
+AGENTS = {'cos': 'Chief of Staff', 'mc': 'Master Craftsman', 'claude-code': 'Claude Code', 'codex': 'Codex', 'grok-build': 'Grok Build'}
+WORKSHOP_AGENTS = ('claude-code', 'codex', 'grok-build')
 OPERATIONS = ['read', 'post', 'receipt', 'upload', 'link', 'rsvp']
 
 
@@ -100,7 +100,7 @@ class ApprovedAgents:
     @staticmethod
     def validate(agent):
         if agent not in AGENTS:
-            raise AccessError('Choose CoS, MC, Claude Code or Codex', 422)
+            raise AccessError('Choose CoS, MC, Claude Code, Codex or Grok Build', 422)
 
     @staticmethod
     def audit(db, agent, generation, action, actor):
