@@ -232,6 +232,20 @@ def test_a_second_search_reads_no_file_again_and_still_follows_changes(world, mo
     assert set(working_view._SEARCHED._kept) <= kept                                          # a deleted file's text is let go
 
 
+def test_a_search_answered_by_names_alone_also_lets_a_deleted_file_s_text_go(world, monkeypatch):
+    s, root, now = world
+    run(world)
+    monkeypatch.setattr(working_view, "_SEARCHED", working_view._SearchText())
+    gone = next(f["sha256"] for f in load_index(root)["files"] if f["path"] == DRAFT)
+    view(world).find("autonomous work")
+    assert gone in working_view._SEARCHED._kept
+    s.delete(DRAFT)
+    now[0] += 60
+    run(world)
+    hits = view(world).find("overnight work spec", limit=1)["hits"]                           # one name fills the limit
+    assert [h["path"] for h in hits] == [NAMESAKE] and gone not in working_view._SEARCHED._kept
+
+
 def test_search_text_stays_within_its_limit_and_damaged_bytes_are_never_kept(world, monkeypatch):
     _, root, _ = world
     run(world)

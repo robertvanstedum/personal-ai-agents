@@ -39,7 +39,7 @@ class _SearchText:
 
     A search reads every text file of the workspace: about 7,900 files, 4 to 12 s of opening files each time (measured
     30 Dec 2026). A digest names its bytes for good, so what was verified once needs no second reading. Guarantees:
-    never more than ``limit`` compressed bytes; nothing kept for a file the last searched index no longer has; no text
+    never more than ``limit`` compressed bytes; nothing kept, after any search, for a file its index no longer has; no text
     leaves here except to be searched. ``open`` never uses it: it reads and checks the file every time.
     """
 
@@ -238,6 +238,7 @@ class WorkingView:
     def _find(self, index, query, limit):
         words = query.casefold().split()
         rows = sorted(index["files"], key=lambda r: (_written(r) or "", r["path"]), reverse=True)
+        _SEARCHED.keep_only({r.get("sha256") for r in rows})      # every search, also one answered by names alone
         named = [r for r in rows if r["ref"] == query.strip() or all(w in _haystack(r["path"]) for w in words)]
         hits = [self._hit(r, "name") for r in named[:limit]]
         total, skipped = len(named), 0
@@ -254,7 +255,6 @@ class WorkingView:
                     total += 1
                     if len(hits) < limit:
                         hits.append(self._hit(row, "text"))
-            _SEARCHED.keep_only({r.get("sha256") for r in rows})
         scope = ("Checked the working view of the %s workspace: %d files by name; text inside all but %d "
                  "(Word, PDF, large or other formats are found by name only). %d paths are not served."
                  % (index.get("workspace"), len(rows), skipped, index.get("excluded", 0)))
