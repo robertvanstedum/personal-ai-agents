@@ -451,6 +451,11 @@ export function createCapture({ send, clock = Date.now, onAnswer = () => {}, war
       const text = it && it.completed && typeof it.text === 'string' ? it.text.trim() : '';
       return text || null;
     },
+    // His turns up to the boundary that have words: [{i, completed}].
+    owners() {
+      return items.flatMap((it, i) => (it && it.speaker === 'user' && it.text.trim() && (boundary === null || i <= boundary)
+        ? [{ i, completed: it.completed }] : []));
+    },
     // The owner turn that completed last: {item: its capture id ("t" + its place), text: its words}, both from capture's own
     // record of that item, or null before he has said anything (review F2).
     owner() {
@@ -543,7 +548,11 @@ export function directVoice(d) {
   // marks them "Not acted on: say it again if you still want it". Each with why (Gate 1 n2, n3): overtaken (by his speech),
   // cut_short (the reply ended incomplete or failed, with no speech of his), never_started (no reply came for it) or closed
   // (the voice ended before its reply finished). The first reason the controller gives for an item stands.
+  // unconfirmed: a request still waiting for his yes when the voice ended.
   const notActed = new Map(), consulted = new Set();
+  const answered = new Set(), understood = new Set();   // capture ids whose decision came back, and those the server really heard
+  const savedFor = new Set();                           // capture ids already saved for his approval: nothing was lost
+  let unconfirmed = null;
   const WHY = { superseded: 'overtaken', never_started: 'never_started', closed: 'closed' };
   const done = new Promise((resolve) => { closed = resolve; });     // settles once End is sent and the thread is reloaded
   done.then(() => { settled = true; });
@@ -569,12 +578,21 @@ export function directVoice(d) {
   // ({id: why}).
   function unacted() {
     const out = [], why = {};
+    // The owner, 30 Dec 2026: always report it, even when nothing can be done any more. A request still waiting for his yes:
+    if (unconfirmed && !consulted.has(unconfirmed)) { out.push(unconfirmed); why[unconfirmed] = 'unconfirmed'; }
     for (const [item, reason] of notActed) {
       const at = typeof c?.placeOf === 'function' ? c.placeOf(item) : null;
       const id = Number.isInteger(at) ? `t${at}` : null;
-      // Robert, 7 Nov 2026: plain conversation is never "not acted on"; only a request that did not run (or a reply End cut off).
-      if (reason !== 'closed' && !kinds.has(id)) continue;
-      if (id && !consulted.has(id) && capture?.said(at) && !out.includes(id)) { out.push(id); if (reason) why[id] = reason; }
+      // The owner, 7 Nov 2026: plain conversation is never "not acted on"; only a request that did not run (or a reply End
+      // cut off). 30 Dec 2026: a turn cut off before the app knew what it was is named too, since it may be a request.
+      if (reason !== 'closed' && !kinds.has(id) && understood.has(id)) continue;
+      if (id && !consulted.has(id) && !savedFor.has(id) && capture?.said(at) && !out.includes(id)) { out.push(id); if (reason) why[id] = reason; }
+    }
+    // And words the end cut off: a sentence he had not finished, or one whose decision had not come back.
+    for (const { i, completed } of capture?.owners?.() || []) {
+      const id = `t${i}`;
+      if (out.includes(id) || consulted.has(id) || kinds.has(id) || (completed && (!direct.utterance_url || answered.has(id)))) continue;
+      out.push(id); why[id] = 'closed';
     }
     return { ids: out, why };
   }
@@ -823,6 +841,8 @@ export function directVoice(d) {
     let r = await postJson(at(direct.utterance_url), body, { timeoutMs: UTTERANCE_POST_MS });
     if (r.status === 0 || r.status >= 500) r = await postJson(at(direct.utterance_url), body, { timeoutMs: UTTERANCE_POST_MS });
     const x = r.status === 200 && DECIDED.includes(r.body.decision) ? { ...r.body } : { decision: 'chat', lost: true };
+    answered.add(`t${i}`);
+    if (!x.lost) understood.add(`t${i}`);
     answerCommit(i, x);
     return x;
   }
@@ -1058,6 +1078,7 @@ export function directVoice(d) {
       // Review N2: a new request or the end replacing an action that waited says that action was not done.
       clearWaiting(x.replaced && waiting && waiting.action_id === x.replaced && waiting.kind !== 'end' ? NOT_DONE_SCREEN : null);
       waiting = { action_id: x.action_id, kind: x.kind, item: x.owner_item_id, sha: x.text_sha256, timer: null };
+      if (x.saved) savedFor.add(x.owner_item_id);
       kinds.set(x.owner_item_id, x.kind);
     }
     if (x.kind === 'end') propose(true); else showWaiting();
@@ -1313,6 +1334,7 @@ export function directVoice(d) {
     if (finalized) return ending;
     finalized = true; connected = false;
     become('ended');
+    if (waiting && ['note', 'postit', 'consult'].includes(waiting.kind) && !savedFor.has(waiting.item) && !sent.has(waiting.action_id)) unconfirmed = waiting.item;
     stopTimers(); propose(false); ui.live(false);
     if (keepalive) {
       sendFinal(result?.turns);
