@@ -1,4 +1,5 @@
-"""What both partners do about a credential said in a Guildhall meeting.
+"""What both partners do about a credential said in a Guildhall meeting, and how they are told which shared files a turn
+does not carry (``files_not_passed``, at the end).
 
 The owner decides what is discussed; nothing here filters a topic. A credential is the one thing that has no place in
 a meeting. The partner who answers says so (``CREDENTIAL_LINE``, in every meeting prompt), and the platform removes a
@@ -42,3 +43,18 @@ def without_credentials(reply, *heard):
     for value in sorted(_worded(reply).union(*(_worded(h) for h in heard)), key=len, reverse=True):
         out = out.replace(value, REMOVED)
     return _shaped(out)
+
+
+FILES_PER_TURN = 5          # both partners; the most recently shared go first
+
+
+def files_not_passed(names, why: str) -> str:
+    """One platform line for a partner: which files shared in the meeting are not in this turn, and why (issue 791).
+    ``why`` completes "N file(s) shared in this meeting ...". A name is the sharer's text, so it is cut to a plain label."""
+    labels = [re.sub(r'[^\w .()+,\-]', '_', str(n or 'file'))[:80] for n in names]
+    more = f' and {len(labels) - 20} more' if len(labels) > 20 else ''
+    return (f'[Platform: {len(labels)} file(s) shared in this meeting {why}: {"; ".join(labels[:20])}{more}. In your reply, tell '
+            'the owner which files you did not get and why, unless you already told him in this meeting.]')
+
+
+TOO_MANY = f'were not passed to you, because one turn carries only the {FILES_PER_TURN} most recent (sharing one again brings it back)'

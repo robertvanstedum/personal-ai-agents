@@ -95,7 +95,7 @@ class FakeRecords:
 def _file_bridge(tmp_path, records):
     from minimoi_portal.guild_ui.mc_rooms_bridge import Bridge
     b = Bridge.__new__(Bridge)
-    (tmp_path / "agent_requests").mkdir(mode=0o700)
+    (tmp_path / "agent_requests").mkdir(mode=0o700, parents=True)
     b.environ = {"MINIMOI_MC_FILES_HOST_ROOT": "/host/guild/agent_requests"}
     b.services = SimpleNamespace(store=SimpleNamespace(folder=str(tmp_path)))
     b.principal, b.records = "robert", records
@@ -231,6 +231,23 @@ def test_a_text_file_gets_no_extra_rendering(tmp_path):
 def test_a_changed_meeting_file_is_never_handed_to_mc(tmp_path):
     lines, gap = _file_bridge(tmp_path, FakeRecords(b"tampered")).meeting_files(_meeting_turn())
     assert lines == [] and "hash" in gap
+
+
+def test_files_past_the_limit_are_named_for_mc_with_the_reason(tmp_path):
+    # Issue 791: the older ones were cut from the list without a word.
+    turn = _meeting_turn()
+    turn["transcript"] = [{"seq": n, "kind": "document", "file": dict(FACT, id=f"doc-{n}", name=f"part-{n}]\n.md", sha256=f"{n}" * 64)}
+                          for n in range(2)] + [{"seq": 9, "kind": "document", "file": dict(FACT, id=f"doc-{n}", name=f"part-{n}.md",
+                          sha256=hashlib.sha256(b"%d" % n).hexdigest())} for n in range(2, 7)]
+    records = FakeRecords()
+    records.call = lambda method, path, body=None, key=None: (200, {"base64": base64.b64encode(path[-1:].encode()).decode(),
+                                                                    "sha256": hashlib.sha256(path[-1:].encode()).hexdigest()})
+    lines, gap = _file_bridge(tmp_path, records).meeting_files(turn)
+    assert gap is None and len(lines) == 7 and "part-6.md" in lines[5]
+    assert "2 file(s) shared in this meeting were not passed to you, because one turn carries only the 5 most recent" in lines[6]
+    assert "part-0__.md; part-1__.md." in lines[6]                       # a file name cannot close the platform's line
+    lines, gap = _file_bridge(tmp_path / "b", FakeRecords(b"tampered")).meeting_files(_meeting_turn())
+    assert not lines and gap.endswith(": notes.md")
 
 
 def test_cos_gets_meeting_files_in_its_inbox_once_per_room(tmp_path):

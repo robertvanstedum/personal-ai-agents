@@ -19,7 +19,7 @@ import sqlite3
 from pathlib import Path
 from uuid import UUID
 from flask import Blueprint, jsonify, request
-from core.meeting_care import without_credentials
+from core.meeting_care import FILES_PER_TURN, TOO_MANY, files_not_passed, without_credentials
 from core.recent_talk import MeetingTalk, told
 from domains.cos.files import FileRefused
 
@@ -73,17 +73,22 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
 
     def meeting_files(value, facts):
         """Lane G (#681 D): the files shared in this meeting, saved once per room into the CoS inbox
-        (hash-checked twice), as DATA lines for this turn. Returns '' when there are none or files are off."""
+        (hash-checked twice), as DATA lines for this turn. Returns '' when there are none or files are off. Names every
+        shared file that is not in the turn, so none is left out without a word (issue 791)."""
         transcript = facts['context'].get('transcript') or []
         if files is None or verifier is None or not hasattr(verifier, 'document'):
             return ('[Platform: meeting files are not configured here; say so if asked.]'
                     if any(isinstance(row, dict) and row.get('file') for row in transcript) else '')
-        seen, ids, missing = set(), [], 0
+        seen, ids, missing = set(), {}, []                 # ids: {CoS's file id: name}, the latest share last
+        def keep(file_id, name):
+            ids.pop(file_id, None)                         # shared again: it counts as the newest, once
+            ids[file_id] = name
         for row in transcript:
             f = row.get('file') if isinstance(row, dict) else None
             if not isinstance(f, dict) or not f.get('id') or f['id'] in seen:
                 continue
             seen.add(f['id'])
+            name = f.get('name')
             with db() as c:
                 kept = c.execute('SELECT file_id FROM room_files WHERE room=? AND sha256=?', (value['room'], f.get('sha256'))).fetchone()
             if kept:
@@ -92,29 +97,32 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
                 except FileRefused:
                     pass  # Re-fetch through this live claim; never offer a missing or changed cached copy.
                 else:
-                    ids.append(kept[0]); continue
+                    keep(kept[0], name); continue
             got = verifier.document(value['id'], facts['claim_id'], f['id'])
             if got is None or got[2] != f.get('sha256'):
-                missing += 1; continue
+                missing.append(name); continue
             try:
                 meta = files.save_upload(got[0], got[1])
                 files.read_upload(meta['file_id'], expected_sha256=f.get('sha256'))
             except (FileRefused, OSError):                 # e.g. empty, or over CoS's own upload limit: say so, keep the turn
-                missing += 1; continue
+                missing.append(name); continue
             with db() as c:
                 c.execute('INSERT INTO room_files VALUES(?,?,?) ON CONFLICT(room,sha256) DO UPDATE SET file_id=excluded.file_id', (value['room'], got[2], meta['file_id']))
-            ids.append(meta['file_id'])
-        ids = ids[-5:]
+            keep(meta['file_id'], name)
+        chosen = list(ids)[-FILES_PER_TURN:]               # the most recently shared
+        older = [name for file_id, name in ids.items() if file_id not in chosen]
         text = ''
-        if ids:
-            text, ids, lost = files.compose_available_turn('', ids)
-            missing += lost
+        if chosen:
+            text, sent, _lost = files.compose_available_turn('', chosen)
+            missing += [ids[file_id] for file_id in chosen if file_id not in sent]
             text = text.replace(
                 '[Platform: Robert sent the attached file(s) without a message.]', '').replace(
                 'files Robert attached to this message', 'files shared in this meeting (file ids for initiative_attach: '
-                + ', '.join(ids) + ')').strip()
+                + ', '.join(sent) + ')').strip()
         if missing:
-            text += f"\n[Platform: {missing} file(s) shared in this meeting could not be copied for you; say so if asked.]"
+            text += '\n' + files_not_passed(missing, 'could not be copied for you')
+        if older:
+            text += '\n' + files_not_passed(older, TOO_MANY)
         return text
     dbpath.chmod(0o600)
     bp=Blueprint('cos_guildhall',__name__)

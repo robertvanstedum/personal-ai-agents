@@ -72,8 +72,9 @@ class CosFiles:
             except reader.Unreadable as exc:
                 meta.update(kind="other", readable=False, note=exc.message)
             else:
-                _write(folder / "extracted.txt", got["text"].encode("utf-8"))
-                meta.update(kind=got["kind"], readable=True, chars=got["chars_total"], truncated=got["truncated"],
+                text = got["text"].encode("utf-8")
+                _write(folder / "extracted.txt", text)
+                meta.update(kind=got["kind"], readable=True, text_sha256=hashlib.sha256(text).hexdigest(), chars=got["chars_total"], truncated=got["truncated"],
                             pages_read=got.get("pages_read"), pages_total=got.get("pages_total"))
         _write(folder / "meta.json", json.dumps(meta, ensure_ascii=False).encode("utf-8"))
         return meta
@@ -90,7 +91,8 @@ class CosFiles:
         return [self._meta(i)["name"] for i in dict.fromkeys(file_ids)]
 
     def read_upload(self, file_id: str, *, expected_sha256: str | None = None) -> tuple[dict, str | None]:
-        """Read a usable local copy, never just a cached metadata reference."""
+        """Read a usable local copy, never just a cached metadata reference. The original must match its recorded hash and
+        the extracted text must be the text read from that original; anything else is refused (issue 791)."""
         try:
             if not isinstance(file_id, str) or not FILE_ID.fullmatch(file_id):
                 raise FileRefused("An attachment reference is not valid.")
@@ -116,7 +118,10 @@ class CosFiles:
                 extracted = folder / "extracted.txt"
                 if extracted.is_symlink() or not extracted.is_file():
                     raise FileRefused("An attachment copy is not available.")
-                body = extracted.read_text("utf-8")
+                text = extracted.read_bytes()
+                if hashlib.sha256(text).hexdigest() != (meta.get("text_sha256") or _text_sha256(raw, meta["name"])):
+                    raise FileRefused("The saved text of an attachment does not match the file it came from. Attach the file again.")
+                body = text.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
             return meta, body
         except (OSError, UnicodeError):
             raise FileRefused("An attachment copy could not be read.") from None
@@ -237,6 +242,15 @@ def _write(path: Path, data: bytes) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     with os.fdopen(fd, "wb") as fh:
         fh.write(data)
+
+
+def _text_sha256(raw: bytes, name: str) -> str | None:
+    """For an upload kept before the text's hash was recorded: the hash of the original's text, read again now."""
+    reader = _doc_reader()
+    try:
+        return hashlib.sha256(reader.extract_safely(raw, name)["text"].encode("utf-8")).hexdigest()
+    except reader.Unreadable:
+        return None
 
 
 def _doc_reader():
