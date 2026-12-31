@@ -84,7 +84,7 @@ function harness({ failSend = false } = {}) {
       requestId: () => '11111111-1111-4111-8111-111111111111', adopt: (id) => id,
       persistDraft() {}, confirm() {}, uncertain() {} } };
   vm.createContext(ctx);
-  vm.runInContext(source + '\nthis.api={sendMessage,drainQueue,deliverPendingFallback,loadQueue};', ctx);
+  vm.runInContext(source + '\nthis.api={sendMessage,drainQueue,deliverPendingFallback,loadQueue,refreshHeld};', ctx);
   return { ctx, server, queueBox, chatLog, priorityButton };
 }
 const item = (id, text) => ({ request_id: `${id}-0000-4000-8000-000000000000`, conversation_id: 'cosc-aaaaaaaaaaaa', text, attachments: [] });
@@ -431,6 +431,19 @@ const item = (id, text) => ({ request_id: `${id}-0000-4000-8000-000000000000`, c
   assert.deepEqual(held(cmd.chatLog).map(heldText), ['/note buy milk', '/new', 'a thought']);
   assert.equal(cmd.server.payloads[1].from_queue, true);
   assert.deepEqual(cmd.server.sends, ['/new', '/note buy milk']);              // two requests to hold; no turn was run
+
+  // Issue 1064: the server sent a held line while this page was open and idle. The row goes, nothing is sent from here,
+  // and a look that finds nothing new repaints nothing.
+  const away = harness();
+  away.server.queue.push(item('22222222','/note buy milk'), item('33333333','after'));
+  await away.ctx.api.loadQueue();
+  const before = held(away.chatLog)[0];
+  await away.ctx.api.refreshHeld();
+  assert.equal(held(away.chatLog)[0], before);
+  away.server.queue = away.server.queue.slice(1);
+  await away.ctx.api.refreshHeld();
+  assert.deepEqual(held(away.chatLog).map(heldText), ['after']);
+  assert.deepEqual(away.server.sends, []);
 
   const priority = harness();
   priority.ctx.window.cosTurnRunning = true;
