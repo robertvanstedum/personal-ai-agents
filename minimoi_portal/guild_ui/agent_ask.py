@@ -1404,19 +1404,22 @@ def turn_state(conv) -> TurnState | None:
         svc = service()
         if svc is None or not conv or not ar.valid_conversation(conv.get("id")):
             return None
-        from .api import _tools_own_actions
+        from .api import _lap, _tools_own_actions
         text, included = svc.status_block(conv["id"], teach=not _tools_own_actions(conv.get("principal")))
+        _lap("this chat's requests")
         try:
             from .handoff_status import line as finished_line
             finished, finished_ids = finished_line(svc.root, conversation_id=conv["id"])
         except Exception:
             finished, finished_ids = "", []          # the turn goes on exactly as before
+        _lap("finished handoffs")
         try:
             from . import feature_environ
             from .work_changes import client_from, line as work_line
             work, work_sigs, work_now = work_line(svc.root, client_from(feature_environ()))
         except Exception:
             work, work_sigs, work_now = "", None, None   # the turn goes on exactly as before
+        _lap("tracked work")
         joined = "\n\n".join(x for x in (text, finished, work) if x)   # after this conversation's status; MC opens its answer with it
         return TurnState(svc, conv["id"], joined, included, finished_ids, work_sigs, work_now) if joined else None
     except Exception:

@@ -199,6 +199,7 @@ class StreamContext:
     on_end: Callable | None = None
     paired_stream: bool = False
     mirror_warning: str | None = None
+    on_start: Callable[[], None] = lambda: None      # called once at stream start, for the turn's timing line only
 
 
 class StreamRun:
@@ -335,6 +336,10 @@ class StreamRun:
         emitted = 0
         answer_only = None
         _log.info("mc turn %s stream start backend=%s", ctx.turn_id, ctx.backend.kind)
+        try:
+            ctx.on_start()
+        except Exception:                       # timing never touches the turn
+            pass
         try:
             ctx.on_dispatch()
         except Exception:

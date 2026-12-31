@@ -7,6 +7,7 @@ No network, no model call.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -218,6 +219,95 @@ def test_a_slow_context_names_its_slowest_steps_and_a_quick_one_says_nothing(cap
         quick.mark("board")
         quick.say()
     assert not caplog.records
+
+
+def _slow_turn(monkeypatch, name="_agent_state", seconds=1.1):
+    """One real step of the turn takes ``seconds``."""
+    from minimoi_portal.guild_ui import api
+    real = getattr(api, name)
+    monkeypatch.setattr(api, name, lambda *a, **k: (time.sleep(seconds), real(*a, **k))[1])
+
+
+def _took(caplog):
+    return [r.getMessage() for r in caplog.records if " from request to " in r.getMessage()]
+
+
+def test_a_slow_turn_says_once_where_its_time_went_and_never_what_was_written(streaming, monkeypatch, caplog):
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    note = _keep(client, token, "What is in build?")
+    _slow_turn(monkeypatch)
+    with caplog.at_level("INFO"):
+        events = _events(_stream(client, token, note["request_id"]))
+    assert events[-1]["status"] == "answered"
+    [line] = _took(caplog)
+    assert re.fullmatch(r"mc turn [0-9a-f]{32} took 1\.\d s from request to stream start: agents' requests 1\.\d.*", line), line
+    assert events[0]["turn_id"] in line and "in build" not in line and "in the queue" not in line
+
+
+def test_each_platform_command_is_its_own_step(streaming, monkeypatch, caplog):
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    note = _keep(client, token, "What is in build?")
+    _slow_turn(monkeypatch, "_owner_send_card_command")
+    with caplog.at_level("INFO"):
+        _events(_stream(client, token, note["request_id"]))
+    [line] = _took(caplog)
+    assert "stream start: send card command 1." in line
+
+
+def test_a_quick_turn_says_nothing_about_its_time(streaming, caplog):
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    _events(_stream(client, token, _keep(client, token, "hello")["request_id"]))          # imports and caches are warm
+    _wait_idle()
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        assert _events(_stream(client, token, _keep(client, token, "again")["request_id"],
+                               request_id="req-" + "b" * 20))[-1]["status"] == "answered"
+    assert _took(caplog) == []
+
+
+def test_timing_that_breaks_never_breaks_the_turn(streaming, monkeypatch, caplog):
+    from minimoi_portal.guild_ui import api
+
+    def broken(*a, **k):
+        raise RuntimeError("clock")
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    for name in ("mark", "say", "__init__"):
+        with monkeypatch.context() as m:
+            m.setattr(api._TurnLaps, name, broken)
+            done = _events(_stream(client, token, _keep(client, token, "hello " + name)["request_id"],
+                                   request_id="req-timing-" + name.strip("_") + "0" * 10))[-1]
+            assert done["status"] == "answered", name
+            _wait_idle()
+
+
+def test_a_turn_line_gives_the_wait_in_the_queue_apart_from_the_portals_own_time(caplog):
+    from minimoi_portal.guild_ui import api
+
+    def laps(ticks, waited="2026-12-31T08:43:15.800000+00:00"):
+        ticks = iter(ticks)
+        out = api._TurnLaps(clock=lambda: next(ticks), now=lambda: 1798706599.8)      # 08:43:19.8 UTC
+        out.waited_since(waited)
+        return out
+    with caplog.at_level("INFO"):
+        one = laps([0.0, 0.2, 6.2, 6.21])
+        one.turn_id = "t1"
+        for name in ("turn claim", "send card command", "job command"):
+            one.mark(name)
+        one.say("stream start")
+        one.say("stream start")                                          # said once
+        only_waited = laps([0.0, 0.01])
+        only_waited.mark("turn claim")
+        only_waited.say("stream start")
+        unknown = laps([0.0, 0.1], waited=None)
+        unknown.mark("turn claim")
+        unknown.say("stream start")
+    assert _took(caplog) == [
+        "mc turn t1 took 6.2 s from request to stream start, after 4.0 s in the queue: send card command 6.0, turn claim 0.2",
+        "mc turn took 0.0 s from request to stream start, after 4.0 s in the queue: no slow step"]
 
 
 def test_ack_is_sent_before_anything_is_dispatched(streaming):
