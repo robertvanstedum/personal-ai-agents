@@ -487,6 +487,13 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
                 patch.object(occurrences,"record",return_value=self.record):
             query="What is the latest exchange between Codex and Claude Code?"
             mc,cos=[initiative.briefing(a,query) for a in ("mc","cos")]
+            self.assertEqual(mc.closing_note(), "")
+            self.assertEqual(cos.closing_note(), "")
+            self.sql("UPDATE guild.occurrences SET readers=ARRAY['mc','cos'] WHERE body='latest return'")
+            notice = cos.closing_note()
+            self.assertIn("result was reported", notice)
+            self.assertNotIn("latest return", notice)
+            self.sql("UPDATE guild.occurrences SET readers=ARRAY['mc'] WHERE body='latest return'")
             self.assertIn("check original",mc)
             self.assertIn("latest return",mc)
             self.assertNotIn("earlier block",mc)
@@ -498,6 +505,7 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
                 self.report(exchange(event,text="",kind="cancel",actor=who,to="claude-code",at=now))
                 self.record.ingest_exchanges()
                 cancel=initiative.briefing("cos",query)
+                self.assertIn("cancelled",cos.closing_note())
                 self.assertIn("Cancelled request",cancel)
                 self.assertIn(f"by “{who}”",cancel)
                 self.assertNotIn("earlier block",cancel)
@@ -505,6 +513,7 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
                 self.assertIn("earlier block",initiative.briefing("cos",query))
             self.sql("UPDATE guild.occurrences SET readers=ARRAY['cos'] WHERE body='check original'")
             self.assertFalse(initiative.briefing("mc",query))
+            self.assertIn("could not confirm",mc.closing_note())
 
 if __name__ == "__main__":
     unittest.main()

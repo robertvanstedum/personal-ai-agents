@@ -85,6 +85,43 @@ def _selection(record, reader, pattern, terms):
     return record._run(query)
 
 
+class _Exchange(str):
+    # The prompt remains plain text. Only host-selected metadata can trigger a final check.
+    def __new__(cls, text, reader, question, rows):
+        value = super().__new__(cls, text)
+        value.reader, value.question = reader, question
+        value.ask, value.event = rows[0]["no"], rows[-1]["no"]
+        value.kind = rows[-1]["entry"]
+        return value
+
+    def closing_note(self):
+        """Recheck visibility once per completed answer. Never copy a builder's words into a reply."""
+        unknown = "\n\nPlatform update · I could not confirm whether the exchange changed during this answer."
+        try:
+            if os.getenv("MINIMOI_ENV") != "staging" or not occurrences.enabled():
+                return ""
+            current = briefing(self.reader, self.question)
+            if not isinstance(current, _Exchange):
+                return unknown
+            if current == self and current.event == self.event and current.ask == self.ask:
+                return ""
+            if current.ask != self.ask:
+                return "\n\nPlatform update · The latest visible request changed during this answer. Check o-%d before acting." % current.ask
+            if current.event <= self.event:
+                return unknown
+            detail = {
+                "result": "A result was reported. Any claim that a change went live still needs verification.",
+                "progress": "There is a progress report.",
+                "needs_you": "The builder requested your input.",
+                "cancel": "The request was cancelled. Earlier progress is no longer an open assignment.",
+            }.get(current.kind)
+            if not detail:
+                return unknown
+            return f"\n\nPlatform update · The record changed during this answer. {detail} See o-{current.event} for request o-{current.ask}."
+        except Exception:
+            return unknown
+
+
 def _latest(record, reader, question):
     # Only an explicitly named builder pair. A newer event on another request is not a return on this one.
     names = {who for who, token in (("claude-code", r"\bclaude[ -]code\b"), ("codex", r"\bcodex\b"),
@@ -136,7 +173,7 @@ def _latest(record, reader, question):
         lines.append("Cancelled request. Do not pursue earlier progress as open. Work already done is not undone.")
     if len(rows) == 1:
         lines.append("No matching update in this selection. Outcome unknown.")
-    return "\n".join(lines+["[End of exchange evidence]"])
+    return _Exchange("\n".join(lines+["[End of exchange evidence]"]), reader, question, rows)
 
 
 def _quote(row, label, limit):

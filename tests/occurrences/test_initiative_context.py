@@ -61,3 +61,25 @@ def test_no_guess_from_one_word_or_unscoped_question(monkeypatch, words):
             pytest.fail("unexpected search")
     monkeypatch.setattr(occurrences,"record",Empty)
     assert not initiative.briefing("mc",words)
+
+
+@pytest.mark.parametrize("text,finish,expected", [
+    ("final", "stop", ["final notice"]),
+    ("final", "length", ["final"]),
+    ("No response from OpenClaw.", "stop", []),
+])
+def test_only_completed_answers_get_the_refresh(text, finish, expected):
+    from types import SimpleNamespace
+    from minimoi_portal.guild_ui.mc.stream import Answer, Delta, Finish
+    from minimoi_portal.guild_ui.mc.streaming import StreamContext, StreamRun
+    kept, checks = [], []
+    events = [Delta("tool narration"), Delta(text), Answer(text), Finish(finish)]
+    ctx = StreamContext(turn_id="f"*32, principal="test", backend=SimpleNamespace(kind="openclaw"),
+                        events=events, floor=None, reply_key="k", context={}, release=lambda: None,
+                        closing_note=lambda: checks.append(1) or " notice")
+    run = StreamRun(ctx, record_usage=lambda **kw: None)
+    run._keep = lambda answer: (kept.append(answer), None)
+    run._finish = lambda *args: None
+    run._run()
+    assert kept == expected
+    assert checks == ([1] if expected == ["final notice"] else [])

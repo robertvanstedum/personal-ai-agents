@@ -2198,7 +2198,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     hook = make_hook(services, conv, principal, note, note_id, attachment_ids, warnings=mirror_warnings)
     run = StreamRun(StreamContext(
         turn_id=turn_id, principal=principal, backend=services.mc, events=events, floor=floor, reply_key=reply_key,
-        job_hook=hook,
+        job_hook=hook, closing_note=getattr(agent_state, "closing_note", None),
         mirror_warning=next(iter(mirror_warnings), None),
         guard=guarded,
         saved_files=lambda: [name for _op, name in saved_in_chat(environ, principal, conv["id"], ledger_id)] if ledger_id else [],
@@ -3497,6 +3497,10 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         from . import feature_environ
         from .mc_tools_wiring import guard_card_claims
         guarded = guard_card_claims(feature_environ(), principal, result.text)
+        closing = getattr(agent_state, "closing_note", None)
+        if (closing and guarded.strip() and not delivery_operation and not job_started
+                and (result.trace or {}).get("finish_reason", "stop") == "stop"):
+            guarded += closing()
         result = TurnResult("answered", result.backend_kind, text=guarded, usage=result.usage, trace=result.trace)
     ran = result.trace or {}
     _keep_turn(conversations, agent_state, conv, turn_id, turn_started, ran.get("route") or route, ran.get("served"),
@@ -3666,7 +3670,9 @@ def _initiative_state(state, conv, principal, note_id, words, outside):
         if block:
             # The tool binder must know that a third party contributed words even without a tool call.
             outside.add("initiative evidence")
-            return _WithHappened(state, Told(None, "mc", block, []), shared=False)
+            enriched = _WithHappened(state, Told(None, "mc", str(block), []), shared=False)
+            enriched.closing_note = getattr(block, "closing_note", None)
+            return enriched
     except Exception:
         _mc_log().warning("initiative context unavailable")
     return state

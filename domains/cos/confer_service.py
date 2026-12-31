@@ -661,6 +661,10 @@ class ConferTurnService:
         # operations above keep notes or set reminders, with their own receipts. Any
         # sentence claiming one, or promising a later action, is removed (claim_truth).
         reply, _ = enforce_claim_truth(reply)
+        closing = getattr(initiative, "closing_note", None)
+        if (closing and reply.strip() and not handoff
+                and (context.get("completion_evidence") or {}).get("state") == "complete"):
+            reply += closing()
         if handoff:
             reply = self._mc_send.delivery_status(turn_id, handoff)
         self._increment_chat()

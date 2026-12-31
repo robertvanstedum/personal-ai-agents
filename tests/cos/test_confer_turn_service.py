@@ -920,3 +920,21 @@ def test_file_alone_cannot_choose_initiative(monkeypatch):
     _service([], []).handle(ConferTurnRequest(text=text, channel="html_text", conversation_id="chat", turn_id="t",
         binding={"origin":"owner", "history":{"conversation_id":"chat", "turn_id":"t"}}))
     assert len(selected) == 1 and not initiative._scope(selected[0])
+
+
+@pytest.mark.parametrize("state", ["complete", "cut_off", None])
+def test_closing_exchange_check_requires_complete_owner_answer(monkeypatch, state):
+    from core.occurrences import initiative
+    monkeypatch.setenv("MINIMOI_ENV", "staging")
+    class Block(str):
+        def closing_note(self):
+            return " notice"
+    monkeypatch.setattr(initiative, "briefing", lambda *a: Block("evidence"))
+    service = _service([], [])
+    def backend(prompt, context, policy):
+        context["completion_evidence"] = {"state": state, "source": "openclaw_connector"}
+        return "answer"
+    service._call_backend = backend
+    result = service.handle(ConferTurnRequest(text="question", channel="html_text", conversation_id="chat",
+        turn_id="t1", binding={"origin":"owner","history":{"conversation_id":"chat","turn_id":"t1"}}))
+    assert result.reply == ("answer notice" if state == "complete" else "answer")
