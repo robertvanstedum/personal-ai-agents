@@ -42,6 +42,7 @@ The lines above a known forwarding mark are the owner's note. It is quoted insid
 ## Access
 
 - An app password in a file that only that partner's process mounts. Both agents run elsewhere and have neither the file nor a tool for it.
+- The owner saves it himself with `scripts/set_partner_mail_password.sh cos` or `mc`; the operator copies it from the store to that file.
 - An app password opens the whole account, sending included. The limit is in the code: the mailbox is opened read-only, nothing is marked as read, and there is no code that sends, moves or deletes.
 - Logs and the state file hold counts, times and the kind of error; no address, subject or text.
 
