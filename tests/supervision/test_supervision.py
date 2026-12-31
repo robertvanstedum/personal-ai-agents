@@ -1,5 +1,6 @@
 """Build supervision (#365): what counts as Robert's answer, check-in rules, the Guild command, stop lines and hook."""
 from datetime import datetime, timedelta, timezone
+import importlib.util
 import io
 import json
 import os
@@ -292,8 +293,10 @@ class StopLine(unittest.TestCase):
         import tempfile
         self.dir = tempfile.mkdtemp()
         os.environ["MINIMOI_SUPERVISION_DIR"] = self.dir
-        import stop
-        self.stop = stop
+        # By its file: scripts/operations has a stop.py too, and another test may have put that folder first on the path.
+        spec = importlib.util.spec_from_file_location("agents_stop", ROOT / "scripts/agents/stop.py")
+        self.stop = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.stop)
 
     def test_parse_line_takes_the_last_valid_line(self):
         text = 'work\nMINIMOI-STOP {"state": "waiting_ci", "needs": "CI", "next": "", "pr": 3}\nmore\n' \

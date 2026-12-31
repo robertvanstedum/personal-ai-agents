@@ -91,7 +91,11 @@ class ReceiptPostgresTests(PostgresFixture, unittest.TestCase):
                 self.store.dispatch(conn, lease, authority=self.authority())
             stop.put(path, 'installation', '', 'owner')
             with self.connect() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
-                self.assertIn('CANCELLATION PENDING for 1', stop.standing(cur)['say'])
+                pending = stop.standing(cur)
+            # This class empties the actions, not the delegated jobs: another class's job in this database is pending too.
+            self.assertEqual([x for x in pending['left'] if x.startswith('partner action ')],
+                             ['partner action ' + self.intent.operation_id])
+            self.assertIn(f"CANCELLATION PENDING for {len(pending['left'])}: ", pending['say'])
             self.expire()
             self.assertEqual(self.claim(mode='reconcile').mode, 'reconcile')
 
