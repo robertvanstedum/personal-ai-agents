@@ -1405,6 +1405,7 @@ def turn_state(conv) -> TurnState | None:
         if svc is None or not conv or not ar.valid_conversation(conv.get("id")):
             return None
         from .api import _lap, _tools_own_actions
+        found = _find_tracked_work()                 # another service's answer: asked now, needed two steps further on
         text, included = svc.status_block(conv["id"], teach=not _tools_own_actions(conv.get("principal")))
         _lap("this chat's requests")
         try:
@@ -1414,9 +1415,8 @@ def turn_state(conv) -> TurnState | None:
             finished, finished_ids = "", []          # the turn goes on exactly as before
         _lap("finished handoffs")
         try:
-            from . import feature_environ
-            from .work_changes import client_from, line as work_line
-            work, work_sigs, work_now = work_line(svc.root, client_from(feature_environ()))
+            from .work_changes import line as work_line
+            work, work_sigs, work_now = work_line(svc.root, *found())
         except Exception:
             work, work_sigs, work_now = "", None, None   # the turn goes on exactly as before
         _lap("tracked work")
@@ -1424,6 +1424,18 @@ def turn_state(conv) -> TurnState | None:
         return TurnState(svc, conv["id"], joined, included, finished_ids, work_sigs, work_now) if joined else None
     except Exception:
         return None
+
+
+def _find_tracked_work():
+    """The task service's find view, being read from now on: a callable that gives (client, found) for work_changes.line."""
+    from core import side_by_side
+
+    def read():
+        from . import feature_environ
+        from .work_changes import client_from, find
+        client = client_from(feature_environ())
+        return client, find(client)
+    return side_by_side.start(read)
 
 
 def service():

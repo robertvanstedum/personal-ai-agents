@@ -16,7 +16,7 @@ import logging
 import os
 from urllib.parse import quote
 
-from core import owner_waiting as ow
+from core import owner_waiting as ow, side_by_side
 from core.owner_waiting import agent_work
 
 FLAG = "MINIMOI_OWNER_WAITING"
@@ -292,11 +292,14 @@ def view(environ, *, prefix="", user=None, without=(), cos_session=None, ledger_
                 partial.append(exc.items)
                 raise
         return name, run
-    got = ow.collect([keep_partial(n, r) for n, r in readers])
+    # Side by side: each source is read by itself and names its own failure, so the order they finish in means nothing.
+    work = side_by_side.start(lambda: agent_work.collect(read_work))
+    started = [(n, side_by_side.start(r)) for n, r in (keep_partial(n, r) for n, r in readers)]
+    got = ow.collect(started)
     for items in partial:
         got["items"].extend(items)
     got["items"].sort(key=lambda i: (i.get("since") is None, i.get("since") or 0))
-    got["work"] = agent_work.collect(read_work)
+    got["work"] = work()
     return got
 
 
