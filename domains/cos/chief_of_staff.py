@@ -1280,6 +1280,12 @@ def _curator_save():
     return from_environ(os.environ, history=_history)
 
 
+def _business_mail():
+    """cos_business_mail: the owner's business mailbox, read only. None unless this host names it (specs/business-mail.md)."""
+    from domains.cos.business_mail import from_environ
+    return from_environ(os.environ, history=_history)
+
+
 def _vault_tool():
     """cos_vault (#841): the Vault on demand, when its URL and token are set. The token stays in cos-scheduler."""
     return vault_context.from_environ(os.environ, evidence=_vault_evidence, history=_history)
@@ -1354,6 +1360,12 @@ def _tutor_tool(listener):
     return connected.access
 
 
+def _start_mail_in():
+    """The reader of the mailbox the owner forwards to (specs/partner-mail.md). None unless COS_MAILBOX is set."""
+    from domains.cos import mail_in
+    return mail_in.start(os.environ, _history, lambda: _cos_files, os.getenv("COS_MAIL_DIR") or "")
+
+
 def _start_tool_listener():
     """F2 step 2: the bound tool listener on its own port (COS_TOOL_LISTENER_PORT), published on the agent network
     only. Needs the binding store, the CoS store writer and COS_TOOL_LISTENER_TOKEN_SHA256. Otherwise not started,
@@ -1376,7 +1388,7 @@ def _start_tool_listener():
                                     vault=_vault_tool(), own_action=action_changed or _catch_up().own_action,
                                     action_log=action_log,
                                     restarted=_warm_up.restarted, meeting_open=_meeting_open(),
-                                    connect_tutor=_tutor_tool, curator_save=_curator_save()),
+                                    connect_tutor=_tutor_tool, curator_save=_curator_save(), business_mail=_business_mail()),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
     print(f"   CoS tool listener: port {port} ✅")
@@ -3227,8 +3239,7 @@ def _start_cos():
     _start_tool_listener()
     _start_background_copies()
     _start_queue_send()          # before the guard below: it is part of chat, and staging runs without periodic work
-    from domains.cos import mail_in
-    mail_in.start(os.environ, _history, lambda: _cos_files, os.getenv("COS_MAIL_DIR") or "")   # off unless COS_MAILBOX is set
+    _start_mail_in()             # part of chat too: what the owner forwards by email
 
     # Isolated dev proving uses the real chat route without periodic work.
     from domains.cos.runtime_policy import background_jobs_enabled

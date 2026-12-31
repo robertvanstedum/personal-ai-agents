@@ -104,7 +104,7 @@ def test_gateway_is_internal_token_authenticated_and_not_model_hardcoded():
 ROLE_TOOLS = ["read", "ls", "write", "edit", "exec", "web_search", "web_fetch",
               "memory_search", "memory_get", "pdf", "view_image"]
 # Later CoS record tools; cos_actions is served by the bound cos-bound plugin (F2 step 5).
-RECORD_TOOLS = ["cos_actions", "cos_tasks", "cos_board", "cos_send_to_mc", "cos_send_telegram", "cos_vault", "cos_github_issues", "cos_tutor", "cos_curator", "cos_shared_lookup", "cos_output"]
+RECORD_TOOLS = ["cos_actions", "cos_tasks", "cos_board", "cos_send_to_mc", "cos_send_telegram", "cos_vault", "cos_github_issues", "cos_tutor", "cos_curator", "cos_business_mail", "cos_shared_lookup", "cos_output"]
 # OpenClaw's own tool: she may list, view and draft with it, nothing else (cos-bound's gate, specs/mm13-path2.md section 21).
 SKILL_TOOLS = ["skill_workshop"]
 

@@ -8,6 +8,7 @@
     "properties": {
       "tutorEnabled": {"type": "boolean", "default": false},
       "curatorEnabled": {"type": "boolean", "default": false},
+      "businessMailEnabled": {"type": "boolean", "default": false},
       "outputEnabled": {
         "type": "boolean"
       },
@@ -48,6 +49,7 @@
       "cos_output",
       "cos_tutor",
       "cos_curator",
+      "cos_business_mail",
       "cos_shared_lookup"
     ]
   }
