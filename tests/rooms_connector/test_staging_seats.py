@@ -226,3 +226,16 @@ def test_new_code_keeps_the_proven_model_list_until_the_list_itself_changes(tmp_
     assert S.kept_catalog(config, str(new)) == str(new)
     old.unlink()
     assert S.kept_catalog(config, str(new)) == S.kept_catalog(tmp_path / "none", str(new)) == str(new)
+
+
+def test_the_work_view_goes_to_the_portal_and_everything_else_to_records():
+    asked = []
+
+    def opener(request, timeout):
+        asked.append(request.full_url)
+        raise OSError
+    for path in (R.WORK, "/api/v1/turns/claim"):
+        R.send({"method": "POST", "path": path}, "k", opener)
+    assert asked == ["http://127.0.0.1:5001/internal/meeting/v1/work", "http://127.0.0.1:18881/api/v1/turns/claim"]
+    assert R.whose_key("codex", "POST", R.WORK) == "work"
+    assert not any(R.whose_key(*x) for x in (("codex", "GET", R.WORK), ("codex", "POST", R.WORK + "/x"), ("grok", "POST", R.WORK)))

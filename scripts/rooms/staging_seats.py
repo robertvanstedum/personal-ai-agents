@@ -208,7 +208,7 @@ def kept_catalog(config_file: Path, new: str) -> str:
 
 def environment(root: Path, config: dict, agent: str) -> dict:
     here = base(root)
-    env = {"PYTHONPATH": config["release"], "RECORDS_URL": f"http://127.0.0.1:{PORT}", "ROOMS_RECORDS_PROFILE": "dev",
+    env = {"PYTHONPATH": config["release"], "RECORDS_URL": f"http://127.0.0.1:{PORT}", "ROOMS_RECORDS_PROFILE": "dev", "ROOMS_KNOWS_WORK": "1",
            "ROOMS_TEAMMATE": agent, "ROOMS_CONNECTOR_SECRETS": str(keys(root, agent)), "ROOMS_CONNECTOR_STATE": str(here / "state" / agent)}
     if agent == "codex":
         env.update(CODEX_CLI=config["codex"], CODEX_HOME=str(here / "codex-home"), ROOMS_TURNS=str(here / "turns"), CODEX_CATALOG=catalog(config))

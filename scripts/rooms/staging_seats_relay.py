@@ -26,6 +26,8 @@ from pathlib import Path
 
 HOME = Path(__file__).resolve().parent
 RECORDS = "http://127.0.0.1:18881"           # the host's forwarder to Records, the one Grok Build's seat uses
+PORTAL = "http://127.0.0.1:5001"             # what a builder may know of the ongoing work (minimoi_portal/guild_ui/meeting_work.py)
+WORK = "/api/v1/meeting-work"
 SEATS = ("claude-code", "codex")
 PART = 20_000                                # a command's output is cut at 24,000 characters
 HOLD_S = 7                                   # a claim that finds nothing waits here for a turn, so an idle seat asks seldom
@@ -35,6 +37,7 @@ ROUTES = (
     ("GET", r"/api/v1/hosted-teammates", "work"),
     ("POST", r"/api/v1/hosted-teammates/{seat}/reachable", "work"),
     ("POST", r"/api/v1/turns/claim", "work"),
+    ("POST", WORK, "work"),
     ("POST", rf"/api/v1/turns/{UUID}/(?:start|heartbeat|fail|cancel-ack|recover|reconciled)", "work"),
     ("POST", rf"/api/v1/rooms/{UUID}/(?:rsvp|events)", "member"),
     ("GET", rf"/api/v1/documents/{UUID}", "member"),
@@ -69,8 +72,9 @@ def send(req: dict, token: str, opener=urllib.request.urlopen) -> dict:
     if req.get("key"):
         headers["Idempotency-Key"] = req["key"]
     body = base64.b64decode(req["body"]) if req.get("body") else None
+    url = PORTAL + "/internal/meeting/v1/work" if req["path"] == WORK else RECORDS + req["path"]
     try:
-        with opener(urllib.request.Request(RECORDS + req["path"], data=body, headers=headers, method=req["method"]), timeout=10) as r:
+        with opener(urllib.request.Request(url, data=body, headers=headers, method=req["method"]), timeout=10) as r:
             status, kind, data = r.status, r.headers.get("Content-Type"), r.read()
     except urllib.error.HTTPError as e:
         status, kind, data = e.code, e.headers.get("Content-Type"), e.read()

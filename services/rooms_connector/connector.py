@@ -71,9 +71,14 @@ def build(env=os.environ):
     teammate_records = Records(url, lambda: read_secret(secrets / f"{teammate}.token"), profile=profile)
     if hasattr(runner, "bind_files"):
         runner.bind_files(teammate_records.get_bytes)          # the teammate fetches a room's shared files with ITS OWN credential, so membership is checked again by Records
-    worker = Worker(Records(url, lambda: read_secret(secrets / work_token), profile=profile),
+    work = Records(url, lambda: read_secret(secrets / work_token), profile=profile)
+    relay = runner
+    if env.get("ROOMS_KNOWS_WORK") == "1":
+        from services.rooms_connector.informed import Informed
+        relay = Informed(runner, work, log=log)
+    worker = Worker(work,
                     teammate_records,
-                    runner, TurnJournal(state / "journal"), teammate=teammate,
+                    relay, TurnJournal(state / "journal"), teammate=teammate,
                     agent_id=teammate, runtime=f"{runtime_name} {runner.version or 'unknown'}")
     worker.on_committed = getattr(runner, "record_proof", None)
     return worker, state

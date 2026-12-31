@@ -332,6 +332,8 @@ def register_guild_ui(app, *, owner_guard, current_user, url_prefix: str, bluepr
                        ledger_root=asks.root if asks is not None else None,       # and it relays the front door's requests while that is on
                        services=services)                                         # #778: connection alerts become Master Craftsman's notes
     attach_runner_door(app, app.extensions[blueprint_name]["feature_environ"])   # the Mac delegation runner: off without its token hash
+    from .meeting_work import attach as attach_meeting_work
+    attach_meeting_work(app, app.extensions[blueprint_name]["feature_environ"])   # builders in a meeting read the ongoing work: off unless MINIMOI_MEETING_WORK=1
     # Last, so what it sends finds this mount complete, MC's tools included.
     from .mc_queue_send import attach as attach_mc_queue_send
     attach_mc_queue_send(app, blueprint_name, services)   # a waiting message goes with no page open: nothing happens unless MINIMOI_MC_QUEUE_SEND is on
