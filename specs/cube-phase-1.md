@@ -199,8 +199,9 @@ which part, and served, absent or denied. A partner is not told absent from deni
 - A partner who is told "this part cannot be said in full here" learns that something exists they may not see, though not
   what, whose or how many. The alternative is to let a known failure pass as well.
 - `owner_words`: the owner's message chooses up to three entries of the last 14 days that share at least two of its less
-  common words, newest first. So a clearance given on another request stands beside the question. Word for word only, English
-  and other languages alike: another wording is not found. Quoting one never marks it as handed over. What an attached file
+  common words, as whole words, and enough of them to matter; newer ones weigh more. So a clearance given on another request stands beside the question. Word for word only, English
+  and other languages alike: another wording is not found. What stands only in a file is not found either: the record holds a file's
+  revision, not its words. Quoting one never marks it as handed over. What an attached file
   says chooses nothing. Limit of 600 ms; past it the part is named as not read.
 - Only typed turns were tested. Whether a voice turn should carry this block is open.
 

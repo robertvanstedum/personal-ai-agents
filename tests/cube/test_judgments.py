@@ -186,6 +186,18 @@ class OwnersWords(Followed):
         self.sql("UPDATE guild.occurrences SET readers = '{cos}' WHERE no = %s", self.cleared)
         self.assertEqual([r["no"] for r in where.mentioned(self.record, "mc", words, now)], [self.asked])
 
+    def test_part_of_a_word_or_a_small_part_of_the_question_chooses_nothing_and_the_newer_of_two_comes_first(self):
+        self.fill()
+        now = where.datetime.now(where.timezone.utc)
+        chosen = lambda words: [r["no"] for r in where.mentioned(self.record, "mc", words, now)]          # noqa: E731
+        self.say("r-3", "result", "codex", 90, "The acceptable cookbook of mediations")
+        self.assertEqual(chosen("Can you book me a table"), [])
+        self.assertEqual(chosen("mediation package dinner tomorrow restaurant garden evening flowers"), [])
+        self.assertEqual(chosen("the mediation packages"), [])                 # a longer form is another word; the entry's own plural is not
+        old = self.say("r-4", "result", "codex", 60 * 24 * 9, "The hold on the mediation package is lifted; staging may proceed")
+        self.assertEqual(chosen("mediation package hold lifted")[0], self.cleared)
+        self.assertIn(old, chosen("mediation package hold lifted"))
+
     def test_quoting_an_entry_does_not_hand_it_over(self):
         self.fill()
         got = where.where("mc", self.record, owner_words="mediation package hold", preview=True)
