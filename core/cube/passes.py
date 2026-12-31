@@ -11,7 +11,7 @@ import os
 import threading
 import time
 
-from . import OBLIGATIONS, STATUS, enabled, judgments, obligations, status, warn
+from . import OBLIGATIONS, STATUS, enabled, judgments, obligations, restore, status, warn
 
 EVERY_S = 300
 LOCK = 731241938
@@ -61,6 +61,10 @@ def start(environ=None, *, every_s=EVERY_S, wait=time.sleep):
     def run():
         from core import occurrences
         while True:
+            try:
+                restore.refresh(occurrences.record(), environ)
+            except Exception as exc:
+                _log.warning("cube: the access witness was not renewed (%s)", type(exc).__name__)
             try:
                 record = occurrences.record()
                 made = once(record, owed=owed, well=well, judged=judged, where=host(environ), every_s=every_s)

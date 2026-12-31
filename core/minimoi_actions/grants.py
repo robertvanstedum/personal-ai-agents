@@ -30,6 +30,8 @@ import json
 import re
 from types import MappingProxyType
 
+from core.cube import restore
+
 from .context import ActionContext, ActionContractError, _aware, _identifier, served_action_environment
 from .receipts import EffectIntent, ReceiptStore, _cursor, _uuid
 
@@ -247,6 +249,9 @@ class GrantStore:
             with _cursor(conn) as cur:
                 cur.execute('SELECT clock_timestamp() AS now')
                 now = cur.fetchone()['now']
+        with _cursor(conn) as cur:                    # a restored database may not know that this was revoked
+            if restore.why(cur):
+                raise ActionContractError(restore.CLOSED)
         if row['revoked_at'] is not None:
             raise ActionContractError('grant_revoked')
         if context.has_expired(now) or grant.expires_at <= now:
@@ -376,7 +381,9 @@ class GrantStore:
             self._rule(grant)
         except ActionContractError as exc:
             return str(exc), None, None, None
-        if row['revoked_at'] is not None:
+        if restore.why(cur):
+            code = restore.CLOSED
+        elif row['revoked_at'] is not None:
             code = 'grant_revoked'
         elif grant.expires_at <= now:
             code = 'grant_expired'

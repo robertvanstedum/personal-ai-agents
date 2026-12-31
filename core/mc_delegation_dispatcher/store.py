@@ -156,6 +156,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from core import stop as _halt
+from core.cube import restore as _restore
 from core.mc_delegation_dispatcher import cards as card_mod, snapshot as snap
 from core.mc_delegation_runner import census as census_mod, envelope as env_mod
 
@@ -1787,6 +1788,8 @@ class DispatcherStore:
             return None
         self._execution(cur,row,runner_id)
         code = self._grant_refusal(cur, row) or self._card_refusal(cur, row)
+        if code == _restore.CLOSED:          # a restored database not yet confirmed: it waits, it is not refused
+            return None
         if code is not None:                 # W-EXP: expired before the claim, so never claimed
             state = {"grant_expired": "expired", "grant_revoked": "cancelled", "card_ended": "cancelled"}.get(
                 code, "refused")
@@ -1906,6 +1909,8 @@ class DispatcherStore:
             return None
         self._execution(cur,row,runner_id)
         code = self._grant_refusal(cur, row) or self._card_refusal(cur, row)
+        if code == _restore.CLOSED:
+            return None
         if code is None and row["deadline"] <= row["now"]:
             code = "deadline_passed"
         retry, res = (row["facts"] or {}).get("retry"), row["reservation"] or {}
@@ -3020,6 +3025,8 @@ class DispatcherStore:
         if ending is not None:
             return self._stop_item(cur, row, *ending, stopped)
         code = self._stop_reached(row) or self._grant_refusal(cur, row)
+        if code == _restore.CLOSED:          # like a stop file that cannot be read: running work is never killed on a guess
+            code = None
         if code is not None:
             return self._stop_item(cur, row, "interrupted", "authority", code, stopped)
         lapsed = state in ("lapsed", "paused") or row["lease_until"] <= row["now"]

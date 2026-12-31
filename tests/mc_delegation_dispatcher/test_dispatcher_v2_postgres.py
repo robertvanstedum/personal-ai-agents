@@ -168,6 +168,22 @@ class DispatcherV2(PostgresFixture, unittest.TestCase):
             self.assertIsNone(self.claim())                                   # nothing new on a guess
             self.assertFalse(asked())                                         # and nothing killed on one
 
+    def test_while_a_restored_database_is_not_confirmed_queued_work_waits_and_running_work_is_not_killed(self):
+        from core.cube import restore
+        with tempfile.TemporaryDirectory() as folder:
+            self.beat()
+            job, closed = self.item(), mock.patch.dict(os.environ, {restore.FILE: folder + "/witness.json"})   # no such file: not confirmed
+            with closed:
+                self.assertIsNone(self.claim())
+                self.assertEqual(self.row(job)["state"], "queued")
+            running = self.claim()["envelope"]                                # confirmed: the same item goes out
+            self.assertEqual(running["request_id"], str(self.row(job)["request_id"]))
+            with closed:
+                self.assertFalse(self.store.cancel_requested(running["request_id"], running["generation"], protocol=2))
+                self.assertFalse(self.store.renew(running["request_id"], running["generation"], protocol=2, runner_id="mac-a"))
+                self.assertNotIn(self.row(job)["state"], ("cancelled", "refused", "interrupted", "expired"))
+            self.assertTrue(self.store.renew(running["request_id"], running["generation"], protocol=2, runner_id="mac-a"))
+
     def halted(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

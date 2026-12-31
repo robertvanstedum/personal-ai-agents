@@ -38,7 +38,10 @@ HINTS = {
     "cos": "To read one whole: cos_shared_lookup with open set to its reference, such as {ref}. With open o-unshown it "
            "lists what was not shown here.",
 }
-_UNSAFE = re.compile(r"[\x00-\x1f\x7f\[\]“”]|<!--|-->")
+# Characters nobody sees, or that turn the order of what follows round: words must not read as something else than they say.
+# The joiners of emoji and of some scripts (200c, 200d) stay.
+UNSEEN = re.compile("[\x80-\x9f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]")
+_UNSAFE = re.compile(r"[\x00-\x1f\x7f\[\]“”]|<!--|-->|" + UNSEEN.pattern)
 _log = logging.getLogger("occurrences.told")
 _refreshed = {}
 

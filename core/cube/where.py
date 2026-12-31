@@ -71,7 +71,7 @@ def mentioned(record, reader, owner_words, now) -> list[dict]:
         cur.execute("SET LOCAL statement_timeout = '600ms'")
         cur.execute(MENTIONS, {"reader": reader, "words": words, "now": now})
         return record._with_writer(cur, cur.fetchall())
-    return record._run(q)
+    return record._run(q, serves=True)
 
 
 def owed(record, reader, now, limit=LISTED, skip=0) -> dict:
@@ -87,7 +87,7 @@ def owed(record, reader, now, limit=LISTED, skip=0) -> dict:
         cur.execute(OWED, told_reader)
         rows = cur.fetchall()
         return {"rows": rows, "total": rows[0]["total"] if rows else 0, "overdue": rows[0]["overdue"] if rows else 0, "at": at}
-    return record._run(q)
+    return record._run(q, serves=True)
 
 
 def standing(record, reader, now) -> dict:
@@ -99,7 +99,7 @@ def standing(record, reader, now) -> dict:
             row = dict(row)
             row["well"], row["reasons"] = status.for_reader(cur, reader, row["inputs"], now)
         return row
-    row = record._run(q)
+    row = record._run(q, serves=True)
     if row is None:
         return {"status": "unknown", "at": None, "reasons": ["no check has been made"]}
     if row["as_of"] - now > status.SKEW:

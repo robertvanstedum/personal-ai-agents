@@ -63,22 +63,24 @@ class ArchiveChanged(RuntimeError):
     """The producer returned 1. Only a volume tar is eligible for a bounded fresh attempt."""
 
 
-def stream(producer: list[str], dest: str, *, compress: bool = False, uploader=upload_command, input_file=None) -> str:
+def stream(producer: list[str], dest: str, *, compress: bool = False, uploader=upload_command, input_file=None, sizes=None) -> str:
     """Run ``producer``, gzip its output if asked, forward every byte to ``uploader(dest)``, and return the SHA-256 of
-    what was uploaded. Raises RuntimeError when the producer or the upload fails; nothing is half-reported as kept."""
+    what was uploaded; its length in bytes is added to ``sizes``. Raises RuntimeError when the producer or the upload fails; nothing is half-reported as kept."""
     up = subprocess.Popen(uploader(dest), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     src = subprocess.Popen(producer, stdin=input_file, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    digest = hashlib.sha256()
+    digest, size = hashlib.sha256(), 0
     packer = zlib.compressobj(6, zlib.DEFLATED, 31) if compress else None   # 31: a gzip stream
     try:
         for chunk in iter(lambda: src.stdout.read(CHUNK), b""):
             out = packer.compress(chunk) if packer else chunk
             if out:
                 digest.update(out)
+                size += len(out)
                 up.stdin.write(out)
         if packer:
             tail = packer.flush()
             digest.update(tail)
+            size += len(tail)
             up.stdin.write(tail)
     finally:
         src.stdout.close()
@@ -90,6 +92,8 @@ def stream(producer: list[str], dest: str, *, compress: bool = False, uploader=u
         raise RuntimeError(f"producer exited {produced}")
     if uploaded != 0:
         raise RuntimeError(f"upload exited {uploaded}: {(up.stderr.read() or b'').decode(errors='replace')[-200:]}")
+    if sizes is not None:
+        sizes.append(size)
     return digest.hexdigest()
 
 
@@ -184,7 +188,7 @@ def run(*, label: str, with_images: bool, jobs_root: str = JOBS_ROOT, prefix: st
     started = utc()
     dest = f"{prefix}/{started.strftime('%Y-%m-%dT%H%MZ')}-{label}"
     running = status.start_run(jobs_root, JOB, secrets.token_hex(12), started)
-    manifest, failed = [], []
+    manifest, failed, database = [], [], {}
     print(f"staging backup to {dest}", flush=True)
     if plan is None:
         def plan(with_images, include_lab_databases=include_lab_databases):
@@ -197,19 +201,22 @@ def run(*, label: str, with_images: bool, jobs_root: str = JOBS_ROOT, prefix: st
         try:
             # INIT-2026-0036 recovery. A live file may change mid-read.
             # An unsuccessful stream can leave an unlisted object. Only the clean digest counts. This does not prove database consistency.
-            attempts = 3 if name.startswith("volumes/") else 1
+            sizes, attempts = [], 3 if name.startswith("volumes/") else 1
             for attempt in range(1, attempts + 1):
                 try:
                     if attempt > 1 and "-czf" in producer and not compress:
                         digest = _capture_volume(producer, f"{dest}/{name}", uploader)
                     else:
-                        digest = stream(producer, f"{dest}/{name}", compress=compress, uploader=uploader)
+                        digest = stream(producer, f"{dest}/{name}", compress=compress, uploader=uploader, sizes=sizes)
                     break
                 except ArchiveChanged:
                     if attempt == attempts:
                         raise
                     print(f"volume archive changed, retry {attempt}", flush=True)
             manifest.append(f"{digest}  {name}")
+            if name.startswith("databases/") and required_postgres(name.split("/", 1)[1]):
+                # What a restore is checked against first: the status allows 40 characters, the manifest has the whole digest.
+                database = {"database_sha256_32": digest[:32], "database_bytes": str(sizes[-1])}
             print(f"kept {name} {digest[:16]}", flush=True)
         except Exception as exc:
             failed.append(name)
@@ -228,7 +235,7 @@ def run(*, label: str, with_images: bool, jobs_root: str = JOBS_ROOT, prefix: st
                else f"{len(failed)} of {len(todo) + (1 if manifest else 0)} pieces failed: {named}")[:status.SUMMARY_MAX]
     status.finish_run(jobs_root, JOB, running, state=state, now=utc(), exit_code=0 if state == "ok" else 1,
                       summary=summary, results={"night": night[:40], "kept": str(len(manifest)),
-                                                "failed": str(len(failed)), "images": "yes" if with_images else "no"},
+                                                "failed": str(len(failed)), "images": "yes" if with_images else "no", **database},
                       next_due_by=started + timedelta(hours=26))
     print(summary, flush=True)
     return 0 if state == "ok" else 1

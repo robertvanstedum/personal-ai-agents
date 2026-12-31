@@ -107,7 +107,7 @@ def listed(record, reader, start=1, now=None) -> tuple[list[str], dict]:
         cur.execute(LIST, {"reader": reader, "limit": LISTED, "skip": start - 1})
         rows = cur.fetchall()
         return record._with_writer(cur, rows), _links(cur, reader, [r["id"] for r in rows])
-    rows, links = record._run(q)
+    rows, links = record._run(q, serves=True)
     if not rows:
         return ["Nothing at that position." if start > 1 else "No decision, assessment or lesson has been marked as one in this "
                 "record. That does not mean none was made: search the notes."], {"judgments": 0 if start == 1 else None}
@@ -139,4 +139,4 @@ def about(record, reader, no) -> str:
             return ""
         return (f"Its writer marked it as {'an' if row['kind'] == 'assessment' else 'a'} {row['kind']}."
                 + _tail(_links(cur, reader, [row["id"]])[row["id"]]))
-    return record._run(q)
+    return record._run(q, serves=True)

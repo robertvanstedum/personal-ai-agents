@@ -35,13 +35,17 @@ class Occurrences:
     def __init__(self, connect):
         self.connect = connect
 
-    def _run(self, fn):
+    def _run(self, fn, *, serves=False):
+        """One transaction. ``serves``: what it reads goes to a partner, so a restored database must first be trusted."""
         from psycopg2.extras import RealDictCursor
         conn = self.connect()
         conn.autocommit = False
         try:
             with conn:
                 with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                    if serves:
+                        from core.cube import restore
+                        restore.require(cur)
                     return fn(cur)
         finally:
             conn.close()
@@ -166,7 +170,22 @@ class Occurrences:
     def ingest_exchanges(self, judge=None) -> int:
         """Every exchange the Mac's sync has stored and this record does not hold yet becomes an occurrence, in the
         order it arrived. A row stored whole after an earlier 600-character cut is a new occurrence that replaces it.
-        ``judge(row) -> Verdict`` as for notes: a refused exchange is not taken in."""
+        ``judge(row) -> Verdict`` as for notes: a refused exchange is not taken in. One that is here with the same words but
+        another writer, recipient, time or request is held (``_hold``)."""
+        def changed(cur):
+            if not self._can_hold(cur):
+                return
+            sides = {"first": "o.author, o.recipient, o.happened_at, o.relations->>'request', o.relations->>'entry'",
+                     "mine": "e.actor, e.recipient, e.at, e.request_id, e.kind"}
+            cur.execute(f"""SELECT e.event_key, o.revision, jsonb_build_array({sides['first']}) AS first, jsonb_build_array({sides['mine']}) AS mine
+                FROM guild.supervision_exchanges e JOIN guild.occurrences o ON o.source = 'exchange' AND o.source_id = e.event_key
+                    AND o.revision = COALESCE(e.sha256, '')
+                WHERE e.received_at > clock_timestamp() - make_interval(days => %s)
+                  AND ({sides['first']}) IS DISTINCT FROM ({sides['mine']})""", (WINDOW_DAYS * 4,))
+            for r in cur.fetchall():
+                first, mine = (dict(zip(("author", "recipient", "happened_at", "request", "entry"), r[k])) for k in ("first", "mine"))
+                self._hold(cur, "exchange", r["event_key"], r["revision"], first, mine, [k for k in mine if mine[k] != first[k]])
+
         def q(cur):
             cur.execute("SELECT to_regclass('guild.supervision_exchanges') IS NOT NULL AS present")
             if not cur.fetchone()["present"]:
@@ -175,6 +194,7 @@ class Occurrences:
                 AND table_name = 'supervision_exchanges' AND column_name IN ('chars', 'sha256', 'cut', 'rel')""")
             if cur.fetchone()["n"] != 4:
                 return 0                                   # migration 005 not applied: exchanges are still cut
+            changed(cur)
             first, args = self._first(cur, "exchange"), {"days": WINDOW_DAYS * 4, "accepted": None}
             new = """FROM guild.supervision_exchanges e
                 WHERE e.received_at > clock_timestamp() - make_interval(days => %(days)s)
@@ -316,12 +336,14 @@ class Occurrences:
         path, and the working-files lookup opens it under that lookup's own grant check."""
         def q(cur):
             first = self._first(cur, "file")
-            cur.execute("SELECT source_id, revision FROM guild.occurrences WHERE source = 'file'")
-            held = {(r["source_id"], r["revision"]) for r in cur.fetchall()}
+            cur.execute("SELECT source_id, revision, relations->>'hash' AS hash FROM guild.occurrences WHERE source = 'file'")
+            here, can_hold = {(r["source_id"], r["revision"]): r["hash"] for r in cur.fetchall()}, self._can_hold(cur)
             added = 0
             for f in rows:
                 path, rev = f.get("path"), f.get("rev")
-                if not isinstance(path, str) or not isinstance(rev, str) or f.get("held") or (path, rev) in held \
+                if can_hold and here.get((path, rev)) and f.get("hash") and here[path, rev] != f["hash"]:
+                    self._hold(cur, "file", path, rev, {"hash": here[path, rev]}, {"hash": f["hash"]}, ["hash"])
+                if not isinstance(path, str) or not isinstance(rev, str) or f.get("held") or (path, rev) in here \
                         or not 0 < len(path) <= 600 or len(rev) > 128:
                     continue
                 own = {"ref": f.get("ref"), "hash": f.get("hash"), "bytes": f.get("size")}
@@ -362,7 +384,7 @@ class Occurrences:
             cur.execute(f"SELECT {_FIELDS}, left(o.body, 700) AS excerpt {_WAITING} "
                         "ORDER BY COALESCE(o.happened_at, o.arrived_at) DESC, o.no DESC LIMIT %(limit)s", dict(args, limit=limit))
             return {"rows": self._with_writer(cur, cur.fetchall()), "total": total["n"], "oldest": total["oldest"]}
-        return self._run(q)
+        return self._run(q, serves=True)
 
     def hand(self, reader, numbers) -> int:
         """These rows were handed to this partner on a turn it answered."""
@@ -416,7 +438,7 @@ class Occurrences:
             ORDER BY COALESCE(m.happened_at,m.arrived_at) DESC, m.no DESC""",
                         dict(reader=reader, phrase=phrase, start=start))
             return cur.fetchall()
-        return self._run(q)
+        return self._run(q, serves=True)
 
     def follow(self, reader, anchor, start=0):
         """Page through one visible request without opening its messages. See specs/partner-follow-through-p2.md."""
@@ -448,7 +470,7 @@ class Occurrences:
             WHERE %(reader)s = ANY(o.readers) ORDER BY p.at DESC, p.no DESC""",
                         dict(anchor=anchor, reader=reader, start=start))
             return cur.fetchall()
-        return self._run(q)
+        return self._run(q, serves=True)
 
     def pending(self, reader, start=0):
         """Preview possible follow-ups within current access. Missing evidence never establishes that work is due."""
@@ -493,7 +515,7 @@ class Occurrences:
             WHERE %(reader)s=ANY(o.readers) ORDER BY p.priority,p.at DESC,p.no DESC""",
                         dict(reader=reader, start=start))
             return cur.fetchall()
-        return self._run(q)
+        return self._run(q, serves=True)
 
     @staticmethod
     def _note_links(cur, reader, row):
@@ -557,4 +579,4 @@ class Occurrences:
                     CASE WHEN %(got)s THEN 'served' WHEN EXISTS (SELECT 1 FROM guild.occurrences WHERE no = %(no)s)
                          THEN 'denied' ELSE 'absent' END)""", {"r": reader, "no": no, "page": page, "got": row is not None})
             return row
-        return self._run(q)
+        return self._run(q, serves=True)
