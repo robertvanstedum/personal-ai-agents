@@ -471,6 +471,45 @@ for (const provider of ['openai', 'xai']) {
     assert.equal(t.frames.filter((f) => f.type === 'response.create').length, before);
   }));
 }
+// The owner, 30 Dec 2026: a request the call cut off is always reported, even when nothing can be done about it any more.
+const ended = async (t, how = 'user_ended') => {
+  const done = t.s.end(how);
+  for (let i = 0; i < 4; i++) await t.advance(5000);
+  await done; await flush();
+  const end = t.posts('/end')[0];
+  return [end.not_acted, end.not_acted_why];
+};
+for (const provider of ['openai', 'xai']) {
+  await check(`${provider}: a request still waiting for his yes at End is reported`, () => run(provider, async (t) => {
+    await t.speak('a', WORDS);
+    assert.deepEqual(await ended(t), [['t0'], { t0: 'unconfirmed' }]);
+    assert.deepEqual(t.consults(), []);
+  }, { routes: table({ [WORDS]: ASK }) }));
+  await check(`${provider}: one already saved for his approval is not`, () => run(provider, async (t) => {
+    await t.speak('a', WORDS);
+    assert.equal((await ended(t))[0]?.includes('t0') || false, false);
+  }, { routes: table({ [WORDS]: { ...ASK, saved: true } }) }));
+  await check(`${provider}: words whose decision had not come back at End are reported as cut off`, () => run(provider, async (t) => {
+    await t.speak('a', WORDS);
+    assert.deepEqual(await ended(t), [['t0'], { t0: 'closed' }]);
+  }, { routes: { '/utterance': () => new Promise(() => {}) } }));
+  await check(`${provider}: a sentence the end cut in the middle is reported as cut off`, () => run(provider, async (t) => {
+    t.ev({ type: 'input_audio_buffer.speech_started', item_id: 'a' });
+    const part = 'Save a note that the meeting moved to';
+    t.ev(provider === 'xai' ? { type: 'conversation.item.input_audio_transcription.updated', item_id: 'a', transcript: part, event_id: 'd1' }
+      : { type: 'conversation.item.input_audio_transcription.delta', item_id: 'a', delta: part, event_id: 'd1' });
+    await flush();
+    assert.deepEqual(await ended(t), [['t0'], { t0: 'closed' }]);
+  }));
+}
+await check('openai: plain conversation he talked over is still not reported', () => run('openai', async (t) => {
+  await t.speak('a', 'Nice weather today.'); t.asked('RA');
+  t.ev({ type: 'input_audio_buffer.speech_started', item_id: 'b' });
+  t.ev({ type: 'response.done', response: { id: 'RA', status: 'cancelled', output: [] } });
+  await t.speak('b', 'Anyway.'); t.asked('RB'); await quiet(); t.replied('RB', 'Yes.');
+  assert.deepEqual(await ended(t), [undefined, undefined]);
+}, { routes: table({}) }));
+
 // S2: asking for the summary mid-session gets one content-free line, never his words.
 await check('openai: S2 "read me the summary" mid-session says the summary comes at the end, never the waiting words', () => run('openai', async (t) => {
   await t.speak('a', WORDS); t.asked('RA'); await quiet(); t.replied('RA', 'Shall I go ahead?');

@@ -2448,8 +2448,9 @@ def keep_playback(adapter, sessions, sid, outcome, handle=None):
 NOT_ACTED_RECORD = "not_acted"
 NOT_ACTED_MAX = 64                  # owner turns a session may name as not acted on
 # Why a turn was not acted on, as the page says it (Gate 1 n2, n3): his speech overtook its reply; its reply was cut short
-# with no speech of his; no reply ever started for it; the voice ended before its reply finished.
-NOT_ACTED_WHY = ("overtaken", "cut_short", "never_started", "closed")
+# with no speech of his; no reply ever started for it; the voice ended before its reply finished (or before he did); it was
+# still waiting for his yes when the voice ended.
+NOT_ACTED_WHY = ("overtaken", "cut_short", "never_started", "closed", "unconfirmed")
 
 
 def keep_not_acted(adapter, sessions, sid, items, why=None, handle=None):

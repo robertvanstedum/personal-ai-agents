@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily backup of the AWS staging host (Dev) to S3, job ``staging-backup`` (Robert, 13 Nov 2026: staging had no backups).
 
-What it keeps, each piece streamed straight to S3 (the host has little free disk) with its SHA-256 taken on the way:
+What it keeps, pieces normally streamed straight to S3 (a changed volume may retry via bounded private temporary storage) with its SHA-256 taken on the way:
 
 * ``files/opt-minimoi-staging.tar.gz``: all of /opt/minimoi-staging (settings, operator records, Dev's own keys);
 * ``volumes/<name>.tar.gz``: every Docker volume, read-only, through a container with no network;
@@ -26,7 +26,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import secrets
+import shutil
+import tempfile
 import subprocess
 import sys
 import zlib
@@ -44,6 +47,7 @@ ROOT = "/opt/minimoi-staging"
 JOBS_ROOT = ROOT + "/data/jobs"
 BUCKET_PREFIX = "s3://minimoi-backups/staging"
 CHUNK = 1 << 20
+VOLUME_SCRATCH = "/var/tmp"
 
 
 def utc() -> datetime:
@@ -55,11 +59,15 @@ def upload_command(dest: str) -> list[str]:
     return ["aws", "s3", "cp", "-", dest, "--only-show-errors", "--expected-size", "20000000000"]
 
 
-def stream(producer: list[str], dest: str, *, compress: bool = False, uploader=upload_command) -> str:
+class ArchiveChanged(RuntimeError):
+    """The producer returned 1. Only a volume tar is eligible for a bounded fresh attempt."""
+
+
+def stream(producer: list[str], dest: str, *, compress: bool = False, uploader=upload_command, input_file=None) -> str:
     """Run ``producer``, gzip its output if asked, forward every byte to ``uploader(dest)``, and return the SHA-256 of
     what was uploaded. Raises RuntimeError when the producer or the upload fails; nothing is half-reported as kept."""
     up = subprocess.Popen(uploader(dest), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    src = subprocess.Popen(producer, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    src = subprocess.Popen(producer, stdin=input_file, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     digest = hashlib.sha256()
     packer = zlib.compressobj(6, zlib.DEFLATED, 31) if compress else None   # 31: a gzip stream
     try:
@@ -76,11 +84,42 @@ def stream(producer: list[str], dest: str, *, compress: bool = False, uploader=u
         src.stdout.close()
         up.stdin.close()
     produced, uploaded = src.wait(), up.wait()
+    if produced == 1 and uploaded == 0:
+        raise ArchiveChanged("producer exited 1")
     if produced != 0:
         raise RuntimeError(f"producer exited {produced}")
     if uploaded != 0:
         raise RuntimeError(f"upload exited {uploaded}: {(up.stderr.read() or b'').decode(errors='replace')[-200:]}")
     return digest.hexdigest()
+
+
+def _capture_volume(producer, dest, uploader, *, limit=2 * 1024**3, reserve=2 * 1024**3):
+    """Retry a changed live volume without compression or network backpressure during the read.
+
+    The unlinked scratch file is local to this job. Never publish a failed capture.
+    A clean tar alone does not establish PostgreSQL transaction consistency.
+    """
+    command = list(producer)
+    command[command.index("-czf")] = "-cf"
+    with tempfile.TemporaryFile(dir=VOLUME_SCRATCH) as scratch:
+        if shutil.disk_usage(VOLUME_SCRATCH).free < limit + reserve:
+            raise RuntimeError("insufficient staging scratch space")
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as src:
+            try:
+                for data in iter(lambda: src.stdout.read(CHUNK), b""):
+                    if (scratch.tell() + len(data) > limit
+                            or shutil.disk_usage(VOLUME_SCRATCH).free < reserve + len(data)):
+                        raise RuntimeError("volume scratch space limit")
+                    scratch.write(data)
+            except BaseException:
+                src.kill()
+                raise
+        if src.returncode == 1:
+            raise ArchiveChanged("producer exited 1")
+        if src.returncode or not scratch.tell():
+            raise RuntimeError("volume capture failed")
+        scratch.seek(0)
+        return stream(["gzip", "-1", "-c"], dest, uploader=uploader, input_file=scratch)
 
 
 def lines(cmd: list[str]) -> list[str]:
@@ -105,16 +144,30 @@ def required_postgres(name: str) -> bool:
     return not any(marker in n for marker in LAB_POSTGRES_MARKERS)
 
 
-def pieces(with_images: bool, root: str = ROOT, include_lab_databases: bool = False) -> list[tuple[str, list[str], bool]]:
-    """(name, producer command, gzip it here) for every piece of tonight's backup, read from the running host."""
+def pieces(with_images: bool, root: str = ROOT, include_lab_databases: bool = False, *, volume_failure=None) -> list[tuple[str, list[str], bool]]:
+    """Plan backup pieces. Raise on missing archive coverage unless the job records that failure."""
     out = [("files/opt-minimoi-staging.tar.gz",
             changed_files_ok(["tar", "--warning=no-file-changed", "-C", str(Path(root).parent), "-czf", "-", Path(root).name]), False)]
     running = lines(["docker", "ps", "--format", "{{.Names}} {{.Image}}"])
-    tool = next((img for _, img in (r.split(" ", 1) for r in running) if "portal" in img), None)
-    if tool:                                           # any running image with tar; the portal's always has it
-        for volume in lines(["docker", "volume", "ls", "-q"]):
-            out.append((f"volumes/{volume}.tar.gz", ["docker", "run", "--rm", "--network", "none", "-v", f"{volume}:/v:ro",
-                                                     "--entrypoint", "tar", tool, "-czf", "-", "-C", "/v", "."], False))
+    # INIT-2026-0036 restore check. An image digest need not contain the service name.
+    try:
+        volumes = lines(["docker", "volume", "ls", "-q"])
+        if volumes:
+            if not any(row.split(" ", 1)[0] == "minimoi-portal" for row in running):
+                raise RuntimeError("Staging volume archiver unavailable")
+            # Pin the running image. A local tag can move independently of the running portal.
+            [tool] = lines(["docker", "inspect", "--format", "{{.Image}}", "minimoi-portal"])
+            if not re.fullmatch(r"sha256:[0-9a-f]{64}", tool):
+                raise RuntimeError("Invalid staging archive image")
+            for volume in volumes:
+                out.append((f"volumes/{volume}.tar.gz", ["docker", "run", "--rm", "--pull=never", "--network", "none",
+                                                         "-v", f"{volume}:/v:ro", "--entrypoint", "tar", tool,
+                                                         "-czf", "-", "-C", "/v", "."], False))
+    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError):
+        # Preserve independent file and database backups while failing the overall job.
+        if volume_failure is None:
+            raise
+        volume_failure("volume-coverage")
     for name, _ in (r.split(" ", 1) for r in running):
         if "postgres" in name and (include_lab_databases or required_postgres(name)):
             out.append((f"databases/{name}.pg_dumpall.sql.gz", ["docker", "exec", name, "pg_dumpall", "-U", "postgres"], True))
@@ -135,14 +188,27 @@ def run(*, label: str, with_images: bool, jobs_root: str = JOBS_ROOT, prefix: st
     print(f"staging backup to {dest}", flush=True)
     if plan is None:
         def plan(with_images, include_lab_databases=include_lab_databases):
-            return pieces(with_images, include_lab_databases=include_lab_databases)
+            return pieces(with_images, include_lab_databases=include_lab_databases, volume_failure=failed.append)
     try:
         todo = plan(with_images)
     except Exception as exc:                           # the host could not even be read: say so, keep nothing half-done
         todo, failed = [], [f"plan: {type(exc).__name__}"]
     for name, producer, compress in todo:
         try:
-            digest = stream(producer, f"{dest}/{name}", compress=compress, uploader=uploader)
+            # INIT-2026-0036 recovery. A live file may change mid-read.
+            # An unsuccessful stream can leave an unlisted object. Only the clean digest counts. This does not prove database consistency.
+            attempts = 3 if name.startswith("volumes/") else 1
+            for attempt in range(1, attempts + 1):
+                try:
+                    if attempt > 1 and "-czf" in producer and not compress:
+                        digest = _capture_volume(producer, f"{dest}/{name}", uploader)
+                    else:
+                        digest = stream(producer, f"{dest}/{name}", compress=compress, uploader=uploader)
+                    break
+                except ArchiveChanged:
+                    if attempt == attempts:
+                        raise
+                    print(f"volume archive changed, retry {attempt}", flush=True)
             manifest.append(f"{digest}  {name}")
             print(f"kept {name} {digest[:16]}", flush=True)
         except Exception as exc:

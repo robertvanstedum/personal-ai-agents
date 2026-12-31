@@ -102,9 +102,11 @@ def test_actual_with_context_preserves_owner_words_and_selective_read(monkeypatc
     monkeypatch.setitem(sys.modules,'minimoi_portal',parent);monkeypatch.setitem(sys.modules,'minimoi_portal.guild_ui',guild)
     tree=ast.parse((ROOT/'minimoi_portal/guild_ui/api.py').read_text())
     fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef)and n.name=='_with_context')
-    space={'__package__':'minimoi_portal.guild_ui','_floor':lambda:None,'cfg':lambda:{},'scrub':lambda t:t,
+    laps=next(n for n in tree.body if isinstance(n,ast.ClassDef)and n.name=='_Laps')
+    import time
+    space={'__package__':'minimoi_portal.guild_ui','time':time,'_floor':lambda:None,'cfg':lambda:{},'scrub':lambda t:t,
            '_tools_own_actions':lambda p:False,'_backend_kind':lambda:None}
-    exec(compile(ast.Module(body=[fn],type_ignores=[]),'actual-with-context','exec'),space)
+    exec(compile(ast.Module(body=[laps,fn],type_ignores=[]),'actual-with-context','exec'),space)
     assert space['_with_context']('owner + attachment','hello',None,'robert')=='owner + attachment\n\n'+input_context()and not calls
     result=space['_with_context']('exact owner words','What version is deployed?',None,'robert')
     assert result.startswith('exact owner words\n\n'+input_context()+'\n\n[Recorded deployment observation')and len(calls)==1
