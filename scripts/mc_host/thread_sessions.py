@@ -5,7 +5,7 @@
   thread_sessions.py off --label ai.minimoi.connection.claude-code            [--apply]
   thread_sessions.py work-on  --label L --work-root DIR --work-repo CHECKOUT --work-base origin/main --work-requests FILE [--apply]
   thread_sessions.py work-off --label L                                       [--apply]
-  thread_sessions.py keep-program --label L [--accept-changed]                [--apply]
+  thread_sessions.py keep-program --label L [--program PATH] [--accept-changed] [--apply]
 
 Without --apply it prints what it would do and changes nothing. DIR is the folder of the MiniMoi code the connection runs from then on.
 
@@ -21,7 +21,8 @@ work-off: takes them out again and restarts it. Worktrees and branches stay.
 keep-program: gives the connection its own copy of the program it starts, in ~/.minimoi/programs/, points the launch file at the copy and restarts it. A
           program inside a desktop application changes with every update of that application; the pin then no longer matches and the connection stops
           (issue 949). The copy changes only when this is run again. It must be the pinned program: when it has changed since, nothing is copied without
-          --accept-changed, which is the operator's word that the new one is good. The launch file as it was is kept beside the copy. After ``off`` the
+          --accept-changed, which is the operator's word that the new one is good. For a newer version later, --program names the program to copy (the one in
+          the updated application), with --accept-changed. The launch file as it was is kept beside the copy. After ``off`` the
           old launch file names the old program again: run this once more.
 
 Everything else in the launch file stays: the pinned program, the workspace, the tools or sandbox, the cost cap. ``on`` adds no right.
@@ -200,7 +201,7 @@ def digest_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def keep_program(label: str, accept_changed: bool, apply: bool) -> None:
+def keep_program(label: str, accept_changed: bool, apply: bool, program: str | None = None) -> None:
     """Point the connection at its own copy of its program. A connection that does not start on it gets its launch file from before."""
     plist, _ = places(label)
     raw = plist.read_bytes()
@@ -209,10 +210,12 @@ def keep_program(label: str, accept_changed: bool, apply: bool) -> None:
     flag, pin = next(((f, d) for f, d in PINNED if f in args and d in args), (None, None))
     if flag is None:
         raise Stop("this launch file names no pinned program")
-    binary, pinned = Path(os.path.realpath(args[args.index(flag) + 1])), args[args.index(pin) + 1]
+    binary, pinned = Path(os.path.realpath(program or args[args.index(flag) + 1])), args[args.index(pin) + 1]
     programs = Path(os.path.realpath(Path.home())) / ".minimoi/programs"
     if binary.is_relative_to(programs):
-        raise Stop(f"the connection runs its own copy already: {binary}")
+        raise Stop(f"the connection runs its own copy already: {binary}; for a newer version name the program with --program")
+    if not binary.is_file():
+        raise Stop(f"there is no program at {binary}")
     digest = digest_of(binary)
     if digest != pinned and not accept_changed:
         raise Stop(f"{binary} is not the pinned program any more: check the new one, then give --accept-changed")
@@ -258,6 +261,7 @@ def main(argv=None) -> int:
     for name in WORK:
         p.add_argument(name, help="for work-on")
     p.add_argument("--anchor-page", help="absolute path of the page a new session reads first (for on)")
+    p.add_argument("--program", help="for keep-program: the program to copy, when it is not the one the connection starts now")
     p.add_argument("--accept-changed", action="store_true", help="for keep-program: the program differs from the pinned one, and that is known")
     p.add_argument("--apply", action="store_true")
     a = p.parse_args(argv)
@@ -269,7 +273,7 @@ def main(argv=None) -> int:
         elif a.command == "off":
             off(a.label, a.apply)
         elif a.command == "keep-program":
-            keep_program(a.label, a.accept_changed, a.apply)
+            keep_program(a.label, a.accept_changed, a.apply, a.program)
         else:
             values = [a.work_root, a.work_repo, a.work_base, a.work_requests] if a.command == "work-on" else None
             if values and not all(values):

@@ -57,11 +57,11 @@ _SERVED_FIELD = re.compile(r"[A-Za-z0-9._:/-]{1,80}")
 # cos_send_telegram (#789): one send per message is kept by its delivery record; the limit only caps retries after a refusal.
 LIMITS = {"cos_tutor": 5, "cos_actions": 20, "cos_tasks": 12, "cos_board": 20, "cos_send_to_mc": 3, "cos_send_telegram": 3,
           "cos_vault": 2, "cos_output": 5, "cos_shared_lookup": 5,
-          "cos_curator": 5}
+          "cos_curator": 5, "cos_business_mail": 12}
 NATIVE_TOOLS = frozenset({"write", "edit", "exec", "apply_patch", "process"})
 # What a spoken lookup's turn may do (Robert, 8 Nov: reads need no yes, writes still do): read only. Anything else on
 # such a turn is refused before admission, so nothing changes and no quota is spent.
-READ_OPERATIONS = {"cos_tasks": frozenset({"repository_catalog", "repository_list", "repository_read", "repository_receipt", "planning_read", "planning_receipt", "status", "helper_result", "work_find", "work_read", "initiative_list", "initiative_read", "initiative_find", "initiative_doc_read"}), "cos_actions": frozenset({"list", "get"}), "cos_board": frozenset({"read", "list", "result"}), "cos_vault": frozenset({"search"}), "cos_shared_lookup": frozenset({"lookup"})}
+READ_OPERATIONS = {"cos_tasks": frozenset({"repository_catalog", "repository_list", "repository_read", "repository_receipt", "planning_read", "planning_receipt", "status", "helper_result", "work_find", "work_read", "initiative_list", "initiative_read", "initiative_find", "initiative_doc_read"}), "cos_actions": frozenset({"list", "get"}), "cos_board": frozenset({"read", "list", "result"}), "cos_vault": frozenset({"search"}), "cos_shared_lookup": frozenset({"lookup"}), "cos_business_mail": frozenset({"list", "search", "read"})}
 READ_ONLY_REFUSAL = ("Robert asked by voice for a lookup only, so nothing was changed. Answer from what you can read, "
                      "and tell him that a change needs him to ask for it, so he can confirm it.")
 # Every meeting is talk only (specs/mm13-path2.md section 3): the same reads, and nothing else.
@@ -158,7 +158,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                wait_s: float | None = None, task_tools=None, board_tool=None, mc_send=None,
                telegram_send=None, due_reminders=None, vault=None, own_action=None, restarted=None,
                meeting_open=None, output_sink=None, action_log=None, tutor_tool=None,
-               connect_tutor=None, curator_save=None, history_reader=None) -> Flask:
+               connect_tutor=None, curator_save=None, history_reader=None, business_mail=None) -> Flask:
     """``task_tools`` (``domains.cos.task_tools.CosTaskTools``) serves ``cos_tasks`` and ``board_tool``
     (``domains.cos.board_tool.CosBoardTool``) serves ``cos_board``; ``mc_send`` (``domains.cos.mc_send.CosMcSend``) serves
     ``cos_send_to_mc``; ``telegram_send`` (``domains.cos.telegram_send.CosTelegramSend``) serves ``cos_send_telegram``
@@ -339,6 +339,8 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return _answer("refused", "tool_unavailable", "Not sent: Telegram is not set up on this host.")
         if name == "cos_curator" and curator_save is None:
             return _answer("refused", "tool_unavailable", "Saving to Curator is switched off here, so nothing was saved.")
+        if name == "cos_business_mail" and business_mail is None:
+            return _answer("refused", "tool_unavailable", "The business mailbox is not connected here, so nothing was read.")
         if name == "cos_vault" and vault is None:
             return _answer("refused", "tool_unavailable", "The Vault is not connected here, so nothing was searched.")
         if name == "cos_shared_lookup":
@@ -596,6 +598,18 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             _log.info("cos_vault turn=%s code=%s ms=%d", binding.turn_id, out["code"],
                       round((time.monotonic() - started) * 1000))
             return _answer(out["status"], out["code"], out["message"], out["data"])
+        if name == "cos_business_mail":
+            try:
+                out = business_mail.serve(binding, op, args)
+                # The read can take a while. A turn that was stopped meanwhile gets none of the mail.
+                with bindings.hold_live(binding, tool_call_id=ids["tool_call_id"], instance_id=ids["instance_id"], session_user=user):
+                    return _answer(**out)
+            except NotBound as exc:
+                return _answer("refused", exc.code, "This turn has ended, so its mail was dropped.")
+            except Exception as exc:
+                _log.error("cos tool cos_business_mail failed: %s", type(exc).__name__)     # never the error's words
+                return _answer("refused", "mail_unavailable", "The business mailbox could not be read. Say that; do not say "
+                                                              "that there is no mail.")
         if name == "cos_board":
             try:
                 out = board_tool.serve(bound_call, op, args)
