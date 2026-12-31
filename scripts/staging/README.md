@@ -1273,3 +1273,21 @@ listing first: it counts uncommitted changes, which are lost.
 Known gaps: the encrypted requests stay in the cloud provider's command history and are not signed, so whoever may send commands
 to the host could read the keys there anyway. The door uses the host's forwarder on `127.0.0.1:18881`, which is not a service:
 after a restart of the host it has to be started again. A seat is away while the workstation sleeps.
+
+## Builders in a meeting know the ongoing work
+
+Claude Code, Codex and Grok Build get a short view of the ongoing work with each meeting turn, and can search it or open an entry. Code:
+`core/occurrences/meeting.py` (what they may see), `minimoi_portal/guild_ui/meeting_work.py` (the door), `services/rooms_connector/informed.py`
+(the seat). On with `MINIMOI_MEETING_WORK=1` in the portal and `ROOMS_KNOWS_WORK=1` in the seat; without either, meetings work as before.
+
+| Protection | Attack test |
+|---|---|
+| Only the agent's own running turn, confirmed by Records with the agent's own key; the portal lends no key | `test_only_the_seats_own_running_turn`, `test_records_is_asked_with_the_callers_own_key` |
+| A guest in the room ends it, asked again at every look-up | `test_a_guest_or_an_agent_without_standing_ends_it` |
+| Build work only, and only what both partners may read; private words leave an entry out whole | `test_what_is_not_build_work_or_is_private_never_appears_by_any_way` |
+| Reads only: nothing is written or marked as read | `test_an_entry_is_read_whole_in_parts_and_nothing_is_marked` |
+| No browser, no other operation | `test_no_browser_no_key_no_odd_request` |
+| The agent's program keeps no tools; a look-up line is never posted; at most three look-ups | `tests/rooms_connector/test_informed.py` |
+
+Known gaps: the private words are a word list, a second fence and not a judgement; an entry worded otherwise would pass it. A planning file is
+named, not opened. An instruction hidden in an entry is marked as data, which lowers the risk and does not remove it; the agent can only talk.

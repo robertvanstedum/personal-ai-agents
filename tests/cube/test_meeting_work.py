@@ -49,6 +49,16 @@ class Known(PostgresFixture, unittest.TestCase):
             self.assertIn("Please review the cube", theirs)
         self.assertLessEqual(len(mine + theirs), meeting.MAX_CHARS + 400)
 
+    def test_long_talk_never_pushes_out_the_files_and_the_release(self):
+        for i in range(12):
+            self.put(("codex", "claude-code", "grok")[i % 3], f"entry {i} " + "word " * 400)
+        self.put("", "", source="file", name="initiatives/INIT-1/handoff.md")
+        self.put("", "Release 1.4 went out", source="release")
+        text = meeting.view(self.record, "codex", "entry word", NOW)
+        self.assertIn("handoff.md", text)
+        self.assertIn("Last release:\n", text)
+        self.assertLessEqual(len(text), meeting.MAX_CHARS + 200)
+
     def test_what_is_not_build_work_or_is_private_never_appears_by_any_way(self):
         hidden = [self.put("robert", "zebra said by the owner"), self.put("cos", "zebra to mc", source="exchange", to="mc", entry="ask"),
                   self.put("codex", "zebra for one partner only", readers=("mc",)),
