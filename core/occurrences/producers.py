@@ -4,7 +4,8 @@ Releases, job health, backups and guarded effects used to reach a partner only t
 an occurrence like any other, with the Mac asleep and no session open. No model, no network: it reads the files the
 deploys and the watchdogs leave on this host, and the work threads.
 
-    release   the deploy's observation file, once it has finished (scripts/operations/release_status.py)
+    release   the deploy's observation file, once it has finished (scripts/operations/release_status.py); on staging,
+              which has none, the delivery record of each promotion (scripts/staging/record_delivery.py)
     job       a job that comes to need action, and its return (core/jobs/health.py). Nothing on the way there.
     backup    each completed backup, kept and openable and never handed as news: a backup that fails is a job's news
     guard     a guarded effect done, failed, held or expired (work threads)
@@ -59,6 +60,8 @@ def _bring(record, source, source_id, revision, sort, words, at, pointer, relati
 def release(record, folder=RELEASE_DIR) -> int:
     """The last finished deploy here. One under way is not an event yet; the next look finds it finished."""
     path = Path(folder) / "status.json"
+    if not path.exists():
+        return _delivery(record, Path(folder) / "staging-delivery.json")
     if path.stat().st_size > 65536:
         raise ValueError("release_status_too_large")
     doc = json.loads(path.read_text("utf-8"))
@@ -75,6 +78,21 @@ def release(record, folder=RELEASE_DIR) -> int:
         words += f"\nCommit: {manifest['subject'][:300]}"
     return _bring(record, "release", f"{where}:{tag}", at.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "release", words, at,
                   "the host's release status file", {"environment": where, "tag": tag, "result": result, "containers": services})
+
+
+def _delivery(record, path) -> int:
+    """Staging's last promotion or rollback, as its own record states it and as the running images bore it out."""
+    from core.jobs import health
+    doc = health.read_delivery(path)
+    if doc is None:
+        raise ValueError("no_release_record")
+    names = [c["name"] for c in doc["containers"] if c["promoted"]]
+    words = (f"Release {doc['release']} on staging: {'deployed' if doc['status'] == 'deployed' else 'ROLLED BACK'} by {doc['by']}, "
+             + ("confirmed by the running images." if doc["confirmed"] else "NOT CONFIRMED by the running images.")
+             + f" Containers: {', '.join(names)}.\nCommit: {doc['commit'][:9]} on branch {doc['branches'][0]}.")
+    return _bring(record, "release", f"staging:{doc['release']}", doc["recorded_at"], "release", words, _time(doc["recorded_at"]),
+                  "staging's delivery record", {"environment": "staging", "tag": doc["release"], "result": doc["status"],
+                                                "confirmed": doc["confirmed"], "containers": names})
 
 
 def _reports(folder):

@@ -58,7 +58,7 @@ session open, nothing recorded them.
 
 | Producer | Reads | Becomes news |
 |---|---|---|
-| release | The deploy's status file | Each finished deploy, passed or failed |
+| release | The deploy's status file; on staging, the delivery record | Each finished deploy, passed or failed; each promotion and rollback |
 | job | Every host's watchdog report | A job that comes to need action, and its return |
 | backup | The same reports | Never. Each completed backup is kept and can be opened; a failing one is a job's news |
 | guard | The work threads' guard | An effect done, failed, lapsed, or with no confirmed result |
