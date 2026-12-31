@@ -6,10 +6,10 @@ no approval card, and MC says in one line that it delegated. This is the other h
 finished (a report came back, or it was cancelled) since Robert last spoke, MC's next turn starts with one line saying so,
 across every conversation, not only the one he is in.
 
-No wake job and no polling: the line is read only when a turn starts, from the ledger's files (no model call, no
-database). "Since Robert last spoke" is kept the way the per-conversation status already is (``agent_ask.TurnState``):
-a finish is marked as told only when MC's answer to the turn is confirmed, so a failed or cut-off turn loses nothing,
-and a confirmed one never repeats it.
+No wake job and no polling: the line is read only when a turn starts, from the ledger's files and, for requests on a
+work thread, one read of those threads' state (no model call). "Since Robert last spoke" is kept the way the
+per-conversation status already is (``agent_ask.TurnState``): a finish is marked as told only when MC's answer to the turn
+is confirmed, so a failed or cut-off turn loses nothing, and a confirmed one never repeats it.
 """
 from __future__ import annotations
 
@@ -88,9 +88,8 @@ def _finish(doc: dict) -> dict | None:
 def line(root: str, *, conversation_id: str | None = None, now: float | None = None) -> tuple[str, list[str]]:
     """(text, finish event ids it names) or ("", []) when nothing MC proposed has finished since it last told Robert."""
     now = time.time() if now is None else now
-    seen, done, still_open = _seen(root), [], 0
-    from .work_threads import chat_held
-    outcomes = {}
+    seen, finished, still_open = _seen(root), [], 0
+    from .work_threads import chat_held, read_outcomes
     for doc in ar.sent_by(root, "mc", changed_since=now - WINDOW_S):
         event = _finish(doc)
         if event is None:
@@ -99,9 +98,11 @@ def line(root: str, *, conversation_id: str | None = None, now: float | None = N
         at = _when(event.get("at"))
         if event["event_id"] in seen or at is None or at.timestamp() < now - WINDOW_S:
             continue
-        if chat_held(doc["request"], outcomes):
-            continue
-        done.append((at, doc["request"], event))
+        finished.append((at, doc["request"], event))
+    # A held finish is never told, so it comes back here on every turn until it is too old: read all their threads at once.
+    outcomes = {}
+    read_outcomes([request for _, request, _ in finished], outcomes)
+    done = [f for f in finished if not chat_held(f[1], outcomes)]
     if not done:
         return "", []
     done.sort(key=lambda d: d[0])

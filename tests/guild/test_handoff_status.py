@@ -109,3 +109,111 @@ def test_one_from_another_conversation_reads_as_such_and_one_from_here_does_not(
     assert "say so in the line, with the work thread" in away and len(ids) == 1
     here, _ = hs.line(root, conversation_id=THERE)
     assert "this conversation)" in here and "ANOTHER" not in here and hs.ELSEWHERE not in here
+
+
+# ── finishes on work threads: one read of the thread store for the whole scan, and the same decisions ──
+
+class Store:
+    """The thread store as the portal calls it. ``reads`` counts what would each be a new database connection."""
+    def __init__(self, states, broken=()):
+        self.states, self.broken, self.reads = states, broken, []
+
+    def find(self, actor, kind, cid):
+        self.reads.append("find")
+        assert (actor, kind) == ("owner", "conversation")
+        return cid if self.states.get(cid) else None
+
+    def outcome(self, work, actor):
+        self.reads.append("outcome")
+        if work in self.broken:
+            raise ConnectionError
+        return self.states[work]
+
+
+class BatchStore(Store):
+    def outcomes(self, actor, kind, cids):
+        self.reads.append("outcomes")
+        assert (actor, kind) == ("owner", "conversation") and len(set(cids)) == len(cids) and all(cids)
+        if set(cids) & set(self.broken):
+            raise ConnectionError
+        return {cid: self.states.get(cid) for cid in cids}
+
+
+def threads():
+    """(states by conversation, [(conversation, attachment name, held)])"""
+    def cid(n):
+        return f"c-{n:012x}"
+    states = {cid(1): {"state": "open", "reopened_no": 0}, cid(2): {"state": "concluded", "reopened_no": 0},
+              cid(3): {"state": "stopped", "reopened_no": 0}, cid(4): {"state": "open", "reopened_no": 7}}
+    states.update({cid(n): {"state": "concluded", "reopened_no": 0} for n in range(20, 50)})
+    t = "thread-T-12345678-to-{}.txt".format
+    cases = [(cid(1), t(3), False), (cid(2), t(3), True), (cid(3), t(3), True), (cid(4), t(6), True), (cid(4), t(7), False),
+             (cid(5), t(3), True), (cid(1), "thread-T-12345678.txt", True), (cid(6), "notes.txt", False), (cid(2), None, False)]
+    return states, cases + [(cid(n), t(3), True) for n in range(20, 50)]
+
+
+def finish_all(root, cases):
+    """Every case as a finished request; returns the ids that may be told."""
+    told = set()
+    for n, (cid, name, held) in enumerate(cases):
+        rid = ar.create_request(root, request_id=ar.request_id_for(f"case {n}"), frm="mc", to="codex", action="Review", conversation_id=cid,
+                                origin="owner_message_via_mc", **({"attachment": {"name": name, "text": "x"}} if name else {}))[0]["request_id"]
+        ar.result(root, rid, "codex", "report")
+        if not held:
+            told.add(rid)
+    return told
+
+
+def test_many_finishes_on_many_threads_are_one_read_with_the_same_decisions(root, monkeypatch):
+    from minimoi_portal.guild_ui import mc_wake, work_threads as wt
+    states, cases = threads()
+    told = finish_all(root, cases)
+    seen = {}
+    for kind in (Store, BatchStore):
+        store = kind(states)
+        monkeypatch.setattr(wt, "client", lambda: store)
+        text, ids = hs.line(root)
+        line_reads, store.reads = store.reads, []
+        woken = [i.facts["request"]["request_id"] for i in mc_wake.request_items(root, time.time())]
+        seen[kind] = text, ids, woken
+        assert set(woken) == told and all(rid in text for rid in told) and len(ids) == len(told) == 4
+        assert (line_reads == store.reads == ["outcomes"]) if kind is BatchStore else len(line_reads) > 60
+    assert seen[Store] == seen[BatchStore]
+
+
+def test_a_thread_that_cannot_be_read_holds_only_its_own_reports(root, monkeypatch):
+    from minimoi_portal.guild_ui import mc_wake, work_threads as wt
+    states, cases = threads()
+    told = finish_all(root, cases)
+    monkeypatch.setattr(wt, "client", lambda: BatchStore(states, broken={cases[3][0]}))      # reopened: one of its two may be told
+    left = {i.facts["request"]["request_id"] for i in mc_wake.request_items(root, time.time())}
+    assert left < told and len(left) == len(told) - 1
+    assert len(hs.line(root)[1]) == len(left)
+
+    def offline():
+        raise ConnectionError
+    monkeypatch.setattr(wt, "client", offline)
+    assert len(hs.line(root)[1]) == 2                                          # only the two that are on no thread
+
+
+def test_a_resumed_thread_is_told_on_the_next_turn(root, monkeypatch):
+    from minimoi_portal.guild_ui import work_threads as wt
+    states = {HERE: {"state": "stopped", "reopened_no": 0}}
+    finish_all(root, [(HERE, "thread-T-12345678-to-3.txt", True)])
+    monkeypatch.setattr(wt, "client", lambda: BatchStore(states))
+    assert hs.line(root) == ("", [])
+    states[HERE] = {"state": "open", "reopened_no": 0}
+    assert len(hs.line(root)[1]) == 1
+
+
+@pytest.mark.parametrize("kind,reads", [(Store, ["find", "outcome"]), (BatchStore, ["outcomes"])])
+def test_one_request_by_itself_is_decided_the_same(monkeypatch, kind, reads):
+    from minimoi_portal.guild_ui import work_threads as wt
+    states, cases = threads()
+    for cid, name, held in cases[:9]:
+        store = kind(states)
+        monkeypatch.setattr(wt, "client", lambda: store)
+        assert wt.chat_held({"conversation_id": cid, **({"attachment": {"name": name}} if name else {})}) is held
+        assert store.reads == ([] if not (name or "").startswith("thread-") else reads if cid in states else reads[:1])
+    for request in ({"attachment": "bad"}, {"attachment": {"name": "thread-T-12345678-to-3.txt"}}):
+        assert wt.chat_held(request)
