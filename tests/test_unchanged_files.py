@@ -93,3 +93,22 @@ def test_a_second_look_at_the_requests_opens_none_of_them(tmp_path, opened, late
     assert ar.for_conversation(root, "c-00000001") == first and first[0]["stage"] == "acknowledged" and opened == []
     ar.result(root, rid, "codex", "Done.")
     assert ar.for_conversation(root, "c-00000001")[0]["closed"] == "result"
+
+
+def test_the_ledger_reads_the_same_where_only_its_own_folder_is_installed(tmp_path):
+    """Some places install core/agent_requests alone: it must import, read, and still refuse a link."""
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    shutil.copytree(root / "core/agent_requests", tmp_path / "core/agent_requests", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(root / "core/__init__.py", tmp_path / "core/")
+    (tmp_path / "a").write_bytes(b"abcdef")
+    (tmp_path / "link").symlink_to(tmp_path / "a")
+    code = ("from core.agent_requests import ledger as L\nassert L._read_file.__module__ == L.__name__\n"
+            "assert L._read_file('a', limit=3, links=False) == b'abc' and L._read_file('link') == b'abcdef'\n"
+            "try: L._read_file('link', links=False)\nexcept OSError: print('refused')")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    done = subprocess.run([sys.executable, "-B", "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert done.stdout.strip() == "refused", done.stderr
