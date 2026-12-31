@@ -892,21 +892,18 @@ def _with_happened(told, *, keep=True):
     return both
 
 
-def _keep_turn(state, binding, started, *, result=None, turn_id=None, conversation_id="owner") -> None:
-    """The cube's turn record (INIT-2026-0038, slice 4). Never a Private or test chat, nor one whose record cannot be read."""
+def _keep_turn(state, binding, started, *, result=None, turn_id=None) -> None:
+    """The cube's turn record (INIT-2026-0038, slice 4). Only a turn in a saved chat; ``turns.write`` reads that chat's record
+    and keeps nothing of a Private or test one, nor of one it cannot read."""
     from core.cube import turns
     if state is None or not turns.enabled(turns.TURNS):
         return
     try:
         ref = (binding or {}).get("history")
         chat = ref.get("conversation_id") if isinstance(ref, dict) else None
-        if chat:
-            kept = _history.conversation(chat) if _history is not None else None
-            if not isinstance(kept, dict) or kept.get("private") or kept.get("uat"):
-                return
-        if result is None and not turn_id:
+        if not chat or _history is None or (result is None and not turn_id):
             return
-        turns.keep(state, turn_id=result.turn_id if result else turn_id, conversation=chat or conversation_id, started_at=started,
+        turns.keep(state, chat=lambda: _history.conversation(chat), turn_id=result.turn_id if result else turn_id, started_at=started,
                    outcome="failed" if result is None else "cut_off" if result.output_limit_reached else "answered",
                    model_requested=result and result.configured_primary, model_served=(f"{result.served_provider}/{result.model_label}"      # without a provider the label is only the setting
                                  if result and result.served_provider else None),
@@ -1097,7 +1094,7 @@ def _process_confer_turn(
         ))
         return result
     finally:
-        _keep_turn(brought[-1] if brought else None, binding, started, result=result, turn_id=turn_id, conversation_id=conversation_id)
+        _keep_turn(brought[-1] if brought else None, binding, started, result=result, turn_id=turn_id)
 
 
 def _request_binding() -> dict | None:

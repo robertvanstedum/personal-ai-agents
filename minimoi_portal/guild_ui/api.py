@@ -2187,7 +2187,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
             ledger_turn.finish_stream(status, failure_class, kind, dispatched, acknowledged, **kept)
         if dispatched:
             word = ("answered" if ended.get("whole") else "cut_off") if status == "answered" else "stopped" if status == "stopped" else "failed"
-            _keep_turn(agent_state, conv, turn_id, turn_started, ended.get("route") or route, ended.get("served"), word,
+            _keep_turn(conversations, agent_state, conv, turn_id, turn_started, ended.get("route") or route, ended.get("served"), word,
                        ended.get("reply") if status == "answered" else None)
 
     def guarded(text):
@@ -3496,7 +3496,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         guarded = guard_card_claims(feature_environ(), principal, result.text)
         result = TurnResult("answered", result.backend_kind, text=guarded, usage=result.usage, trace=result.trace)
     ran = result.trace or {}
-    _keep_turn(agent_state, conv, turn_id, turn_started, ran.get("route") or route, ran.get("served"),
+    _keep_turn(conversations, agent_state, conv, turn_id, turn_started, ran.get("route") or route, ran.get("served"),
                "failed" if result.status != "answered" else "answered" if ran.get("finish_reason", "stop") == "stop" else "cut_off",
                result.text if result.status == "answered" else None)
     if result.status == "answered":
@@ -3684,15 +3684,15 @@ class _WithHappened:
             part.mark()
 
 
-def _keep_turn(state, conv, turn_id, started, route, served, outcome, reply):
-    """The cube's turn record (INIT-2026-0038, slice 4). Never an unfiled chat; after the turn, and never in its way."""
-    if state is None or not conv or conv.get("unfiled") or conv.get("record_mode", "on_record") != "on_record":
-        return
+def _keep_turn(conversations, state, conv, turn_id, started, route, served, outcome, reply):
+    """The cube's turn record (INIT-2026-0038, slice 4). Only a saved, ordinary chat; after the turn, and never in its way."""
     from core.cube import turns
+    if state is None or not turns.filed(conv):
+        return
 
     def model(of):
         return f"{of['provider']}/{of['model']}" if of and of.get("provider") and of.get("model") else None
-    turns.keep(state, turn_id=turn_id, conversation=conv["id"], started_at=started, outcome=outcome,
+    turns.keep(state, chat=lambda: conversations.get(conv["id"], conv["principal"]), turn_id=turn_id, started_at=started, outcome=outcome,
                model_requested=model(route), model_served=model(served), reply=reply)
 
 

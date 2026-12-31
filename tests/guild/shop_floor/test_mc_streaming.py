@@ -1140,6 +1140,7 @@ def test_a_turn_is_kept_once_as_it_ended_with_the_reply_that_was_kept(streaming,
     _wait_idle()
     assert len(kept) == 1 and kept[0][0] is block
     turn = kept[0][1]
+    assert turns.filed(turn["chat"]())                          # the chat as it is saved, read again after the turn
     assert (turn["turn_id"], turn["outcome"], turn["reply"]) == (turn_id, outcome, reply)
     if reply is not None:                                       # the fingerprint is of the reply he can read
         assert reply in [n["text"] for n in client.get(f"{API}/notes").get_json()["notes"]]

@@ -182,6 +182,10 @@ then what happened since they last read, as before. Up to 1,200 characters in fr
   partner is told that, where before it was told nothing. A check older than 15 minutes counts as unknown, and the list
   of what is owed is then not repeated.
 - What a partner may not see leaves no line, count or reference. Both the obligation and the ask itself are checked.
+- **The status is judged again for each reader** (`status.for_reader`; Codex's review of 30 December). The pass looks at
+  every row. What a partner hears counts and names only rows they may see. A failure they may not see becomes "cannot be
+  said", never a number, a name or a yes. The comparison of what is owed and the status are each dated on their own, and
+  either one too old, or dated more than two minutes ahead, is unknown.
 - Only an answered turn moves the partner's place. A preview never does.
 
 **`o-open`** lists everything waiting for a result, twenty at a time. It works in the two read tools the partners already
@@ -191,8 +195,8 @@ have: `minimoi_agent_notes` (note) and `cos_shared_lookup` (open).
 which part, and served, absent or denied. A partner is not told absent from denied. Nothing is served unless it is recorded.
 
 **Limits.**
-- The status reasons count asks without saying whose, so a count could include one a partner may not see. Today every ask
-  is readable by both.
+- A partner who is told "this part cannot be said in full here" learns that something exists they may not see, though not
+  what, whose or how many. The alternative is to let a known failure pass as well.
 - `owner_words` in the contract is not built.
 - Only typed turns were tested. Whether a voice turn should carry this block is open.
 
@@ -206,11 +210,14 @@ which one the evidence says answered, what the record handed over, and how the t
   deleting a chat leaves none of its words here. This is narrower than contracts section 8, on purpose.
 - What the record handed over is kept whole for 30 days, then only its fingerprint, and the row says so. Rows go after 12
   months. Clearing out happens when a turn is written; with the switch off nothing is written and nothing is cleared.
-- No row for a Private, test, unfiled or off-record chat, nor for one whose own record cannot be read.
+- Only a saved, ordinary chat has rows. The write itself decides (`turns.filed`), from the chat's saved record read again
+  after the turn. No row for a Private, test, unfiled, off-record or imported chat, for a turn without a saved chat, or
+  for a chat whose record cannot be read.
 - An unknown model is empty, never filled in with the one asked for.
 - It runs after the turn on its own thread. It cannot fail or delay one. A process that dies in that moment loses the row.
 
 **Limits.**
 - A turn is kept only when the record gave it a block. With `where` on that is every turn; without it, only turns with news.
 - Not built: tool calls with arguments and results, the revisions of role and guidance, and what an answer cites. The other
-  blocks a turn carries (Board, files, what was said elsewhere) are not listed, so a turn cannot be replayed from its row.
+  blocks a turn carries (Board, files, what was said elsewhere) are not listed, so a turn cannot be replayed from its row. Initiative evidence, which the staging line adds to a turn, is one of them: a row
+  does not show that a decision was handed over, and never that one was used.
