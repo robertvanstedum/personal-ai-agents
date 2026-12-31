@@ -198,7 +198,10 @@ which part, and served, absent or denied. A partner is not told absent from deni
 **Limits.**
 - A partner who is told "this part cannot be said in full here" learns that something exists they may not see, though not
   what, whose or how many. The alternative is to let a known failure pass as well.
-- `owner_words` in the contract is not built.
+- `owner_words`: the owner's message chooses up to three entries of the last 14 days that share at least two of its less
+  common words, newest first. So a clearance given on another request stands beside the question. Word for word only, English
+  and other languages alike: another wording is not found. Quoting one never marks it as handed over. What an attached file
+  says chooses nothing. Limit of 600 ms; past it the part is named as not read.
 - Only typed turns were tested. Whether a voice turn should carry this block is open.
 
 
@@ -219,6 +222,45 @@ which one the evidence says answered, what the record handed over, and how the t
 
 **Limits.**
 - A turn is kept only when the record gave it a block. With `where` on that is every turn; without it, only turns with news.
-- Not built: tool calls with arguments and results, the revisions of role and guidance, and what an answer cites. The other
-  blocks a turn carries (Board, files, what was said elsewhere) are not listed, so a turn cannot be replayed from its row. Initiative evidence, which the staging line adds to a turn, is one of them: a row
-  does not show that a decision was handed over, and never that one was used.
+- The other blocks a turn carries (Board, files, what was said elsewhere, initiative evidence) are not listed, so a turn
+  cannot be replayed from its row.
+
+### What the tools did, and what the answer names (migration `011`)
+
+- One row for each tool call of a kept turn: tool, operation, names of the arguments, the references opened, how it ended,
+  how long, and the length and fingerprint of the result. **Never what was asked or what came back.** Contracts section 8
+  asked for the arguments and results themselves. Narrower on purpose: a deleted chat leaves no second copy. Goes after 30 days.
+- The calls wait in the memory of the process until the turn ends, because only then is it known whether the chat may be
+  kept. At most 200 turns and 200 calls each. A restart in between loses them.
+- `turn_cited`: the references the answer itself names. No claim that these are all that influenced it.
+- `guidance_revisions` holds a fingerprint of the platform's own fixed sentences in the block. `role_revision` stays empty:
+  neither partner's agent reports which role it runs, and a setting is no evidence. That needs the next agent image.
+
+## Slice 8 · Judgments and outcomes
+
+`core/cube/judgments.py`, migration `010`, `MINIMOI_CUBE_JUDGMENTS`. A note whose writer marks it as a decision, an
+assessment or a lesson becomes a judgment, linked to what it rests on and to what came of it.
+
+- The writer marks it (`scripts/mc_notes.py add --kind decision --grounds r-…,n-…`, and `--outcome-of n-…` later). Nothing is
+  guessed from words. Grounds are note or request ids; an o-number differs per host and is refused.
+- `o-judgments` lists what still stands, ten at a time, in both partners' read tools. One that was replaced drops out and
+  stays openable. The turn's picture says how many there are.
+- Nothing is copied: the row names the note. A ground or outcome a partner may not see counts as "cannot be opened here".
+- **Limit:** notes written before this carry no mark, so the list starts empty. It says that this is not "none was made".
+
+## Notes, exchanges and files over the one receipt path
+
+What comes in again under the same name with anything else in it (writer, time, words, relations, a file's hash) is kept in
+`guild.intake_held`, and the first stays. Before, it was skipped without a word.
+
+## The task service in the status
+
+The guard's turn asks the task service once a minute how many effects have no confirmed result and how old the oldest is
+(`GET /v1/effects/unconfirmed`, migration `009`). A reading older than its limit, or one that did not cover everything, is
+"cannot say". The seat that asks needs the read scopes; without them it stays "cannot say".
+
+## Slice 9 · Hardening and the drilled restore
+
+`core/cube/restore.py`, migration `012`, `MINIMOI_GRANT_WITNESS_FILE`. How each protection holds, the test that attacks it and
+what it does not cover: `docs/HARDENING.md`. The drill is a real dump and restore in `tests/cube/test_restore.py`; the
+attacks are in `tests/cube/test_probes.py`.
