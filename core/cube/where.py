@@ -12,6 +12,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from core.occurrences import told
+from . import status
 
 WHERE = "MINIMOI_CUBE_WHERE"
 FRESH = timedelta(minutes=15)          # a pass is made every five
@@ -38,7 +39,7 @@ def owed(record, reader, now, limit=LISTED, skip=0) -> dict:
     def q(cur):
         cur.execute("SELECT max(finished_at) AS at FROM guild.verifier_runs")
         at = cur.fetchone()["at"]
-        if at is None or now - at > FRESH:
+        if not status._fresh(at, now, FRESH):
             raise LookupError("not checked lately")
         cur.execute(OWED, told_reader)
         rows = cur.fetchall()
@@ -46,18 +47,24 @@ def owed(record, reader, now, limit=LISTED, skip=0) -> dict:
     return record._run(q)
 
 
-def standing(record, now) -> dict:
-    """The newest status, or unknown with the reason: none made, or the last one too old."""
+def standing(record, reader, now) -> dict:
+    """The newest status as this partner may hear it, or unknown with the reason: none made, too old, or dated ahead."""
     def q(cur):
-        cur.execute("SELECT as_of, well, doc->'reasons' AS reasons FROM guild.status_passes ORDER BY as_of DESC LIMIT 1")
-        return cur.fetchone()
+        cur.execute("SELECT as_of, doc->'inputs' AS inputs FROM guild.status_passes ORDER BY as_of DESC LIMIT 1")
+        row = cur.fetchone()
+        if row and status._fresh(row["as_of"], now, FRESH):
+            row = dict(row)
+            row["well"], row["reasons"] = status.for_reader(cur, reader, row["inputs"], now)
+        return row
     row = record._run(q)
     if row is None:
         return {"status": "unknown", "at": None, "reasons": ["no check has been made"]}
-    if now - row["as_of"] > FRESH:
+    if row["as_of"] - now > status.SKEW:
+        return {"status": "unknown", "at": None, "reasons": ["the check that says so is dated in the future"]}
+    if "well" not in row:
         return {"status": "unknown", "at": row["as_of"], "reasons": ["the check that says so has stopped"]}
     return {"status": {True: "well", False: "not_well", None: "unknown"}[row["well"]], "at": row["as_of"],
-            "reasons": list(row["reasons"] or [])}
+            "reasons": row["reasons"]}
 
 
 def ask_line(row, now, room=110) -> str:
@@ -95,7 +102,7 @@ def where(reader, record, now=None, preview=False) -> Where:
             _log.warning("where: %s not read (%s)", name, type(exc).__name__)
             not_read.append(name)
             return otherwise
-    well = part("status", lambda: standing(record, now), {"status": "unknown", "at": None, "reasons": ["it could not be read"]})
+    well = part("status", lambda: standing(record, reader, now), {"status": "unknown", "at": None, "reasons": ["it could not be read"]})
     due = part("what is owed", lambda: owed(record, reader, now, SHOWN), None)
     waiting = part("what happened", lambda: record.waiting(reader), None)
     sources = part("sources", record.sources, None)

@@ -13,6 +13,7 @@ VERIFIER_FRESH = timedelta(minutes=15)
 BACKUP_FRESH = timedelta(hours=36)
 ROUTE_FRESH = timedelta(hours=26)
 UNCONFIRMED_AFTER = timedelta(minutes=15)
+SKEW = timedelta(minutes=2)            # two clocks may differ this much; anything dated later than that proves nothing
 
 # Actions that were started and whose result nobody confirmed, per approval system: (name, table, query for the oldest).
 EFFECTS = (
@@ -29,13 +30,16 @@ GUARD = """SELECT min(arrived_at) AS at FROM (SELECT DISTINCT ON (source_id) arr
     FROM guild.occurrences WHERE source = 'guard' ORDER BY source_id, no DESC) g WHERE state = 'held'"""
 
 
+LATE = "{} asks are past their review time without a result"
+
+
 def _there(cur, table) -> bool:
     cur.execute("SELECT to_regclass(%s) IS NOT NULL AS there", (table,))
     return cur.fetchone()["there"]
 
 
 def _fresh(at, now, bound):
-    return at is not None and now - at <= bound
+    return at is not None and -SKEW <= now - at <= bound
 
 
 def _verifier(cur, now):
@@ -45,7 +49,7 @@ def _verifier(cur, now):
         return {"ok": None, "at": row and row["finished_at"], "why": "what is owed has not been checked in the last 15 minutes"}
     count = {k: sum(f["kind"] == k for f in row["findings"]) for k in ("overdue", "missing_terms")}
     return {"ok": row["clean"], "at": row["finished_at"], **count,
-            "why": "" if row["clean"] else f"{count['overdue']} asks are past their review time without a result"}
+            "why": "" if row["clean"] else LATE.format(count["overdue"])}
 
 
 def _effects(cur, now):
@@ -67,9 +71,13 @@ def _effects(cur, now):
     if held is not None:
         oldest["work threads"] = held
     not_read.append("task service")                 # its record is in a database this process has no login for
-    why = ("no confirmed result: " + ", ".join(sorted(oldest)) if oldest else "") or "not read: " + ", ".join(not_read)
+    why = _effects_why(sorted(oldest), not_read)
     return {"ok": False if oldest else None if not_read else True, "oldest_unconfirmed": min(oldest.values(), default=None),
-            "not_read": not_read, "why": why}
+            "unconfirmed": sorted(oldest), "not_read": not_read, "why": why}
+
+
+def _effects_why(names, not_read):
+    return "no confirmed result: " + ", ".join(names) if names else "not read: " + ", ".join(not_read) if not_read else ""
 
 
 def _sources(cur, now):
@@ -85,13 +93,17 @@ def _backup(cur, now, host):
     cur.execute("""SELECT DISTINCT ON (source_id) source_id, relations FROM guild.occurrences
         WHERE source = 'job' AND starts_with(source_id, %s) AND position('backup' in source_id) > 0 ORDER BY source_id, no DESC""",
                 (host + ":",))
-    failing = [r["source_id"].split(":", 1)[1] for r in cur.fetchall() if r["relations"].get("needs_action")]
+    failing = [r["source_id"] for r in cur.fetchall() if r["relations"].get("needs_action")]
     cur.execute("SELECT max(happened_at) AS at FROM guild.occurrences WHERE source = 'backup' AND starts_with(source_id, %s)",
                 (host + ":",))
     at = cur.fetchone()["at"]
     fresh = _fresh(at, now, BACKUP_FRESH)
-    return {"ok": False if failing else True if fresh else None, "at": at,
-            "why": "failing: " + ", ".join(failing) if failing else "" if fresh else "no completed backup is on record for the last 36 hours"}
+    return {"ok": False if failing else True if fresh else None, "at": at, "failing": failing,
+            "why": _failing_why(failing) if failing else "" if fresh else "no completed backup is on record for the last 36 hours"}
+
+
+def _failing_why(source_ids):
+    return "failing: " + ", ".join(s.split(":", 1)[1] for s in source_ids)
 
 
 def _owner_route(cur, now):
@@ -127,6 +139,46 @@ def compute(cur, now=None, host="dev") -> dict:
             inputs[name] = {"ok": None, "why": f"could not be read ({type(exc).__name__})"}
     well, reasons = judge(inputs)
     return {"as_of": now, "well": well, "inputs": inputs, "reasons": reasons}
+
+
+NOT_SHOWN = "this part cannot be said in full here"
+LATE_SEEN = """SELECT count(*) AS n FROM guild.obligations b JOIN guild.occurrences o ON o.no = b.ask_ref
+    WHERE b.state = 'overdue' AND %(reader)s = ANY(b.readers) AND %(reader)s = ANY(o.readers)"""
+NEWEST_SEEN = """SELECT source_id FROM (SELECT DISTINCT ON (source_id) source_id, readers, relations FROM guild.occurrences
+    WHERE source = %(source)s ORDER BY source_id, no DESC) x WHERE %(reader)s = ANY(readers)"""
+
+
+def for_reader(cur, reader, inputs, now) -> tuple[bool | None, list[str]]:
+    """The stored inputs as this partner may hear them: ``(well, reasons)``.
+
+    The pass looks at everything, also at rows a partner may not see. So each input that rests on such rows is judged again
+    over what this one may see. A failure they may not see becomes "cannot be said", without a number or a name, and never
+    a pass. The comparison of what is owed is dated on its own: a fresh status over an old comparison does not vouch for it."""
+    if not isinstance(inputs, dict) or not all(isinstance(i, dict) and "ok" in i for i in inputs.values()):
+        return None, [NOT_SHOWN]
+    out = {name: {"ok": i["ok"], "why": i.get("why") or ""} for name, i in inputs.items()}
+    unsaid = {"ok": None, "why": NOT_SHOWN}
+    if "verifier" in inputs:
+        run = _verifier(cur, now)
+        cur.execute(LATE_SEEN, {"reader": reader})
+        late = cur.fetchone()["n"]
+        out["verifier"] = ({"ok": None, "why": run["why"]} if run["ok"] is None else {"ok": False, "why": LATE.format(late)} if late
+                           else out["verifier"] if inputs["verifier"]["ok"] is not False and run["ok"] else unsaid)
+    if inputs.get("effects", {}).get("ok") is False:
+        effects = inputs["effects"]
+        names = list(effects.get("unconfirmed") or [])
+        if "work threads" in names:
+            cur.execute(NEWEST_SEEN + " AND relations->>'state' = 'held' LIMIT 1", {"reader": reader, "source": "guard"})
+            if cur.fetchone() is None:
+                names.remove("work threads")
+        out["effects"] = {"ok": False, "why": _effects_why(names, [])} if names else unsaid
+    if inputs.get("backup", {}).get("ok") is False:
+        failing = list(inputs["backup"].get("failing") or [])
+        cur.execute(NEWEST_SEEN + " AND source_id = ANY(%(ids)s)", {"reader": reader, "source": "job", "ids": failing})
+        seen = {r["source_id"] for r in cur.fetchall()}
+        failing = [s for s in failing if s in seen]
+        out["backup"] = {"ok": False, "why": _failing_why(failing)} if failing else unsaid
+    return judge(out)
 
 
 def _plain(value):

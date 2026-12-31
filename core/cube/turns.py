@@ -5,6 +5,9 @@ second copy: the reply is a length and a fingerprint. What the record itself han
 only its fingerprint, and the row says so. Rows go after 12 months. Handed is not the same as used: nothing here says what
 the answer relied on.
 
+Only a turn in a saved, ordinary chat has a row. ``write`` decides that from the chat's own record, read again after the turn:
+a caller cannot get past it by leaving something out.
+
 It runs after the turn, on its own thread, and never fails or delays it. Off unless MINIMOI_CUBE_TURNS=1.
 """
 from __future__ import annotations
@@ -38,9 +41,26 @@ def refs(told) -> list[str]:
     return list(getattr(told, "refs", None) or [f"o-{n}" for n in getattr(told, "_shown", [])])
 
 
-def write(record, *, reader, turn_id, conversation, started_at, outcome, told=None, model_requested=None,
+def filed(chat) -> str | None:
+    """The id of a chat whose turns may be kept, or None: not saved, not readable, Private, a test, or off the record."""
+    if not isinstance(chat, dict):
+        return None
+    if any(chat.get(k) for k in ("uat", "private", "unfiled", "off_record", "revoked", "read_only")):
+        return None
+    if chat.get("record_mode") not in (None, "on_record"):
+        return None
+    if "conversation_id" in chat:                   # Chief of Staff's record always says whether it is Private
+        return (chat["conversation_id"] or None) if chat.get("private") is False else None
+    return chat.get("id") or None
+
+
+def write(record, *, reader, turn_id, chat, started_at, outcome, told=None, model_requested=None,
           model_served=None, reply=None) -> bool:
-    """Keep one turn, once, and let go of what is past its time. False when it was kept before."""
+    """Keep one turn, once, and let go of what is past its time. False when it was kept before, or when ``chat``, the
+    chat's own saved record, is not one whose turns may be kept."""
+    conversation = filed(chat)
+    if conversation is None:
+        return False
     from utils.credential_scrub import scrub
     text = scrub(getattr(told, "text", "") or "")[0][:20000]
     row = {"turn": turn_id, "reader": reader, "conv": conversation, "at": started_at, "outcome": outcome,
@@ -66,9 +86,9 @@ def write(record, *, reader, turn_id, conversation, started_at, outcome, told=No
     return record._run(q)
 
 
-def keep(state, *, environ=None, **turn):
-    """Keep the turn that has just ended, given the state its text came from. Returns the thread, or None: switched off, or
-    the record gave this turn nothing."""
+def keep(state, *, chat, environ=None, **turn):
+    """Keep the turn that has just ended, given the state its text came from and ``chat()``, which reads the chat's saved
+    record. Returns the thread, or None: switched off, or the record gave this turn nothing."""
     try:
         told = told_in(state) if enabled(TURNS, environ) else None
         if told is None:
@@ -76,7 +96,7 @@ def keep(state, *, environ=None, **turn):
 
         def run():
             try:
-                write(told._record, reader=told._reader, told=told, **turn)
+                write(told._record, reader=told._reader, told=told, chat=chat(), **turn)
             except Exception as exc:
                 _log.warning("cube: a turn was not kept (%s)", type(exc).__name__)
         thread = threading.Thread(target=run, name="cube-turn", daemon=True)

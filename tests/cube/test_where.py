@@ -5,7 +5,7 @@ import unittest
 
 from tests.cube.test_obligations_and_status import DSN, Followed, ago
 
-from core.cube import where  # noqa: E402
+from core.cube import status, where  # noqa: E402
 from core.occurrences import reading, told  # noqa: E402
 
 ON = {"MINIMOI_OCCURRENCES": "1", "MINIMOI_CUBE_WHERE": "1"}
@@ -96,6 +96,46 @@ class Stands(Followed):
                 self.assertNotIn("ask words", self.at("mc").text)
             self.assertEqual(self.at("cos").open_total, 1)
             self.sql(f"UPDATE guild.{table} SET readers = '{{mc,cos}}'")
+
+    def test_a_failure_a_partner_may_not_see_is_not_counted_named_or_turned_into_well(self):
+        self.healthy()
+        self.ask("r-hidden", due=10)
+        self.sql("UPDATE guild.occurrences SET readers = '{cos}' WHERE source = 'exchange'")
+        self.record.ingest("guard", "w-1:3", "held", "guard result", relations={"state": "held"}, readers=("cos",))
+        self.record.ingest("job", "dev:backup-s3", "x", "job health", happened_at=ago(1), relations={"needs_action": True}, readers=("cos",))
+        self.pass_()
+        mc, cos = self.at("mc"), self.at("cos")
+        self.assertEqual((mc.status, cos.status, mc.open_total, cos.open_total), ("unknown", "not_well", 0, 1))
+        for said in (mc.text.split("\n\n")[0], str(mc.reasons)):
+            for hidden in ("1 asks", "past their review", "work threads", "backup-s3", "NOT WELL"):
+                self.assertNotIn(hidden, said)
+        self.assertEqual(mc.reasons.count("verifier: " + status.NOT_SHOWN), 1)
+        for named in ("1 asks are past", "work threads", "backup-s3"):
+            self.assertIn(named, str(cos.reasons))
+        self.ask("r-seen", due=10)                                     # one of two: only the one MC may see is counted
+        self.pass_()
+        mc = self.at("mc")
+        self.assertEqual((mc.status, mc.open_total), ("not_well", 1))
+        self.assertIn("1 asks are past", str(mc.reasons))
+        self.assertIn("2 asks are past", str(self.at("cos").reasons))
+
+    def test_the_comparison_and_the_status_are_each_dated_on_their_own(self):
+        self.ask("r-1", due=-60)
+        for table, column in (("verifier_runs", "finished_at"), ("status_passes", "as_of")):
+            for shift in ("- interval '20 minutes'", "+ interval '20 minutes'"):
+                self.sql("TRUNCATE guild.verifier_runs, guild.status_passes")
+                self.pass_()
+                self.sql(f"UPDATE guild.{table} SET {column} = {column} {shift}")
+                got = self.at()
+                self.assertEqual(got.status, "unknown", (table, shift))
+                self.assertEqual(got.open_total, None if table == "verifier_runs" else 1, (table, shift))
+                self.assertIn("in the last 15 minutes" if table == "verifier_runs" else "the check that says so", str(got.reasons))
+
+    def test_a_status_kept_without_its_inputs_vouches_for_nothing(self):
+        self.pass_()
+        for doc in ('{"reasons": []}', '{"inputs": {"a": 1}}', '{"inputs": []}'):
+            self.sql("UPDATE guild.status_passes SET well = true, doc = %s", doc)
+            self.assertEqual((self.at().status, self.at().reasons), ("unknown", [status.NOT_SHOWN]), doc)
 
     def test_only_an_answered_turn_moves_the_place_and_a_preview_never(self):
         no = self.ask("r-1", due=-60)
