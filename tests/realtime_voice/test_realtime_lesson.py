@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from flask import Flask
@@ -272,13 +273,16 @@ def test_a_lesson_on_two_models_is_one_review_and_one_session_that_names_both(la
     kept = saved[0]["realtime_segments"]
     assert [(s["provider"], s["requested_model"], s["turns"], s["end_reason"]) for s in kept] == [
         ("openai", "fake-rt-a", 2, "model_switch"), ("xai", "fake-voice-x", 1, "user_ended")]
+    # The activity day is the owner's (America/Chicago); the saved date is the server's own, a day ahead in the evening on UTC.
+    from core.activity.writer import TZ, local_moment
+    day = local_moment(saved[0]["created_at"]).astimezone(ZoneInfo(TZ)).date().isoformat()
     if language["name"] == "portuguese":
         assert language["rounds"] == ["maria"], "one session towards the round"
         from domains.portuguese import activity
-        items, count, whole = activity.observe(saved[0]["date"], data_dir=language["data"], owner=7)
+        items, count, whole = activity.observe(day, data_dir=language["data"], owner=7)
     else:
         from domains.german import activity
-        items, count, whole = activity.observe(saved[0]["date"], state_dir=language["data"], owner=7)
+        items, count, whole = activity.observe(day, state_dir=language["data"], owner=7)
     assert count == 1 and len(items) == 1
 
 
