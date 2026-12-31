@@ -8,6 +8,7 @@ deploys and the watchdogs leave on this host, and the work threads.
               which has none, the delivery record of each promotion (scripts/staging/record_delivery.py)
     job       a job that comes to need action, and its return (core/jobs/health.py). Nothing on the way there.
     backup    each completed backup, kept and openable and never handed as news: a backup that fails is a job's news
+    tasks     what the task service sent and has no confirmed result for: a reading for the status, never an occurrence
     guard     a guarded effect done, failed, held or expired (work threads)
 
 Every producer is read apart: one that cannot be read is logged, is not marked as heard from, and stops no other. Being
@@ -157,6 +158,17 @@ def guard(record, threads, owner) -> int:
     return added
 
 
+def tasks(record, client) -> int:
+    """The task service's own record is in a store this process has no login for, so it is asked. Its answer is kept as it
+    stands; core/cube/status.py judges it, and stops believing it when it is not renewed."""
+    got = client.unconfirmed_effects()
+    count, oldest = got["unconfirmed"], _time(got["oldest_at"])
+    if type(count) is not int or count < 0 or type(got["complete"]) is not bool or (count == 0) != (oldest is None):
+        raise ValueError("effects_answer_not_understood")
+    record.effects_read("task service", got["complete"], count, oldest)
+    return 0
+
+
 def look(record, producers) -> dict:
     """One pass: {name: rows added, or None when it could not be read}."""
     out = {}
@@ -170,7 +182,7 @@ def look(record, producers) -> dict:
     return out
 
 
-def start(environ=None, *, threads=None, owner="", every_s=EVERY_S, wait=time.sleep):
+def start(environ=None, *, threads=None, owner="", task_client=None, every_s=EVERY_S, wait=time.sleep):
     """The portal's own thread for this. Several portal processes may each run one: an item is recorded once whoever
     is first. Returns the thread, or None when switched off or the record is not ready."""
     from core import occurrences
@@ -186,6 +198,8 @@ def start(environ=None, *, threads=None, owner="", every_s=EVERY_S, wait=time.sl
                     todo = {"release": release, "job": job, "backup": backup}
                     if threads is not None and turn % max(1, GUARD_EVERY_S // every_s) == 0:
                         todo["guard"] = lambda r: guard(r, threads(), owner)
+                    if task_client is not None and turn % max(1, GUARD_EVERY_S // every_s) == 0 and record.effects_ready():
+                        todo["tasks"] = lambda r: tasks(r, task_client)
                     look(record, todo)
             except Exception as exc:
                 _log.warning("cube: producers' pass failed (%s)", type(exc).__name__)

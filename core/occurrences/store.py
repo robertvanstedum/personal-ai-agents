@@ -69,6 +69,21 @@ class Occurrences:
             return bool(cur.fetchone()["present"])
         return self._run(q)
 
+    def effects_ready(self) -> bool:
+        """True once migration 009 is applied here."""
+        def q(cur):
+            cur.execute("SELECT to_regclass('guild.effect_readings') IS NOT NULL AS present")
+            return bool(cur.fetchone()["present"])
+        return self._run(q)
+
+    def effects_read(self, system, complete, unconfirmed, oldest_at) -> None:
+        def q(cur):
+            cur.execute("""INSERT INTO guild.effect_readings (system, read_at, complete, unconfirmed, oldest_at)
+                VALUES (%s, clock_timestamp(), %s, %s, %s) ON CONFLICT (system) DO UPDATE SET read_at = EXCLUDED.read_at,
+                    complete = EXCLUDED.complete, unconfirmed = EXCLUDED.unconfirmed, oldest_at = EXCLUDED.oldest_at""",
+                        (system, complete, unconfirmed, oldest_at))
+        self._run(q)
+
     # ---- one item, any source -----------------------------------------------------------------------------------
     def has(self, source, source_id, revision="") -> bool:
         def q(cur):

@@ -70,11 +70,28 @@ def _effects(cur, now):
     held = cur.fetchone()["at"]
     if held is not None:
         oldest["work threads"] = held
-    not_read.append("task service")                 # its record is in a database this process has no login for
+    oldest_task, known = _task_service(cur, now)
+    if oldest_task is not None:
+        oldest["task service"] = oldest_task
+    if not known:
+        not_read.append("task service")
     since = {name: at.isoformat() for name, at in sorted(oldest.items())}
     why = _effects_why(since, not_read)
     return {"ok": False if oldest else None if not_read else True, "oldest_unconfirmed": min(oldest.values(), default=None),
             "unconfirmed": sorted(oldest), "since": since, "not_read": not_read, "why": why}
+
+
+def _task_service(cur, now):
+    """(when its oldest effect without a confirmed result was last touched, whether it is known to have no other). Its record
+    is in a store this process has no login for: the portal asks it once a minute (producers.tasks) and this reads the answer."""
+    if not _there(cur, "guild.effect_readings"):
+        return None, False
+    cur.execute("SELECT read_at, complete, oldest_at FROM guild.effect_readings WHERE system = 'task service'")
+    row = cur.fetchone()
+    if row is None or not _fresh(row["read_at"], now, UNCONFIRMED_AFTER):
+        return None, False
+    late = row["oldest_at"] is not None and now - row["oldest_at"] >= UNCONFIRMED_AFTER
+    return row["oldest_at"] if late else None, row["complete"]
 
 
 def _effects_why(since, not_read):

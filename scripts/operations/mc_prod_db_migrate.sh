@@ -104,6 +104,8 @@ MIGRATIONS=(
   core/occurrences/sql/007_turn_records.sql
   # Slice 2b at volume: an exchange found by its request. Adds one index; after 001, whose table it is on.
   core/occurrences/sql/008_exchange_request.sql
+  # What the task service last answered about its unconfirmed effects. Only adds.
+  core/occurrences/sql/009_effect_readings.sql
   # The partnership worker's: after everything else, 002 then 003 (DispatcherStore needs 002's columns).
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql
