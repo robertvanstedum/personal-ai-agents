@@ -113,7 +113,7 @@ def normalise(parsed: dict, language: str = "") -> dict:
             if original and original.casefold() == correction.casefold():
                 continue                                        # nothing was corrected
             source = str(item.get("source") or "").strip().casefold()
-            if source.startswith(("recog", "misheard", "asr", "transcri")):
+            if source.startswith(("recog", "misheard", "asr", "transcri")) and "learner" not in source:
                 noise.append(original or correction)            # the reviewer's own per-item decision (30 Dec, second fix)
                 flags.append("recognition_noise_moved")
                 continue
@@ -125,7 +125,7 @@ def normalise(parsed: dict, language: str = "") -> dict:
             if any(n in original.casefold() and n not in correction.casefold() and n in explanation.casefold() for n in listed):
                 flags.append("recognition_noise_moved")
                 continue
-            if not source.startswith("learner"):
+            if source != "learner":                              # "learner?" and "learner or recognition" are not a decision
                 unconfirmed.append(item)                        # no clear decision who made it: never counted against the learner
                 continue
             if language == "de" and _HABEN_WITH_SEIN_VERB.search(correction):

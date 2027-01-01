@@ -139,7 +139,7 @@ def test_the_prompt_asks_for_a_decision_on_every_item():
 
 
 @pytest.mark.parametrize("language", ["de", ""])
-@pytest.mark.parametrize("source", [None, "", "unclear", 3])
+@pytest.mark.parametrize("source", [None, "", "unclear", 3, "learner?", "learner or recognition", "recognition or learner"])
 def test_an_item_without_a_clear_source_is_kept_apart_and_said_to_the_learner(language, source):
     item = {"original": "made up one", "correction": "made up two", "explanation": "wrong word", "source": source}
     if source is None:
