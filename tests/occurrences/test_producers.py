@@ -75,7 +75,8 @@ class Brought(PostgresFixture, unittest.TestCase):
 
     def watchdog(self, code, minutes_ago=0, backup_at=None):
         item = {"id": "nightly", "name": "Nightly job", "code": code, "light": "red" if code == "failed" else "green"}
-        copy = {"id": "backup-s3", "name": "Backup to S3", "code": "ok", "light": "green", "evidence_at": backup_at or iso(60)}
+        copy = {"id": "backup-s3", "name": "Backup to S3", "code": "ok", "light": "green", "evidence_at": backup_at or iso(60),
+                "last_success_at": backup_at or iso(60)}
         (self.dir / "health-prod.json").write_text(json.dumps({
             "schema_version": 1, "host": "prod", "checked_at": iso(minutes_ago), "items": [item, copy]}))
 
@@ -119,6 +120,23 @@ class Brought(PostgresFixture, unittest.TestCase):
         self.assertEqual(producers.backup(self.record, self.dir), 1)
         self.assertEqual(self.record.waiting("mc")["total"], 0)
 
+    def test_a_backup_counts_when_it_has_ended_well_and_not_before(self):
+        """The watchdog's own report of a job, from its first minute to its end (core/jobs/health.py)."""
+        from core.jobs import health
+        def report(state, finished, success):
+            doc = {"state": state, "started_at": iso(30), "finished_at": finished, "last_success_at": success}
+            code = "failed" if state == "failed" else "ok"
+            (self.dir / "health-prod.json").write_text(json.dumps({"schema_version": 1, "host": "prod", "checked_at": iso(), "items": [
+                {"id": "backup-s3", "name": "Backup", "code": code, "light": "green", "evidence_at": health.evidence_at(code, doc),
+                 "last_success_at": success}]}))
+            return producers.backup(self.record, self.dir)
+        self.assertEqual(report("running", None, None), 0)                      # the very first one, still running
+        self.assertEqual(report("ok", iso(1500), iso(1500)), 1)
+        self.assertEqual(report("running", None, iso(1500)), 0)
+        self.assertEqual(report("failed", iso(5), iso(1500)), 0)
+        self.assertEqual(report("ok", iso(2), iso(2)), 1)
+        self.assertEqual(len(self.words("backup")), 2)
+
     def test_an_old_watchdog_report_is_brought_in_and_is_not_heard_from(self):
         """31 December 2026: the report stood still for 26 hours, and every look at it counted as news from the watchdog."""
         def look(host):
@@ -144,7 +162,8 @@ class Brought(PostgresFixture, unittest.TestCase):
             self.assertIn(f"  {here}) tools=", script)
             self.assertTrue([j for j in jobs if j["host"] == here and "backup" in j["id"]])
             (self.dir / f"health-{here}.json").write_text(json.dumps({"schema_version": 1, "host": here, "checked_at": iso(5), "items": [
-                {"id": "backup-s3", "name": "Backup", "code": "ok", "light": "green", "evidence_at": iso(60)}]}))
+                {"id": "backup-s3", "name": "Backup", "code": "ok", "light": "green", "evidence_at": iso(60),
+                 "last_success_at": iso(60)}]}))
             producers.look(self.record, {"backup": producers.timely(producers.backup, here, self.dir)})
             with self.guard.cursor(cursor_factory=RealDictCursor) as cur:
                 self.assertTrue(status._backup(cur, datetime.now(timezone.utc), here)["ok"], here)
