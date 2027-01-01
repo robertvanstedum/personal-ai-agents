@@ -117,6 +117,9 @@ EXPECTED_PROD_MOUNTS = [
     ("cos-scheduler", "/opt/minimoi/cos/conversations", "/app/data/cos-conversations"),
     # Phone push (#787): Chief of Staff's raise token for the portal's door (read-only; cos-scheduler only).
     ("cos-scheduler", "/opt/minimoi/push-raise", "/run/secrets/push-raise"),
+    # The Agent Cube (1 January 2027): the owner's stop file and the witness of withdrawn access.
+    ("cos-scheduler", "/opt/minimoi/cube-stop", "/run/cube-stop"),
+    ("cos-scheduler", "/opt/minimoi/cube-witness", "/run/cube-witness"),
     ("curator", "/opt/minimoi/data/curator", "/app/data/curator"),
     ("curator", "/opt/minimoi/data/curator_archive", "/app/curator_archive"),
     ("curator", "/opt/minimoi/data/curator_history.json", "/app/curator_history.json"),
@@ -129,6 +132,8 @@ EXPECTED_PROD_MOUNTS = [
     ("curator", "/opt/minimoi/data/curator-config/curator_sources.json", "/app/domains/curator/curator_sources.json"),
     ("curator", "/opt/minimoi/data/curator_cache", "/app/curator_cache"),
     ("german", "/opt/minimoi/data/german", "/app/domains/german/data"),
+    ("portal", "/opt/minimoi/cube-stop", "/run/cube-stop"),
+    ("portal", "/opt/minimoi/cube-witness", "/run/cube-witness"),
     ("portal", "/opt/minimoi/data/guild", "/app/runtime/guild"),
     ("portal", "/opt/minimoi/release-status", "/app/runtime/release"),
     ("portal", "/opt/minimoi/docs/design", "/app/docs/design"),

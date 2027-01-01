@@ -404,6 +404,11 @@ production opens a PDF from the professional folder and finds a Planning file ou
   open, because the reader used the gate for files that are saved, which refuses any web link. Reading now has its own
   text extraction: it follows nothing, runs nothing and returns only text, with Word tables, slides with their notes, and
   spreadsheets. The gate for saving is unchanged. A scanned PDF opens with a sentence that no text could be read.
+- **Answers in time.** The tool waits 30 s. The first search after a restart reads every text file: 21 s and more on the busy
+  staging host with both whole folders, and the tool gave up. Now each folder's text search stops after about 8 s, names are
+  always complete, and the answer says how many files were not searched yet. Both folders are read ahead when Chief of
+  Staff's service starts, and after any unfinished search. A long document that is not read within 18 s is said to be
+  still reading; its text then stays at hand (16 million characters at most), so its next parts come at once.
 - **Who may read.** The register decides for each workspace and each partner, on every call and again at delivery. Without
   the grant nothing of the professional folder is named. The lookup answers only in the owner's own private chat.
   Meetings and the record of builder work read `view` directly, which stays Planning alone.
