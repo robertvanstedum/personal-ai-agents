@@ -55,8 +55,9 @@ _SERVED_FIELD = re.compile(r"[A-Za-z0-9._:/-]{1,80}")
 # cos_tasks was 5 until #692: starting an initiative in one turn is find, list, file, sources, brief, status page and
 # state, about nine calls, and the sixth was refused on its first live run (Dev, 27 Nov 2026).
 # cos_send_telegram (#789): one send per message is kept by its delivery record; the limit only caps retries after a refusal.
+# cos_shared_lookup was 5, like MC's, until the owner raised both on 1 January 2027: two documents in one message used them up.
 LIMITS = {"cos_tutor": 5, "cos_actions": 20, "cos_tasks": 12, "cos_board": 20, "cos_send_to_mc": 3, "cos_send_telegram": 3,
-          "cos_vault": 2, "cos_output": 5, "cos_shared_lookup": 5,
+          "cos_vault": 2, "cos_output": 5, "cos_shared_lookup": 10,
           "cos_curator": 5, "cos_business_mail": 12}
 NATIVE_TOOLS = frozenset({"write", "edit", "exec", "apply_patch", "process"})
 # What a spoken lookup's turn may do (Robert, 8 Nov: reads need no yes, writes still do): read only. Anything else on
