@@ -145,6 +145,9 @@ class Brought(PostgresFixture, unittest.TestCase):
         self.assertIsNone(look("prod"))
         self.assertEqual(len(self.words("backup")), 1)
         self.assertNotIn("producer:backup", self.record.sources())
+        self.watchdog("ok", minutes_ago=-60 * 24)            # a clock a day ahead (Codex, 1 January 2027)
+        self.assertIsNone(look("prod"))
+        self.assertNotIn("producer:backup", self.record.sources())
         self.watchdog("ok", minutes_ago=50)
         self.assertIsNone(look("dev"))                       # another host's fresh report says nothing of this one
         self.assertEqual(look("prod"), 0)
