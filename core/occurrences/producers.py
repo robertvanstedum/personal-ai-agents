@@ -209,7 +209,7 @@ def start(environ=None, *, threads=None, owner="", task_client=None, handoffs=No
             try:
                 record = occurrences.record()
                 if record.producers_ready():
-                    from core.cube.passes import host
+                    from core.cube import host
                     here = host(environ)
                     todo = {"release": release, "job": timely(job, here), "backup": timely(backup, here)}
                     if threads is not None and turn % max(1, GUARD_EVERY_S // every_s) == 0:

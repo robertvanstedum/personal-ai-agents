@@ -7,24 +7,16 @@ by another process is not made again.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 
 from core import restore
 
-from . import OBLIGATIONS, STATUS, enabled, judgments, obligations, status, warn
+from . import OBLIGATIONS, PLACES, STATUS, enabled, host, judgments, obligations, status, warn
 
 EVERY_S = 300
 LOCK = 731241938
 _log = logging.getLogger("cube.passes")
-PLACES = {"ec2": "production", "dev": "staging"}             # the same hosts, in words the owner reads
-
-
-def host(environ=None) -> str:
-    """This host by the name its own watchdog signs with (scripts/jobs/host_watchdog.sh): production's is ``ec2``."""
-    env = os.environ if environ is None else environ
-    return "ec2" if env.get("MINIMOI_ROLE") == "production" else "dev"
 
 
 def once(record, *, owed=True, well=True, judged=False, where="dev", every_s=EVERY_S):
