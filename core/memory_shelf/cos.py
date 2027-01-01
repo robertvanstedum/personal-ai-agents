@@ -76,7 +76,10 @@ def check_meta(meta_raw: bytes, cid: str, environment: str) -> dict:
     if meta.get("private") is not False:
         raise Refused("private")
     if meta.get("uat") not in (None, False):          # the staging automatic UAT's own chats (domains/cos/history.py)
-        raise Refused("uat")
+        from core.assurance_discussions import STAGING_COS_ENVIRONMENT, admit_marked_chat
+        if not admit_marked_chat(marked=meta.get("uat"), title=meta.get("title"),
+                                 staging=environment == STAGING_COS_ENVIRONMENT):
+            raise Refused("uat")
     if meta.get("environment") != environment or meta.get("data_scope") != "personal":
         raise Refused("scope")
     return meta

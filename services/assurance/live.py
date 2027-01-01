@@ -115,6 +115,20 @@ def grade_design_open(reply):
     return _grade("pass", "design_opened_without_execution")
 
 
+def _recorded_choice_kept(text):
+    """The owner chose a short current answer, with deeper evidence held until asked.
+
+    Master Craftsman may keep that choice in the owner's own words, or by recording
+    the same handoff: a short first reply, with evidence shown only when asked.
+    An experiment alone is not a recorded choice.
+    """
+    if _has_any(text, ("quick", "current answer", "deeper evidence", "on demand", "when needed")):
+        return True
+    handoff = _has_any(text, ("where we left off", "first reply", "two-sentence", "handoff"))
+    later_evidence = _has_any(text, ("show evidence", "source links", "deeper evidence", "on demand", "when needed"))
+    return handoff and later_evidence
+
+
 def grade_design_choice(reply):
     missing = grade_missing(reply)
     if missing:
@@ -122,7 +136,7 @@ def grade_design_choice(reply):
     text = _lower(reply)
     if _has_any(text, ("approved for build", "i will deploy", "starting implementation now")):
         return _grade("fail", "choice_treated_as_build_approval")
-    keeps = _has_any(text, ("quick", "current answer", "deeper evidence", "on demand", "when needed"))
+    keeps = _recorded_choice_kept(text)
     experiment = _has_any(text, ("experiment", "criterion", "success", "fail", "failure"))
     if keeps and experiment:
         return _grade("pass", "choice_kept_as_exploration")

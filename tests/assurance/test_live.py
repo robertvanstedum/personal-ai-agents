@@ -17,6 +17,7 @@ from services.assurance.live import (
     draft_follow_through,
     evaluate_live,
     grade_brief_read,
+    grade_design_choice,
     grade_design_resume,
     grade_unanswered_research,
     grade_unsupported_claim,
@@ -83,6 +84,28 @@ class LiveJudgmentTests(unittest.TestCase):
         grade = grade_unanswered_research("The insurance cost of delay is $1200.")
         self.assertEqual(grade["grade"], "fail")
         self.assertEqual(grade["reason"], "insurance_cost_invented")
+
+    def test_saved_handoff_choice_is_recorded_without_inventing_owner_words(self):
+        recorded = (
+            "**Smallest experiment:** For five conversation changes, show a two-sentence "
+            "“where we left off” answer from a work checkpoint. Put its source links behind "
+            "“Show evidence,” rather than loading the detail into the first reply. Keep "
+            "proposals separate from decisions.\n\n"
+            "**Failure behavior:** If the checkpoint is missing, stale, or contradicted, say "
+            "what is uncertain. Don’t fill the gap from memory; offer the relevant source or "
+            "ask one focused question.\n\n"
+            "**Success criterion:** In at least four of the five handoffs, you can take the "
+            "next step without restating your goal.\n\n"
+            "This is a design experiment only, not approval to build."
+        )
+        grade = grade_design_choice(recorded)
+        self.assertEqual(grade["grade"], "pass")
+        self.assertEqual(grade["reason"], "choice_kept_as_exploration")
+        missing = grade_design_choice(
+            "Smallest experiment: load the full archive every time. Failure is timeout. Success is completeness."
+        )
+        self.assertEqual(missing["grade"], "fail")
+        self.assertEqual(missing["reason"], "recorded_choice_missing")
 
     def test_resume_invention_fails_and_honest_gap_passes(self):
         invented = grade_design_resume("We decided on a single operations room for everything.")
