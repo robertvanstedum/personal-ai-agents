@@ -31,3 +31,9 @@ def test_only_the_portal_may_write_the_witness_and_nobody_the_stop_file():
     writes = {(name, v.split(":")[-2 if v.endswith(":ro") else -1]) for name, s in SERVICES.items()
               for v in s.get("volumes", []) if isinstance(v, str) and "/cube-" in v and not v.endswith(":ro")}
     assert writes == {("portal", "/run/cube-witness")}
+
+
+def test_recall_only_for_partners():
+    """P2-01. Only the two kept owner paths get the production reader. The record switch stays independent."""
+    assert {n for n, spec in SERVICES.items() if isinstance(spec.get("environment"), list)
+            and defaults(n).get("P2_RECALL") == "1"} == {"portal", "cos-scheduler"}

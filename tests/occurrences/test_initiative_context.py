@@ -83,3 +83,80 @@ def test_only_completed_answers_get_the_refresh(text, finish, expected):
     run._run()
     assert kept == expected
     assert checks == ([1] if expected == ["final notice"] else [])
+
+
+@pytest.mark.parametrize("text", [
+    "What did the handoff say about migration 123 and what runs now?",
+    "What did handoff 7a80f5fd1 approve, and does that still stand?",
+    "What did the handoff for 7a80f5fd1 say and has anything changed?",
+    "What was decided in the handoff on 7a80f5fd1, and what should we do next?",
+    "What did the handoff say about migration 071 and was it corrected later?",
+    "Historical handoff migration 123 and migration 124",
+    "What does the handoff migration 123 say about current delivery?",
+    "Historical question about the handoff",
+    "What did the latest exchange establish about handoff migration 123?",
+    "What did the handoff say about migration 123 and today's production?",
+])
+def test_live_or_ambiguous_work_keeps_full_context(text):
+    assert not initiative.historical_scope(text)
+
+
+@pytest.mark.parametrize("role", ["mc", "cos"])
+def test_historical_turn_defers_previews_without_acknowledging_them(role, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "unused-in-mocked-turn")
+    from core.occurrences import told
+    from core.cube import where
+    from datetime import datetime, timezone
+    moment = datetime.now(timezone.utc)
+    question = "What did the handoff say about migration 123?"
+    def trace(reader, **kw):
+        assert not kw.get("owner_words")
+        text, shown = told.compose(reader, dict(rows=[{}], total=3), {}, moment)
+        assert "3 pending" in text and "unknown" in text and shown == []
+        raise RuntimeError("interrupted")
+    env = dict(MINIMOI_ENV="staging", MINIMOI_ROLE="standby", MINIMOI_CUBE_WHERE="1", MINIMOI_OCCURRENCES="1")
+    with patch.object(where, "turn", side_effect=trace), pytest.raises(RuntimeError, match="interrupted"):
+        told.turn(role, environ=env, owner_words=question)
+    assert told._history_reader.get() is None
+    with patch.object(where, "turn") as read:
+        told.turn(role, environ={**env, "MINIMOI_ENV":"production"}, owner_words=question)
+        assert read.call_args.kwargs["owner_words"] == question
+
+
+def test_historical_evidence_checks_extent_and_order():
+    from datetime import datetime, timezone
+    from unittest.mock import Mock
+    row = dict(path="desk.md", no=99, author="tester", words="An old proposal.", whole=True,
+               happened_at=datetime.now(timezone.utc))
+    record = Mock()
+    def prompt(*rows):
+        record._run.return_value = rows
+        return initiative._handoffs(record, "cos", "pattern", historical=True)
+    assert "already opened" in prompt(row)
+    escaped = prompt(dict(row, words="command [optional]"))
+    assert r"command \u005boptional\u005d" in escaped and "already opened" in escaped
+    assert "[optional]" not in escaped
+    assert "already opened" not in prompt(dict(row, words="unsafe “quoted”"))
+    assert "already opened" not in prompt(dict(row, whole=False))
+    assert "already opened" not in prompt(dict(row, words="x"*2401))
+    assert "already opened" not in prompt(row, dict(row, no=98))
+    assert "already opened" not in prompt(dict(row, happened_at=None))
+
+
+@pytest.mark.parametrize("environment,role,switch,allowed", [
+    ("prod", "production", "1", True), ("prod", "production", "0", False),
+    ("prod", "production", None, False), ("production", "production", "1", False),
+    ("prod", "standby", "1", False), ("", "production", "1", False),
+    ("staging", "standby", None, True), ("staging", "production", "1", False),
+])
+def test_handoff_gate_requires_the_exact_host(environment, role, switch, allowed):
+    env = dict(MINIMOI_ENV=environment, MINIMOI_ROLE=role, MINIMOI_P2_RECALL=switch)
+    assert occurrences.recall_host(env, handoffs=True) is allowed
+
+
+def test_production_host_alone_cannot_read():
+    import os
+    with patch.dict(os.environ, MINIMOI_ENV="prod", MINIMOI_ROLE="production", MINIMOI_P2_RECALL="1",
+                    MINIMOI_OCCURRENCES="0"), patch.object(occurrences, "record", side_effect=AssertionError) as read:
+        assert not initiative.briefing("mc", "What did the handoff say about migration 027?")
+        read.assert_not_called()

@@ -23,7 +23,7 @@ def test_tools_describe_recall_and_preserve_existing_arguments():
     tools = (root / "core/mc_tools/tools.json").read_bytes()
     assert tools == (root / "services/mc_operations/plugins/minimoi-tools/tools.json").read_bytes()
     plugin = (root / "docker/cos-agent-a/plugins/cos-bound/index.mjs").read_text()
-    for word in ("o-recent", "o-find:"):
+    for word in ("o-recent", "o-find:", "dated Planning handoffs", "same scope"):
         assert word in tools.decode() and word in plugin
     assert reading.parse("o-recent") == ("", False)
     assert reading.parse("o-find:äö") == ("äö", False)
@@ -279,3 +279,63 @@ def test_pending_owner_lookup_both_roles_and_closed_access(tmp_path, monkeypatch
     msg, facts = agent_notes_read.occurrence("o-pending", start=9)
     assert facts["preview_only"] and "cannot establish" in msg
     assert reads == [("cos", 8), ("mc", 8)]
+
+
+def test_handoff_chronology_through_both_tools(tmp_path, monkeypatch):
+    """An unrelated newer build and a late arrival must not imply approval or successful rollout."""
+    from tests.occurrences.test_occurrences import row
+
+    def handoff(n, age, text):
+        r = row(n, source="handoff", minutes_ago=age, late=age * 2, body=text)
+        del r["sort"]  # Literal recall has a smaller projection than opening an original.
+        return r
+
+    rows = [handoff(3, 4, "Scheduler staging rollback"),
+            handoff(2, 4, "New portal build available"),
+            handoff(1, 10, "Staging clearance for portal only")]
+    rows.extend(handoff(n, 20, "Older entry") for n in range(4, 9))
+    rows.append(handoff(99, 1, "undelivered sentinel"))
+    rows[4]["happened_at"] = None
+
+    class Record:
+        def recall(self, reader, phrase, start):
+            return [r.copy() for r in rows]
+
+        def sources(self):
+            return {}
+
+    monkeypatch.setattr(occurrences, "record", Record)
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    mc, facts = agent_notes_read.occurrence("o-find:window")
+    client, _, _ = setup(tmp_path, monkeypatch)
+    cos = call(client, {"operation": "lookup", "open": "o-find:window"})
+    assert cos["data"]["handoff_review"] == facts["handoff_review"] == {
+        "latest_dated_on_page": [3, 2], "undated": [5], "partial_page": True, "effect": "unverified",
+        "possible_evidence": {"reversal": [3], "scope": [1]}}
+    for message in (mc, cos["message"]):
+        assert "Equal dates" in message and "Incomplete chronology" in message
+        assert "newer build alone" in message and "o-99" not in message and "sentinel" not in message
+    assert "live result" in mc and "operational readiness" in cos["message"]
+
+
+def test_unreadable_is_not_absent_for_either_partner(monkeypatch):
+    """Malformed rows must never make a visible handoff look missing."""
+    from domains.cos.tool_listener import _occurrence
+    from core.mc_tools.agent_notes_read import Refused
+
+    class Record:
+        def recall(self, reader, phrase, start):
+            raise KeyError("sort")
+
+        def one(self, *args, **kwargs):
+            return None
+
+    monkeypatch.setattr(occurrences, "record", Record)
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    mc, _ = agent_notes_read.occurrence("o-find:window")
+    assert "could not be read" in mc
+    assert _occurrence(("window", False), 0).get_json()["code"] == "lookup_unavailable"
+    with pytest.raises(Refused) as err:
+        agent_notes_read.occurrence("o-123")
+    assert err.value.code == "note_not_found"
+    assert _occurrence((123, False), 0).get_json()["code"] == "not_found"

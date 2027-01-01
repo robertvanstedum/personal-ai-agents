@@ -182,7 +182,7 @@ def occurrence(note, start=1, now=None, *, preview=False):
         record = occurrences.record()
         try:
             return reading.listed(record, "mc", listing, start, preview=preview) if listing else reading.one(record, "mc", number, max(start - 1, 0))
-        except LookupError:
+        except reading.NotVisible:  # A malformed result is unavailable, not proof of absence.
             return "missing"
     got = r.read("the record of what happened", read)
     if got == "missing":
