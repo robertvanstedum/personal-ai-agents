@@ -19,6 +19,8 @@ def test_scoped_release_loads_overlay_builds_matching_revision_and_retains_worke
     assert 'COMPOSE+=(-f "$ASSURANCE_LAYER")' in SCOPED
     assert SCOPED.index('COMPOSE+=(-f "$ASSURANCE_LAYER")') < SCOPED.index('"${COMPOSE[@]}" pull')
     assert "assurance source commit does not match this release" in SCOPED
+    assert "assurance worker left off" in SCOPED
+    assert "container_name: minimoi-assurance" in (ROOT / "docker-compose.assurance.prod.yml").read_text()
     assert "org.opencontainers.image.revision" in SCOPED
     assert '"${COMPOSE[@]}" up -d --no-deps --remove-orphans "${SERVICES[@]}"' in SCOPED
     assert '"${COMPOSE[@]}" up -d --no-deps assurance' in SCOPED
@@ -88,6 +90,8 @@ set -euo pipefail
 REGISTRY="registry.example/minimoi"
 IMAGE_TAG="newtag"
 COMPOSE=(compose)
+ASSURANCE_READY=1
+assurance_leave_off() {{ echo "assurance worker left off: $1" >&2; }}
 compose() {{ printf 'compose %s\\n' "$*" >> "{calls}"; }}
 docker() {{
   printf 'docker %s\\n' "$*" >> "{calls}"
@@ -203,3 +207,29 @@ echo RETAINED
     assert result.returncode == 0, result.stderr
     assert "assurance" not in result.stdout
     assert "RETAINED" in result.stdout
+
+
+def test_worker_start_failure_does_not_fail_an_unrelated_release(tmp_path):
+    retain = _block("# Service Assurance worker stays with the overlay")
+    layer = tmp_path / "docker-compose.assurance.prod.yml"
+    layer.write_text("services: {}\n")
+    script = f"""
+set -euo pipefail
+ASSURANCE_LAYER="{layer}"
+ASSURANCE_READY=1
+REGISTRY="registry.example/minimoi"
+IMAGE_TAG="newtag"
+COMPOSE=(compose)
+assurance_leave_off() {{ echo "assurance worker left off: $1" >&2; }}
+compose() {{
+  if [[ "$*" == *"assurance"* ]]; then return 1; fi
+  return 0
+}}
+docker() {{ return 0; }}
+{retain}
+echo RELEASE_CONTINUED
+"""
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "RELEASE_CONTINUED" in result.stdout
+    assert "assurance worker left off" in result.stderr

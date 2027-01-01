@@ -231,28 +231,40 @@ aws ecr get-login-password --region us-east-1 |
 export MINIMOI_IMAGE_TAG="$IMAGE_TAG"
 
 # Service Assurance worker image from the matching revision. The overlay never pulls this image.
-# A missing Dockerfile, source tree, or commit match stops the release before containers change.
+# A worker fault is reported and the worker is left off. The rest of the release continues.
+ASSURANCE_READY=0
+assurance_leave_off() {
+  echo "assurance worker left off: $1" >&2
+  docker stop minimoi-assurance >/dev/null 2>&1 || true
+}
 if [[ -f "$ASSURANCE_LAYER" ]]; then
   echo "=== Building assurance worker image: ${IMAGE_TAG} ==="
   ASSURANCE_BASE="${MINIMOI_ROOT:-/opt/minimoi}"
   ASSURANCE_COMMIT="${MINIMOI_RELEASE_COMMIT:-}"
   [[ -n "$ASSURANCE_COMMIT" || ! -f "$ASSURANCE_BASE/assurance-build/current" ]] || ASSURANCE_COMMIT="$(tr -d '[:space:]' < "$ASSURANCE_BASE/assurance-build/current")"
-  [[ "$ASSURANCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "assurance source commit is missing. Nothing was changed."; exit 1; }
-  ASSURANCE_ROOT="$ASSURANCE_BASE/assurance-build/$ASSURANCE_COMMIT"
-  [[ -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" ]] || { echo "missing assurance worker Dockerfile. Nothing was changed."; exit 1; }
-  [[ -d "$ASSURANCE_ROOT/services/assurance" ]] || { echo "missing assurance worker source. Nothing was changed."; exit 1; }
-  [[ -d "$ASSURANCE_ROOT/tests/assurance/fixtures" ]] || { echo "missing assurance fixtures. Nothing was changed."; exit 1; }
-  [[ -f "$ASSURANCE_ROOT/core/assurance_host.py" ]] || { echo "missing assurance host module. Nothing was changed."; exit 1; }
-  [[ -f "$ASSURANCE_ROOT/assurance-source.commit" ]] || { echo "assurance source commit is missing. Nothing was changed."; exit 1; }
-  [[ "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.sha256")" =~ ^[0-9a-f]{64}$ ]] || { echo "assurance bundle digest is missing. Nothing was changed."; exit 1; }
-  [[ "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.commit")" == "$ASSURANCE_COMMIT" ]] || { echo "assurance source commit does not match this release. Nothing was changed."; exit 1; }
-  docker build \
+  ASSURANCE_ROOT="$ASSURANCE_BASE/assurance-build/${ASSURANCE_COMMIT:-missing}"
+  if [[ ! "$ASSURANCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+    assurance_leave_off "assurance source commit is missing"
+  elif [[ ! -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" || ! -d "$ASSURANCE_ROOT/services/assurance" || ! -d "$ASSURANCE_ROOT/tests/assurance/fixtures" || ! -f "$ASSURANCE_ROOT/core/assurance_host.py" || ! -f "$ASSURANCE_ROOT/assurance-source.commit" ]]; then
+    assurance_leave_off "assurance worker source is incomplete"
+  elif [[ ! "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.sha256")" =~ ^[0-9a-f]{64}$ ]]; then
+    assurance_leave_off "assurance bundle digest is missing"
+  elif [[ "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.commit")" != "$ASSURANCE_COMMIT" ]]; then
+    assurance_leave_off "assurance source commit does not match this release"
+  elif ! docker build \
     --label "org.opencontainers.image.revision=${ASSURANCE_COMMIT}" \
     -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" \
     -t "${REGISTRY}/assurance:${IMAGE_TAG}" \
-    "$ASSURANCE_ROOT"
-  built_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${REGISTRY}/assurance:${IMAGE_TAG}")"
-  [[ "$built_revision" == "$ASSURANCE_COMMIT" ]] || { echo "assurance worker image revision does not match ${ASSURANCE_COMMIT}."; exit 1; }
+    "$ASSURANCE_ROOT"; then
+    assurance_leave_off "assurance worker image build failed"
+  else
+    built_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${REGISTRY}/assurance:${IMAGE_TAG}" || true)"
+    if [[ "$built_revision" == "$ASSURANCE_COMMIT" ]]; then
+      ASSURANCE_READY=1
+    else
+      assurance_leave_off "assurance worker image revision does not match ${ASSURANCE_COMMIT}"
+    fi
+  fi
 fi
 
 # Snapshot COS Agent A's two volumes before its container is recreated.
@@ -469,13 +481,20 @@ if [[ " ${SERVICES[*]} " == *" portal "* ]]; then
 fi
 "${COMPOSE[@]}" up -d --no-deps --remove-orphans "${SERVICES[@]}"
 # Service Assurance worker stays with the overlay across an unrelated release and a rollback.
+# A start or check fault leaves the worker off and does not fail the release.
 if [[ -f "$ASSURANCE_LAYER" ]]; then
-  "${COMPOSE[@]}" up -d --no-deps assurance
-  running_image="$(docker inspect --format '{{.Config.Image}}' minimoi-assurance)"
-  [[ "$running_image" == "${REGISTRY}/assurance:${IMAGE_TAG}" ]] || { echo "assurance worker is not on this release image."; exit 1; }
-  running_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$running_image")"
-  expected_revision="$(tr -d '[:space:]' < "${MINIMOI_ROOT:-/opt/minimoi}/assurance-build/${MINIMOI_RELEASE_COMMIT:-$(cat "${MINIMOI_ROOT:-/opt/minimoi}/assurance-build/current")}/assurance-source.commit")"
-  [[ "$running_revision" == "$expected_revision" ]] || { echo "assurance worker revision does not match the supplied source."; exit 1; }
+  if [[ "${ASSURANCE_READY:-0}" != 1 ]]; then
+    assurance_leave_off "assurance worker was not built for this release"
+  elif ! "${COMPOSE[@]}" up -d --no-deps assurance; then
+    assurance_leave_off "assurance worker did not start"
+  else
+    running_image="$(docker inspect --format '{{.Config.Image}}' minimoi-assurance || true)"
+    running_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$running_image" || true)"
+    expected_revision="$(tr -d '[:space:]' < "${MINIMOI_ROOT:-/opt/minimoi}/assurance-build/${MINIMOI_RELEASE_COMMIT:-$(cat "${MINIMOI_ROOT:-/opt/minimoi}/assurance-build/current" 2>/dev/null || true)}/assurance-source.commit" 2>/dev/null || true)"
+    if [[ "$running_image" != "${REGISTRY}/assurance:${IMAGE_TAG}" || "$running_revision" != "$expected_revision" ]]; then
+      assurance_leave_off "assurance worker is not on this release image"
+    fi
+  fi
 fi
 # The production Vault Ask service runs the portal image (compose profile `vault`). Once
 # activated (its container exists), a portal release recreates it on the same tag. Before

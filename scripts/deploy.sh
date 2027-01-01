@@ -152,19 +152,24 @@ if [[ -f "$ASSURANCE_LAYER" ]]; then
   echo "=== Building assurance worker image: ${MINIMOI_IMAGE_TAG} ==="
   ASSURANCE_COMMIT="${MINIMOI_RELEASE_COMMIT:-}"
   [[ -n "$ASSURANCE_COMMIT" || ! -f /opt/minimoi/assurance-build/current ]] || ASSURANCE_COMMIT="$(tr -d '[:space:]' < /opt/minimoi/assurance-build/current)"
-  [[ "$ASSURANCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "assurance source commit is missing. Nothing was changed." >&2; exit 1; }
-  ASSURANCE_ROOT="/opt/minimoi/assurance-build/$ASSURANCE_COMMIT"
-  [[ -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" ]] || { echo "missing assurance worker Dockerfile. Nothing was changed." >&2; exit 1; }
-  [[ -f "$ASSURANCE_ROOT/assurance-source.commit" ]] || { echo "assurance source commit is missing. Nothing was changed." >&2; exit 1; }
-  [[ "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.sha256")" =~ ^[0-9a-f]{64}$ ]] || { echo "assurance bundle digest is missing. Nothing was changed." >&2; exit 1; }
-  [[ "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.commit")" == "$ASSURANCE_COMMIT" ]] || { echo "assurance source commit does not match this release. Nothing was changed." >&2; exit 1; }
-  docker build \
+  ASSURANCE_ROOT="/opt/minimoi/assurance-build/${ASSURANCE_COMMIT:-missing}"
+  if [[ ! "$ASSURANCE_COMMIT" =~ ^[0-9a-f]{40}$ || ! -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" || ! -f "$ASSURANCE_ROOT/assurance-source.commit" || ! "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.sha256" 2>/dev/null)" =~ ^[0-9a-f]{64}$ || "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.commit" 2>/dev/null)" != "$ASSURANCE_COMMIT" ]]; then
+    echo "assurance worker left off: source for this release is incomplete" >&2
+    docker stop minimoi-assurance >/dev/null 2>&1 || true
+  elif ! docker build \
     --label "org.opencontainers.image.revision=${ASSURANCE_COMMIT}" \
     -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" \
     -t "${ECR}/minimoi/assurance:${MINIMOI_IMAGE_TAG}" \
-    "$ASSURANCE_ROOT"
-  built_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${ECR}/minimoi/assurance:${MINIMOI_IMAGE_TAG}")"
-  [[ "$built_revision" == "$ASSURANCE_COMMIT" ]] || { echo "assurance worker image revision does not match ${ASSURANCE_COMMIT}." >&2; exit 1; }
+    "$ASSURANCE_ROOT"; then
+    echo "assurance worker left off: image build failed" >&2
+    docker stop minimoi-assurance >/dev/null 2>&1 || true
+  else
+    built_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${ECR}/minimoi/assurance:${MINIMOI_IMAGE_TAG}" || true)"
+    if [[ "$built_revision" != "$ASSURANCE_COMMIT" ]]; then
+      echo "assurance worker left off: image revision does not match ${ASSURANCE_COMMIT}" >&2
+      docker stop minimoi-assurance >/dev/null 2>&1 || true
+    fi
+  fi
 fi
 
 echo "=== Restarting containers ==="
