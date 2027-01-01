@@ -29,7 +29,7 @@ def test_every_listed_repo_file_exists_and_hosts_are_unique():
 
 def test_the_backup_scripts_are_shipped_by_the_deploy():
     shipped = {e["repo"] for e in hsp.load_config(CONFIG) if e.get("ship")}
-    assert {"scripts/backup_local.sh", "scripts/backup_s3.sh", "scripts/backup_dropbox.sh",
+    assert {"scripts/backup_local.sh", "scripts/backup_s3.sh",
             "scripts/operations/host_script_parity.py"} <= shipped
     assert "host_script_parity.py bundle" in DEPLOY and "host_script_parity.py install --part $PART --from" in DEPLOY
     assert "host_script_parity.py check --notify || echo parity: drift reported" in DEPLOY   # never fatal
@@ -46,7 +46,7 @@ def test_every_script_the_backup_cron_runs_is_listed():
     listed = {e["host"] for e in hsp.load_config(CONFIG)}
     cron = (ROOT / "scripts" / "setup_backup_cron.sh").read_text()
     names = set(re.findall(r"\$SCRIPTS_DIR/([A-Za-z0-9_.-]+\.sh) >>", cron))
-    assert names == {"backup_local.sh", "backup_s3.sh", "backup_dropbox.sh"}
+    assert names == {"backup_local.sh", "backup_s3.sh"}
     for name in names:
         assert f"/opt/minimoi/scripts/{name}" in listed, name
 
