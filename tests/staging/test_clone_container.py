@@ -206,3 +206,17 @@ def test_main_passes_a_folder_of_its_own_on(monkeypatch):
     assert cc.main(["n", "i", "healthcheck", "--mount-own", "/opt/st/log:/action-log", "--set", "A=1"]) == 0
     assert got == [("n", "i", "healthcheck", {"A": "1"}, {}, [], ["/opt/st/log:/action-log"])]
 
+
+def test_a_start_command_set_on_the_container_is_carried_and_the_images_own_is_not():
+    """The relay's swap of 31 December 2026 started the agent: its start command is set by compose, not by its image."""
+    from scripts.staging.clone_container import own_start
+    relay = ["tini", "-g", "--", "node", "/opt/minimoi/mc-agent/relay_v2.mjs"]
+    image = {"Config": {"Entrypoint": ["tini", "-g", "--", "/opt/minimoi/mc-agent/start.sh"]}}
+    assert own_start({"Config": {"Entrypoint": relay}}, image) == relay
+    assert own_start({"Config": {"Entrypoint": list(image["Config"]["Entrypoint"])}}, image) is None
+    assert own_start({"Config": {"Entrypoint": None}}, {"Config": {}}) is None
+    old = _portal()
+    old["Config"]["Cmd"] = ["--port", "1"]
+    cmd, _ = run_command("minimoi-portal", old, "sha256:new", "/tmp/e.env", None, None, relay)
+    at = cmd.index("sha256:new")
+    assert cmd[at - 2:at] == ["--entrypoint", "tini"] and cmd[at + 1:] == [*relay[1:], "--port", "1"]
