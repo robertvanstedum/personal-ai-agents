@@ -6,15 +6,15 @@
 --                     The digests are of the whole item, not only of its words.
 --   expected_sources  what should be heard from, and how long it may be silent. Set here, never by what arrives, so a
 --                     source that goes silent cannot drop out of the status.
--- Safe to re-run.
+-- Safe to re-run, also after 013: a word allowed later stands here too, or its entries would stop this step.
 BEGIN;
 ALTER TABLE guild.occurrences DROP CONSTRAINT IF EXISTS occurrences_source_check;
 ALTER TABLE guild.occurrences ADD CONSTRAINT occurrences_source_check CHECK (source IN
-    ('exchange', 'note', 'file', 'presence', 'release', 'job', 'guard', 'backup', 'session-note', 'status'));
+    ('exchange', 'note', 'file', 'presence', 'release', 'job', 'guard', 'backup', 'session-note', 'status', 'handoff'));
 ALTER TABLE guild.occurrences DROP CONSTRAINT IF EXISTS occurrences_sort_check;
 ALTER TABLE guild.occurrences ADD CONSTRAINT occurrences_sort_check CHECK (sort IN
     ('message', 'note', 'file revision', 'run result', 'presence', 'release', 'job health', 'guard result',
-     'backup result', 'status'));
+     'backup result', 'status', 'handoff entry'));
 CREATE TABLE IF NOT EXISTS guild.intake_held (
     source       text NOT NULL CHECK (length(source) BETWEEN 1 AND 64),
     source_id    text NOT NULL CHECK (length(source_id) BETWEEN 1 AND 600),

@@ -53,6 +53,16 @@ class Found(PostgresFixture, unittest.TestCase):
         self.files, self.asked, self.may = {}, [], {"MC", "CoS"}
         self.produce = handoffs.producer(SimpleNamespace(view=self, allowed=lambda partner, principal: partner in self.may), "owner")
 
+    @classmethod
+    def tearDownClass(cls):
+        """The other classes of this database were written without the triggers of 012: they keep readers across a TRUNCATE."""
+        with cls.guard.cursor() as cur:
+            cur.execute("TRUNCATE guild.occurrences, guild.access_changes RESTART IDENTITY CASCADE")
+            cur.execute("DROP TRIGGER access_readers ON guild.occurrences")
+            cur.execute("DROP TRIGGER access_remembered ON guild.occurrences")
+        cls.guard.commit()
+        super().tearDownClass()
+
     def texts(self, pick, limit):
         rows = [{"path": p, "ref": f"{p}@{len(t)}", "modified": NOW.isoformat()} for p, t in self.files.items()]
         self.asked = [r["path"] for r in rows if pick(r)][:limit]
@@ -93,6 +103,17 @@ class Found(PostgresFixture, unittest.TestCase):
         self.may = {"MC", "CoS"}
         self.assertEqual(self.produce(self.record), 1)
         self.assertTrue(self.find("cos"))
+
+    def test_every_step_can_run_again_with_entries_there(self):
+        """The production script runs all of them each time."""
+        self.files = {PATH: self.today("zebra clearance")}
+        self.produce(self.record)
+        for name in sorted((ROOT / "core/occurrences/sql").glob("0*.sql")):
+            if name.name[:3] in ("001", "002", "003", "004", "008", "012", "013"):
+                with self.guard.cursor() as cur:
+                    cur.execute(name.read_text())
+        self.guard.commit()
+        self.assertTrue(self.find("mc"))
 
 
 if __name__ == "__main__":
