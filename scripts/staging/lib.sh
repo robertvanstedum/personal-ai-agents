@@ -303,13 +303,13 @@ staging_compose() {
   fi
   if assurance_on; then
     gateway_keys_on || die "assurance requires the staging gateway key database"
-    [[ -f "$RELEASE_DIR/docker-compose.assurance.yml" ]] || die "missing assurance overlay"
+    [[ -f "$RELEASE_DIR/scripts/staging/assurance.compose.yml" ]] || die "missing assurance overlay"
     local credential
     for credential in assurance.env assurance-uat-token; do
       [[ -s "$STAGING_ROOT/config/$credential" && "$(file_mode "$STAGING_ROOT/config/$credential")" == 600 ]] \
         || die "missing or invalid staging assurance credential file"
     done
-    files+=(-f "$RELEASE_DIR/docker-compose.assurance.yml")
+    files+=(-f "$RELEASE_DIR/scripts/staging/assurance.compose.yml")
   fi
   mode=$(mc_mode)
   turns=$(mc_turns)

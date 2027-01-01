@@ -1285,6 +1285,36 @@ def test_up_with_curator_stopped_and_named_services_skips_curator_sources(tmp_pa
 
 def test_assurance_binds_each_partner_to_its_own_identity_source():
     import yaml
-    services = yaml.safe_load((SCRIPTS.parents[1] / "docker-compose.assurance.yml").read_text())["services"]
+    services = yaml.safe_load((SCRIPTS / "assurance.compose.yml").read_text())["services"]
     assert services["portal"]["environment"]["MINIMOI_ASSURANCE_OWNER"] == "${ASSURANCE_MC_OWNER:?}"
     assert services["cos-scheduler"]["environment"]["MINIMOI_ASSURANCE_OWNER"] == "${ASSURANCE_COS_OWNER:?}"
+    worker = services["assurance"]["environment"]
+    assert (worker["MINIMOI_ENV"], worker["MINIMOI_ROLE"]) == ("staging", "standby")
+    assert "MINIMOI_UAT_SIGNIN_SHA256" not in (SCRIPTS / "assurance.compose.yml").read_text()
+
+
+def test_assurance_overlay_only_from_opted_in_pinned_staging_release(tmp_path, shell):
+    env, fake, release = _staging_world(tmp_path)
+    root = Path(env["STAGING_ROOT"])
+    overlay = release / "scripts/staging/assurance.compose.yml"
+    overlay.parent.mkdir(parents=True)
+    overlay.write_bytes((SCRIPTS / overlay.name).read_bytes())
+    (release / "docker-compose.staging-keys.yml").write_text("services: {}\n")
+    _git(release, "add", "-A")
+    _git(release, "commit", "-qm", "staging overlays")
+    sha = _git(release, "rev-parse", "HEAD").stdout.strip()
+    (root / "RELEASE").write_text(f"sha={sha}\ntag=abc1234\n")
+    log = fake / "compose.log"
+    result = _up(shell, env, "portal")
+    assert result.returncode == 0, result.stderr
+    assert overlay.name not in log.read_text()
+    (root / "state/assurance").write_text("on")
+    denied = _up(shell, env, "portal")
+    assert denied.returncode != 0 and "requires the staging gateway" in denied.stderr
+    (root / "state/gateway.keys").write_text("on")
+    for path in (root / "gateway.env", root / "config/assurance.env", root / "config/assurance-uat-token"):
+        path.write_text("fixture")
+        path.chmod(0o600)
+    result = _up(shell, env, "portal")
+    assert result.returncode == 0, result.stderr
+    assert f"-f {overlay}" in log.read_text()
