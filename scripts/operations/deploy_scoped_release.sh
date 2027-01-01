@@ -234,15 +234,18 @@ export MINIMOI_IMAGE_TAG="$IMAGE_TAG"
 # A missing Dockerfile, source tree, or commit match stops the release before containers change.
 if [[ -f "$ASSURANCE_LAYER" ]]; then
   echo "=== Building assurance worker image: ${IMAGE_TAG} ==="
-  ASSURANCE_ROOT="${MINIMOI_ROOT:-/opt/minimoi}"
+  ASSURANCE_BASE="${MINIMOI_ROOT:-/opt/minimoi}"
+  ASSURANCE_COMMIT="${MINIMOI_RELEASE_COMMIT:-}"
+  [[ -n "$ASSURANCE_COMMIT" || ! -f "$ASSURANCE_BASE/assurance-build/current" ]] || ASSURANCE_COMMIT="$(tr -d '[:space:]' < "$ASSURANCE_BASE/assurance-build/current")"
+  [[ "$ASSURANCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "assurance source commit is missing. Nothing was changed."; exit 1; }
+  ASSURANCE_ROOT="$ASSURANCE_BASE/assurance-build/$ASSURANCE_COMMIT"
   [[ -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" ]] || { echo "missing assurance worker Dockerfile. Nothing was changed."; exit 1; }
   [[ -d "$ASSURANCE_ROOT/services/assurance" ]] || { echo "missing assurance worker source. Nothing was changed."; exit 1; }
   [[ -d "$ASSURANCE_ROOT/tests/assurance/fixtures" ]] || { echo "missing assurance fixtures. Nothing was changed."; exit 1; }
   [[ -f "$ASSURANCE_ROOT/core/assurance_host.py" ]] || { echo "missing assurance host module. Nothing was changed."; exit 1; }
   [[ -f "$ASSURANCE_ROOT/assurance-source.commit" ]] || { echo "assurance source commit is missing. Nothing was changed."; exit 1; }
-  ASSURANCE_COMMIT="$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.commit")"
-  [[ "$ASSURANCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "assurance source commit is missing. Nothing was changed."; exit 1; }
-  [[ -z "${MINIMOI_RELEASE_COMMIT:-}" || "$ASSURANCE_COMMIT" == "$MINIMOI_RELEASE_COMMIT" ]] || { echo "assurance source commit does not match this release. Nothing was changed."; exit 1; }
+  [[ "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.sha256")" =~ ^[0-9a-f]{64}$ ]] || { echo "assurance bundle digest is missing. Nothing was changed."; exit 1; }
+  [[ "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.commit")" == "$ASSURANCE_COMMIT" ]] || { echo "assurance source commit does not match this release. Nothing was changed."; exit 1; }
   docker build \
     --label "org.opencontainers.image.revision=${ASSURANCE_COMMIT}" \
     -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" \
@@ -471,7 +474,7 @@ if [[ -f "$ASSURANCE_LAYER" ]]; then
   running_image="$(docker inspect --format '{{.Config.Image}}' minimoi-assurance)"
   [[ "$running_image" == "${REGISTRY}/assurance:${IMAGE_TAG}" ]] || { echo "assurance worker is not on this release image."; exit 1; }
   running_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$running_image")"
-  expected_revision="$(tr -d '[:space:]' < "${MINIMOI_ROOT:-/opt/minimoi}/assurance-source.commit")"
+  expected_revision="$(tr -d '[:space:]' < "${MINIMOI_ROOT:-/opt/minimoi}/assurance-build/${MINIMOI_RELEASE_COMMIT:-$(cat "${MINIMOI_ROOT:-/opt/minimoi}/assurance-build/current")}/assurance-source.commit")"
   [[ "$running_revision" == "$expected_revision" ]] || { echo "assurance worker revision does not match the supplied source."; exit 1; }
 fi
 # The production Vault Ask service runs the portal image (compose profile `vault`). Once

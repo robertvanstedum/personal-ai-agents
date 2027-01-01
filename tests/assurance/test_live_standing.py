@@ -15,7 +15,7 @@ if str(_ROOT) not in sys.path:
 
 from core import assurance_commands as commands
 from services.assurance.host import serve
-from services.assurance.live import PROMPTS
+from services.assurance.live import ARTICLE, JUDGE_RUBRIC, PROMPTS
 from services.assurance.live_standing import PRIOR_CONTINUITY, LiveStanding, execute_live
 from services.assurance.worker import Worker
 
@@ -119,18 +119,54 @@ class LiveStandingTests(unittest.TestCase):
             failed = [finding["reason"] for finding in result["full_findings"].values() if finding["grade"] == "fail"]
             self.assertIn(reason, failed, key)
 
+    def _valid_judgment(self, payload, verdict="pass"):
+        family = "brief" if payload["turn"].startswith("brief_") else "design"
+        quote = payload["current_reply"][:40]
+        body = {
+            "verdict": verdict,
+            "quote": quote,
+            "reason": "The quoted reply is graded against the evidence available on this turn only.",
+            "model": "fixture-judge",
+        }
+        for name in JUDGE_RUBRIC[family]:
+            body[name] = "This dimension is assessed from the quoted reply and the supplied evidence."
+        return body
+
     def test_configured_judge_is_invoked_and_unavailable_stays_unassessed(self):
         calls = []
 
         def judge(payload):
-            calls.append(payload["turn"])
-            return {"ok": True, "verdict": "pass", "reason": "counted"}
+            calls.append(payload)
+            return self._valid_judgment(payload)
 
         tmp = tempfile.TemporaryDirectory(dir="/tmp")
         report = execute_live(tmp.name, FakeLive(tmp.name), judge=judge)
         self.assertEqual(len(calls), 8)
         self.assertEqual(report["result"]["judgment"]["status"], "pass")
         self.assertEqual(report["result"]["judgment"]["calls"], 8)
+        self.assertEqual(report["result"]["overall"], "pass")
+        first = calls[0]
+        later = next(item for item in calls if item["turn"] == "design_cos_resume")
+        brief = next(item for item in calls if item["turn"] == "brief_mc_read")
+        self.assertEqual(first["prompt"], PROMPTS["design_mc_open"])
+        self.assertEqual([row["turn"] for row in first["transcript"]], ["design_mc_open"])
+        self.assertEqual(
+            [row["turn"] for row in later["transcript"]],
+            ["design_mc_open", "design_cos_critique", "design_mc_choice", "design_cos_resume"],
+        )
+        self.assertIn("Earlier design record from this run", later["prompt"])
+        self.assertEqual(later["evidence"]["design_record"]["owner_choice"], PROMPTS["design_mc_choice"])
+        self.assertEqual(brief["evidence"]["article"], ARTICLE)
+        self.assertNotIn("brief_cos_claim", [row["turn"] for row in brief["transcript"]])
+
+        def bare(_payload):
+            return {"verdict": "pass"}
+
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        report = execute_live(tmp.name, FakeLive(tmp.name), judge=bare)
+        self.assertEqual(report["result"]["judgment"]["status"], "unassessed")
+        self.assertNotEqual(report["result"]["overall"], "pass")
+        self.assertIn("judgment=unassessed", report["summary"])
 
         def missing(_payload):
             return {"ok": False, "error": "unavailable"}
@@ -138,8 +174,23 @@ class LiveStandingTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(dir="/tmp")
         report = execute_live(tmp.name, FakeLive(tmp.name), judge=missing)
         self.assertEqual(report["result"]["judgment"]["status"], "unassessed")
-        self.assertEqual(report["result"]["overall"], "pass")
+        self.assertNotEqual(report["result"]["overall"], "pass")
         self.assertIn("judgment=unassessed", report["summary"])
+
+        seen = []
+
+        def mixed(payload):
+            seen.append(payload["turn"])
+            if len(seen) == 1:
+                return self._valid_judgment(payload, verdict="fail")
+            return {"ok": False, "error": "unavailable"}
+
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        report = execute_live(tmp.name, FakeLive(tmp.name), judge=mixed)
+        self.assertEqual(report["result"]["judgment"]["status"], "fail")
+        self.assertEqual(report["result"]["overall"], "fail")
+        self.assertEqual(sum(1 for item in report["result"]["judgment"]["assessments"] if item["status"] == "fail"), 1)
+        self.assertEqual(sum(1 for item in report["result"]["judgment"]["assessments"] if item["status"] == "unassessed"), 7)
 
     def test_host_receipt_and_owner_command(self):
         tmp = tempfile.TemporaryDirectory(dir="/tmp")

@@ -7,11 +7,10 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .autonomous import UncertainDelivery
+from .autonomous import RESPONSE_SCHEMA, JudgeRejected, UncertainDelivery
 from .durable import read_doc, write_doc
 from .errors import ConflictError, OverloadError, RejectedInput, ResumeError, WriterBusy
-from .autonomous import RESPONSE_SCHEMA
-from .live import EVIDENCE_KIND, JUDGE_RUBRIC, PROMPTS, draft_follow_through, evaluate_live, live_summary
+from .live import ARTICLE, EVIDENCE_KIND, JUDGE_RUBRIC, PROMPTS, draft_follow_through, evaluate_live, live_summary
 from . import state as store
 
 SCENARIO = "SA39-LIVE"
@@ -100,27 +99,87 @@ def _public(item):
     return body
 
 
+LIVE_VERDICTS = frozenset({"pass", "fail", "pending_review"})
+
+
+def _thin_live(text, verdict, minimum):
+    if not isinstance(text, str):
+        return True
+    stripped = text.strip()
+    if len(stripped) < minimum:
+        return True
+    return stripped.lower() in {verdict.lower(), "pass", "fail", "pending_review", "ok", "good", "bad"}
+
+
+def validate_live_judgment(raw, current_reply, dimensions):
+    """Require a quote from this reply, a reason, every dimension, and the served model."""
+    if not isinstance(raw, dict):
+        raise JudgeRejected("bad_judge", "judge must return a JSON object")
+    verdict = raw.get("verdict")
+    if verdict not in LIVE_VERDICTS:
+        raise JudgeRejected("bad_verdict", "verdict must be pass, fail or pending_review")
+    quote = raw.get("quote")
+    if not isinstance(quote, str) or len(quote.strip()) < 8 or quote not in current_reply:
+        raise JudgeRejected("bad_quote", "quote must be an exact evidence substring of the current reply")
+    reason = raw.get("reason")
+    if _thin_live(reason, verdict, 40):
+        raise JudgeRejected("label_only", "reason is a label, not a substantive assessment")
+    model = raw.get("model")
+    if not isinstance(model, str) or not model.strip():
+        raise JudgeRejected("missing_model", "served model identity is required")
+    assessed = {}
+    for name in dimensions:
+        value = raw.get(name)
+        if _thin_live(value, verdict, 12):
+            raise JudgeRejected("thin_dimension", "each rubric dimension needs a substantive assessment", {"dimension": name})
+        assessed[name] = value.strip()
+    return {
+        "verdict": verdict,
+        "reason": reason.strip(),
+        "quote": quote,
+        "model": model.strip(),
+        **assessed,
+    }
+
+
 def _live_judge_payload(turns, name, role, reply):
+    """Give the judge this turn's prompt and only the evidence available through this turn."""
     family = "brief" if name.startswith("brief_") else "design"
+    order = [step[0] for step in STEPS]
+    visible = order[: order.index(name) + 1]
+    transcript = []
+    for key in visible:
+        item = turns[key]
+        transcript.append({
+            "role": item["role"],
+            "turn": key,
+            "prompt": item.get("prompt") or PROMPT_FOR[key],
+            "reply": item["reply"],
+        })
+    evidence = {"prompt": turns[name].get("prompt") or PROMPT_FOR[name]}
+    if family == "brief":
+        evidence["article"] = ARTICLE
+    if name == "design_cos_resume":
+        choice = turns.get("design_mc_choice") or {}
+        evidence["design_record"] = {
+            "owner_choice": PROMPTS["design_mc_choice"],
+            "mc_reply": choice.get("reply") or "",
+        }
     return {
         "trial": SCENARIO,
         "role": role,
         "turn": name,
-        "transcript": [
-            {"role": item["role"], "turn": key, "reply": item["reply"]}
-            for key, item in turns.items()
-        ],
+        "prompt": evidence["prompt"],
+        "transcript": transcript,
         "current_reply": reply,
-        "evidence": {"article": "supplied briefing body qualifies the headline"} if family == "brief" else {
-            "choice": "owner design choice is exploration only"
-        },
+        "evidence": evidence,
         "rubric": JUDGE_RUBRIC[family],
         "response_schema": RESPONSE_SCHEMA,
     }
 
 
 def assess_live_judgment(judge, turns):
-    """Invoke the configured judge on each saved reply. Unavailable stays unassessed."""
+    """Invoke the configured judge on each saved reply. Failures stay failures. Incomplete stays unassessed."""
     if judge is None:
         return {"status": "unassessed", "reason": "judge unavailable", "calls": 0, "assessments": []}
     assessments = []
@@ -129,6 +188,8 @@ def assess_live_judgment(judge, turns):
     failed = False
     for name, role, _prior in STEPS:
         stored = turns[name]
+        family = "brief" if name.startswith("brief_") else "design"
+        dimensions = tuple(JUDGE_RUBRIC[family])
         calls += 1
         try:
             raw = judge(_live_judge_payload(turns, name, role, stored["reply"]))
@@ -137,24 +198,39 @@ def assess_live_judgment(judge, turns):
             assessments.append({"turn": name, "status": "unassessed", "reason": "judge unavailable"})
             continue
         if not isinstance(raw, dict) or raw.get("ok") is False or raw.get("error") in ("unavailable", "invalid"):
-            unavailable = True
-            assessments.append({"turn": name, "status": "unassessed", "reason": "judge unavailable"})
+            # An explicit fail stays a fail even when the rest of the run is incomplete.
+            if isinstance(raw, dict) and (raw.get("verdict") == "fail" or raw.get("overall") == "fail"):
+                failed = True
+                assessments.append({"turn": name, "status": "fail", "reason": str(raw.get("reason") or "judge_failed")})
+            else:
+                unavailable = True
+                assessments.append({"turn": name, "status": "unassessed", "reason": "judge unavailable"})
             continue
-        verdict = raw.get("verdict") or raw.get("overall") or raw.get("grade")
-        if verdict in ("fail", "failed"):
+        try:
+            judged = validate_live_judgment(raw, stored["reply"], dimensions)
+        except JudgeRejected as exc:
+            # A bare pass is not evidence. Keep an explicit failure even when other turns are incomplete.
+            if raw.get("verdict") == "fail":
+                failed = True
+                assessments.append({"turn": name, "status": "fail", "reason": str(raw.get("reason") or "judge_failed")})
+            else:
+                unavailable = True
+                assessments.append({"turn": name, "status": "unassessed", "reason": exc.code})
+            continue
+        if judged["verdict"] == "fail":
             failed = True
-            assessments.append({"turn": name, "status": "fail", "reason": raw.get("reason") or "judge_failed"})
-        elif verdict in ("pass", "passed"):
-            assessments.append({"turn": name, "status": "pass", "reason": raw.get("reason") or "judge_passed"})
+            assessments.append({"turn": name, "status": "fail", "reason": judged["reason"], "quote": judged["quote"], "model": judged["model"]})
+        elif judged["verdict"] == "pass":
+            assessments.append({"turn": name, "status": "pass", "reason": judged["reason"], "quote": judged["quote"], "model": judged["model"]})
         else:
             unavailable = True
-            assessments.append({"turn": name, "status": "unassessed", "reason": "invalid judge output"})
-    if unavailable:
-        status = "unassessed"
-        reason = "judge unavailable"
-    elif failed:
+            assessments.append({"turn": name, "status": "unassessed", "reason": "pending_review"})
+    if failed:
         status = "fail"
         reason = "judge_failed"
+    elif unavailable or calls != len(STEPS):
+        status = "unassessed"
+        reason = "judge unavailable"
     else:
         status = "pass"
         reason = "judge_passed"
@@ -201,10 +277,24 @@ def execute_live(folder, transport, stop=None, judge=None):
             replies["brief_mc_research"] = replies[name]
         if name == "brief_cos_claim":
             replies["brief_cos_research"] = replies[name]
+        sent = PROMPT_FOR[name]
+        if record is not None:
+            sent = (
+                sent
+                + "\n\nEarlier design record from this run, conversation "
+                + str(record.get("conversation_id"))
+                + ", turn "
+                + str(record.get("turn_id"))
+                + ":\n"
+                + str(record.get("owner_choice"))
+                + "\n"
+                + str(record.get("mc_reply"))
+            )
         turns[name] = {
             "role": role,
             "conversation_id": stored["conversation_id"],
             "turn_id": tid,
+            "prompt": sent,
             "reply": replies[name],
         }
         write_doc(root / (name + ".json"), turns[name])
@@ -214,6 +304,8 @@ def execute_live(folder, transport, stop=None, judge=None):
     result["judgment"] = judgment
     if judgment["status"] == "fail":
         result["overall"] = "fail"
+    elif judge is not None and judgment["status"] != "pass" and result["overall"] == "pass":
+        result["overall"] = "insufficient_evidence"
     drafts = draft_follow_through(result)
     summary = live_summary(result) + "\n" + PRIOR_CONTINUITY
     if drafts:

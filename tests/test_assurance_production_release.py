@@ -31,11 +31,19 @@ def test_workflow_supplies_matching_source_only_when_overlay_is_on():
     assert "Supply Assurance source when the overlay is on" in WORKFLOW
     assert "scripts/operations/assurance_source_bundle.py" in WORKFLOW
     assert "ASSURANCE_OVERLAY=on" in WORKFLOW
+    assert "/opt/minimoi/scripts/assurance_source_install.sh" in WORKFLOW
     assert "scripts/operations/deploy_scoped_release.sh" in WORKFLOW
     section = WORKFLOW.split("- name: Supply Assurance source when the overlay is on", 1)[1].split(
         "- name: Deploy on EC2", 1
     )[0]
     assert ".env" not in section
+    assert "Assurance overlay query failed" in section
+    assert "Assurance overlay check failed" in section
+    assert "tar -xzf /tmp/assurance-source.tgz --no-same-owner -C /opt/minimoi" not in section
+    assert "grep -q 'ASSURANCE_OVERLAY=on' ||" not in section
+    assert "assurance_source_install.sh /tmp/assurance-source.tgz $DIGEST" in section
+    assert "assurance-build/" in SCOPED
+    assert "/opt/minimoi/assurance-source.commit" not in SCOPED
 
 
 def test_source_bundle_records_the_release_commit(tmp_path):
@@ -69,9 +77,12 @@ def test_overlay_blocks_retain_worker_on_unrelated_release_and_rollback(tmp_path
         "/opt/minimoi/docker-compose.assurance.prod.yml", str(layer)
     )
     retain = _block("# Service Assurance worker stays with the overlay")
-    commit = tmp_path / "assurance-source.commit"
-    commit.write_text("b" * 40 + "\n")
-    retain = retain.replace("${MINIMOI_ROOT:-/opt/minimoi}/assurance-source.commit", str(commit))
+    commit = "b" * 40
+    build = tmp_path / "assurance-build" / commit
+    build.mkdir(parents=True)
+    (build / "assurance-source.commit").write_text(commit + "\n")
+    (tmp_path / "assurance-build" / "current").write_text(commit + "\n")
+    retain = retain.replace("${MINIMOI_ROOT:-/opt/minimoi}", str(tmp_path))
     script = f"""
 set -euo pipefail
 REGISTRY="registry.example/minimoi"
@@ -95,6 +106,84 @@ IMAGE_TAG="oldtag"
     assert str(layer) in recorded
     logged = calls.read_text()
     assert "up -d --no-deps assurance" in logged
+
+
+def _bundle(folder, commit, extra=None, omit=()):
+    import hashlib
+    import io
+    import tarfile
+
+    members = {
+        "docker/Dockerfile.assurance": "FROM scratch\n",
+        "services/assurance/keep.py": "KEEP = 1\n",
+        "core/assurance_host.py": "HOST = 1\n",
+        "assurance-source.commit": commit + "\n",
+    }
+    if extra:
+        members.update(extra)
+    for name in omit:
+        members.pop(name, None)
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, text in members.items():
+            payload = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(payload)
+            archive.addfile(info, io.BytesIO(payload))
+    blob = buffer.getvalue()
+    path = folder / f"{commit[:8]}.tgz"
+    path.write_bytes(blob)
+    return path, hashlib.sha256(blob).hexdigest()
+
+
+def test_clean_revision_directory_drops_a_removed_file_and_can_return_to_a(tmp_path):
+    import os
+
+    install = ROOT / "scripts/operations/assurance_source_install.sh"
+    commit_a = "a" * 40
+    commit_b = "b" * 40
+    bundle_a, digest_a = _bundle(tmp_path, commit_a, extra={"services/assurance/doomed.py": "GONE = 1\n"})
+    bundle_b, digest_b = _bundle(tmp_path, commit_b)
+    env = {**os.environ, "MINIMOI_ROOT": str(tmp_path)}
+
+    def run(bundle, digest, commit):
+        return subprocess.run(
+            ["bash", str(install), str(bundle), digest, commit],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    first = run(bundle_a, digest_a, commit_a)
+    assert first.returncode == 0, first.stderr
+    dest_a = tmp_path / "assurance-build" / commit_a
+    dest_b = tmp_path / "assurance-build" / commit_b
+    assert (dest_a / "services/assurance/doomed.py").is_file()
+    assert (tmp_path / "assurance-build" / "current").read_text().strip() == commit_a
+
+    overlay = tmp_path / "overlay-a"
+    overlay.mkdir()
+    subprocess.check_call(["tar", "-xzf", str(bundle_a), "-C", str(overlay)])
+    subprocess.check_call(["tar", "-xzf", str(bundle_b), "-C", str(overlay)])
+    assert (overlay / "services/assurance/doomed.py").is_file()
+
+    second = run(bundle_b, digest_b, commit_b)
+    assert second.returncode == 0, second.stderr
+    assert (dest_b / "services/assurance/keep.py").is_file()
+    assert not (dest_b / "services/assurance/doomed.py").exists()
+    assert (dest_a / "services/assurance/doomed.py").is_file()
+    assert (dest_b / "assurance-source.sha256").read_text().strip() == digest_b
+    assert (tmp_path / "assurance-build" / "current").read_text().strip() == commit_b
+
+    refused = run(bundle_a, "0" * 64, commit_a)
+    assert refused.returncode != 0
+    assert (dest_a / "services/assurance/doomed.py").is_file()
+
+    rolled = run(bundle_a, digest_a, commit_a)
+    assert rolled.returncode == 0, rolled.stderr
+    assert (dest_a / "services/assurance/doomed.py").is_file()
+    assert (dest_a / "assurance-source.commit").read_text().strip() == commit_a
+    assert (tmp_path / "assurance-build" / "current").read_text().strip() == commit_a
 
 
 def test_absent_overlay_leaves_compose_unchanged(tmp_path):
