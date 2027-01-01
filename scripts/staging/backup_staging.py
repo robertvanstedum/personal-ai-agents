@@ -178,8 +178,9 @@ def pieces(with_images: bool, root: str = ROOT, include_lab_databases: bool = Fa
             [tool] = lines(["docker", "inspect", "--format", "{{.Image}}", "minimoi-portal"])
             if not re.fullmatch(r"sha256:[0-9a-f]{64}", tool):
                 raise RuntimeError("Invalid staging archive image")
+            # No container log: Docker would write the whole archive to the disk a second time, three times as large.
             for volume in volumes:
-                out.append((f"volumes/{volume}.tar.gz", ["docker", "run", "--rm", "--pull=never", "--network", "none",
+                out.append((f"volumes/{volume}.tar.gz", ["docker", "run", "--rm", "--pull=never", "--log-driver=none", "--network", "none",
                                                          "-v", f"{volume}:/v:ro", "--entrypoint", "tar", tool,
                                                          "-czf", "-", "-C", "/v", "."], False))
     except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError):

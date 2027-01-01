@@ -249,3 +249,9 @@ def test_only_a_live_database_volume_is_excused_and_only_by_its_own_kept_dump(tm
         assert got == code, plan
         said = json.loads(next((jobs / "jobs").rglob("staging-backup.json")).read_text())
         assert ("covered by its dump" in json.dumps(said)) == (code == 0)
+
+
+def test_docker_keeps_no_copy_of_an_archive_in_its_log():
+    """Staging, 1 January 2027: the log of an 869 MB volume took 2.5 GB of the disk and failed two nights."""
+    source = Path(backup.__file__).read_text()
+    assert source.count('["docker", "run"') == source.count('["docker", "run", "--rm", "--pull=never", "--log-driver=none"') == 1
