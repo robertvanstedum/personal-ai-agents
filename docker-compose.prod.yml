@@ -295,6 +295,7 @@ services:
       # first. To switch one off: set it to 0 in /opt/minimoi/.env and recreate the portal. The two protections
       # are on once their files are made (cube_guards.sh prepare) and named in .env.
       - MINIMOI_OCCURRENCES=${MINIMOI_OCCURRENCES:-1}
+      - MINIMOI_P2_RECALL=${MINIMOI_P2_RECALL:-1}
       - MINIMOI_CUBE_WHERE=${MINIMOI_CUBE_WHERE:-1}
       - MINIMOI_CUBE_TURNS=${MINIMOI_CUBE_TURNS:-1}
       - MINIMOI_CUBE_JUDGMENTS=${MINIMOI_CUBE_JUDGMENTS:-1}
@@ -540,6 +541,7 @@ services:
     environment:
       # The Agent Cube for the Chief of Staff; see the portal.
       - MINIMOI_OCCURRENCES=${MINIMOI_OCCURRENCES:-1}
+      - MINIMOI_P2_RECALL=${MINIMOI_P2_RECALL:-1}
       - MINIMOI_CUBE_WHERE=${MINIMOI_CUBE_WHERE:-1}
       - MINIMOI_CUBE_TURNS=${MINIMOI_CUBE_TURNS:-1}
       - MINIMOI_CUBE_JUDGMENTS=${MINIMOI_CUBE_JUDGMENTS:-1}

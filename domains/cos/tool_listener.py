@@ -90,7 +90,7 @@ def _occurrence(wanted, offset, on_delivery=None, *, preview=False):
         lines, facts = (reading.listed(record, "cos", listing, offset if type(offset) is int else 1,
                                        on_delivery=on_delivery, preview=preview) if listing else
                         reading.one(record, "cos", number, offset if type(offset) is int and offset > 0 else 0))
-    except LookupError:
+    except reading.NotVisible:  # A malformed result is unavailable, not proof of absence.
         if on_delivery is not None:
             on_delivery.clear()
         return _answer("refused", "not_found", reading.NOT_HERE)

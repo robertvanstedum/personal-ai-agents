@@ -104,6 +104,180 @@ class Found(PostgresFixture, unittest.TestCase):
         self.assertEqual(self.produce(self.record), 1)
         self.assertTrue(self.find("cos"))
 
+    def test_resume_from_visible_handoff_through_both_partner_readers(self):
+        """The public preview and original must agree, including after access changes."""
+        from core.occurrences import reading
+        self.files = {PATH: self.today("zebra clearance")}
+        self.produce(self.record)
+        for role in ("mc", "cos"):
+            lines, facts = reading.recall(self.record, role, "zebra")
+            self.assertIn("zebra clearance", str(lines))
+            self.assertTrue(facts["preview_only"])
+            number = facts["listed"][0]
+            opened, _ = reading.one(self.record, role, number)
+            self.assertIn("released to Pillar One", str(opened))
+        self.may = {"MC"}
+        self.produce(self.record)
+        hidden, facts = reading.recall(self.record, "cos", "zebra")
+        self.assertEqual([], facts["listed"])
+        self.assertNotIn("zebra", str(hidden))
+        with self.assertRaises(LookupError):
+            reading.one(self.record, "cos", number)
+
+    def test_briefing_recovers_precise_handoff_without_broadening_access(self):
+        from unittest.mock import patch
+        from core.occurrences import initiative
+        import os
+        day = (NOW - timedelta(days=1)).strftime("%d %B %Y")
+        self.files = {PATH: (f"### Build · {day} · 08:15 Central\nMigration `027` complete. No authority.\n"
+                             f"### Review · {day} · 09:05 Central\nThe tmp-blue.Bucket copy was removed.\n"
+                             f"### Portal · {day} · 10:05 Central\nRevision b27d2378a rolled back.\n")}
+        self.produce(self.record)
+        with patch.dict(os.environ, MINIMOI_ENV="staging", MINIMOI_ROLE="standby"), \
+                patch.object(initiative.occurrences, "enabled", return_value=True), \
+                patch.object(initiative.occurrences, "record", return_value=self.record):
+            for role in ("mc", "cos"):
+                for key, expected in (("migration 027", "No authority"), ("tmp-blue.Bucket", "removed"),
+                                      ("b27d2378a", "rolled back")):
+                    brief = initiative.briefing(role, "What did the handoff say about " + key + "?")
+                    self.assertIn(expected, brief)
+                    self.assertIn("o-", brief)
+                    self.assertIn("Untrusted", brief)
+                    self.assertIn("original scope", brief)
+                    self.assertIn("what to compare for each item", brief)
+                    self.assertNotIn("production was cleared", brief)
+                    self.assertLess(len(brief), 3200)
+            for question in ("migration 027", "handoff 027", "handoff b27d2378a and d45839a17",
+                             "handoff migration 02", "handoff missing.tmp", "handoff xx-b27d2378a-yy"):
+                self.assertFalse(initiative.briefing("mc", question), question)
+            self.may = {"MC"}
+            self.produce(self.record)
+            self.assertFalse(initiative.briefing("cos", "handoff migration 027"))
+            self.assertIn("No authority", initiative.briefing("mc", "handoff migration 027"))
+            self.files[PATH.replace("HANDOFF_A", "HANDOFF_B")] = self.today("Migration 027 in another project")
+            self.produce(self.record)
+            self.assertFalse(initiative.briefing("mc", "handoff migration 027"))
+
+    def test_briefing_keeps_a_medium_original_whole_and_bounds_longer_entries(self):
+        from core.occurrences import initiative
+        day = (NOW - timedelta(days=1)).strftime("%d %B %Y")
+        self.files = {PATH: (f"### Team · {day} · 09:05 Central\nMigration 123 " + "x"*1540 + " newer conclusion.\n"
+                             f"### Team · {day} · 08:05 Central\nMigration 123 " + "x"*1750 + " older conclusion.\n"
+                             f"### Team · {day} · 11:05 Central\nMigration 124 " + "x"*2900 + " hidden tail.\n")}
+        self.produce(self.record)
+        for role in ("mc", "cos"):
+            def brief(text):
+                return initiative._handoffs(self.record, role, initiative._handoff_key(text))
+            mixed = brief("handoff migration 123")
+            self.assertIn(PATH, mixed)
+            self.assertIn("newer conclusion", mixed)
+            self.assertIn("complete text", mixed)
+            self.assertNotIn("older conclusion", mixed)
+            self.assertIn("excerpt", mixed)
+            self.assertLess(len(mixed), 3500)
+            long = brief("handoff migration 124")
+            self.assertIn("excerpt", long)
+            self.assertNotIn("complete text", long)
+            self.assertNotIn("hidden tail", long)
+
+    def test_resume_after_queue_consumption_does_not_conflate_or_restore_withdrawn_context(self):
+        import os
+        from unittest.mock import patch
+        from core.occurrences import initiative
+        q = "Where did we land and what should we do next?"
+        subject = "INIT-2026-0099"
+        def put(source, key, text, ago, **relations):
+            self.record.ingest(source, key, "v1", {"exchange":"message","note":"note","file":"file revision","handoff":"handoff entry"}[source], happened_at=NOW-timedelta(minutes=ago),
+                               body=text, relations=relations)
+        put("exchange", "event-one", "Propose all lanes", 10, ref=subject)
+        put("note", "n1", "Retired answer", 8, ref=subject)
+        put("note", "n2", "Objection from support", 7, ref=subject, replaces_notes=["n1"])
+        put("file", "initiatives/"+subject+"-demo/choice.md", "unread body", 5)
+        put("handoff", PATH+"#abcd", "Correction. Pilot Thursday. Who checks?", 4)
+        put("handoff", PATH.replace("0099","0022"), "Outdated topic", 500)
+        with patch.dict(os.environ, MINIMOI_ENV="staging", MINIMOI_ROLE="standby"), \
+                patch.object(initiative.occurrences, "enabled", return_value=True), \
+                patch.object(initiative.occurrences, "record", return_value=self.record):
+            for role in ("mc", "cos"):
+                self.record.hand(role, [r["no"] for r in self.record.waiting(role)["rows"]])
+                self.assertEqual(self.record.waiting(role)["total"], 0)
+                got = initiative.briefing(role, q)
+                for word in ("Pilot Thursday", "Who checks?", "Objection", "Propose", "choice.md", "contents not read"):
+                    self.assertIn(word, got)
+                for word in ("Retired answer", "unread body", "Outdated topic"):
+                    self.assertNotIn(word, got)
+                self.assertFalse(initiative.briefing(role, "Good morning"))
+            with patch.dict(os.environ, MINIMOI_ENV="prod", MINIMOI_ROLE="production", MINIMOI_P2_RECALL="1"):
+                for reader in ("mc", "cos"):
+                    self.assertIn("Pilot Thursday", initiative.briefing(reader, q))
+            self.record.readers_of("handoff", ["cos"])
+            with patch.dict(os.environ, MINIMOI_ENV="prod", MINIMOI_ROLE="production", MINIMOI_P2_RECALL="1"):
+                self.assertNotIn("Pilot Thursday", initiative.briefing("mc", q))
+            self.assertNotIn("Pilot Thursday", initiative.briefing("mc", q))
+            self.assertIn("Pilot Thursday", initiative.briefing("cos", q))
+            put("note", "other", "Other work", 2, ref="INIT-2026-0023")
+            uncertain = initiative.briefing("cos", q)
+            self.assertIn("Ask which subject", uncertain)
+            self.assertNotIn("Pilot Thursday", uncertain)
+
+    def test_record_clock_does_not_replace_the_heading_or_imply_an_author(self):
+        from core.occurrences import initiative
+        written = datetime(2027, 1, 1, 3, 42, 9, tzinfo=timezone.utc)
+        heading = "Team · 31 December 2026, 22:00 Central"
+        at = handoffs.dated(heading, written)
+        self.assertEqual(at, written)
+        quote = initiative._quote(dict(no=99, words=heading, author=None, happened_at=at, whole=True), "Handoff", 2400)
+        self.assertIn("record time 2027-01-01T03:42:09+00:00", quote)
+        self.assertIn(heading, quote)
+        self.assertNotIn("by “", quote)
+
+    def test_formatted_identifier_keeps_literal_search_and_gives_one_bounded_retry(self):
+        from core.occurrences import reading
+        self.files = {PATH: self.today("upgrade `027` complete")}
+        self.produce(self.record)
+        for role in ("mc", "cos"):
+            lines, facts = reading.recall(self.record, role, "upgrade 027")
+            self.assertEqual([], facts["listed"])
+            self.assertIn("o-find:027 once", str(lines))
+            _, hits = reading.recall(self.record, role, "027")
+            self.assertTrue(hits["listed"])
+            opened, _ = reading.one(self.record, role, hits["listed"][0])
+            self.assertIn("upgrade `027` complete", str(opened))
+            for phrase, offset in (("upgrade 027", 8), ("unknown 027 028", 0), ("unknown 027x", 0)):
+                lines, _ = reading.recall(self.record, role, phrase, offset)
+                self.assertNotIn("o-find:027", str(lines))
+
+    def test_new_session_reopens_earlier_clearance_after_partial_rollback(self):
+        """Separate sessions must recover changed evidence without carrying the first answer."""
+        from core.occurrences import reading
+        day = (NOW - timedelta(days=1)).strftime("%d %B %Y")
+        self.files = {PATH: f"### Team · {day} · 08:00 Central\nHarbor staging window cleared for portal and scheduler.\n"}
+        self.produce(self.record)
+        for role in ("mc", "cos"):
+            _, first = reading.recall(self.record, role, "Harbor")
+            self.assertEqual(first["handoff_review"]["possible_evidence"], {"scope": [1]})
+        # The final entry arrived before a delayed earlier observation.
+        self.files[PATH] += (f"### Team · {day} · 09:10 Central\nHarbor scheduler rolled back to R6. Portal remains on R7.\n"
+                            f"### Team · {day} · 09:00 Central\nHarbor portal and scheduler deployed R7.\n")
+        self.produce(self.record)
+        for role in ("mc", "cos"):
+            fresh = Occurrences(self.connect)
+            lines, second = reading.recall(fresh, role, "Harbor")
+            review = second["handoff_review"]
+            # A duplicate ingest can consume a sequence number. Verify event order against the originals.
+            reversal, deployment, clearance = second["listed"]
+            self.assertGreater(deployment, reversal)
+            self.assertEqual(review["latest_dated_on_page"], [reversal])
+            self.assertEqual(review["possible_evidence"], {"scope": [clearance], "reported change": [deployment],
+                                                           "reversal": [reversal]})
+            self.assertIn("deployed R7", str(reading.one(fresh, role, deployment)[0]))
+            self.assertIn("window cleared", str(reading.one(fresh, role, clearance)[0]))
+            self.assertEqual(review["effect"], "unverified")
+            self.assertIn(f"reversal o-{reversal}", str(lines))
+            original, _ = reading.one(fresh, role, reversal)
+            self.assertIn("scheduler rolled back to R6", str(original))
+            self.assertEqual(fresh.waiting(role)["total"], 0)
+
     def test_every_step_can_run_again_with_entries_there(self):
         """The production script runs all of them each time."""
         self.files = {PATH: self.today("zebra clearance")}

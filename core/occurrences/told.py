@@ -1,5 +1,6 @@
 """What a partner is handed at the start of a turn: what happened since it last read.
 
+Historical focus follows specs/partner-handoff-recall-p2.md revision 8.
 See specs/partner-operational-judgment-p2.md and specs/partner-request-evidence-p2.md for exchange guidance. Spec v0.2 section 6. The words here are fixed; everything a source wrote is quoted on one line as data. Four things
 stay apart: a row arrived (the record), was handed (this module, once the turn is answered), was opened (reading.py),
 was acted on (not here). When more arrived than fits, the count that was not shown is said, and nothing unseen is
@@ -9,13 +10,18 @@ Must not break: a failure here never stops a turn. The caller gets None and the 
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
 import logging
+import os
 import re
 import time
 from datetime import datetime, timezone
 
 from . import enabled
 from . import record as open_record
+
+# The Cube calls compose synchronously. Keep this hint local to the requesting turn and restore it even on failure.
+_history_reader = ContextVar("handoff_history_reader", default=None)
 
 MAX_CHARS = 3600                       # the whole block
 EXCERPT = 240                          # characters of an ask, a result or a note shown in the block
@@ -190,6 +196,10 @@ def _attention(reader, rows, shown):
 
 def compose(reader, waiting, sources, now) -> tuple[str, list[int]]:
     """The block and the numbers it shows. Newest first while it fits; shown oldest first."""
+    if _history_reader.get() == reader and reader in ("mc", "cos"):
+        # A preview cannot acknowledge unseen work. Preserve sync warnings, health and open obligations.
+        return (f"[{_presence(sources, now)} {waiting['total']} pending updates left unread for the next turn.]",
+                [])
     rows, groups, order = waiting["rows"], {}, []
     for r in rows:                                          # newest first
         key = ("exchange", r["relations"].get("request")) if r["source"] == "exchange" else (r["source"], r["no"])
@@ -348,6 +358,16 @@ def turn(reader, *, environ=None, notes_root=None, working_root=None, record=Non
         from core import cube
         from core.cube import where
         if cube.enabled(where.WHERE, environ):       # how things stand in front of what happened (the cube, slice 3)
+            env = os.environ if environ is None else environ
+            from . import recall_host
+            if owner_words and recall_host(env, handoffs=True):
+                from .initiative import historical_scope
+                if historical_scope(owner_words):
+                    token = _history_reader.set(reader)
+                    try:
+                        return where.turn(reader, notes_root=notes_root, working_root=working_root, now=now)
+                    finally:
+                        _history_reader.reset(token)
             return where.turn(reader, notes_root=notes_root, working_root=working_root, now=now, owner_words=owner_words)
     try:
         record = record or open_record()
