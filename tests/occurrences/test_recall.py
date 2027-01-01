@@ -50,12 +50,12 @@ def test_owner_only_and_existing_read_limit(tmp_path, monkeypatch):
     denied = call(guest, args)
     assert denied["code"] == "lookup_denied" and not seen
     owner, _, _ = setup(tmp_path / "owner", monkeypatch)
-    for n in range(5):
+    for n in range(10):
         got = call(owner, args, f"owner{n}")
         assert got["status"] == "done" and got["data"]["preview_only"]
         assert "Earlier work may exist elsewhere" in got["message"]
     assert call(owner, args, "extra")["code"] == "quota_exceeded"
-    assert seen == [("cos", "prior issue", 8)] * 5
+    assert seen == [("cos", "prior issue", 8)] * 10
     _, facts = agent_notes_read.occurrence("o-find:prior issue", start=9)
     assert seen[-1] == ("mc", "prior issue", 8) and facts["preview_only"]
     assert "prior issue" not in json.dumps(got["data"])
@@ -75,7 +75,7 @@ def test_working_files_and_builder_work_share_the_same_limit_and_replay_check(tm
     monkeypatch.setattr(occurrences, "record", Record)
     monkeypatch.setattr(occurrences, "enabled", lambda: True)
     client, _, _ = setup(tmp_path, monkeypatch)
-    for i in range(4):
+    for i in range(9):
         assert call(client, {"find": "overnight"}, f"f{i}")["status"] == "done"
     assert call(client, {"open": "o-recent"}, "f1")["code"] == "lookup_denied"
     assert call(client, {"open": "o-recent"}, "r")["status"] == "done"
