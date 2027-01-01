@@ -134,12 +134,13 @@ class Brought(PostgresFixture, unittest.TestCase):
 
     def test_productions_own_backup_counts_by_the_name_its_watchdog_signs_with(self):
         """The status asked for ``prod`` and production's watchdog signs ``ec2``: it would never have seen a backup there."""
-        from core.cube import passes, status
+        from core import cube
+        from core.cube import status
         script = (ROOT / "scripts/jobs/host_watchdog.sh").read_text()
         jobs = json.loads((ROOT / "config/scheduled_jobs.json").read_text())["jobs"]
         for role, word in (("production", "production"), ("standby", "staging")):
-            here = passes.host({"MINIMOI_ROLE": role})
-            self.assertEqual(passes.PLACES[here], word)
+            here = cube.host({"MINIMOI_ROLE": role})
+            self.assertEqual(cube.PLACES[here], word)
             self.assertIn(f"  {here}) tools=", script)
             self.assertTrue([j for j in jobs if j["host"] == here and "backup" in j["id"]])
             (self.dir / f"health-{here}.json").write_text(json.dumps({"schema_version": 1, "host": here, "checked_at": iso(5), "items": [

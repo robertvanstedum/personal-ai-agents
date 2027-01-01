@@ -15,9 +15,16 @@ from __future__ import annotations
 import os
 
 OBLIGATIONS, STATUS = "MINIMOI_CUBE_OBLIGATIONS", "MINIMOI_CUBE_STATUS"
+PLACES = {"ec2": "production", "dev": "staging"}             # the same hosts, in words the owner reads
 
 
 def enabled(flag, environ=None) -> bool:
     from core import occurrences
     env = os.environ if environ is None else environ
     return env.get(flag) == "1" and occurrences.enabled(env)
+
+
+def host(environ=None) -> str:
+    """This host by the name its own watchdog signs with (scripts/jobs/host_watchdog.sh): production's is ``ec2``."""
+    env = os.environ if environ is None else environ
+    return "ec2" if env.get("MINIMOI_ROLE") == "production" else "dev"
