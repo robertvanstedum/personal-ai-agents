@@ -438,6 +438,22 @@ def test_over_the_bound_continuity_is_cut_first_then_memory_each_marked_rules_an
         direct_voice.bounded(rules, card, briefing, memory, continuity, limit=2_500)
 
 
+def test_a_long_waiting_list_is_left_out_whole_and_marked_rather_than_stopping_the_call():
+    """Staging, 1 January 2027: with her memory cut, the list alone may keep the call from starting."""
+    from core import owner_waiting
+    listed = owner_waiting.block(owner_waiting.unreadable_view(["cos_saved"], "x"))
+    assert listed.startswith(direct_voice.WAITING_HEAD.strip())                 # found by the list's own head
+    rules, card = "R" * 1000, "C" * 1000
+
+    def briefing(memory):
+        return "BRIEFING\n" + memory + "\n\n" + listed + "\nold item" * 2_000
+    text = direct_voice.bounded(rules, card, briefing, "a memory line", "Robert: one turn", limit=5_000)
+    assert len(text.encode()) <= 5_000 and rules in text and card in text and "BRIEFING" in text
+    assert "old item" not in text and "never say that nothing is waiting" in text and "[Memory cut" in text
+    assert "old item" in direct_voice.bounded(rules, card, briefing, "a memory line", "", limit=100_000)
+
+
+
 def test_a_briefing_too_big_for_any_session_refuses_voice_and_says_so(monkeypatch, tmp_path):
     r = rig.build(monkeypatch, tmp_path, briefing=lambda memory: "B" * 30_000 + memory)
     refused = r.client.post(BASE + "/bootstrap", headers=OWNER, json={"persona": "chief_of_staff", "provider": "openai",
