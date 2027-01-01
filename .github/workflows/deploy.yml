@@ -542,6 +542,67 @@ jobs:
           done
           [ "$STATUS" = Success ] || { echo "Layer refresh unconfirmed"; exit 1; }
 
+      # Default install stays off. Source is copied only when the overlay file is already on the host.
+      - name: Supply Assurance source when the overlay is on
+        if: needs.classify.outputs.services != ''
+        run: |
+          OVERLAY_CHECK=$(aws ssm send-command \
+            --instance-ids ${{ secrets.EC2_INSTANCE_ID }} \
+            --document-name "AWS-RunShellScript" \
+            --parameters 'commands=["if [ -f /opt/minimoi/docker-compose.assurance.prod.yml ]; then echo ASSURANCE_OVERLAY=on; else echo ASSURANCE_OVERLAY=off; fi"]' \
+            --query 'Command.CommandId' --output text)
+          for i in $(seq 1 30); do
+            STATUS=$(aws ssm get-command-invocation --command-id "$OVERLAY_CHECK" --instance-id ${{ secrets.EC2_INSTANCE_ID }} --query 'Status' --output text 2>/dev/null || echo Pending)
+            if [ "$STATUS" = Success ]; then break; fi
+            case "$STATUS" in Failed|Cancelled|TimedOut) echo "Assurance overlay check failed"; exit 1;; esac
+            sleep 2
+          done
+          OVERLAY=$(aws ssm get-command-invocation --command-id "$OVERLAY_CHECK" --instance-id ${{ secrets.EC2_INSTANCE_ID }} --query 'StandardOutputContent' --output text)
+          echo "$OVERLAY"
+          echo "$OVERLAY" | grep -q 'ASSURANCE_OVERLAY=on' || { echo "Assurance overlay is off; default install unchanged."; exit 0; }
+          python3 scripts/operations/assurance_source_bundle.py --commit "${{ github.sha }}" --out /tmp/assurance-source.tgz
+          split -b 30000 -d /tmp/assurance-source.tgz /tmp/assurance-source.part.
+          aws ssm send-command \
+            --instance-ids ${{ secrets.EC2_INSTANCE_ID }} \
+            --document-name "AWS-RunShellScript" \
+            --parameters 'commands=["set -e","rm -rf /opt/minimoi/assurance-source-parts","install -d -m 0755 /opt/minimoi/assurance-source-parts"]' \
+            --query 'Command.CommandId' --output text >/tmp/assurance-prep.id
+          PREP=$(cat /tmp/assurance-prep.id)
+          for i in $(seq 1 30); do
+            STATUS=$(aws ssm get-command-invocation --command-id "$PREP" --instance-id ${{ secrets.EC2_INSTANCE_ID }} --query 'Status' --output text 2>/dev/null || echo Pending)
+            if [ "$STATUS" = Success ]; then break; fi
+            case "$STATUS" in Failed|Cancelled|TimedOut) echo "Assurance source prep failed"; exit 1;; esac
+            sleep 2
+          done
+          for part in /tmp/assurance-source.part.*; do
+            CHUNK=$(base64 -w 0 "$part")
+            NAME=$(basename "$part")
+            COMMAND_ID=$(aws ssm send-command \
+              --instance-ids ${{ secrets.EC2_INSTANCE_ID }} \
+              --document-name "AWS-RunShellScript" \
+              --parameters "commands=[\"set -e\",\"echo $CHUNK | base64 -d > /opt/minimoi/assurance-source-parts/$NAME\"]" \
+              --query 'Command.CommandId' --output text)
+            for i in $(seq 1 30); do
+              STATUS=$(aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id ${{ secrets.EC2_INSTANCE_ID }} --query 'Status' --output text 2>/dev/null || echo Pending)
+              if [ "$STATUS" = Success ]; then break; fi
+              case "$STATUS" in Failed|Cancelled|TimedOut) echo "Assurance source part failed"; exit 1;; esac
+              sleep 2
+            done
+            [ "$STATUS" = Success ] || { echo "Assurance source part unconfirmed"; exit 1; }
+          done
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids ${{ secrets.EC2_INSTANCE_ID }} \
+            --document-name "AWS-RunShellScript" \
+            --parameters 'commands=["set -e","cat /opt/minimoi/assurance-source-parts/assurance-source.part.* > /tmp/assurance-source.tgz","tar -xzf /tmp/assurance-source.tgz --no-same-owner -C /opt/minimoi","rm -rf /opt/minimoi/assurance-source-parts /tmp/assurance-source.tgz","test -f /opt/minimoi/assurance-source.commit","test -f /opt/minimoi/docker/Dockerfile.assurance"]' \
+            --query 'Command.CommandId' --output text)
+          for i in $(seq 1 30); do
+            STATUS=$(aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id ${{ secrets.EC2_INSTANCE_ID }} --query 'Status' --output text 2>/dev/null || echo Pending)
+            if [ "$STATUS" = Success ]; then break; fi
+            case "$STATUS" in Failed|Cancelled|TimedOut) echo "Assurance source extract failed"; exit 1;; esac
+            sleep 2
+          done
+          [ "$STATUS" = Success ] || { echo "Assurance source extract unconfirmed"; exit 1; }
+
       # A release that changes only Guildhall (release class "guildhall") names no main service: nothing to recreate here.
       - name: Deploy on EC2
         id: deploy_main

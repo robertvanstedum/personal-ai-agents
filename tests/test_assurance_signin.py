@@ -116,8 +116,12 @@ def test_production_overlay_does_not_configure_owner_login_or_uat():
     assert "MINIMOI_UAT_SIGNIN_SHA256" not in text
     assert "/login" not in text
     deploy = (ROOT / "scripts/deploy.sh").read_text()
+    scoped = (ROOT / "scripts/operations/deploy_scoped_release.sh").read_text()
     assert "docker-compose.assurance.prod.yml" in deploy
     assert "Dockerfile.assurance" in deploy
+    assert "docker-compose.assurance.prod.yml" in scoped
+    assert "Dockerfile.assurance" in scoped
+    assert "org.opencontainers.image.revision" in scoped
     transport = (ROOT / "services/assurance/dev_transport.py").read_text()
     assert "/assurance/sign-in" in transport
     assert "/login" not in transport

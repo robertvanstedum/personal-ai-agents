@@ -1,6 +1,5 @@
 """On-demand SA39-D1 standing lane: three turns, six answers, private socket ops."""
 
-import fcntl
 import hashlib
 import json
 import re
@@ -133,10 +132,8 @@ def payload_digest(request_id, scenario, origin):
 def _lock(state_dir):
     Path(state_dir).mkdir(parents=True, exist_ok=True)
     # Admission and claim run in different threads. Wait for the brief file
-    # transaction. The process-level worker lock remains nonblocking.
-    handle = (Path(state_dir) / "_standing_lock").open("a+b")
-    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-    return handle
+    # transaction, but a stalled writer must not block forever.
+    return store.acquire_lock(str(Path(state_dir) / "_standing"), wait=True)
 
 
 def load_item(state_dir, request_id):

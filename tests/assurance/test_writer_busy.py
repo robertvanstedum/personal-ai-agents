@@ -46,3 +46,18 @@ class WriterBusyAdmissions(unittest.TestCase):
             for request_id, _created, status in admitted:
                 self.assertEqual(load_item(tmp, request_id)["status"], "queued")
                 self.assertEqual(status, "queued")
+
+    def test_stalled_writer_wait_is_bounded(self):
+        from services.assurance import state as store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            holder = store.acquire_lock(str(__import__("pathlib").Path(tmp) / "_inbox_lock"), wait=False)
+            started = __import__("time").monotonic()
+            try:
+                with self.assertRaises(WriterBusy):
+                    admit(tmp, _body(1))
+            finally:
+                store.release_lock(holder)
+            elapsed = __import__("time").monotonic() - started
+            self.assertGreaterEqual(elapsed, 4.5)
+            self.assertLess(elapsed, 8.0)

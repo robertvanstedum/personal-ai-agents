@@ -151,10 +151,19 @@ echo "=== Pulling image set: ${MINIMOI_IMAGE_TAG} ==="
 if [[ -f "$ASSURANCE_LAYER" ]]; then
   echo "=== Building assurance worker image: ${MINIMOI_IMAGE_TAG} ==="
   [[ -f /opt/minimoi/docker/Dockerfile.assurance ]] || { echo "missing assurance worker Dockerfile. Nothing was changed." >&2; exit 1; }
+  [[ -f /opt/minimoi/assurance-source.commit ]] || { echo "assurance source commit is missing. Nothing was changed." >&2; exit 1; }
+  ASSURANCE_COMMIT="$(tr -d '[:space:]' < /opt/minimoi/assurance-source.commit)"
+  if [[ -n "${MINIMOI_RELEASE_COMMIT:-}" && "$ASSURANCE_COMMIT" != "$MINIMOI_RELEASE_COMMIT" ]]; then
+    echo "assurance source commit does not match this release. Nothing was changed." >&2
+    exit 1
+  fi
   docker build \
+    --label "org.opencontainers.image.revision=${ASSURANCE_COMMIT}" \
     -f /opt/minimoi/docker/Dockerfile.assurance \
     -t "${ECR}/minimoi/assurance:${MINIMOI_IMAGE_TAG}" \
     /opt/minimoi
+  built_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${ECR}/minimoi/assurance:${MINIMOI_IMAGE_TAG}")"
+  [[ "$built_revision" == "$ASSURANCE_COMMIT" ]] || { echo "assurance worker image revision does not match ${ASSURANCE_COMMIT}." >&2; exit 1; }
 fi
 
 echo "=== Restarting containers ==="

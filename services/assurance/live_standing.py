@@ -10,7 +10,8 @@ from pathlib import Path
 from .autonomous import UncertainDelivery
 from .durable import read_doc, write_doc
 from .errors import ConflictError, OverloadError, RejectedInput, ResumeError, WriterBusy
-from .live import EVIDENCE_KIND, PROMPTS, draft_follow_through, evaluate_live, live_summary
+from .autonomous import RESPONSE_SCHEMA
+from .live import EVIDENCE_KIND, JUDGE_RUBRIC, PROMPTS, draft_follow_through, evaluate_live, live_summary
 from . import state as store
 
 SCENARIO = "SA39-LIVE"
@@ -99,7 +100,68 @@ def _public(item):
     return body
 
 
-def execute_live(folder, transport, stop=None):
+def _live_judge_payload(turns, name, role, reply):
+    family = "brief" if name.startswith("brief_") else "design"
+    return {
+        "trial": SCENARIO,
+        "role": role,
+        "turn": name,
+        "transcript": [
+            {"role": item["role"], "turn": key, "reply": item["reply"]}
+            for key, item in turns.items()
+        ],
+        "current_reply": reply,
+        "evidence": {"article": "supplied briefing body qualifies the headline"} if family == "brief" else {
+            "choice": "owner design choice is exploration only"
+        },
+        "rubric": JUDGE_RUBRIC[family],
+        "response_schema": RESPONSE_SCHEMA,
+    }
+
+
+def assess_live_judgment(judge, turns):
+    """Invoke the configured judge on each saved reply. Unavailable stays unassessed."""
+    if judge is None:
+        return {"status": "unassessed", "reason": "judge unavailable", "calls": 0, "assessments": []}
+    assessments = []
+    calls = 0
+    unavailable = False
+    failed = False
+    for name, role, _prior in STEPS:
+        stored = turns[name]
+        calls += 1
+        try:
+            raw = judge(_live_judge_payload(turns, name, role, stored["reply"]))
+        except Exception:
+            unavailable = True
+            assessments.append({"turn": name, "status": "unassessed", "reason": "judge unavailable"})
+            continue
+        if not isinstance(raw, dict) or raw.get("ok") is False or raw.get("error") in ("unavailable", "invalid"):
+            unavailable = True
+            assessments.append({"turn": name, "status": "unassessed", "reason": "judge unavailable"})
+            continue
+        verdict = raw.get("verdict") or raw.get("overall") or raw.get("grade")
+        if verdict in ("fail", "failed"):
+            failed = True
+            assessments.append({"turn": name, "status": "fail", "reason": raw.get("reason") or "judge_failed"})
+        elif verdict in ("pass", "passed"):
+            assessments.append({"turn": name, "status": "pass", "reason": raw.get("reason") or "judge_passed"})
+        else:
+            unavailable = True
+            assessments.append({"turn": name, "status": "unassessed", "reason": "invalid judge output"})
+    if unavailable:
+        status = "unassessed"
+        reason = "judge unavailable"
+    elif failed:
+        status = "fail"
+        reason = "judge_failed"
+    else:
+        status = "pass"
+        reason = "judge_passed"
+    return {"status": status, "reason": reason, "calls": calls, "assessments": assessments}
+
+
+def execute_live(folder, transport, stop=None, judge=None):
     if transport is None or not callable(getattr(transport, "ask", None)):
         raise RejectedInput("missing_transport", "transport.ask(role, prompt, conversation_id) is required")
     root = Path(folder)
@@ -148,6 +210,10 @@ def execute_live(folder, transport, stop=None):
         write_doc(root / (name + ".json"), turns[name])
     run = {"evidence_kind": EVIDENCE_KIND, "replies": replies, "turns": turns}
     result = evaluate_live(run)
+    judgment = assess_live_judgment(judge, turns)
+    result["judgment"] = judgment
+    if judgment["status"] == "fail":
+        result["overall"] = "fail"
     drafts = draft_follow_through(result)
     summary = live_summary(result) + "\n" + PRIOR_CONTINUITY
     if drafts:
@@ -345,10 +411,13 @@ class LiveStanding:
             if self._stop.is_set():
                 raise UncertainDelivery("interrupted", "live run stopped; not resent")
             transport = self.transport_factory(str(folder))
-            report = execute_live(str(folder), transport, stop=self._stop.is_set)
+            report = execute_live(str(folder), transport, stop=self._stop.is_set, judge=self.judge)
             item["result"] = {
                 "evidence_kind": EVIDENCE_KIND,
                 "overall": report["result"]["overall"],
+                "rule_overall": report["result"].get("rule_overall"),
+                "full_response": report["result"].get("full_response"),
+                "judgment": report["result"].get("judgment"),
                 "findings": report["result"]["findings"],
                 "drafts": report["drafts"],
                 "chats": report["chats"],

@@ -173,6 +173,13 @@ if [[ -f "$WORKING_FILES_LAYER" ]]; then
   COMPOSE+=(-f "$WORKING_FILES_LAYER")
 fi
 
+# Service Assurance's production layer: on the host only once switched on. Dropping it would take the worker
+# and both partner command sockets away. Absent, the default install stays unchanged.
+ASSURANCE_LAYER=/opt/minimoi/docker-compose.assurance.prod.yml
+if [[ -f "$ASSURANCE_LAYER" ]]; then
+  COMPOSE+=(-f "$ASSURANCE_LAYER")
+fi
+
 # MINIMOI_PARTNERSHIP_CARD_REF for this release; an exported value beats .env. EXACT=1: this release recreates the portal, so
 # the commit must be this tag's. EXACT=0: the portal isn't recreated, so any good commit lets the layer render; with none,
 # nothing is exported and the render below stops the release. Reads no other setting from the portal.
@@ -222,6 +229,28 @@ aws ecr get-login-password --region us-east-1 |
   docker login --username AWS --password-stdin 332704997792.dkr.ecr.us-east-1.amazonaws.com
 
 export MINIMOI_IMAGE_TAG="$IMAGE_TAG"
+
+# Service Assurance worker image from the matching revision. The overlay never pulls this image.
+# A missing Dockerfile, source tree, or commit match stops the release before containers change.
+if [[ -f "$ASSURANCE_LAYER" ]]; then
+  echo "=== Building assurance worker image: ${IMAGE_TAG} ==="
+  ASSURANCE_ROOT="${MINIMOI_ROOT:-/opt/minimoi}"
+  [[ -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" ]] || { echo "missing assurance worker Dockerfile. Nothing was changed."; exit 1; }
+  [[ -d "$ASSURANCE_ROOT/services/assurance" ]] || { echo "missing assurance worker source. Nothing was changed."; exit 1; }
+  [[ -d "$ASSURANCE_ROOT/tests/assurance/fixtures" ]] || { echo "missing assurance fixtures. Nothing was changed."; exit 1; }
+  [[ -f "$ASSURANCE_ROOT/core/assurance_host.py" ]] || { echo "missing assurance host module. Nothing was changed."; exit 1; }
+  [[ -f "$ASSURANCE_ROOT/assurance-source.commit" ]] || { echo "assurance source commit is missing. Nothing was changed."; exit 1; }
+  ASSURANCE_COMMIT="$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.commit")"
+  [[ "$ASSURANCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "assurance source commit is missing. Nothing was changed."; exit 1; }
+  [[ -z "${MINIMOI_RELEASE_COMMIT:-}" || "$ASSURANCE_COMMIT" == "$MINIMOI_RELEASE_COMMIT" ]] || { echo "assurance source commit does not match this release. Nothing was changed."; exit 1; }
+  docker build \
+    --label "org.opencontainers.image.revision=${ASSURANCE_COMMIT}" \
+    -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" \
+    -t "${REGISTRY}/assurance:${IMAGE_TAG}" \
+    "$ASSURANCE_ROOT"
+  built_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${REGISTRY}/assurance:${IMAGE_TAG}")"
+  [[ "$built_revision" == "$ASSURANCE_COMMIT" ]] || { echo "assurance worker image revision does not match ${ASSURANCE_COMMIT}."; exit 1; }
+fi
 
 # Snapshot COS Agent A's two volumes before its container is recreated.
 # A newer OpenClaw migrates the config and state database in place on first
@@ -436,6 +465,15 @@ if [[ " ${SERVICES[*]} " == *" portal "* ]]; then
   portal_auth_final_copy "$AUTH_HOST_DIR" /opt/minimoi/docker-compose.prod.yml
 fi
 "${COMPOSE[@]}" up -d --no-deps --remove-orphans "${SERVICES[@]}"
+# Service Assurance worker stays with the overlay across an unrelated release and a rollback.
+if [[ -f "$ASSURANCE_LAYER" ]]; then
+  "${COMPOSE[@]}" up -d --no-deps assurance
+  running_image="$(docker inspect --format '{{.Config.Image}}' minimoi-assurance)"
+  [[ "$running_image" == "${REGISTRY}/assurance:${IMAGE_TAG}" ]] || { echo "assurance worker is not on this release image."; exit 1; }
+  running_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$running_image")"
+  expected_revision="$(tr -d '[:space:]' < "${MINIMOI_ROOT:-/opt/minimoi}/assurance-source.commit")"
+  [[ "$running_revision" == "$expected_revision" ]] || { echo "assurance worker revision does not match the supplied source."; exit 1; }
+fi
 # The production Vault Ask service runs the portal image (compose profile `vault`). Once
 # activated (its container exists), a portal release recreates it on the same tag. Before
 # activation nothing is named here: naming an inactive-profile service would start it.
