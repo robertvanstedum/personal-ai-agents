@@ -20,13 +20,14 @@ import zlib
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 
 from .document_text import FORMATS, document_text
 from .dropbox_adapter import Gap
 from .readable_text import Unreadable, html_note, html_text
-from .working_replica import BLOBS, STATUS, load_index
+from .working_replica import BLOBS, STATUS, index_text, parse_index
 
 TEXT = frozenset({".md", ".txt", ".csv", ".json", ".yml", ".yaml", ".sh", ".py", ".sql", ".html", ".htm", ".patch", ".log"})
 HTML = frozenset({".html", ".htm"})
@@ -184,6 +185,9 @@ class WorkingView:
             raise PermissionError
         self.root, self.clock, self.max_age = root, clock, float(max_age)
         self.filed_status = Path(filed_status) if filed_status else root / "filed_status.txt"
+        # One view per lookup. Reopen on every check, reusing only the parse of identical index text.
+        # Never retain a grant, file body or freshness decision here.
+        self._parse = lru_cache(maxsize=1)(parse_index)
         self._own = searched      # a second workspace keeps its own text: keep_only() of one would drop the other's
 
     @property
@@ -192,7 +196,7 @@ class WorkingView:
 
     def _index(self):
         try:
-            index = load_index(self.root)
+            index = self._parse(index_text(self.root))
         except Gap as exc:
             raise Unavailable from exc
         if index is None:
@@ -384,7 +388,9 @@ class WorkingView:
         whole() gives it, or None for a file that cannot be read as text here."""
         def read(index):
             out = []
-            for row in sorted(filter(pick, index["files"]), key=lambda r: (_written(r) or "", r["path"]), reverse=True)[:limit]:
+            # A caller can annotate the row it selects. Keep that outside the reusable index.
+            rows = (dict(row) for row in index["files"])
+            for row in sorted(filter(pick, rows), key=lambda r: (_written(r) or "", r["path"]), reverse=True)[:limit]:
                 try:
                     out.append((row, self._open(index, row["ref"], 0, 64 * 1024 * 1024)))
                 except NotCurrent:

@@ -59,12 +59,26 @@ def _atomic(path: Path, text: str, mode=0o644):
 
 def load_index(root) -> dict | None:
     """The last published index, or None if there has never been one. Refuses (Gap) a damaged one."""
+    return parse_index(index_text(root))
+
+
+def index_text(root) -> str | None:
+    """Always reopen the published file, even during a single lookup."""
     path = Path(root) / INDEX
     if not path.is_file():
         return None
     try:
-        data = json.loads(path.read_text())
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        return path.read_text()
+    except (OSError, UnicodeError) as exc:
+        raise Gap from exc
+
+
+def parse_index(text: str | None) -> dict | None:
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
         raise Gap from exc
     if (not isinstance(data, dict) or data.get("schema") != SCHEMA or not isinstance(data.get("files"), list)
             or not isinstance(data.get("checked"), (int, float)) or isinstance(data.get("checked"), bool)):
