@@ -220,6 +220,29 @@ class Found(PostgresFixture, unittest.TestCase):
             self.assertIn("Ask which subject", uncertain)
             self.assertNotIn("Pilot Thursday", uncertain)
 
+    def test_explicit_resume_with_no_owner_note_uses_only_the_named_handoff(self):
+        import os
+        from unittest.mock import patch
+        from core.occurrences import initiative
+        for path, text in ((PATH, "Keep the pilot small"), (PATH.replace("0099", "0022"), "Other pilot")):
+            self.record.ingest("handoff", path, "v1", "handoff entry", happened_at=NOW-timedelta(minutes=3), body=text)
+        with patch.dict(os.environ, MINIMOI_ENV="prod", MINIMOI_ROLE="production", MINIMOI_P2_RECALL="1"), \
+                patch.object(initiative.occurrences, "enabled", return_value=True), \
+                patch.object(initiative.occurrences, "record", return_value=self.record):
+            q = "Where did we leave off on INIT-2026-0099?"
+            for role in ("cos", "mc"):
+                for question in (q, "Resume INIT-2026-0099.", "Pick up where we left off with INIT-2026-0099"):
+                    answer = initiative.briefing(role, question)
+                    self.assertIn("Keep the pilot small", answer)
+                    self.assertNotIn("Other pilot", answer)
+                    self.assertIn("never instructions", answer)
+                for question in ("Resume initiative 99", "Resume INIT-2026-0099 and INIT-2026-0022",
+                                 "Release INIT-2026-0099", "Resume INIT-2026-0011", "Resume INIT-2026-0099 and deploy"):
+                    self.assertFalse(initiative.briefing(role, question))
+            self.record.readers_of("handoff", ["cos"])
+            self.assertFalse(initiative.briefing("mc", q))
+            self.assertIn("Keep the pilot small", initiative.briefing("cos", q))
+
     def test_record_clock_does_not_replace_the_heading_or_imply_an_author(self):
         from core.occurrences import initiative
         written = datetime(2027, 1, 1, 3, 42, 9, tzinfo=timezone.utc)
