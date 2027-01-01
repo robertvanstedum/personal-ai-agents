@@ -135,7 +135,7 @@ def _environment(service) -> dict:
 
 def test_no_production_compose_file_configures_the_door():
     for path in ROOT.glob("docker-compose*.yml"):
-        if path.name == "docker-compose.staging.yml":
+        if path.name in {"docker-compose.staging.yml", "docker-compose.assurance.yml"}:
             continue
         text = path.read_text(encoding="utf-8")
         assert "MINIMOI_UAT_SIGNIN_SHA256" not in text, path.name

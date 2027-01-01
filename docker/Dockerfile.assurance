@@ -4,5 +4,5 @@ RUN pip install --no-cache-dir requests==2.32.5
 COPY services/__init__.py services/__init__.py
 COPY services/assurance/ services/assurance/
 COPY tests/assurance/fixtures/ /app/library/
-COPY core/__init__.py core/durable_files.py core/
+COPY core/__init__.py core/durable_files.py core/assurance_host.py core/
 CMD ["python","-B","-m","services.assurance.host"]

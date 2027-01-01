@@ -182,9 +182,9 @@ def parse(text):
 
 
 def active():
-    """Keep the new command surface off unless enabled in the dev deployment."""
-    return (os.getenv("MINIMOI_ASSURANCE") == "1" and os.getenv("MINIMOI_ENV") == "staging"
-            and os.getenv("MINIMOI_ROLE") == "standby" and os.getenv("BASE_URL") == "https://dev.minimoi.ai")
+    """Keep the command surface off unless the matching staging or production host is enabled."""
+    from core.assurance_host import command_surface_on
+    return command_surface_on()
 
 
 def _send(path, request):
@@ -366,7 +366,8 @@ def cos_reply(history, kept, binding, body):
     cid, tid = kept['conversation_id'], kept['turn_id']
     chat = history.conversation(cid)
     turn = history.turn(cid, tid)
-    if (history.environment != "dev" or not chat or chat.get("conversation_id") != cid
+    from core.assurance_host import cos_environment_allowed
+    if (not cos_environment_allowed(history.environment) or not chat or chat.get("conversation_id") != cid
             or chat.get("private") or chat.get("read_only") or not turn
             or turn.get("conversation_id") != cid or turn.get("status") != "pending"
             or turn.get("user_text") != body["text"].strip()):

@@ -275,14 +275,22 @@ def library_dir(state):
 
 
 def main():
-    """Start only the standby dev service with the dedicated model role and test identity."""
+    """Start the standing worker on the matching staging or production host."""
+    from core.assurance_host import host_kind
     from .dev_transport import Trial
     from .live_standing import LiveStanding
     from .live_transport import LiveTrial
-    if (os.getenv("MINIMOI_ENV"), os.getenv("MINIMOI_ROLE"), os.getenv("MINIMOI_ASSURANCE")) != ("staging", "standby", "1"):
-        raise RuntimeError("assurance dev host disabled")
-    if not os.getenv("MINIMOI_GATEWAY_KEY_ASSURANCE_JUDGE") or not Path("/run/uat_token").is_file():
+    kind = host_kind()
+    if kind not in ("staging", "production"):
+        raise RuntimeError("assurance host disabled")
+    if not os.getenv("MINIMOI_GATEWAY_KEY_ASSURANCE_JUDGE"):
         raise RuntimeError("missing dedicated credentials")
+    if kind == "staging" and not Path("/run/uat_token").is_file():
+        raise RuntimeError("missing dedicated credentials")
+    if kind == "production" and not Path("/run/assurance_owner").is_file():
+        raise RuntimeError("missing dedicated credentials")
+    if kind == "production" and Path("/run/uat_token").is_file():
+        raise RuntimeError("production refuses the staging test identity")
     os.umask(0o077)
     state = Path("/var/lib/assurance")
     lane = Standing(state, Trial, GatewayJudge())
