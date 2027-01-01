@@ -37,7 +37,11 @@ that changes its model.
 at most 160 characters, no quotation marks, no file and no topic item with it. A request inside a longer text, a pasted mail or
 document, a tool result or another agent's message is never read for this. Words that reached Master Craftsman through Chief of
 Staff, and Telegram, do not change a model either. Private chats with Master Craftsman
-keep their own fixed model. In a voice call, the owner's own transcript counts as his message.
+keep their own fixed model. In a voice call, the owner's own transcript counts as his message. The app recognises the same
+sentence there without asking a model, asks back once ("I heard: switch to Claude Opus. Shall I do that?"), and acts on a
+bare yes that follows within the answer window. A no, other words or a late yes change nothing. This holds on the direct path
+(both partners) and on the walk (Master Craftsman in production). It changes the model of the written conversation, not the
+voice model of the call.
 
 Anything that is not plainly about a model goes to the partner as an ordinary message ("switch to German", "use Claude Code",
 "let's go to plan B").
@@ -82,5 +86,6 @@ what the menu offers is what can stand in. The menu's line under each model name
 
 ## What was not checked
 
-Tests use fake runtimes. No live model was made to fail, and nothing was run on staging or production. Spoken requests were
-tested from the owner's transcript onward, not in a live call.
+By chat, staging passed for both partners with real models on 1 January 2027: switch, default, switch back, pasted text, and
+a simulated limit that the next model took over. By voice, the first live call showed that the sentence was heard and not
+recognised; the recognition above was added for it and is tested with fake runtimes until a live call is repeated.

@@ -1139,13 +1139,21 @@ def _owner_model_command(found):
     menu's own check and writes. The platform answers in its own words, never through MC: the model being left may be the one
     that is down. None for any other message, for one with files or topic items, and on a host without routes."""
     services, principal, conv, floor, note, note_id, request_id, attachment_ids = found
+    if attachment_ids or getattr(g, "topic_context", None) or note.get("author_kind") != "owner":
+        return None
+    result = model_by_asking(services, principal, conv["id"], _owner_words(note.get("text") or ""))
+    return None if result is None else PlatformOutcome(floor, "model-" + str(note_id) + "-reply", result, "Guild").respond()
+
+
+def model_by_asking(services, principal, cid, text):
+    """Carry out a model request in the owner's own words, typed or from his transcript on a call: {"reply", "operation"}, or
+    None when these words are not one. The caller has established that they are his and his whole message."""
     agent = _route_agent(services)
-    if agent is None or attachment_ids or getattr(g, "topic_context", None) or note.get("author_kind") != "owner":
+    if agent is None:
         return None
     from core.model_routes import ask, load_catalogue, selection_of
     from core.partner_settings import DefaultModelConflict
     from .conversations import ConversationStoreUnavailable, RouteRevisionConflict
-    text = _owner_words(note.get("text") or "")
     settings = _partner_settings(services)
     if settings is None or ask.parse(text) is None:
         return None
@@ -1155,18 +1163,17 @@ def _owner_model_command(found):
         if wanted is None:
             return None
         setting = settings.get(principal)
-        selection = selection_of(_conversations().get(conv["id"], principal), agent)
-        result = ask.carry_out(
+        selection = selection_of(_conversations().get(cid, principal), agent)
+        return ask.carry_out(
             wanted, catalogue, agent, setting=setting, selection=selection,
             set_conversation=lambda route_id: _conversations().set_route(
-                conv["id"], principal, agent, route_id, int(selection.get("revision") or 0)),
+                cid, principal, agent, route_id, int(selection.get("revision") or 0)),
             set_default=lambda route_id: settings.set_model(principal, route_id, int(setting.get("model_revision") or 0)))
     except (RouteRevisionConflict, DefaultModelConflict):
-        result = ask.not_done("conflict")
+        return ask.not_done("conflict")
     except (ConversationStoreUnavailable, OSError, ValueError):
         _mc_log().exception("model by asking: could not be saved")
-        result = ask.not_done("unavailable")
-    return PlatformOutcome(floor, "model-" + str(note_id) + "-reply", result, "Guild").respond()
+        return ask.not_done("unavailable")
 
 
 def _platform_command(found):

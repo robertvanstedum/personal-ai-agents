@@ -200,3 +200,43 @@ def test_a_typed_line_is_delivered_into_the_open_session(tmp_path):
 
 def _window_closed(session, now):
     return voice_walk._window_open(session, "robert", now) is False
+
+
+def _walk_says(session, text, ran, *, now=WHEN, store=None):
+    from types import SimpleNamespace
+    from core.model_routes import ask
+    model = SimpleNamespace(claims=lambda t: ask.parse(t) is not None,
+                            run=lambda t: ran.append(t) or {"reply": "This conversation now uses Grok 4.6, paid per use (API)."})
+    return hear(session, text, hold_id="", principal="robert", notes_add=_notes, store=store, conversation=CONV, now=now, model=model)
+
+
+def test_a_spoken_model_switch_is_asked_back_and_runs_only_on_his_yes(tmp_path):
+    session, ran = "b" * 32, []
+    store = Store(tmp_path / "pending", partner="mc")
+    open_session(session, "robert")
+    asked = _walk_says(session, "Switch to Grok four point six.", ran, store=store)
+    assert asked["speak"] is True and asked["say"] == "I heard: Switch to Grok four point six. Shall I do that?" and ran == []
+    done = _walk_says(session, "Yes.", ran, now=WHEN + timedelta(seconds=10), store=store)
+    assert ran == ["Switch to Grok four point six."] and done["say"].startswith("This conversation now uses Grok 4.6")
+    again = _walk_says(session, "Yes.", ran, now=WHEN + timedelta(seconds=12), store=store)
+    assert len(ran) == 1 and not again.get("say")
+
+
+def test_a_no_other_words_or_a_late_yes_switch_nothing():
+    for n, (reply, after) in enumerate((("No.", 5), ("He said so yesterday", 5), ("Yes.", voice_walk.ANSWER_S + 5))):
+        session, ran = f"{n}e" * 16, []
+        open_session(session, "robert")
+        _walk_says(session, "Switch to Claude Opus", ran)
+        got = _walk_says(session, reply, ran, now=WHEN + timedelta(seconds=after))
+        _walk_says(session, "Yes.", ran, now=WHEN + timedelta(seconds=after + 1))
+        assert ran == [], reply
+        assert got.get("say") == ("All right. The model stays as it is." if reply == "No." else None)
+
+
+def test_another_owners_session_or_a_longer_sentence_is_not_a_request():
+    session, ran = "c" * 32, []
+    open_session(session, "someone-else")
+    assert _walk_says(session, "Switch to Claude Opus", ran)["error"] == "unknown_session"
+    open_session(session, "robert")
+    assert not _walk_says(session, "He said switch to Claude Opus and I was surprised", ran).get("say")
+    assert ran == []

@@ -489,6 +489,8 @@ def fast_label(adapter, grammar, text, waiting):
         kind = None
     if kind in ("note", "postit"):
         return kind
+    if is_platform_command(adapter, text):
+        return "consult"
     if explicit_consult(grammar, text) or asks_agent(text):
         return "consult"
     if getattr(adapter, "status_lookups", False) and status_question(text):
@@ -496,6 +498,15 @@ def fast_label(adapter, grammar, text, waiting):
     if waiting is None and (bare_answer(text) == "yes" or read_back_request(text)):
         return "yes" if bare_answer(text) == "yes" else "read_back"
     return None
+
+
+def is_platform_command(adapter, text):
+    """The host's platform_command, False when it has none or it fails."""
+    try:
+        return getattr(adapter, "platform_command", lambda _text: False)(text) is True
+    except Exception:
+        log.exception("%s direct voice: platform_command failed", adapter.person["domain"])
+        return False
 
 
 def _heard_slot(slot):
@@ -1102,6 +1113,11 @@ class DirectVoiceAdapter:
         It only proposes a waiting action, which acts on nothing until his yes; the dispatch still passes refuse()."""
         return None
 
+    def platform_command(self, text):
+        """Optional: whether the owner's words are, whole, a command his typed turn answers by itself and no model reads (a
+        switch of the partner's model). It is asked back and runs after his yes, as the typed turn it is."""
+        return False
+
     def note_words(self, text):
         """Optional (#776): the note's own words when the owner's words are an explicit note by the host's grammar, else
         None. The saved line says them back ("Saved: …"). Default: the core's plain reading of "note to/that …"."""
@@ -1707,7 +1723,8 @@ class DirectSessions(ConsultLedger):
                     self._let_go(meta, slot, "approved", now)
                 return {"decision": "chat", "line": spoken.get("spoken") or ""}
         # A line already heard as a note or a post-it is that note. It is not judged again as a message or a draft.
-        if label == "consult" and hasattr(self._adapter, "consider_work"):
+        # A model's name is not an agent's: "switch to Claude Opus" is no message to Claude.
+        if label == "consult" and hasattr(self._adapter, "consider_work") and not is_platform_command(self._adapter, text):
             try:
                 work = self._adapter.consider_work(text, request_id=item, conversation=meta.get("conversation"))
             except Exception:
@@ -3285,7 +3302,7 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
 
         def hear(words, waiting, pending):
             label = fast_label(adapter, grammar, words, waiting)
-            if label == "consult" and not asks_agent(words):
+            if label == "consult" and not asks_agent(words) and not is_platform_command(adapter, words):
                 # "Ask MC whether …": the grammar heard a request; only the understanding call can say it is a lookup.
                 # Anything else it says (or no key, or a failure: chat) keeps it a request, which asks for his yes.
                 return "lookup" if understand(words, waiting, pending) == "lookup" else "consult"

@@ -356,6 +356,11 @@ class ChiefOfStaff(DirectVoiceAdapter):
             return {"error": "not_a_note", "saved": False, "spoken": NOT_A_NOTE}
         return None
 
+    def platform_command(self, text):
+        """Switching CoS's model by asking (core.model_routes.ask): the typed turn answers it, no model does."""
+        from core.model_routes import ask
+        return ask.claims(text, "cos")
+
     def explicit_request(self, text):
         """v3's grammar fast path (core.direct_host.fast_label): an explicit note by the one note grammar
         (confer_service.parse_explicit_note), unchanged. She has no Board: a post-it is the understanding call's, and

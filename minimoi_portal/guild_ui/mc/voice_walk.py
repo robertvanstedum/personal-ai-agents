@@ -55,6 +55,8 @@ _WALK_RULES = (
     "A question about an issue, a ticket or a bug (by number or by subject) is for the issues tool. The waiting "
     "notices in the briefing are not issues: never answer an issue question from them.",
     "He may be on a phone: never tell him to type something.",
+    "When he says \"switch to\" and a model's name, or \"make it your default\", the app asks him and does it. "
+    "Leave that to the app: never say that the model changed, or that it cannot be changed.",
 )
 _AFTER_CARD = "On this call he looks things up with the read tools, and nothing is checked for him."
 
@@ -295,7 +297,7 @@ def _from_flow(result: dict) -> dict:
 
 
 def hear(session: str, utterance: str, *, hold_id: str, principal: str, notes_add, store=None,
-         conversation: str | None = None, now: datetime | None = None, sender=None) -> dict:
+         conversation: str | None = None, now: datetime | None = None, sender=None, model=None) -> dict:
     """The walk's utterance route. The same parser as the direct path decides. The model does not.
 
     A message to an agent is saved as his transcript. A ticket or a document is not parked.
@@ -306,6 +308,10 @@ def hear(session: str, utterance: str, *, hold_id: str, principal: str, notes_ad
         return {"ok": False, "error": "unknown_session", "ended": False}
     when = now or datetime.now(timezone.utc)
     text = utterance or ""
+    if model is not None:
+        switched = _model_request(session, principal, text, when, model)
+        if switched is not None:
+            return {"ok": True, "ended": False, "confirmed": False, "speak": True, "say": switched}
     if store is not None and conversation:
         from core.pending_actions import flow
         spoken = flow.take_spoken(store, conversation=conversation, text=text, window_open=False,
@@ -332,6 +338,29 @@ def hear(session: str, utterance: str, *, hold_id: str, principal: str, notes_ad
     if out.get("say"):
         out["speak"] = True
     return out
+
+
+def _model_request(session: str, principal: str, text: str, when: datetime, model) -> str | None:
+    """Switching the model by voice (specs/partner-model-switch-and-fallback-2027-01-01.md): the same closed sentence as when
+    typed, asked back once, and carried out only by a bare yes as his next words within the answer window. What to say, or
+    None when these words are neither. Any other words let the request go; nothing has changed then."""
+    with _LOCK:
+        item = _SESSIONS.get(session)
+        if item is None or item.get("principal") != principal:
+            return None
+        asked = item.pop("model_ask", None)
+    if asked is not None and when <= asked["until"]:
+        if _has_stop(text) or bare_answer(text) == "no":
+            return "All right. The model stays as it is."
+        if bare_answer(text) == "yes":
+            done = model.run(asked["text"])
+            return done["reply"] if done is not None else "That could not be read as a model any more. Nothing changed."
+    if not model.claims(text):
+        return None
+    _touch_window(session, principal, None)                    # his next yes answers this question, no earlier one
+    with _LOCK:
+        item["model_ask"] = {"text": text, "until": when + timedelta(seconds=ANSWER_S)}
+    return f"I heard: {' '.join(text.split()).rstrip(' .!?')}. Shall I do that?"
 
 
 def _unsaved_message(text: str) -> bool:
