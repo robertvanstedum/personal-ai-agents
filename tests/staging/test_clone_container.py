@@ -147,12 +147,13 @@ def _waits(monkeypatch, check, healthy_at):
     return cc.healthy("healthcheck", name="n"), clock[0]
 
 
-def test_the_wait_covers_the_first_health_check(monkeypatch):
+def test_the_wait_covers_the_first_two_health_checks(monkeypatch):
     """Staging, 24 December 2026: MC's first check ran 180 s after the start and the swap gave up after 160 s."""
     second = 1_000_000_000
     assert _waits(monkeypatch, {"Interval": 180 * second}, 182) == (True, 182)
     ok, waited = _waits(monkeypatch, {"Interval": 180 * second, "StartPeriod": 30 * second}, 10_000)
-    assert not ok and 270 <= waited <= 280
+    assert not ok and 450 <= waited <= 460                              # two checks and a minute, then it gives up
+    assert _waits(monkeypatch, {"Interval": 180 * second, "StartPeriod": 15 * second, "Timeout": 10 * second}, 365)[0]    # CoS's agent
     assert _waits(monkeypatch, {}, 10_000)[1] == 162                    # never shorter than before
 
 

@@ -268,9 +268,11 @@ def env_lines(inspect: dict, updates: dict) -> list[str]:
 
 def check_wait_s(check: dict, least: int) -> int:
     """How long to wait for a container's own health check. Docker runs the first one an interval after the start, so
-    a wait shorter than that always reads as a failed swap. Docker counts in nanoseconds; no interval means its 30 s."""
-    first = (check.get("Interval") or 30_000_000_000) + (check.get("StartPeriod") or 0) + (check.get("Timeout") or 0)
-    return max(least, first // 1_000_000_000 + HEALTH_MARGIN_S)
+    a wait shorter than that always reads as a failed swap. A service that was still starting at the first one gets a
+    second: on a busy host Chief of Staff's agent needed over three minutes (31 December 2026). Docker counts in
+    nanoseconds; no interval means its 30 s."""
+    second = 2 * ((check.get("Interval") or 30_000_000_000) + (check.get("Timeout") or 0)) + (check.get("StartPeriod") or 0)
+    return max(least, second // 1_000_000_000 + HEALTH_MARGIN_S)
 
 
 def healthy(url: str, tries: int = 40, name: str = "") -> bool:
