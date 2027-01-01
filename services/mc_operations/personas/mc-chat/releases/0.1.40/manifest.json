@@ -8,7 +8,7 @@
   "target": "mc-agent container",
   "files": {
     "SOUL.md": "603b035718eb8a3e56040725b1e74d5f21bdba3158db3ea9fd71f85e00e2a822",
-    "AGENTS.md": "9df2c1293985f747791c3ce27019c1c0e7713bbf7812a7f28bdcb2f4e0369ee4",
+    "AGENTS.md": "eb86a825cb810ef2e754028bb9c4ea25d914d8ddf3e672bf21c978c4cae6b533",
     "RUNTIME.openclaw.md": "f071456b1b262cfeb3cbccb26876bca2a59da095e17c06725a11ce50db778716",
     "CHANGES.md": "8d290c9cbbbebf78f664e8c5ff89d23176aee501fc4f4990a023330c56a1c27a",
     "voice.json": "5fa876f30d2761115a290271515de402d41fc2e0b9dc14bbad46254dac1515ee",
