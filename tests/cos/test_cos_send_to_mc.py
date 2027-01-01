@@ -576,16 +576,15 @@ def test_the_switch_is_off_by_default_in_production_and_every_new_file_reaches_i
             assert deploy.files_for(spec_row, [path]), (path, name)
 
 
-def test_cos_uses_context_for_short_turns_and_preserves_action_approvals():
-    """P2 partnership allows contextual inquiry while preserving limits on effects."""
-    words = " ".join((ROOT / "docker/cos-agent-a/COS_AGENTS.md").read_text().split())
-    assert "Use the conversation to resolve short follow-ups" in words
-    assert "If the topic remains unclear, ask briefly" in words
-    assert "Investigate within access" in words and "go deep only" not in words
-    assert "Formal actions and records require clear intent" in words
-    assert "Keep all required action approvals" in words
-    assert "a request for a draft alone gives no permission to file" in words
-    assert "starting it is your job" not in words
+def test_cos_asks_when_vague_and_looks_when_concrete_like_mc():
+    # MC and CoS are twins (#567 wave 2): MC's ask-or-look rule (persona 0.1.35/0.1.36) holds for CoS too.
+    words = (ROOT / "docker/cos-agent-a/COS_AGENTS.md").read_text()
+    assert "## Ask or look (Robert, 13 November 2026; MC's twin rule)" in words
+    flat = " ".join(words.split())
+    assert 'question back ("Thoughts on what?"), no tools; state attached to the turn is not his topic.' in flat
+    assert "A concrete question: look (plus one adjacent fact if it matters), then answer; a concrete question is asking." in flat
+    assert "your view, and an offer to keep a document (not to file it)." in flat
+    assert 'go deep only on "think hard" or "go deep".' in flat
 
 
 # ── #652: his yes to CoS's own offer to ask MC (16 Nov 2026, by voice) ──

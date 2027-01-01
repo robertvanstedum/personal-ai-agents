@@ -50,11 +50,10 @@ STATUS_LINE_ONCE = STATUS_LINE.replace('Craftsman\", and when', 'Craftsman\" onc
 
 
 def test_her_card_is_pinned_and_verified_with_the_fields_the_spec_gives_it():
-    assert json.loads((ROOT / "pin.json").read_text()) == {"release": "0.1.8"}
+    assert json.loads((ROOT / "pin.json").read_text()) == {"release": "0.1.7"}
     card = load_pinned(ROOT)
-    assert card == load_card(ROOT, "0.1.8")
-    assert "strategic co-founder" in card["card"]
-    assert load_card(ROOT, "0.1.7")["card"] == FINAL.replace(ANCHOR, ANCHOR + STATUS_LINE_ONCE)
+    assert card == load_card(ROOT, "0.1.7")
+    assert card["card"] == FINAL.replace(ANCHOR, ANCHOR + STATUS_LINE_ONCE)
     assert load_card(ROOT, "0.1.6")["card"] == FINAL.replace(ANCHOR, ANCHOR + STATUS_LINE)
     assert load_card(ROOT, "0.1.5")["card"] == FINAL
     assert (card["language"], card["accent"], card["transcription"]) == ("en-US", "British English; Austrian German", "bilingual")

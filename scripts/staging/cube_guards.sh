@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # The stop file and the witness of withdrawn access on the staging host (core/stop.py, core/restore.py, docs/HARDENING.md).
 #
 #   sudo scripts/staging/cube_guards.sh prepare    make both files and the host's stop command; safe to run again, changes no
