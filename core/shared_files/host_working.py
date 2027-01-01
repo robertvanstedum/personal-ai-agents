@@ -13,6 +13,7 @@ folder "professional" of the same root, so no host needs a new mount.
 from __future__ import annotations
 
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -99,7 +100,7 @@ class Working:
         hits = sorted(theirs + mine, key=lambda h: h["modified"] or "", reverse=True)
         hits.sort(key=lambda h: h["matched"] != "name")
         total = found["total"] + other["total"]
-        return {"hits": hits, "total": total, "truncated": total > len(hits),
+        return {"hits": hits, "total": total, "truncated": total > len(hits), "unread": found["unread"] + other["unread"],
                 "scope": found["scope"] + " " + other["scope"],
                 "freshness": {**found["freshness"], "professional": _fresh(other)}}
 
@@ -158,6 +159,29 @@ def _labelled(row):
 def _fresh(answer):
     working = dict(answer["freshness"]["working"])
     return {**working, "say": "Professional folder. " + working["say"]}
+
+
+def read_ahead(environ=None, delay=15.0):
+    """At the start of a service: read both folders' text in the background, so the first search is complete too.
+    Returns the thread, or None where the working files are switched off. Never raises and never blocks."""
+    if not enabled(environ):
+        return None
+
+    def run():
+        time.sleep(delay)               # the service's own start comes first
+        try:
+            here = working(environ)
+        except PermissionError:
+            return
+        for view in (here.professional, here.view):
+            if view is not None:
+                try:
+                    view.read_ahead()
+                except Unavailable:     # no copy yet: the first search will say so
+                    pass
+    thread = threading.Thread(target=run, name="working-files-start", daemon=True)
+    thread.start()
+    return thread
 
 
 def working(environ=None, *, clock=time.time):

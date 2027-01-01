@@ -2,6 +2,7 @@
 
 Every file here is fabricated. No network: the store is a small in-memory stand-in.
 """
+import threading
 import hashlib
 import json
 import sqlite3
@@ -808,3 +809,78 @@ def test_a_first_copy_that_takes_longer_goes_on_where_it_stopped(tmp_path):
     s.fetched.clear()
     out = sync(s, PROF, own, owner="fixture", seconds=60)
     assert out["ok"] and out["files"] == 16 and len(s.fetched) == 6 and not (own / "fetched.json").exists()
+
+
+# ---- a search and an open that end in time --------------------------------------------------------------------
+
+def _settled(text):
+    for _ in range(200):
+        if text._busy.acquire(blocking=False):
+            text._busy.release()
+            return
+        time.sleep(0.02)
+    raise AssertionError("reading ahead did not end")
+
+
+def test_a_search_out_of_time_says_so_and_the_next_one_is_complete(world, monkeypatch):
+    run(world)
+    kept = working_view._SearchText()
+    monkeypatch.setattr(working_view, "_SEARCHED", kept)
+    first = view(world).find("autonomous work", seconds=-1)
+    assert first["hits"] == [] and first["unread"] > 0 and "NOT FINISHED" in first["scope"]
+    assert view(world).find("overnight work spec", seconds=-1)["hits"]                        # names never wait
+    _settled(kept)
+    monkeypatch.setattr(WorkingView, "_blob", lambda self, row: pytest.fail("read again"))
+    second = view(world).find("autonomous work")
+    assert [h["path"] for h in second["hits"]] == [DRAFT] and second["unread"] == 0 and "NOT FINISHED" not in second["scope"]
+
+
+def test_a_service_reads_both_folders_ahead_at_its_start(world, monkeypatch):
+    from core.shared_files import host_working
+    seen = []
+    monkeypatch.setattr(host_working, "working", lambda env: host_working.Working(
+        type("V", (), {"read_ahead": lambda self: seen.append("planning")})(), "/none", None,
+        type("V", (), {"read_ahead": lambda self: (_ for _ in ()).throw(Unavailable())})()))
+    host_working.read_ahead({host_working.FLAG: "1"}, delay=0).join(5)
+    assert seen == ["planning"] and host_working.read_ahead({}) is None
+
+
+def test_a_long_document_is_said_to_be_still_reading_then_opens_without_reading_it_twice(world, monkeypatch):
+    s, root, now = world
+    s.put("initiatives/INIT-2026-0099-harbor/manual.pdf", "made-up manual")
+    run(world)
+    go, calls = threading.Event(), []
+
+    def slow(suffix, data):
+        calls.append(suffix)
+        go.wait(5)
+        return "chapter one " * 2000
+    monkeypatch.setattr(working_view, "document_text", slow)
+    monkeypatch.setattr(working_view, "_DOCUMENTS_READ", working_view._ReadDocuments())
+    monkeypatch.setattr(working_view, "DOCUMENT_SECONDS", 0.05)
+    wanted = "initiatives/INIT-2026-0099-harbor/manual.pdf"
+    early = view(world).open(wanted)
+    assert early["still_reading"] and early["text"] == "" and "NOT READ YET" in early["note"]
+    go.set()
+    monkeypatch.setattr(working_view, "DOCUMENT_SECONDS", 5)
+    whole = view(world).open(wanted)
+    assert whole["more"] and "still_reading" not in whole and "NOT READ YET" not in whole["note"]
+    assert view(world).open(wanted, offset=12000)["text"] and calls == [".pdf"]
+
+
+def test_read_documents_keep_within_their_limit_and_never_keep_a_failure(monkeypatch):
+    kept, calls = working_view._ReadDocuments(limit=10), []
+
+    def text(suffix, data):
+        calls.append(data)
+        if data == b"bad":
+            raise working_view.Unreadable("made up")
+        return data.decode()
+    monkeypatch.setattr(working_view, "document_text", text)
+    for name in (b"sixsix", b"fivef", b"elevenchars"):
+        assert kept.get(".pdf", name.decode(), name, None) == name.decode()
+    assert list(kept._kept) == ["fivef"]
+    for _ in range(2):
+        with pytest.raises(working_view.Unreadable):
+            kept.get(".pdf", "bad", b"bad", None)
+    assert calls.count(b"bad") == 2
