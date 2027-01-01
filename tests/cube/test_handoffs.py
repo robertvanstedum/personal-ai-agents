@@ -147,11 +147,16 @@ class Found(PostgresFixture, unittest.TestCase):
                     self.assertIn("what to compare for each item", brief)
                     self.assertNotIn("production was cleared", brief)
                     self.assertLess(len(brief), 3200)
+                release = initiative.briefing(role, "What still blocks a release of commit b27d2378a?")
+                self.assertIn("rolled back", release)
+                self.assertIn("cannot prove current state", release)
+                self.assertFalse(initiative.historical_scope("What was blocking release of commit b27d2378a?"))
             for question in ("migration 027", "handoff 027", "handoff b27d2378a and d45839a17",
                              "handoff migration 02", "handoff missing.tmp", "handoff xx-b27d2378a-yy"):
                 self.assertFalse(initiative.briefing("mc", question), question)
             self.may = {"MC"}
             self.produce(self.record)
+            self.assertFalse(initiative.briefing("cos", "Can we ship revision b27d2378a?"))
             self.assertFalse(initiative.briefing("cos", "handoff migration 027"))
             self.assertIn("No authority", initiative.briefing("mc", "handoff migration 027"))
             self.files[PATH.replace("HANDOFF_A", "HANDOFF_B")] = self.today("Migration 027 in another project")

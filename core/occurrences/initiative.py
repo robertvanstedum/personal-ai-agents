@@ -224,6 +224,26 @@ def _handoff_key(question):
     return r"(?<![a-z0-9_-])" + ids.pop().replace(".", r"\.") + r"(?![a-z0-9_-]|\.[a-z0-9])"
 
 
+_COMMIT = re.compile(r"\b(?:commit|revision)\s+`?([a-f0-9]{9,40})(?![\w-]|\.\w)", re.I | re.ASCII)
+_RELEASE = re.compile(r"\b(?:ship|deploy|release|rollback|blockers?)\b", re.I)
+
+
+def _release_key(question):
+    """A single named commit in a release question can reuse the dated handoffs. Never suppress live checks."""
+    if len(question) > 1000 or "?" not in question or not _RELEASE.search(question):
+        return None
+    match = _COMMIT.search(question)
+    if not match or _MIGRATION.search(question):
+        return None
+    key = match[1].lower()
+    # A second abbreviated revision makes the release target ambiguous.
+    if any(part.lower() != key for part in re.findall(r"\b[a-fA-F0-9]{7,40}\b", question)):
+        return None
+    if key.isalpha() or key.isdigit() or {item.lower() for item in _LITERAL.findall(question)} != {key}:
+        return None
+    return r"(?<![a-z0-9_-])" + key + r"(?![a-z0-9_-]|\.[a-z0-9])"
+
+
 def historical_scope(question):
     """Recognize a dated handoff question only. Never use this hint to grant access or suppress live checks."""
     if not isinstance(question, str) or not _handoff_key(question):
@@ -367,7 +387,7 @@ def briefing(reader, question):
         if not pattern and occurrences.recall_host(handoffs=True):
             if len(question) < 160 and _RESUME.fullmatch(question.strip()):
                 return _resume(occurrences.record(), reader)
-            key = _handoff_key(question)
+            key = _handoff_key(question) or _release_key(question)
             if key:
                 evidence = _handoffs(occurrences.record(), reader, key, historical=historical_scope(question))
                 if evidence:
