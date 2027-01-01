@@ -22,12 +22,24 @@ case "$host" in
   *) echo "usage: $0 ec2|dev watch|daily" >&2; exit 2 ;;
 esac
 
-volume_source() {
-  docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/runtime/mc-observations"}}{{.Source}}{{end}}{{end}}' \
-    minimoi-portal 2>/dev/null || true
+volume_source() {      # $1: a folder in the portal; the host folder mounted there, if any
+  docker inspect -f "{{range .Mounts}}{{if eq .Destination \"$1\"}}{{.Source}}{{end}}{{end}}" minimoi-portal 2>/dev/null || true
 }
 
-obs="$(volume_source)"
+obs="$(volume_source /app/runtime/mc-observations)"
+# A folder mounted over the volume's health/ hides the reports written there from the portal. Staging's portal had one from
+# 31 December 2026, 07:42 UTC: the Cube read a day-old report and said there was no backup. Such a folder gets a copy.
+over="$(volume_source /app/runtime/mc-observations/health)"
+report() {
+  rc=0; /usr/bin/python3 -I -B "$1" || rc=$?
+  if [ -n "$over" ] && [ "$over" != "${MINIMOI_JOBS_HEALTH_DIR:-}" ] && [ -d "$over" ]; then
+    for f in "$MINIMOI_JOBS_HEALTH_DIR"/health-*.json; do
+      [ -f "$f" ] || continue
+      cp -p "$f" "$over/.${f##*/}.new" && mv -f "$over/.${f##*/}.new" "$over/${f##*/}" || rc=1
+    done
+  fi
+  exit "$rc"
+}
 export MINIMOI_JOBS_HOST="$host" MINIMOI_JOBS_ROOT="$jobs" MINIMOI_JOBS_REGISTRY="$tools/config/scheduled_jobs.json"
 # Production's hourly watchdog sends red items and their recoveries within the hour (WS3 C0.2, 28 Nov 2026: the
 # meaning seed was red for two nights and nobody was told). MINIMOI_JOBS_ALERT_EC2=off in the cron file turns it back
@@ -82,11 +94,11 @@ case "$mode" in
       /usr/bin/python3 -I -B "$tools/scripts/jobs/service_probes.py" || true
       timeout 1800 /usr/bin/python3 -I -B "$tools/scripts/jobs/functional_weekly.py" || true
     fi
-    exec /usr/bin/python3 -I -B "$tools/scripts/jobs/watchdog.py" ;;
+    report "$tools/scripts/jobs/watchdog.py" ;;
   daily)
     # Dev reports for Dev's MC only; Telegram stays production's (its token is production's)
     [ "$host" = ec2 ] || export MINIMOI_JOBS_NOTIFY=off
     [ "$host" = ec2 ] && /usr/bin/python3 -I -B "$tools/scripts/jobs/pull_health.py" || true
-    exec /usr/bin/python3 -I -B "$tools/scripts/jobs/daily_health.py" ;;
+    report "$tools/scripts/jobs/daily_health.py" ;;
   *) echo "usage: $0 ec2|dev watch|daily" >&2; exit 2 ;;
 esac
