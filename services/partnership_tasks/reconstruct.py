@@ -421,6 +421,33 @@ def history(svc: TaskService, token: str, words: str) -> list[dict]:
 QUEUE_STATES = ("pending", "attempted", "unknown")
 
 
+UNCONFIRMED = ("attempted", "unknown", "conflict")
+
+
+def unconfirmed_effects(svc: TaskService, token: str) -> dict | None:
+    """What was sent and has no confirmed result, for any seat: {unconfirmed, oldest_at, complete}. Only a count and the
+    time the oldest was last touched. ``complete`` is False when entries outside this caller's scopes were left out: the
+    caller must then not say that nothing is unconfirmed. None: the caller is not known."""
+    binding = svc.bindings.resolve(token, svc._clock())
+    if binding is None:
+        return None
+
+    def read():
+        times, complete = [], True
+        folder = svc.journal.root / DIRS["outbox"]
+        for p in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            ob = svc.journal.read(f"{DIRS['outbox']}/{p.name}")
+            if ob and ob["data_scope"] not in binding.read_scopes:
+                complete = False
+            elif ob and ob["state"] in UNCONFIRMED:
+                times.append(ob["updated_at"])
+        return {"unconfirmed": len(times), "oldest_at": min(times, default=None), "complete": complete}
+    try:
+        return svc.journal.view(read)
+    except (JournalDamaged, OSError) as exc:
+        raise StoreUnavailable(type(exc).__name__) from exc
+
+
 def outbox_queue(svc: TaskService, token: str) -> list[dict] | None:
     """B4 v0.6: the admissions and notices still to be sent or settled, for the drainer seat (what to work on) and the
     principal (what waits for Robert's approval). Each entry carries its approval, whether its task has moved on

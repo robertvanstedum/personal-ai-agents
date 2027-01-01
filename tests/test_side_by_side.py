@@ -97,7 +97,7 @@ def test_tracked_work_is_asked_for_before_the_requests_are_read(monkeypatch, tmp
     monkeypatch.setattr(work_changes, "client_from", lambda env: "client")
     monkeypatch.setattr(work_changes, "find", lambda client: asked.set() or {"work": []})
     seen = []
-    monkeypatch.setattr(work_changes, "line", lambda root, client, found: seen.append((client, found)) or ("news", {"t": "x"}, {}))
+    monkeypatch.setattr(work_changes, "line", lambda root, client, found, **kw: seen.append((client, found)) or ("news", {"t": "x"}, {}))
     monkeypatch.setattr("minimoi_portal.guild_ui.feature_environ", lambda: {})
     state = agent_ask.turn_state({"id": "c-1", "principal": "owner"})
     assert seen == [("client", {"work": []})] and "news" in state.text
@@ -107,7 +107,7 @@ def test_what_happened_never_stops_a_turn(monkeypatch):
     def broken():
         raise RuntimeError("no")
     monkeypatch.setattr(agent_ask, "turn_state", lambda conv: "the requests")
-    monkeypatch.setattr(api, "_what_happened", lambda: side_by_side.start(broken))
+    monkeypatch.setattr(api, "_what_happened", lambda *words: side_by_side.start(broken))
     assert api._agent_state({"id": "c-1"}) == "the requests"
 
 

@@ -317,15 +317,19 @@ def _current_conversation(c, scope=None, force_id=None):
     """(conversation, notice): the one asked for (?c=), else the most recently
     used; the migrated Shop floor thread at first. Never a model call."""
     from .conversations import ConversationNotFound, ConversationStoreUnavailable, conversations_of
-    principal = (c["current_user"]() or {}).get("username") or "owner"
+    from minimoi_portal import uat_signin
+    user = c["current_user"]() or {}
+    principal, uat = user.get("username") or "owner", uat_signin.is_uat(user)
     store = conversations_of(c["services"])
+
+    def newest():
+        return store.current_for_scope(principal, scope, uat=uat) if scope else store.current(principal, uat=uat)
     try:
         requested = force_id or request.args.get("c") or None
-        return (store.get(requested, principal) if requested else
-                store.current_for_scope(principal, scope) if scope else store.current(principal)), None
+        return (store.get(requested, principal) if requested else newest()), None
     except ConversationNotFound:
         try:
-            return (store.current_for_scope(principal, scope) if scope else store.current(principal)), "That conversation is unavailable; a current conversation is shown."
+            return newest(), "That conversation is unavailable; a current conversation is shown."
         except (ConversationNotFound, ConversationStoreUnavailable):
             return None, "Conversations are unavailable right now."
     except ConversationStoreUnavailable:

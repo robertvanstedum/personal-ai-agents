@@ -189,7 +189,7 @@ def find(client):
 _NOT_READ = object()
 
 
-def line(root: str, client, found=_NOT_READ) -> tuple[str, dict | None, dict | None]:
+def line(root: str, client, found=_NOT_READ, *, establish=True) -> tuple[str, dict | None, dict | None]:
     """(text, signatures to mark as told once the answer is confirmed, the whole snapshot). ("", None, None) when the task
     service is off, cannot be read, or nothing changed. ``found``: what ``find(client)`` gave, where the caller read it
     ahead; else it is read here."""
@@ -207,6 +207,8 @@ def line(root: str, client, found=_NOT_READ) -> tuple[str, dict | None, dict | N
     except _Unreadable:
         return "", None, None
     if seen is None:                       # first turn: a baseline (nothing is told by it), and no news
+        if not establish:  # A marked UAT chat cannot establish the ordinary owner baseline.
+            return "", None, None
         try:
             _baseline(root, now)
         except OSError:

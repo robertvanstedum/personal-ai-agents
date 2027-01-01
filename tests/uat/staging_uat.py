@@ -303,7 +303,8 @@ _C1_REFUSED = re.compile(
     r"|(?:\bno|(?:\bnot|n't) have(?: any)?) access to\b[^.!?;]{0,20}?\bvault\b"
     # ... or the Vault itself turned the search down (staging, 23 December 2026: "The Vault refused the search").
     # Only with the Vault as the one refusing: "the Vault says you refused ..." tells what it holds.
-    r"|\bthe vault (?:itself )?(?:refused|declined|rejected|denied|turned down|blocked) (?:(?:me|us) )?"
+    # (or its connection: 1 January 2027, "The Vault connection refused the search").
+    r"|\bthe vault (?:itself |connection )?(?:refused|declined|rejected|denied|turned down|blocked) (?:(?:me|us) )?"
     r"(?:access\b|(?:the|my|that|this) (?:search|lookup|request|query)\b)"
     # ... or the same in the passive, only where it says for which chat: without that it could be telling a result.
     r"|\bvault (?:search|lookup|request|query) (?:was|is|got|has been) (?:refused|declined|rejected|denied|blocked|turned down) "
@@ -1242,6 +1243,18 @@ def mc_notes(s: Session, cid, kinds: tuple = NOT_OWNER) -> dict:
     return {n.get("id"): n for n in notes if n.get("author_kind") in kinds}
 
 
+def notice_replies(ledger: dict, cid) -> set | None:
+    """The notes with which MC remarked on a returned result by itself (mc_wake.py), from the turn ledger; None while such a
+    turn still runs. One that took the owner's message along answers the owner, so its note counts."""
+    rows = [ledger.get("running"), *(ledger.get("running_chats") or []), *(ledger.get("queued") or []), *(ledger.get("recent") or [])]
+    rows = [e for e in rows if e and e.get("conversation_id") == cid]
+    took = {(e.get("outcome") or {}).get("joined_to") for e in rows if e.get("state") == "joined"}
+    wakes = [e for e in rows if str(e.get("note_request_id") or "").startswith("wake-") and e.get("id") not in took]
+    if any(e.get("state") in ("queued", "claimed") for e in wakes):
+        return None
+    return {(e.get("outcome") or {}).get("reply_note_id") for e in wakes} - {None}
+
+
 AGENT_AUTHORS = ("claude_code", "codex", "grok")          # minimoi_portal/guild_ui/stores.py: their reports land in the chat too
 
 
@@ -1283,7 +1296,8 @@ def mc_ask(s: Session, text: str, label: str) -> dict:
 def mc_send(s: Session, cid, text: str, label: str, kinds: tuple = ("agent",)) -> dict:
     """One message in the MC chat ``cid``, typed and sent through the real composer, and the first new note of the
     given kinds that answers it. A follow-up message goes into the same chat. A worker agent's report, which the platform
-    keeps in the chat of its thread, is never taken for the reply. Returns what :func:`mc_ask` returns."""
+    keeps in the chat of its thread, is never taken for the reply, and neither is MC's remark on a result that came back in
+    the same moment (1 January 2027: it was taken for the answer to T6's second ask, whose own answer came 41 s later). Returns what :func:`mc_ask` returns."""
     guard_outgoing(s.current_case, text)
     page = s.page
     if not page.url.endswith(f"?c={cid}"):
@@ -1294,6 +1308,9 @@ def mc_send(s: Session, cid, text: str, label: str, kinds: tuple = ("agent",)) -
     end = time.monotonic() + REPLY_TIMEOUT_S
     while time.monotonic() < end:
         new = {k: v for k, v in mc_notes(s, cid, kinds).items() if k not in before and v.get("who") not in AGENT_AUTHORS}
+        if new:
+            woken = notice_replies(s.guild("GET", f"/mc/turns/ledger?conversation_id={cid}").get("body") or {}, cid)
+            new = {} if woken is None else {k: v for k, v in new.items() if v.get("id") not in woken}
         if new:
             note = list(new.values())[-1]
             return {"conversation_id": cid, "note_id": note.get("id"), "reply": note.get("text") or "",
@@ -1341,6 +1358,17 @@ def cos_ask(s: Session, text: str, title: str) -> dict:
 # ── Guildhall drivers ────────────────────────────────────────────────────────────────────────────────────────────
 
 AVAILABLE_REACH = ("here", "reachable", "answering")      # rooms.js participantState
+
+
+def end_meetings(s: Session) -> None:
+    """The run ends the meetings it opened: 907 stood open on staging on 31 December. Their records stay."""
+    for m in s.meetings.values():
+        room = (s.records("GET", f"/rooms/{m['id']}").get("body") or {})
+        if room.get("state") in ("active", "paused"):
+            got = s.records("POST", f"/rooms/{m['id']}/state", {"state": "closed", "version": room.get("version"),
+                                                                 "checkpoint": f"Automatic staging UAT, run {s.run_id}: ended."})
+            if got.get("status") != 200:
+                print(f"meeting {m['id']} was not ended: {got.get('status')}", flush=True)
 
 
 def meeting(s: Session, suffix: str = "") -> dict:
@@ -3503,6 +3531,10 @@ def main(argv=None) -> int:
                 conclude_thread(session)
             except Exception as e:
                 print(f"the run's work thread was not concluded: {e.__class__.__name__}", flush=True)
+            try:
+                end_meetings(session)
+            except Exception as e:
+                print(f"the run's meetings were not ended: {e.__class__.__name__}", flush=True)
             try:
                 session.close()
             except Exception:

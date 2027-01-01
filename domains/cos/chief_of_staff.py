@@ -849,7 +849,7 @@ def _catch_up():
     return _catch_up_one
 
 
-def _catch_up_for(binding: dict):
+def _catch_up_for(binding: dict, owner_words: str = ""):
     """This message's catch-up, or None in a staging UAT chat: a test must not use up the owner's morning. A chat whose record
     cannot be read brings nothing either; the catch-up then waits for the next message."""
     ref = binding.get("history")
@@ -860,8 +860,8 @@ def _catch_up_for(binding: dict):
         except Exception:
             record = None
         if not isinstance(record, dict) or record.get("uat"):
-            return _with_happened(None, keep=False)
-    return _with_happened(_catch_up().turn())
+            return _with_happened(None, keep=False, owner_words=owner_words)
+    return _with_happened(_catch_up().turn(), owner_words=owner_words)
 
 
 def _current_state_for(owner_text: str) -> str:
@@ -870,14 +870,14 @@ def _current_state_for(owner_text: str) -> str:
     return state_block(portal=_waiting_copy, owner_text=owner_text)
 
 
-def _with_happened(told, *, keep=True):
+def _with_happened(told, *, keep=True, owner_words=""):
     """Central information flow, step 0 (INIT-2026-0038, spec v0.2 section 6): what the development team did since
     Chief of Staff last read goes in front of the catch-up, and moves her place only once she has answered. Reading
     only: her route for giving work to a builder is still Master Craftsman. ``keep=False`` (a staging UAT chat): she is
     shown it and her place stays where it was. Off, unreadable or nothing new: the catch-up alone, as before."""
     try:
         from core.occurrences.told import turn
-        happened = turn("cos", working_root=os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None)
+        happened = turn("cos", working_root=os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None, owner_words=owner_words)
     except Exception:
         happened = None
     if happened is None:
@@ -889,7 +889,30 @@ def _with_happened(told, *, keep=True):
             happened.settle(arrived)
         if told is not None:
             told.settle(arrived)
-    return Told("\n\n".join(part for part in (happened.text, told.text if told is not None else "") if part), settle)
+    both = Told("\n\n".join(part for part in (happened.text, told.text if told is not None else "") if part), settle)
+    both.happened = happened                    # what the turn record reads (core/cube/turns.py)
+    return both
+
+
+def _keep_turn(state, binding, started, *, result=None, turn_id=None) -> None:
+    """The cube's turn record (INIT-2026-0038, slice 4). Only a turn in a saved chat; ``turns.write`` reads that chat's record
+    and keeps nothing of a Private or test one, nor of one it cannot read."""
+    from core.cube import turns
+    calls = turns.taken("cos", result.turn_id if result else turn_id, started)
+    if state is None or not turns.enabled(turns.TURNS):
+        return
+    try:
+        ref = (binding or {}).get("history")
+        chat = ref.get("conversation_id") if isinstance(ref, dict) else None
+        if not chat or _history is None or (result is None and not turn_id):
+            return
+        turns.keep(state, chat=lambda: _history.conversation(chat), turn_id=result.turn_id if result else turn_id, started_at=started,
+                   outcome="failed" if result is None else "cut_off" if result.output_limit_reached else "answered",
+                   model_requested=result and result.configured_primary, model_served=(f"{result.served_provider}/{result.model_label}"      # without a provider the label is only the setting
+                                 if result and result.served_provider else None),
+                   reply=result and result.reply, calls=calls)
+    except Exception as exc:
+        log.warning("the turn record was not kept (%s)", type(exc).__name__)
 
 
 def _mc_answers_for(binding: dict) -> str:
@@ -1036,6 +1059,12 @@ def _process_confer_turn(
         if getattr(_backend, "supports_routing_receipts", False)
         else None
     )
+    brought, started = [], datetime.now(timezone.utc)
+
+    def catch_up(of):
+        # The owner's own words: what files say comes after this boundary and chooses nothing (files._compose_uploads).
+        brought.append(_catch_up_for(of, text.partition("[Platform: files Robert attached to this message.")[0]))
+        return brought[-1]
     service = ConferTurnService(
         call_backend=call_backend,
         build_context=_build_confer_context,
@@ -1046,25 +1075,30 @@ def _process_confer_turn(
         get_routing_receipt=receipt_resolver,
         save_reminder=_save_reminder,
         workspace_note=_workspace_note(),
-        catch_up=_catch_up_for,
+        catch_up=catch_up,
         mc_answers=_mc_answers_for,
         recent_chat=_recent_chat,
         said_elsewhere=_said_elsewhere,
         mc_send=_mc_send() if channel == "html_text" else None,
         current_state=_current_state_for,
     )
-    return service.handle(ConferTurnRequest(
-        text=text,
-        channel=channel,
-        conversation_id=conversation_id,
-        request_id=request_id,
-        on_dispatch=on_dispatch,
-        turn_id=turn_id,
-        meeting_context=meeting_context,
-        meeting_scope=meeting_scope,
-        binding=binding,
-        conversation=conversation,
-    ))
+    result = None
+    try:
+        result = service.handle(ConferTurnRequest(
+            text=text,
+            channel=channel,
+            conversation_id=conversation_id,
+            request_id=request_id,
+            on_dispatch=on_dispatch,
+            turn_id=turn_id,
+            meeting_context=meeting_context,
+            meeting_scope=meeting_scope,
+            binding=binding,
+            conversation=conversation,
+        ))
+        return result
+    finally:
+        _keep_turn(brought[-1] if brought else None, binding, started, result=result, turn_id=turn_id)
 
 
 def _request_binding() -> dict | None:
@@ -1386,7 +1420,7 @@ def _start_tool_listener():
     from werkzeug.serving import make_server
     action_log, action_changed = _action_log()
     server = make_server(os.environ.get("COS_TOOL_LISTENER_HOST", "0.0.0.0"), int(port),
-                         _tools_app(output_sink=_turn_output_sink, bindings=_bindings, writer=_cos_store_writer, token_sha256=digest,
+                         _tools_app(output_sink=_turn_output_sink, history_reader=lambda cid: _history.conversation(cid), bindings=_bindings, writer=_cos_store_writer, token_sha256=digest,
                                     task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send(),
                                     telegram_send=_telegram_send(), due_reminders=_due_reminders(),
                                     vault=_vault_tool(), own_action=action_changed or _catch_up().own_action,
@@ -1862,12 +1896,11 @@ app.register_blueprint(_in_flight_blueprint(
 #   - /internal/...: authenticated by their own service tokens (store, cos-actions, guildhall, gateway receipt);
 #   - voice (managed, direct) and In flight: their own guards check the same assertion and answer in their own words;
 #   - /chat also admits Master Craftsman's CoS client, which the portal signs as service:mc;
-#   - /event is still unauthenticated (Guild agents' notices; their own container has no key yet): a recorded
-#     follow-up, not a decision that it is safe.
+#   - /event admits only Guild's Design/Dev agent, signed with its own key (COS_EVENT_ASSERTION_KEY_FILE). With no key
+#     set up it is closed, and that agent writes its notice to the agenda file instead.
 from domains.cos.owner_assertion import SUBJECT_PREFIX as _OWNER_SUBJECT, verified_subject as _verified_subject
 _SELF_GATED_WRITES = ("/api/realtime-voice/managed/", "/api/realtime-voice/direct/", "/ui/api/in-flight/")
-_UNSIGNED_EVENT_FOLLOW_UP = "/event"
-_SERVICE_WRITES = {"/chat": {"service:mc", "service:telegram"}}   # each key may sign only its own (owner_assertion)
+_SERVICE_WRITES = {"/chat": {"service:mc", "service:telegram"}, "/event": {"service:design-dev"}}   # each key may sign only its own (owner_assertion)
 _WRITE_BODY_CAPS = {"/ui/upload": cos_files.MAX_UPLOAD_BYTES + 1_000_000, "/ui/transcribe": 26_000_000}
 
 
@@ -1876,8 +1909,7 @@ def _signed_writes_only():
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return None
     path = request.path
-    if (path.startswith("/internal/") or path.startswith(_SELF_GATED_WRITES)
-            or path == _UNSIGNED_EVENT_FOLLOW_UP):
+    if path.startswith("/internal/") or path.startswith(_SELF_GATED_WRITES):
         return None
     subject = _verified_subject(max_body=_WRITE_BODY_CAPS.get(path, 1_000_000))
     if subject is not None and subject.startswith(_OWNER_SUBJECT):
@@ -2289,6 +2321,13 @@ def _ui_turn_inner(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                 if stopped:
                     return {"reply": "Stopped before the reply started.", "history": dict(kept, saved=True, status="failed",
                                                                                          failure_code="owner_stop")}, 200
+            from core import assurance_commands as assurance
+            if (kept and not joined and channel == "html_text" and assurance.active()
+                    and assurance.parse(body.get("text"))):
+                reply = assurance.cos_reply(_history, kept, binding, body)
+                payload = dict(reply=reply, turn_id=_receipt_turn_id(kept["turn_id"]),
+                               conversation_id=kept["conversation_id"])
+                return _with_history(kept, payload, channel, owner_text, attachment_names)
             if kept and not immediate and not joined and os.getenv("MINIMOI_COS_FLOW") == "1":
                 from domains.cos import work_files
                 payload = work_files.handle(_history, _cos_files, kept, channel, binding, body)
@@ -2681,6 +2720,9 @@ def _line_kind(text: str) -> str:
     except InvalidConferTurn:
         return "command"                  # a note or reminder the platform will refuse: still its own to refuse
     from domains.cos import mc_send, work_files
+    from core import assurance_commands as assurance
+    if assurance.active() and assurance.parse(text):
+        return "command"
     return "command" if work_files._command(text) is not None or mc_send.explicit_agent_task(text) else "conversation"
 
 

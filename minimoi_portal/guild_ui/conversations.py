@@ -325,15 +325,17 @@ class ConversationStore:
             raise ConversationNotFound(cid)
         return conv
 
-    def current(self, principal: str, requested: str | None = None) -> dict:
+    def current(self, principal: str, requested: str | None = None, *, uat: bool = False) -> dict:
         """The conversation a page shows: the requested one, else the most
-        recently updated one in the list (the migrated thread at first)."""
+        recently updated one in the list (the migrated thread at first).
+        ``uat``: the page is opened by the staging UAT session. The owner is never put in a chat a test made (what he
+        writes there counts as a test and is not kept), nor a test in one of his."""
         if requested:
             return self.get(requested, principal)
-        rows = [c for c in self._rows(principal) if not c.get("scope")]
+        rows = [c for c in self._rows(principal) if not c.get("scope") and bool(c.get("uat")) is uat]
         return _copy(max(rows, key=lambda c: c.get("updated_at") or "")) if rows else self.get(LEGACY_ID, principal)
 
-    def current_for_scope(self, principal: str, scope: str) -> dict:
+    def current_for_scope(self, principal: str, scope: str, *, uat: bool = False) -> dict:
         """Today's area chat. Selection and creation share a lock across tabs.
 
         Old chats and their notes remain available through the full history.
@@ -346,10 +348,10 @@ class ConversationStore:
             self._migrate(principal)
             rows = [c for c in self._kept() if c.get("principal") == principal
                     and c.get("scope") == scope and c.get("scope_day") == day
-                    and not c.get("archived")]
+                    and not c.get("archived") and bool(c.get("uat")) is uat]
             if rows:
                 return _copy(max(rows, key=lambda c: c.get("updated_at") or ""))
-            return self._new(principal, key=None, scope=scope, day=day)
+            return self._new(principal, key=None, scope=scope, day=day, uat=uat)
 
     def _new(self, principal, *, key, work_item=None, scope=None, day=None, uat=False):
         # Caller holds the store lock. ``uat``: created by the staging UAT session (api decides, from the portal session);

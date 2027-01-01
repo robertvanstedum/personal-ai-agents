@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from core.memory_shelf import approvals, codes, coverage, cos, fsio, ledger, mc, render, review, rooms, sessions, capture_limits
+from core.memory_shelf import approvals, codes, coverage, cos, fsio, grok_build, ledger, mc, render, review, rooms, sessions, capture_limits
 from core.memory_shelf import bundle as bundles
 from core.memory_shelf.config import SourceCfg, never_copied
 
@@ -198,11 +198,12 @@ def stream_lines(handle, limit: int, line_limit: int, code: str = SOURCE_OVER_CE
         yield oversized_placeholder(size)
 
 
-PARSERS = {"claude-code": sessions.parse_claude_code, "codex": sessions.parse_codex, mc.KIND: mc.parse, cos.KIND: cos.parse}
+PARSERS = {"claude-code": sessions.parse_claude_code, "codex": sessions.parse_codex, mc.KIND: mc.parse, cos.KIND: cos.parse,
+           grok_build.KIND: grok_build.parse}
 # A watcher kind whose records carry another provider name (the parser-version tables are keyed by provider).
-KIND_PROVIDER = {mc.KIND: mc.PROVIDER, cos.KIND: cos.PROVIDER}
+KIND_PROVIDER = {mc.KIND: mc.PROVIDER, cos.KIND: cos.PROVIDER, grok_build.KIND: grok_build.PROVIDER}
 # Kinds whose file is one export document that carries its own counts (the parser sets coverage; one JSON document per file).
-EXPORT_KINDS = (mc.KIND, cos.KIND)
+EXPORT_KINDS = (mc.KIND, cos.KIND, grok_build.KIND)
 
 
 def normalizer_for(kind: str) -> int:
@@ -226,6 +227,8 @@ def _wanted(kind: str, rel: str) -> bool:
         return mc.wanted(rel)
     if kind == cos.KIND:                        # <environment>--<conversation id>.json at the top of the export folder (#509)
         return cos.wanted(rel)
+    if kind == grok_build.KIND:                 # records/<hash>/current.json from the Grok Build collector
+        return grok_build.wanted(rel)
     if kind == "claude-code":                   # <project>/<session>.jsonl; subfolders (sidechains) are not sessions
         return len(parts) == 2 and parts[1].endswith(".jsonl")
     return parts[-1].startswith("rollout-") and parts[-1].endswith((".jsonl", ".jsonl" + COMPRESSED_SUFFIX))
@@ -264,6 +267,9 @@ def discover(cfg: SourceCfg) -> list[Candidate]:
 
 def session_id_from_name(kind: str, rel: str) -> str:
     stem = Path(logical_rel(rel)).stem
+    if kind == grok_build.KIND:
+        parts = logical_rel(rel).split("/")
+        return parts[1] if len(parts) == 3 else stem
     if kind == "codex":
         m = _UUID_TAIL.search(stem)
         return m.group(1) if m else stem

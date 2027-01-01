@@ -278,6 +278,64 @@ class WorkingView:
             raise ValueError
         return self._on_one_index(lambda index: self._open(index, reference.strip(), offset, length))
 
+    def whole(self, reference) -> dict:
+        """As open(), with the whole text at once, for a reader that must see all of a file before it may show any."""
+        if type(reference) is not str or not reference.strip() or len(reference) > 400:
+            raise ValueError
+        return self._on_one_index(lambda index: self._open(index, reference.strip(), 0, 64 * 1024 * 1024))
+
+    def texts(self, pick, limit) -> list:
+        """[(row, opened)] of at most ``limit`` files that ``pick(row)`` chooses, newest first, all from one index. ``opened`` is as
+        whole() gives it, or None for a file that cannot be read as text here."""
+        def read(index):
+            out = []
+            for row in sorted(filter(pick, index["files"]), key=lambda r: (_written(r) or "", r["path"]), reverse=True)[:limit]:
+                try:
+                    out.append((row, self._open(index, row["ref"], 0, 64 * 1024 * 1024)))
+                except NotCurrent:
+                    out.append((row, None))
+            return out
+        return self._on_one_index(read)
+
+    def look(self, words, seconds, limit=12, leave=lambda path: False) -> dict:
+        """Files by how many of the words their path or text holds, best first, then newest; within about ``seconds``.
+
+        For a reader that cannot wait for find(). Guarantees: every path is looked at; text is read newest file first until the time is
+        up, and "read" of "texts" says how far that came; what was read stays at hand, so the same search again comes further. A file
+        counts with at least two thirds of the words, and one in its name counts double. ``words`` are lower case. ``leave(path)`` true
+        leaves a file out unread. Each hit carries its whole "text", or None when it has none that can be read here: on the same index,
+        because loading the index for each file took 0.3 s.
+        """
+        def read(index):
+            until = time.monotonic() + seconds
+            rows = sorted(index["files"], key=lambda r: (_written(r) or "", r["path"]), reverse=True)
+            _SEARCHED.keep_only({r.get("sha256") for r in rows})
+            need, done, texts, found = max(1, -(-2 * len(words) // 3)), 0, 0, []
+            for age, row in enumerate(rows):
+                if leave(row["path"]):
+                    continue
+                name = _haystack(row["path"])
+                named = {w for w in words if w in name}
+                have = named
+                if not row.get("held") and PurePosixPath(row["path"]).suffix.lower() in TEXT and row["size"] <= SEARCH_BYTES:
+                    texts += 1
+                    if time.monotonic() < until:
+                        done += 1
+                        text = _SEARCHED.get(row.get("sha256"), lambda row=row: self._blob(row))
+                        have = named | {w for w in words if w in text}
+                if len(have) >= need:
+                    found.append((-len(have) - len(named), age, len(named), row))
+            hits = []
+            for _, _, named, row in sorted(found, key=lambda f: f[:2])[:limit]:
+                try:
+                    text = self._open(index, row["ref"], 0, 64 * 1024 * 1024)["text"]
+                except NotCurrent:
+                    text = None
+                hits.append({**self._hit(row, "name" if named >= need else "text"), "text": text})
+            return {"hits": hits, "need": need,
+                    "read": done, "texts": texts}
+        return self._on_one_index(read)
+
     def _open(self, index, wanted, offset, length):
         changed = False
         if _REF.match(wanted):

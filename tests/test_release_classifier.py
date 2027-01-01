@@ -235,6 +235,11 @@ BACKEND_IMPORT_EXPECTED = {
     # MC's live-status reading checks staging's delivery record with core.jobs.health (issue 952). It is loaded by the
     # portal only, which any core/jobs change rebuilds.
     "core/mc_tools/readings.py": ("core.jobs.health",),
+    # The cube (INIT-2026-0038): job reports become events, and the outside signal's address. Both run in the portal image
+    # only (the portal and the supervisor), which any core/jobs change rebuilds.
+    "core/occurrences/producers.py": ("core.jobs.health",),
+    "core/cube/warn.py": ("core.jobs.deadman",),
+    "core/cube/turns.py": ("utils.credential_scrub",),   # in the portal and CoS images, which any utils change rebuilds
     # A refused host read names its path in the portal's log, scrubbed (issue 1019). Loaded by the portal only.
     "core/mc_tools/host_files.py": ("utils.credential_scrub",),
     "core/meeting_care.py": ("utils.credential_scrub",),   # read by the portal and cos-scheduler, which that file rebuilds
@@ -454,7 +459,10 @@ GUILD_ALLOWED_FILES = {"core/limits.py", "scripts/agent_connection.py", "scripts
                        # import the module, but only the portal reaches the ledger: Chief of Staff passes no root
                        # (domains/cos/pending_routes.ledger_root), so a core/agent_requests change stays portal-only.
                        # test_chief_of_staff_never_reads_the_guild_ledger pins that.
-                       "core/pending_actions/hands.py"}
+                       "core/pending_actions/hands.py",
+                       # The Cube reads what an acceptance looks like (ledger.accepted). Only its pass loads the file, and the pass runs in
+                       # the portal or in the supervisor, both from the portal image. test_only_the_cubes_pass_loads_its_obligations pins that.
+                       "core/cube/obligations.py"}
 SHARED_LIMIT_CONSUMERS = {"core/realtime_voice/budget.py"}
 LOCAL_GUILD_ALLOWED_PREFIXES = ("tests/", "prototype-lab/projects/project-records-room-poc/tests/",
                                 "services/rooms_connector/", "services/rooms_worker/", "services/agent_installer/")
@@ -488,6 +496,28 @@ def _guild_importers(root):
                 found.append(rel)
                 break
     return found
+
+
+def test_only_the_cubes_pass_loads_its_obligations():
+    """A core/agent_requests change releases the portal alone, so no service with another image may load the Cube's reader of it."""
+    root, homes = Path(__file__).resolve().parent.parent, {"core.cube.obligations": set(), "core.cube.passes": set()}
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root).as_posix()
+        if SKIPPED_DIRS.intersection(rel.split("/")) or rel.startswith("tests/"):
+            continue
+        try:
+            source = path.read_text(errors="ignore")
+            names = _imported_names(source)
+            if rel.startswith("core/cube/"):
+                names |= {f"core.cube.{a.name}" for n in ast.walk(ast.parse(source)) if isinstance(n, ast.ImportFrom) and n.level == 1 and not n.module
+                          for a in n.names}
+        except SyntaxError:
+            continue
+        for module, found in homes.items():
+            if module in names:
+                found.add(rel)
+    assert homes == {"core.cube.obligations": {"core/cube/passes.py"},
+                     "core.cube.passes": {"minimoi_portal/guild_ui/cube.py", "services/supervisor/main.py"}}
 
 
 def test_guild_backend_and_laptop_tools_keep_the_release_on_portal():

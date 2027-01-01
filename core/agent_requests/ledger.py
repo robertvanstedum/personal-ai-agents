@@ -19,7 +19,7 @@ import os
 import re
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from core.agent_requests import parties as _parties
 
@@ -68,6 +68,7 @@ KINDS = ("ask", "brief", "work")         # what a request asks for (specs/mm13-p
 WORK_SWITCH = "MINIMOI_THREAD_WORK"      # "1" switches on work requests (section 8.3). Read on the server, which makes them, and on the Mac, which runs them: both must say so
 WORK_WORDS = "Work only in the worktree and branch this session was started in."      # how the portal's text for a work request sets its bounds
 HANDOFF_HEAD = "Closing handoff"         # how the first line of a progress report starts when it is a session's closing handoff (section 7); the portal puts it on the thread
+ACCEPTED_LINE = re.compile(r"Accepted this request(?:; result by ([0-9]{8}T[0-9]{6}Z))?\.")      # the whole first line of a progress report that accepts
 ON_DEMAND = "on-demand"                  # what a connection with no standing session records in place of a session id; no session ever acts under it
 
 
@@ -228,6 +229,19 @@ def notice(request: dict) -> str:
             f" · read it with the helper: scripts/agent_requests.py show {request['request_id']}")
 
 
+def _sealed(entry: dict, **item) -> dict:
+    """``entry`` with its writer's seal (core/caller_identity), where this process is set up to sign as that writer.
+    Anywhere else the entry is returned as it is: a missing key never stops or changes a ledger command."""
+    if not os.environ.get("MINIMOI_CALLER_KEYS_FILE"):    # asked before the import: a connection installed with this
+        return entry                                      # folder alone (the Grok responder) has no core/caller_identity
+    from core.caller_identity import items, keys
+    sign, _why = keys.signer(item["actor"])
+    if sign is None:
+        return entry
+    words = hashlib.sha256(item.pop("words").encode("utf-8", "surrogatepass")).hexdigest()
+    return {**entry, "seal": sign(items.exchange(sha256=words, installation=keys.installation(), **item))}
+
+
 def _digest(body: dict) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
@@ -344,15 +358,34 @@ def clean_envelope(envelope) -> dict:
     return envelope
 
 
+def review_time(text: str, now: float | None = None) -> str | None:
+    """When proof is wanted, as the record keeps it (``20261231T180000Z``), from that form, an ISO time with its zone, or
+    ``+30m``, ``+4h``, ``+2d`` from now. None when it is none of these."""
+    text = str(text or "").strip()
+    ahead = re.fullmatch(r"\+([1-9][0-9]{0,3})([mhd])", text)
+    if ahead:
+        at = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc) + timedelta(
+            **{{"m": "minutes", "h": "hours", "d": "days"}[ahead.group(2)]: int(ahead.group(1))})
+    else:
+        try:
+            at = datetime.strptime(text, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc) if re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", text) \
+                else datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return at.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ") if at.tzinfo else None
+
+
 def create_request(root: str, *, request_id: str, frm: str, to: str, action: str, conversation_id: str | None = None,
                    topic_id: str | None = None, pointer: dict | None = None, origin: str = "agent",
-                   envelope: dict | None = None, attachment: dict | None = None, thread: str | None = None, kind: str | None = None) -> tuple[dict, bool]:
+                   envelope: dict | None = None, attachment: dict | None = None, thread: str | None = None, kind: str | None = None,
+                   review_by: str | None = None) -> tuple[dict, bool]:
     """(request, created). The same id with the same content is ``created=False`` and changes nothing; the same id with different content is refused.
     ``attachment`` (``{"name", "text"}``, #756) is kept in its own file, written before the request, and bound to it by its SHA-256.
     ``thread`` is the reference of the work thread the request comes from; it must agree with a thread attachment's name. It is kept beside the content hash, not
     inside it: a Mac sync older than the field rebuilds the hashed content without it, and would otherwise refuse every thread request.
     ``kind`` (KINDS) is kept beside the hash for the same reason: a side that does not know it reads an ask, which has the fewest rights. ``work`` belongs to a
-    work thread and is Master Craftsman's to send; recording it here starts nothing and grants nothing (the connection decides)."""
+    work thread and is Master Craftsman's to send; recording it here starts nothing and grants nothing (the connection decides).
+    ``review_by`` (``review_time``) is when the sender wants proof by. Beside the hash too. It stops and reminds nobody by itself."""
     if not valid_request_id(request_id):
         raise Refused("invalid", "Bad request id.")
     from .release import refusal
@@ -397,6 +430,12 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
             raise Refused("work_not_enabled", "Work requests are switched off here. Nothing was sent.")
         if kind != "ask":
             request["kind"] = kind
+    if review_by is not None:
+        if review_time(review_by) != review_by:
+            raise Refused("invalid", "Bad review time.")
+        request["review_by"] = review_by
+    request = _sealed(request, request_id=request_id, event_id="ask", kind="ask", actor=frm, to=to, at=request["created_at"],
+                      words=request["action"], thread=thread_of(request), review_by=review_by)
     folder = _dirs(root, request_id)
     _mkdir(_dirs(root))
     _mkdir(folder)
@@ -412,7 +451,7 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
     path = os.path.join(folder, "request.json")
     if not _write_new(path, json.dumps(request, ensure_ascii=False, sort_keys=True).encode("utf-8")):
         have = _read_json(path)
-        if not have or have.get("content_sha256") != digest or (thread is not None and have.get("thread") not in (None, thread)) or (kind is not None and kind_of(have) != kind):
+        if not have or have.get("content_sha256") != digest or (thread is not None and have.get("thread") not in (None, thread)) or (kind is not None and kind_of(have) != kind) or (review_by is not None and have.get("review_by") != review_by):
             raise Refused("id_reused", "That request id already holds a different request. Nothing was changed.")
         if not any(e.get("kind") == "delivery" for e in _events(root, request_id)):          # a previous call wrote the request and failed before its first event: finish that now
             _append_line(os.path.join(folder, "events.jsonl"), json.dumps(
@@ -517,6 +556,10 @@ def _event_unlocked(root: str, rid: str, actor: str, kind: str, extra: dict, *, 
                     return e, False                                   # the same report again: one entry, no change
                 raise Refused("exists", f"This {kind.replace('_', ' ')} is already recorded. Nothing was changed.")
     ev = {"event_id": secrets.token_hex(8), "kind": kind, "actor": actor, "at": _now(), **extra}
+    asked = _request(root, rid)
+    if asked is not None:
+        ev = _sealed(ev, request_id=rid, event_id=ev["event_id"], kind=kind, actor=actor, to=asked["from"], at=ev["at"],
+                     words=ev.get("text") or "")
     _append_line(os.path.join(_dirs(root, rid), "events.jsonl"), json.dumps(ev, ensure_ascii=False))
     return ev, True
 
@@ -551,6 +594,26 @@ def _report(root: str, rid: str, actor: str, kind: str, text: str, *, once: bool
 
 def progress(root: str, rid: str, actor: str, text: str, *, session_ref: str = ""):
     return _report(root, rid, actor, "progress", text, once=False, session_ref=session_ref)
+
+
+def accept(root: str, rid: str, actor: str, text: str = "", *, by: str | None = None, session_ref: str = ""):
+    """The recipient takes the request on, and may say by when the result comes (``review_time``). It is a progress report with a fixed
+    first line: every older reader and the Mac's sync carry it as they are, and its writer's seal covers it with the words.
+    A receipt is a pickup; only this is acceptance. Refused once a result is there, and a second time: what was promised stays."""
+    if by is not None and review_time(by) != by:
+        raise Refused("invalid", "That is not a time a result can be promised for.")
+    request = _request(root, rid)
+    for e in _events(root, rid) if request is not None else ():
+        if e.get("actor") == request["to"] and (e["kind"] == "result" or accepted(e) is not None):
+            raise Refused("exists", "This request already has its " + ("result." if e["kind"] == "result" else "acceptance. Nothing was changed."))
+    line = "Accepted this request" + (f"; result by {by}" if by else "") + "."
+    return _report(root, rid, actor, "progress", f"{line}\n{text}".strip(), once=False, session_ref=session_ref)
+
+
+def accepted(event) -> dict | None:
+    """``{"by": time or None}`` when this ledger event is an acceptance, else None."""
+    said = ACCEPTED_LINE.fullmatch(str(event.get("text") or "").split("\n", 1)[0].strip()) if event.get("kind") == "progress" else None
+    return {"by": review_time(said[1]) if said[1] else None} if said else None
 
 
 def result(root: str, rid: str, actor: str, text: str, *, session_ref: str = ""):
@@ -735,7 +798,7 @@ def _guard_owner(root: str, actor: str, session_ref: str, rid: str) -> None:
 def arm(root: str, actor: str) -> None:
     """A watcher says "a session is listening for ``actor``" (model-free). Only a touch; the file holds nothing."""
     if actor not in RECIPIENTS:
-        raise Refused("invalid", "Only claude-code or codex can arm a listener.")
+        raise Refused("invalid", "Only claude-code, codex or grok-build can arm a listener.")
     _mkdir(os.path.join(root, "pending"))
     path = os.path.join(root, "pending", f"{actor}.armed")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)

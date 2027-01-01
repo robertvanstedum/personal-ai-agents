@@ -3274,6 +3274,8 @@ def main():
     _push.start()                    # the phone push thread (#787); nothing when MINIMOI_PUSH is off
     from minimoi_portal.guild_ui import escalations as _escalations
     _escalations.start()             # the escalation rules and their sending; nothing when MINIMOI_ESCALATIONS is off
+    from minimoi_portal.guild_ui import cube as _cube
+    _cube.start()                    # the server's own events into the record; nothing when MINIMOI_CUBE_PRODUCERS is off
     app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
 
 

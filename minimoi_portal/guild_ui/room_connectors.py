@@ -10,6 +10,7 @@ import subprocess
 DEV_CONNECTORS = (
     ("ai.minimoi.rooms-managed.claude-code", "Claude Code"),
     ("ai.minimoi.rooms-managed.codex", "Codex"),
+    ("ai.minimoi.rooms-managed.grok-build", "Grok Build"),
     ("ai.minimoi.rooms-managed.mc", "Master Craftsman"),
 )
 

@@ -14,7 +14,7 @@ from core.shared_files.working_replica import sync
 URL = "/internal/cos/v1/tools/cos_shared_lookup"
 
 
-def setup(tmp_path, monkeypatch, *, on=True, origin="owner", scope="owner"):
+def setup(tmp_path, monkeypatch, *, on=True, origin="owner", scope="owner", history_reader=lambda cid: {"conversation_id": cid}):
     reset()
     s = Store()
     s.put(DRAFT, "# Overnight work spec v1.2\nAutonomous work is checked every 10 minutes.\n")
@@ -36,7 +36,7 @@ def setup(tmp_path, monkeypatch, *, on=True, origin="owner", scope="owner"):
                            agent_entry="cos-agent-a", session_user=USER, lifetime_s=60, owner_request_id="request",
                            supersession_key="owner:chat", source_ref={"conversation_id": "chat", "turn_id": "t1"})
     assert bindings.attach_run("t1", RUN.format(1))
-    client = create_app(bindings=bindings, writer=StoreWriter(tmp_path / "store", "prod"),
+    client = create_app(bindings=bindings, history_reader=history_reader, writer=StoreWriter(tmp_path / "store", "prod"),
                         token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest(), wait_s=0).test_client()
     client.post("/internal/cos/v1/instance", json={"instance": INST}, headers=auth())
     return client, s, replica

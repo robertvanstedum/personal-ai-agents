@@ -182,3 +182,22 @@ def test_bad_image_ids_never_reach_storage(ids):
     with pytest.raises(ValueError):
         TurnLedger(lambda: "postgresql://synthetic", connect=never).admit(
             principal="p", conversation_id="c", note_request_id="n", turn_request_id="t", attachment_ids=ids)
+
+
+@pytest.mark.parametrize("queued", [None, "2026-12-31T14:57:48+00:00"])
+@pytest.mark.parametrize("meeting", [False, True])
+def test_a_message_mc_had_no_room_for_pauses_nothing_and_a_waiting_one_keeps_its_place(queued, meeting):
+    """MC answers one turn at a time. 429 before any run: nothing was sent, whatever had been marked by then."""
+    from types import SimpleNamespace as NS
+    from minimoi_portal.guild_ui.mc.ledger_gate import Turn
+    ended, back = [], []
+
+    class Hold:
+        def __enter__(self): return self
+        def __exit__(self, *a): return None
+    ledger = NS(held=lambda claim: Hold(), finish=lambda claim, state, outcome: ended.append((state, outcome)) or True,
+                requeue=lambda claim: back.append(claim) or True)
+    turn = Turn(ledger, NS(claim=NS(ledger_id=7), entry={"queued_at": queued}))
+    turn.mark_started()
+    turn.finish_turned_away() if meeting else turn.finish_stream("duplicate_in_progress", "one_turn_in_flight", "openclaw", False)
+    assert (ended, len(back)) == (([], 1) if queued else ([("not_sent", {"failure_class": "one_turn_in_flight"})], 0))

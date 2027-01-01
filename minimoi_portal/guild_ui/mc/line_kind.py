@@ -87,7 +87,13 @@ def _job(text):
 
 # One recogniser per platform command, under the name of the function that carries the command out (api.py
 # PLATFORM_COMMANDS, and jobs_api.job_command). A test holds that the two lists name the same commands.
+def _assurance(text):
+    from core import assurance_commands as sa
+    return sa.active() and sa.parse(text) is not None
+
+
 RECOGNISERS = {
+    "_owner_assurance_command": _assurance,
     "_owner_register_command": _register, "_owner_library_command": _library, "_owner_board_command": _board,
     "_owner_action_command": _action, "_owner_guest_command": _guest, "_owner_lesson_command": _lesson,
     "_owner_send_card_command": _send_card, "_owner_tool_proposal_command": _tool_proposal,

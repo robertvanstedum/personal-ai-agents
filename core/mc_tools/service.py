@@ -485,6 +485,7 @@ class ToolService:
         binding_mod.admit(conn, b, tool=caller.tool, tool_call_id=caller.tool_call_id,
                           policy_version=caller.policy_version, limit=caller.rule.max_operations_per_turn)
         self._admitted.turn = (b.ledger_id, b.generation, caller.tool_call_id)
+        self._admitted.note = b.note_request_id      # the owner's message this turn answers: the cube's turn record goes by it
         return dataclasses.replace(b, policy_version=caller.policy_version)
 
     def _record_outcome(self, answer):
@@ -529,11 +530,14 @@ class ToolService:
     def call(self, name, arguments, *, session_key, agent_id, run_id=None, tool_call_id=None, instance_id=None,
              observation=None, offered_tools=None, host_completion=None, artifact_request=None) -> dict:
         # Clear request-local state even when schema/policy validation returns before _bind.
-        self._admitted.turn = None
+        self._admitted.turn = self._admitted.note = None
+        started = datetime.now(timezone.utc)
         answer = self._call(name, arguments, session_key=session_key, agent_id=agent_id, run_id=run_id,
                             tool_call_id=tool_call_id, instance_id=instance_id, observation=observation,
                             offered_tools=offered_tools, host_completion=host_completion,
                             artifact_request=artifact_request)
+        from core.cube import turns
+        turns.called("mc", self._admitted.note, name, arguments, answer, started)
         if answer.get("status") == "refused":
             from .refusals import record
             record(self, name, answer, session_key=session_key, agent_id=agent_id, run_id=run_id,
@@ -941,11 +945,20 @@ class ToolService:
             return refused("tool_unavailable")
         try:
             asked = agent_notes_read.check(args)
+            if asked.get("note") == "o-unshown":
+                # Decide from the verified binding, never from agent-supplied arguments.
+                def unshown(cid):
+                    try:
+                        shared = self.shared_briefing_allowed(cid) is True
+                    except Exception:
+                        shared = False
+                    return self.readings.agent_notes(**asked, preview=not shared)
+                return self._reading(caller, unshown, with_conversation=True)
             return self._reading(caller, lambda: self.readings.agent_notes(**asked))
         except agent_notes_read.Refused as exc:
             return result("refused", exc.code, str(exc))
 
-    def _reading(self, caller, read):
+    def _reading(self, caller, read, *, with_conversation=False):
         """INIT-2026-0029 block 3: one read-only reading. Titles and request words were written by others: the turn and
         the conversation are marked before it is read, as for a GitHub read."""
         with self._tx() as conn:
@@ -957,7 +970,7 @@ class ToolService:
                     VALUES (%s,%s,%s) ON CONFLICT (principal_id, environment, conversation_id)
                     DO UPDATE SET last_read_at = clock_timestamp()""",
                     (self.principal, self.environment, b.conversation_id))
-        message, data = read()
+        message, data = read(b.conversation_id) if with_conversation else read()
         token = getattr(self.readings.reader, "_token", None)
         if token and token in message + json.dumps(data, default=str):      # the read token never leaves
             return result("refused", "unreadable", "The reading could not be given safely. Nothing was changed.", {})

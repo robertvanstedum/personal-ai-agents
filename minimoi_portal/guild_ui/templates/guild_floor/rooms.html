@@ -76,6 +76,7 @@
         <fieldset><legend>Hand to</legend>
           <label><input type="checkbox" name="agent" value="claude-code" data-rm-handoff-agent> Claude Code</label>
           <label><input type="checkbox" name="agent" value="codex" data-rm-handoff-agent> Codex</label>
+          <label><input type="checkbox" name="agent" value="grok-build" data-rm-handoff-agent> Grok Build</label>
         </fieldset>
         <label>Scope <textarea name="scope" data-rm-handoff-scope maxlength="600" rows="2"></textarea></label>
         <label>References <input name="tickets" data-rm-handoff-tickets maxlength="60" placeholder="#296 #297"></label>
@@ -111,11 +112,12 @@
         <div class="rm-hero-copy"><p class="rm-eyebrow">Guildhall</p><h2>Meet with your Guild</h2><p>Robert, MC and CoS. Start a meeting, or pick one from the list.</p>
           <p><button type="button" class="btn" data-rm-start>Start meeting</button></p></div>
       </div>
-    </div><ol class="rm-thread" data-rm-thread role="log" aria-live="polite" aria-label="Room conversation"></ol>
+    </div><div class="rm-scroll" data-rm-scroll>
+      <ol class="rm-thread" data-rm-thread role="log" aria-live="polite" aria-label="Room conversation"></ol>
+      <div class="rm-turns" data-rm-turns role="status" aria-live="polite" hidden></div>
+      <div class="rm-proof-needed" data-rm-proof-needed role="group" aria-label="Teammates waiting for a proof" hidden></div>
+    </div>
     <div class="rm-connection" data-rm-connection role="status" hidden></div>
-    <div class="rm-proof-needed" data-rm-proof-needed role="group" aria-label="Teammates waiting for a proof" hidden></div>
-    <div class="rm-participation" data-rm-participation role="group" aria-label="Agent participation" hidden></div>
-    <div class="rm-turns" data-rm-turns role="status" aria-live="polite" hidden></div>
     <div class="rm-closed" data-rm-closed hidden>
       <span>This conversation is closed; its record is kept.</span>
       <button type="button" class="btn" data-rm-continue>Continue conversation</button>
@@ -142,8 +144,8 @@
         <button type="button" class="rm-btn" data-rm-invite aria-label="Invite participants" title="Invite participants">Invite</button>
         <details class="rm-session-menu"><summary class="rm-btn" aria-label="Conversation controls" title="Conversation controls">Meeting controls</summary><div>
         <button type="button" class="rm-btn" data-rm-pause>Pause</button>
-        <button type="button" class="rm-btn" data-rm-end>End</button>
         </div></details>
+        <button type="button" class="rm-btn" data-rm-end>End meeting</button>
         <button type="button" class="rm-btn rm-stop" data-rm-stop title="Stop all replies now and pause the meeting">Stop and pause room</button>
       </span>
       <button type="button" class="rm-btn" data-rm-files-toggle aria-expanded="false" aria-controls="rm-files" disabled>Files</button>

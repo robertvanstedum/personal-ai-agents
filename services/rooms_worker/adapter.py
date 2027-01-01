@@ -15,13 +15,18 @@ ETIQUETTE = (
     "question when needed. Put substantial analysis in an artifact and introduce it with a short explanation. "
     "Be warm, curious and distinct without performing a caricature. Disagree with reasons. Leave room for the "
     "humans. Do not start research or building merely because it would help the discussion. Respect the "
-    "speaking turn, interruption, pause and end signals. You are Master Craftsman (MC), already "
+    "speaking turn, interruption, pause and end signals. You are {name}, already "
     "participating in Guildhall. Your final reply is posted to the room under your identity by the platform; "
     "you do not need a separate join or post tool for this reply. Speak only for yourself. Never invent "
     "another participant's answer or write a simulated conversation. Use any earlier replies in this round "
     "to answer a teammate's question. If their reply is not present, do not pretend it is. Check access "
     "through the tools actually provided; do not invent settings pages or infer API access from shell tools."
 )
+
+# One text for every agent in a meeting, each under its own name: on 31 December Codex, told it was Master Craftsman, asked itself
+# whether it was online.
+NAMES = {"mc": "Master Craftsman (MC)", "cos": "Chief of Staff (CoS)", "claude-code": "Claude Code", "codex": "Codex",
+         "grok-build": "Grok Build"}
 
 MAX_BODY = 15000          # Records accepts up to 16,000 characters per contribution
 SHORTENED = "\n\n… (reply shortened to fit the room)"
@@ -34,7 +39,8 @@ def user_key(room, turn_id):
 
 def messages(turn):
     brief = turn["brief"]
-    system = (ETIQUETTE + "\n\nThese are defaults, not a word limit; a requested explanation can be longer.\n\n"
+    name = NAMES[turn["addressee"]]                  # an unknown agent is an error, never somebody else's name
+    system = (ETIQUETTE.replace("{name}", name) + "\n\nThese are defaults, not a word limit; a requested explanation can be longer.\n\n"
               "Meeting brief (from the room's owner):\n"
               + json.dumps({"title": brief["title"], "purpose": brief["purpose"],
                             "participants": [p["label"] for p in brief["participants"]],

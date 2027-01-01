@@ -218,3 +218,22 @@ def test_volume_capture_only_publishes_a_clean_retry(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="insufficient"):
         backup._capture_volume(producer, "s3://test/missing", file_uploader(tmp_path))
     assert not (tmp_path / "test/missing").exists()
+
+
+def test_only_a_live_database_volume_is_excused_and_only_by_its_own_kept_dump(tmp_path):
+    """Staging, 31 December 2026: the night failed because the running database's own folder changed under all three tries."""
+    always = ["sh", "-c", "printf x; exit 1"]
+    dump = ("databases/postgres-ai-agents.pg_dumpall.sql.gz", ["printf", "dump"], True)
+    covers = lambda: {"volumes/pgdata.tar.gz": dump[0]}                                             # noqa: E731
+    for plan, covering, code in (([("volumes/pgdata.tar.gz", always, False), dump], covers, 0),
+                                 ([("volumes/other.tar.gz", always, False), dump], covers, 1),          # any other volume still fails the night
+                                 ([("volumes/pgdata.tar.gz", always, False), (dump[0], ["false"], True)], covers, 1),      # no dump, no excuse
+                                 ([("volumes/pgdata.tar.gz", ["sh", "-c", "exit 2"], False), dump], covers, 1),            # broken is not changed
+                                 ([("volumes/pgdata.tar.gz", always, False), dump], dict, 1)):          # the host cannot say
+        jobs = tmp_path / str(len(list(tmp_path.iterdir())))
+        (jobs / "up").mkdir(parents=True)
+        got = backup.run(label="t", with_images=False, jobs_root=str(jobs / "jobs"), prefix="up", plan=lambda _i, p=plan: p, covers=covering,
+                    uploader=lambda dest: ["sh", "-c", "cat >/dev/null"])
+        assert got == code, plan
+        said = json.loads(next((jobs / "jobs").rglob("staging-backup.json")).read_text())
+        assert ("covered by its dump" in json.dumps(said)) == (code == 0)

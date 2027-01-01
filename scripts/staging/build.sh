@@ -137,11 +137,13 @@ fi
 
 # ── images: the same map as .github/workflows/deploy.yml ─────────────────────
 SERVICES="portal curator german portuguese system-bot cos-bot cos-scheduler cos-agent-a model-gateway"
+if assurance_on; then SERVICES="$SERVICES assurance"; fi
 HOST_ARCH=$(docker version --format '{{.Server.Arch}}')
 IMAGE_LINES=()
 BAD_ARCH=()
 for service in $SERVICES; do
   case "$service" in
+    assurance) dockerfile="docker/Dockerfile.assurance"; repository="assurance"; tag="$SHA" ;;
     portal) dockerfile="docker/Dockerfile.portal"; repository="portal"; tag="$SHA" ;;
     curator) dockerfile="docker/Dockerfile.curator"; repository="curator"; tag="$SHA" ;;
     german) dockerfile="docker/Dockerfile.german"; repository="mein-deutsch"; tag="$SHA" ;;

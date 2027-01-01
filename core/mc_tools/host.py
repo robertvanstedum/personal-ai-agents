@@ -1,4 +1,5 @@
 """host.health: what the plugin measured on the runtime host, checked and put into words. Read-only.
+See specs/partner-operational-judgment-p2.md.
 
 The plugin measures (it runs on the host; the portal's container cannot see the host's disk). The
 observation is trusted plugin output, never model text, and is still checked field by field.
@@ -65,7 +66,18 @@ def check(observation) -> dict:
             "memory": {"total_gb": round(mem_total, 1), "free_gb": round(mem_free, 1)}, "containers": out_containers}
 
 
+def _state(status):
+    # Docker can report a container as both Up and paused. Unknown words cannot establish a stop.
+    value = status.strip().lower()
+    if value.startswith("up ") or value == "up":
+        return "paused" if "(paused)" in value else "running"
+    keyword = value.split(" ", 1)[0]
+    return {"exited": "stopped", "dead": "dead", "created": "created", "paused": "paused",
+            "restarting": "restarting", "removing": "removing"}.get(keyword, "unknown")
+
+
 def words(o: dict) -> str:
+    """Describe the measured host and operational exceptions. No trend, recovery or cleanup is established."""
     where = "this Mac" if o["host"] == "mac" else "the server"
     lines = [f"Measured just now on {where}:"]
     for d in o["disks"]:
@@ -78,9 +90,25 @@ def words(o: dict) -> str:
     if isinstance(c, dict):
         lines.append(f"- Containers: could not be read ({c['error']})")
     else:
-        up = [x for x in c if x["status"].lower().startswith("up")]
-        lines.append(f"- Containers: {len(up)} running, {len(c) - len(up)} stopped" + (":" if up else ""))
-        lines.extend(f"  - {x['name']}: {x['status']}" for x in up)
+        groups = {}
+        for item in c:
+            groups.setdefault(_state(item["status"]), []).append(item)
+        counts = [f"{len(groups.get(key, []))} {key}" for key in ("running", "stopped")]
+        counts.extend(f"{len(groups[key])} {key}" for key in
+                      ("restarting", "paused", "dead", "created", "removing", "unknown") if key in groups)
+        lines.append("- Containers in this reading: " + ", ".join(counts))
+        if len(c) == 60:
+            lines.append("The collection limit was reached. Other containers may exist.")
+        # Keep the existing running details while bringing actual exceptions to the front.
+        running = groups.get("running", [])
+        unhealthy = [item for item in running if "(unhealthy)" in item["status"].lower()]
+        if unhealthy or "restarting" in groups or "dead" in groups:
+            lines.append("Check the affected work and latest service evidence before recommending intervention.")
+        for items in (unhealthy, groups.get("restarting", []), groups.get("dead", []),
+                      [x for x in running if x not in unhealthy]):
+            lines.extend(f"  - {x['name']}: {x['status']}" for x in items)
+    lines.append("Compare the relevant mount with the space needed for the next step. "
+                 "One reading cannot establish a growth rate or a safe cleanup target.")
     lines.append("Scope: this is a current filesystem and Docker-status snapshot, not an application regression "
                  "test or error history. Uptime does not prove error-free operation or identify a deployment. "
                  "Only report a container as healthy when its status explicitly says healthy. Stopped containers "

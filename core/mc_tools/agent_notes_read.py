@@ -1,6 +1,6 @@
 """The agents' notes to Master Craftsman, as he may read them in his chat: the list, or one note in full.
 
-Spec: specs/mm13-path2.md, section 17. Read only: nothing here adds, replaces or removes a note. The notes are in the
+See specs/partner-recall-p2.md and specs/mm13-path2.md, section 17. Read only: nothing here adds, replaces or removes a note. The notes are in the
 register's files (core/mc_notes/register.py); on a host they are the copy the Mac's sync brings (core/mc_notes/mirror.py).
 
 Must not break: a register that is not here, or a copy that is old or unfinished, is said, with the time it was last
@@ -35,7 +35,7 @@ def check(args) -> dict:
     if "note" in args:
         from core.occurrences.reading import parse as occurrence_reference
         if occurrence_reference(args["note"]) is not None and set(args) <= {"note", "start"}:
-            # "o-<number>" or "o-unshown": the record of what happened; start is where to read a long one from
+            # The record uses start as a row for recall and a character for a long original.
             return {"note": args["note"], "start": args.get("start", 1)}
         if len(args) > 1:
             raise Refused("tool_arguments_invalid", "With note, give nothing else. Nothing was read.")
@@ -166,10 +166,10 @@ def one(root, note, now=None):
     return r.done(lines, asked={"note": note}, total=1, notes=[row])
 
 
-def occurrence(note, start=1, now=None):
+def occurrence(note, start=1, now=None, *, preview=False):
     """Central information flow, step 0 (INIT-2026-0038): a reference that is an occurrence's reads the record of what
     happened, one whole or the list of those not shown. Until that record is on the work-thread log this tool is how
-    Master Craftsman recovers an original. ``start`` is the character a long one is read from."""
+    Master Craftsman recovers an original. Recall previews use a row position, originals a character position."""
     from core import occurrences
     from core.occurrences import reading
     r = _Reading("occurrences")
@@ -181,7 +181,7 @@ def occurrence(note, start=1, now=None):
     def read():
         record = occurrences.record()
         try:
-            return reading.unshown(record, "mc") if listing else reading.one(record, "mc", number, max(start - 1, 0))
+            return reading.listed(record, "mc", listing, start, preview=preview) if listing else reading.one(record, "mc", number, max(start - 1, 0))
         except LookupError:
             return "missing"
     got = r.read("the record of what happened", read)
@@ -191,4 +191,8 @@ def occurrence(note, start=1, now=None):
         return r.done(["The record of what happened could not be read: that does not mean nothing happened."],
                       asked={"note": note}, total=None)
     lines, facts = got
-    return r.done(lines, asked={"note": note}, total=1, **facts)
+    if facts.get("preview_only"):
+        total = len(facts["listed"]) if start == 1 and not facts["more"] else None
+    else:
+        total = facts["open"] if "open" in facts else facts.get("waiting", 1)
+    return r.done(lines, asked={"note": note}, total=total, **facts)

@@ -76,6 +76,7 @@ class TurnRequest:
     route: dict | None = None                  # the route fixed at admission (core.model_routes.snapshot); server-owned, never browser input
     route_notice: object = None                 # host-only saved-answer presentation callback
     prepare_depth: object = None               # host-only callback, never serialized to the runtime
+    in_flight_wait_s: float | None = None      # how long this turn waits while another one runs; None: the backend's own limit
 
 
 @dataclass(frozen=True)

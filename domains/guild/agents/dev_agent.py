@@ -712,20 +712,17 @@ def notify_parallel(file_path: str, event_type: str, doc_type: str, summary: str
         if not cfg("flag_to_cos", True):
             return
         try:
-            requests.post(
-                _cos_event_url(),
-                json={
-                    "source": "design_dev",
-                    "event_type": event_type,
-                    "file_path": str(file_path),
-                    "doc_type": doc_type,
-                    "summary": summary,
-                    "escalation_rule": rule,
-                },
-                timeout=2,
-            )
+            body = json.dumps({
+                "source": "design_dev",
+                "event_type": event_type,
+                "file_path": str(file_path),
+                "doc_type": doc_type,
+                "summary": summary,
+                "escalation_rule": rule,
+            }).encode("utf-8")
+            requests.post(_cos_event_url(), data=body, headers=_cos_event_headers(body), timeout=2).raise_for_status()
         except Exception:
-            # CoS unavailable — write directly to agenda file
+            # CoS unavailable, or it did not accept the notice — write directly to agenda file
             _write_agenda_direct(event_type, file_path, summary)
 
     t1 = threading.Thread(target=_to_robert, daemon=True)
@@ -734,6 +731,18 @@ def notify_parallel(file_path: str, event_type: str, doc_type: str, summary: str
     t2.start()
     t1.join(timeout=5)
     t2.join(timeout=5)
+
+
+def _cos_event_headers(body: bytes) -> dict:
+    """This agent's signature on one notice (domains/cos/owner_assertion.py). Without a key the notice goes unsigned, CoS
+    refuses it, and it is written to the agenda file."""
+    from core import portal_assertion as PA
+    headers = {"Content-Type": "application/json"}
+    key, env = PA.load_key(os.environ.get("COS_EVENT_ASSERTION_KEY_FILE")), os.environ.get("COS_OWNER_ASSERTION_ENV")
+    if key and env:
+        headers["X-Portal-Owner-Assertion"] = PA.sign(key, audience="cos-owner", subject="service:design-dev", method="POST",
+                                                      target="/event", body=body, env=env)
+    return headers
 
 
 def _cos_event_url() -> str:

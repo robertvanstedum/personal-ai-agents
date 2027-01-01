@@ -46,6 +46,9 @@ CONNECTIONS = not RELAY_ONLY or os.environ.get("MINIMOI_SUPERVISION_CONNECTIONS"
 # door refuses a report with a text over 600 characters, and with it everything else in that report.
 EXCHANGES = not RELAY_ONLY or os.environ.get("MINIMOI_SUPERVISION_EXCHANGES") == "1"
 WHOLE = os.environ.get("MINIMOI_SUPERVISION_EXCHANGE_TEXT") == "whole"
+# Pillar 2 cube, slices 1 and 2b: carry each exchange's seal, its writer's signature, and when an ask wants proof by. Only with "whole", and only to a host whose
+# door knows it: an older door refuses the report.
+SEALS = WHOLE and os.environ.get("MINIMOI_SUPERVISION_SEALS") == "1"
 ROOT = Path(os.environ.get("MINIMOI_SUPERVISION_DIR") or Path.home() / ".minimoi" / "supervision")
 LEDGER = Path(os.environ.get("MINIMOI_AGENT_REQUESTS_DIR") or Path.home() / "minimoi-staging/data/guild/agent_requests")
 CODEX_LEDGER = os.environ.get("MINIMOI_DEV_CODEX_LEDGER")
@@ -89,7 +92,11 @@ EXCHANGE_TEXT_MAX = 64000     # characters of one exchange a host keeps (core/su
 EXCHANGE_BYTES = 150000       # one report of whole exchanges stays well under the door's 256 KiB body bound
 # The relay, as production checks it (core/supervision/relay.py).
 RECIPIENTS = ("claude-code", "codex", "grok")
-RELAY_ACTORS = ("mc", "claude-code", "codex", "grok")
+RELAY_ACTORS = ("mc", "claude-code", "codex", "grok", "grok-build")
+# Room handoffs travel on their own route. grok-build is not ordinary work-thread selection.
+ROOM_HANDOFF_ORIGIN = "owner_handoff_from_room"
+ROOM_HANDOFF_RECIPIENTS = ("claude-code", "codex", "grok-build")
+LISTENERS = RECIPIENTS + ("grok-build",)
 TEXT_KINDS = ("progress", "result", "needs_you")
 TEXT_MAX = 16 * 1024
 ACTION_MAX = 4000
@@ -107,6 +114,8 @@ _THREAD = re.compile(r"T-[0-9a-f]{8}")       # a work thread's reference, as cor
 KINDS = ("ask", "brief", "work")
 _THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_MOMENT = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
+_SEAL = re.compile(r"^s1\.[A-Za-z0-9_-]{1,300}\.[A-Za-z0-9_-]{86}$")      # as core/supervision/store.SEAL
 # #778: the connection managers' alerts and health (core/agent_requests/connection.py), up to Master Craftsman on
 # production, which tells the owner first; its acknowledgement comes down into alerts-ack.jsonl, so the Mac's own
 # 5-minute Telegram stands down. As production checks them (core/supervision/store.py, clean_connection_*).
@@ -176,7 +185,7 @@ def _epoch(stamp):
     return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
 
 
-def _entry(text, req=None, req_dir=None):
+def _entry(text, req=None, req_dir=None, seal=None):
     """The words of one exchange as this sync carries them. Cut to 600 characters unless told "whole"; whole, it also
     says how long the original is and its SHA-256, the request's own links, and ``cut`` when what travels is not
     exactly the original (longer than a host keeps, or holding a character the door refuses)."""
@@ -194,12 +203,16 @@ def _entry(text, req=None, req_dir=None):
             rel["conversation"] = req["conversation_id"]
         if req.get("origin") in RELAYED_ORIGINS:
             rel["origin"] = req["origin"]
+        if SEALS and isinstance(req.get("review_by"), str) and _MOMENT.match(req["review_by"]):
+            rel["review_by"] = req["review_by"]
         try:
             attached = req_dir / ATTACHMENT_FILE
             if not attached.is_symlink() and attached.is_file():
                 rel["attachment_bytes"] = attached.stat().st_size     # the attached text itself stays on this Mac
         except OSError:
             pass
+    if SEALS and isinstance(seal, str) and _SEAL.match(seal):
+        rel["seal"] = seal
     if rel:
         out["rel"] = rel
     return out
@@ -228,12 +241,12 @@ def exchanges(sent_keys, now):
                     continue
                 if f"{rid}:ask" not in sent_keys:
                     found.append({"request_id": rid, "event_id": "ask", "kind": "ask", "actor": frm, "to": to,
-                                  "at": _epoch(req["created_at"]), **_entry(req.get("action"), req, req_dir)})
+                                  "at": _epoch(req["created_at"]), **_entry(req.get("action"), req, req_dir, req.get("seal"))})
                 for ev in _events(req_dir):
                     if ev.get("kind") in REPLY_KINDS and ev.get("actor") in EXCHANGE_ACTORS and f"{rid}:{ev.get('event_id')}" not in sent_keys:
                         found.append({"request_id": rid, "event_id": ev["event_id"], "kind": ev["kind"],
                                       "actor": ev.get("actor"), "to": frm, "at": _epoch(ev["at"]),
-                                      **_entry(ev.get("text"))})
+                                      **_entry(ev.get("text"), seal=ev.get("seal"))})
             except (OSError, KeyError, ValueError, TypeError):
                 continue
     out, size = [], 0
@@ -338,15 +351,22 @@ def create_relayed(root, r):
         digest, created_at = r["content_sha256"], r["created_at"]
     except (KeyError, TypeError):
         return False
-    if (type(rid) is not str or not _RID.match(rid) or to not in RECIPIENTS or type(action) is not str
+    origin = r.get("origin", RELAYED_ORIGINS[0]) if isinstance(r, dict) else None
+    room = origin == ROOM_HANDOFF_ORIGIN
+    allowed = ROOM_HANDOFF_RECIPIENTS if room else RECIPIENTS
+    sender = "robert" if room else "mc"
+    if room and r.get("from") not in (None, "robert"):
+        return False
+    if (type(rid) is not str or not _RID.match(rid) or to not in allowed or type(action) is not str
             or not action.strip() or len(action) > ACTION_MAX or action != action.strip() or "\r" in action
             or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", action)
             or not (cid is None or (type(cid) is str and _CID.match(cid)))):
         return False
-    origin = r.get("origin", RELAYED_ORIGINS[0])
-    if origin not in RELAYED_ORIGINS:
+    if not room and origin not in RELAYED_ORIGINS:
         return False
-    body = {"v": 1, "request_id": rid, "from": "mc", "to": to, "action": action, "conversation_id": cid,
+    if room and origin != ROOM_HANDOFF_ORIGIN:
+        return False
+    body = {"v": 1, "request_id": rid, "from": sender, "to": to, "action": action, "conversation_id": cid,
             "topic_id": None, "pointer": None, "origin": origin}
     envelope = r.get("envelope")
     if envelope is not None:                                  # a typed request: review or analysis only, never a build
@@ -418,16 +438,17 @@ def create_relayed(root, r):
     _append(folder / "events.jsonl", _delivery())
     _dir(root / "pending")
     _append(root / "pending" / f"{to}.log",
-            f"REQUEST {rid} from mc to {to}{f' · work thread {thread}' if thread else ''}"
-            " · agent-authored, not a message or approval from Robert"
-            f" · read it with the helper: scripts/agent_requests.py show {rid}")
+            f"REQUEST {rid} from {sender} to {to}{f' · work thread {thread}' if thread else ''}"
+            + (" · owner handoff from a Rooms meeting"
+               if room else " · agent-authored, not a message or approval from Robert")
+            + f" · read it with the helper: scripts/agent_requests.py show {rid}")
     return True
 
 
 def listeners(now):
     """Seconds since each agent's watcher last said it was listening in the shared ledger, for those seen lately."""
     out = {}
-    for agent in RECIPIENTS:
+    for agent in LISTENERS:
         if agent == "grok" and GROK_BROKEN:
             continue
         try:

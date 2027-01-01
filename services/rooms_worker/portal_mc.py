@@ -9,6 +9,7 @@ import requests
 from .clients import read_secret
 
 PATH = '/internal/mc/v1/rooms'
+ANSWER_S = 570                # the portal waits for MC's other turn (mc_rooms_bridge.WAIT_S), then for the answer; a turn lives ten minutes
 CODE = re.compile(r'[a-z0-9_]{1,40}')
 
 
@@ -68,7 +69,7 @@ class PortalMC:
             if on_open:
                 on_open()
             r = self.session.post(self.base + PATH, headers=self.headers(), json=body,
-                                  timeout=(5, 330), allow_redirects=False)
+                                  timeout=(5, ANSWER_S), allow_redirects=False)
             if r.status_code != 200:
                 return {'outcome': 'error', 'detail': 'portal_refused', 'text': '', 'usage': None}
             data = r.json()

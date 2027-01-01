@@ -43,7 +43,7 @@ class ManagedRunner:
     version = "managed-ledger-v1"
 
     def __init__(self, root, teammate, *, timeout=300, poll=0.5):
-        if teammate not in ("claude-code", "codex"):
+        if teammate not in ("claude-code", "codex", "grok-build"):
             raise ValueError("Unsupported managed teammate")
         self.root, self.teammate = str(root), teammate
         self.timeout, self.poll = timeout, poll

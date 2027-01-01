@@ -19,6 +19,7 @@ import uuid
 
 from core import agent_requests as ar, career_rules
 from core.agent_requests import release
+from core import stop as halt
 
 LOG = logging.getLogger("guild_ui.work_threads")
 OWNER, LEAD = "owner", "mc"
@@ -1252,7 +1253,7 @@ def tick(root, *, send):
                 work_next_steps.advance(client(), _pending_mirrors(root))
             except Exception as exc:               # the asks already on a thread still go
                 LOG.warning("next steps were not looked at (%s)", type(exc).__name__)
-        if send:
+        if send and halt.reason() is None:        # a stop: no ask goes out; what comes back is still collected
             dispatch(root)
     except Exception as exc:
         LOG.warning("work thread pass failed (%s)", type(exc).__name__)
@@ -1416,7 +1417,7 @@ def programs(root):
 
 
 def effect_claim(root):
-    if release.restricted():
+    if release.restricted() or halt.reason(seat=(EXECUTOR,)) is not None:
         return None
     effect = client().claim(EXECUTOR)
     with open(_runner_mark(root), "a"):           # only a runner the record accepts counts as connected
@@ -1424,8 +1425,16 @@ def effect_claim(root):
     return effect
 
 
+def _stopped(work):
+    """The thread is known by its id and by the reference the owner sees; the second is looked up only where stops are on."""
+    if not os.environ.get(halt.FILE):
+        return False
+    ref = client().read(work, OWNER, limit=1)["work"]["ref"]
+    return halt.reason(work=(work, ref), seat=(EXECUTOR,)) is not None
+
+
 def effect_start(work, proposal_no, approval_no, execution, target):
-    if release.restricted():
+    if release.restricted() or _stopped(work):    # asked at the last moment before it goes out
         return False
     return client().start(work, EXECUTOR, proposal_no, approval_no, execution, target)
 

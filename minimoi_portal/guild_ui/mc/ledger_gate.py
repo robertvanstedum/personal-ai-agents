@@ -179,6 +179,11 @@ class Turn:
             raise RuntimeError("work started: not_sent is not true")
         self._not_sent(outcome_of(body), body)
 
+    def finish_turned_away(self):
+        """The runtime said it was still on another turn and took nothing (429 before any run): not sent, so no pause."""
+        self.started = False
+        self._not_sent({"failure_class": "one_turn_in_flight"}, {"error": "busy"})
+
     def finish_platform(self, body):
         """A platform action answered; its own receipt says what is proven. A downstream outcome
         that was not confirmed (a CoS note or reminder timeout, an unconfirmed Library filing) is
@@ -225,7 +230,9 @@ class Turn:
         outcome = {k: v for k, v in outcome.items() if v is not None}
         if status == "answered" and type(reply_note_id) is int and reply_note_id > 0:
             outcome["reply_note_id"] = reply_note_id
-        if not dispatched and not self.started:
+        if not dispatched and failure_class == "one_turn_in_flight":
+            self.finish_turned_away()
+        elif not dispatched and not self.started:
             self._not_sent(outcome)
         elif status == "answered":
             self._end("answered", outcome)

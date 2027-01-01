@@ -25,7 +25,7 @@ import time
 from services.rooms_connector.claude_runner import OUTPUT_CAP, ClaudeRunner, sha256_file
 
 CATALOG = Path(__file__).with_name("codex_catalog.json")
-MODEL = "gpt-5.5"
+MODEL = "gpt-6.3-astra"      # the plan withdraws old models: then a turn ends "model_unavailable"; change it here and in the catalog, and prove again
 DISABLED = ["shell_tool", "unified_exec", "apps", "plugins", "browser_use", "browser_use_external", "computer_use",
             "in_app_browser", "image_generation", "multi_agent", "hooks", "skill_search",
             "skill_mcp_dependency_install", "tool_suggest", "goals", "code_mode_host", "workspace_dependencies",
@@ -94,7 +94,7 @@ class CodexRunner(ClaudeRunner):
     def fingerprint(self):
         out = self.run([self.cli, "--version"], capture_output=True, text=True, timeout=20, env=self.env())
         self.version = ((out.stdout or "").strip().split() or ["unknown"])[-1]
-        profile = hashlib.sha256(json.dumps([flags(), sha256_file(self.catalog)]).encode()).hexdigest()
+        profile = hashlib.sha256(json.dumps([flags(self.catalog), sha256_file(self.catalog)]).encode()).hexdigest()
         return {"binary_sha256": sha256_file(os.path.realpath(self.cli)), "version": self.version,
                 "profile_sha256": profile}
 
@@ -128,7 +128,9 @@ class CodexRunner(ClaudeRunner):
                 return False, "startup_inputs", fp
             if not self.signed_in():
                 return False, "signed_out", fp
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError) as error:
+            # Named, because "startup_inputs" alone once hid a file that had been moved away.
+            print(json.dumps({"event": "codex_check", "error": type(error).__name__, "file": getattr(error, "filename", None)}), flush=True)
             return False, "startup_inputs", None
         if self.probe_ok is None:
             self.probe_ok = self.boundary_probe()
@@ -326,7 +328,11 @@ class CodexRunner(ClaudeRunner):
             return {"outcome": "refused", "text": "", "usage": None, "detail": "signed_out", "reason": "signed_out"}
         if info == "usageLimitExceeded" and not generated:
             return {"outcome": "refused", "text": "", "usage": None, "detail": "usage_limit", "reason": "usage_limit"}
-        return {"outcome": "error", "text": "", "usage": usage, "detail": f"turn_{status or 'incomplete'}"}
+        if info == "modelNotFound" and not generated:
+            return {"outcome": "refused", "text": "", "usage": None, "detail": "model_unavailable", "reason": "model_unavailable"}
+        code = info if isinstance(info, str) else next(iter(info), "") if isinstance(info, dict) else ""
+        code = re.sub(r"[^A-Za-z]", "", code)[:40]                      # Codex's own word for it, never its message
+        return {"outcome": "error", "text": "", "usage": usage, "detail": f"turn_{status or 'incomplete'}" + (f":{code}" if code else "")}
 
     def stop(self, correlation):
         """C3: the app-server's own interruption first when the turn's ids are

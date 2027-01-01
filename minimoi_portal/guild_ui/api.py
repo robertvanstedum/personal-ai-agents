@@ -1,4 +1,5 @@
 """The Shop floor's JSON API, version 1 (spec §5, binding rule B8).
+Initiative context follows specs/partner-intelligent-partnership-p2.md.
 
 Base: <mount>/api/v1. Every answer is JSON; guard refusals are 401/403 JSON
 (never a redirect); every write needs the CSRF token and the record mode
@@ -9,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from datetime import datetime, timezone
 
 from flask import current_app, g, jsonify, request, url_for
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -1156,7 +1158,7 @@ def _platform_command(found):
 PLATFORM_COMMANDS = ("_owner_register_command", "_owner_library_command", "_owner_board_command",
                      "_owner_action_command", "_owner_guest_command", "_owner_lesson_command",
                      "_owner_send_card_command", "_owner_tool_proposal_command", "_owner_decision_command",
-                     "_owner_waiting_command")
+                     "_owner_waiting_command", "_owner_assurance_command")
 
 
 def _recognised(name, found, result):
@@ -1803,6 +1805,21 @@ def _owner_decision_command(found):
     return _platform_outcome(found[3], "owner-decision-" + found[5] + "-reply", result, area="Guild")
 
 
+def _owner_assurance_command(found):
+    """Preserve a direct owner receipt verbatim, without model rephrasing."""
+    from core import assurance_commands as sa
+    _, principal, conv, floor, note, note_id, _, attachments = found
+    text = note.get("text")
+    if not sa.active() or not sa.parse(text):
+        return None
+    reply = sa.OFF
+    if (not attachments and not getattr(g, "topic_context", None) and not _voice_named_only()
+            and note.get("author_kind") == "owner" and note.get("who") == principal and conv):
+        reply = sa.command("MC", principal, conv["id"], note_id, text)
+    result = {"reply": reply, "operation": {"type": "assurance", "state": "listed"}}
+    return PlatformOutcome(floor, "assurance-" + note_id + "-reply", result, "Guild").respond()
+
+
 def _owner_waiting_command(found):
     """Robert closes an action-waiting notice by name: "dismiss W-12" / "done W-12" (notices spec v0.2 §3.7). Only his
     own kept note counts; it closes agent items and items whose source record was lost, never answers anything. None
@@ -2191,8 +2208,11 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     _lap("files")
     _hear_marks(conv, principal, note, note_id)
     _lap("career mark")
-    agent_state = _agent_state(conv)
+    outside = set()
+    agent_state = _agent_state(conv, sent_text)
     _lap("what happened since")
+    agent_state = _initiative_state(agent_state, conv, principal, note_id, sent_text, outside)
+    _lap("goal briefing")
     route, route_refusal = _route_snapshot(services, conv, sent_text,  # unaugmented owner words only
                                            attached=_turn_attached(files, ctx), principal=principal)
     _lap("model route")
@@ -2202,7 +2222,6 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         return "refused", {"error": route_refusal.code, "message": route_refusal.message}, 409
 
     _lap("carried history")
-    outside = set()                                  # what in this turn's text others wrote; filled as it is built
     tools_binding = _tool_binder(services, ledger_turn, conv, principal, note_id, outside)
 
     from .pending_notices import Plan as PendingNotices
@@ -2266,7 +2285,13 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     _mc_log().info("mc turn %s prepared in %.1f s", turn_id, time.monotonic() - started)
     _lap("checks and file copies")
     events = notice_plan.events(events)
-    events = _with_route_receipt(events, route, turn_id, _route_recorder(conversations, conv, principal), note.get("id"))
+    ended, turn_started = {}, datetime.now(timezone.utc)      # what the turn record needs, known only as the reply ends
+    keep_route = _route_recorder(conversations, conv, principal)
+
+    def routed(sent, of, served, through=None):
+        ended.update(route=sent, served=served)
+        keep_route(sent, of, served, through)
+    events = _with_route_receipt(events, route, turn_id, routed, note.get("id"))
     if observe is not None:
         events = observe(events)
     turns = turn_log_of(services)
@@ -2286,7 +2311,26 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
 
     def answered():                              # the reply is complete and kept
         record()
+        ended["whole"] = True
         mark()
+
+    def over(status, failure_class, kind, dispatched, acknowledged, **kept):     # once, however the turn ended
+        if ledger_turn is not None:
+            ledger_turn.finish_stream(status, failure_class, kind, dispatched, acknowledged, **kept)
+        if dispatched:
+            word = ("answered" if ended.get("whole") else "cut_off") if status == "answered" else "stopped" if status == "stopped" else "failed"
+            _keep_turn(conversations, agent_state, conv, turn_id, turn_started, ended.get("route") or route, ended.get("served"), word,
+                       ended.get("reply") if status == "answered" else None, note_id)
+
+    def guarded(text):
+        ended["reply"] = see(guard_card_claims(environ, principal, name_saved_files(text, environ, principal, conv["id"])))
+        return ended["reply"]
+
+    def closing():                                   # the platform's line is part of the reply that is kept
+        line = agent_state.closing_note()
+        if ended.get("reply") is not None:
+            ended["reply"] += line
+        return line
     mirror_warnings = []
     hook = make_hook(services, conv, principal, note, note_id, attachment_ids, warnings=mirror_warnings)
 
@@ -2296,9 +2340,9 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     run = StreamRun(StreamContext(
         on_start=stream_started if laps is not None else lambda: None,
         turn_id=turn_id, principal=principal, backend=services.mc, events=events, floor=floor, reply_key=reply_key,
-        job_hook=hook,
+        job_hook=hook, closing_note=closing if getattr(agent_state, "closing_note", None) else None,
         mirror_warning=next(iter(mirror_warnings), None),
-        guard=lambda text: see(guard_card_claims(environ, principal, name_saved_files(text, environ, principal, conv["id"]))),
+        guard=guarded,
         saved_files=lambda: [name for _op, name in saved_in_chat(environ, principal, conv["id"], ledger_id)] if ledger_id else [],
         context={"area": ctx.get("area"), "item_ref": ctx.get("item_ref"), "page": ctx.get("page")},
         paired_stream=isinstance(slot, tuple), release=lambda: _mc_release(slot), request_id=request_id, turn_log=turns, mc_health=services.mc_health,
@@ -2311,7 +2355,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         on_stop=tools_binding.revoke,
         typed_claim=(getattr(ledger_turn, "entry", None) or {}).get("id") if ctx.get("page") != "voice" else None,
         preserve_partial=(lambda visible: send_now.preserve(floor, note_id, visible)) if send_now.enabled() else None,
-        on_end=ledger_turn.finish_stream if ledger_turn is not None else None,
+        on_end=over,
         on_answered=answered,
         capture=(capturer(turn_id=turn_id, conversation_id=conv.get("id"), note=note, note_id=note_id,
                           user_text=sent_text, backend_kind=getattr(services.mc, "kind", None)) if capture else None)))
@@ -3478,8 +3522,12 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         _lap("files, model route and history")
         _hear_marks(conv, principal, note, note_id)
         _lap("career mark")
-        agent_state = _agent_state(conv)
+        outside = set()
+        agent_state = _agent_state(conv, sent_text)
         _lap("what happened since")
+        if not delivery and not voice_only and host_channel is None:
+            agent_state = _initiative_state(agent_state, conv, principal, note_id, sent_text, outside)
+            _lap("goal briefing")
         # Opt-in on the non-streaming shared CoS transport only. Authority is
         # this authenticated kept owner turn; Board/model text grants nothing.
         from .mc import board_outcomes
@@ -3495,7 +3543,6 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         from .mc.openclaw import VOICE_MARKER
         from .pending_notices import Plan as PendingNotices
         notice_plan = PendingNotices(conversations, conv, principal, floor, reply_key)
-        outside = set()                              # what in this turn's text others wrote
         context_text = _with_context(_with_agent(_with_files(sent_text, files), agent_state), sent_text, conv, principal,
                                      current_voice=host_channel is MANAGED_VOICE_CHANNEL,
                                      direct_voice=host_channel is VOICE_MARKER, notice_plan=notice_plan,
@@ -3520,7 +3567,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                           route_notice=_route_notice(conversations, conv, principal, floor, reply_key, route, notice_plan=notice_plan))
         _mc_log().info("mc turn %s start backend=%s files=%d", turn_id, services.mc.kind, len(files.report) if files else 0)
         _files_recorder(conversations, conv, principal, note_id, files)()
-        started = time.monotonic()
+        started, turn_started = time.monotonic(), datetime.now(timezone.utc)
         if ledger_turn is not None:
             ledger_turn.mark_started()                  # from here the outcome can only be answered, failed or unknown
         tools = _tool_binder(services, ledger_turn, conv, principal, note_id, outside)
@@ -3651,7 +3698,15 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         from . import feature_environ
         from .mc_tools_wiring import guard_card_claims
         guarded = guard_card_claims(feature_environ(), principal, result.text)
+        closing = getattr(agent_state, "closing_note", None)
+        if (closing and guarded.strip() and not delivery_operation and not job_started
+                and (result.trace or {}).get("finish_reason", "stop") == "stop"):
+            guarded += closing()
         result = TurnResult("answered", result.backend_kind, text=guarded, usage=result.usage, trace=result.trace)
+    ran = result.trace or {}
+    _keep_turn(conversations, agent_state, conv, turn_id, turn_started, ran.get("route") or route, ran.get("served"),
+               "failed" if result.status != "answered" else "answered" if ran.get("finish_reason", "stop") == "stop" else "cut_off",
+               result.text if result.status == "answered" else None, note_id)
     if result.status == "answered":
         try:
             # The model packet is deliberately not kept as conversational prose. The verified
@@ -3809,10 +3864,31 @@ def _with_files(text: str, files) -> str:
     return f"{text}\n\n{files.block}" if files is not None and files.block else text
 
 
-def _agent_state(conv):
+def _initiative_state(state, conv, principal, note_id, words, outside):
+    # Use only the authenticated kept note, never attachment bytes or a forwarded platform outcome.
+    if os.getenv("MINIMOI_ENV") != "staging":
+        return state
+    try:
+        if getattr(g, "mc_platform_outcome", None) is not None or not _fresh_kept_owner_conversation(conv, principal, note_id):
+            return state
+        from core.occurrences.initiative import briefing
+        from core.occurrences.told import Told
+        block = briefing("mc", words)
+        if block:
+            # The tool binder must know that a third party contributed words even without a tool call.
+            outside.add("initiative evidence")
+            enriched = _WithHappened(state, Told(None, "mc", str(block), []), shared=False)
+            enriched.closing_note = getattr(block, "closing_note", None)
+            return enriched
+    except Exception:
+        _mc_log().warning("initiative context unavailable")
+    return state
+
+
+def _agent_state(conv, owner_words=None):
     """What the agents have reported on THIS conversation's requests, for the next MC turn (None when there is nothing, or the switch is off)."""
     from .agent_ask import turn_state
-    happening = _what_happened()                     # read while the requests and the tracked work are read
+    happening = _what_happened(owner_words)          # read while the requests and the tracked work are read
     state = turn_state(conv)
     _lap("agents' requests")
     try:
@@ -3820,10 +3896,10 @@ def _agent_state(conv):
     except Exception:
         _mc_log().warning("what happened since MC last read was not added to a message")
         return state
-    return state if happened is None else _WithHappened(state, happened)
+    return state if happened is None else _WithHappened(state, happened, shared=conv.get("uat") is not True)
 
 
-def _what_happened():
+def _what_happened(owner_words=None):
     """What the development team did since MC last read, being read from now on; the callable gives the block or None."""
     from core import side_by_side
     # Central information flow, step 0 (INIT-2026-0038, spec v0.2 section 6): what the development team did since he
@@ -3838,7 +3914,7 @@ def _what_happened():
         from core.occurrences.told import turn
         notes = mirror.folder(getattr(getattr(cfg().get("services"), "store", None), "folder", None))
         working = os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None
-        return side_by_side.start(lambda: turn("mc", notes_root=notes, working_root=working))
+        return side_by_side.start(lambda: turn("mc", notes_root=notes, working_root=working, owner_words=owner_words))
     except Exception:
         _mc_log().warning("what happened since MC last read was not added to a message")
         return lambda: None
@@ -3847,13 +3923,31 @@ def _what_happened():
 class _WithHappened:
     """The agents' status and what happened since Master Craftsman last read: one text, one mark()."""
 
-    def __init__(self, state, happened):
-        self._parts = [part for part in (state, happened) if part is not None]
-        self.text = "\n\n".join(part.text for part in self._parts)
+    def __init__(self, state, happened, *, shared):
+        self.text = "\n\n".join(part.text for part in (state, happened) if part is not None)
+        # The server marks UAT conversations. Their preview cannot consume the owner's shared queue.
+        self._state = state
+        self._happened = happened if shared else None
 
     def mark(self):
-        for part in self._parts:
-            part.mark()
+        """Settle the chat's own status and, for ordinary turns only, the shared occurrence position."""
+        if self._state is not None:
+            self._state.mark()
+        if self._happened is not None:
+            self._happened.mark()
+
+
+def _keep_turn(conversations, state, conv, turn_id, started, route, served, outcome, reply, note_id=None):
+    """The cube's turn record (INIT-2026-0038, slice 4). Only a saved, ordinary chat; after the turn, and never in its way."""
+    from core.cube import turns
+    calls = turns.taken("mc", note_id, started)
+    if state is None or not turns.filed(conv):
+        return
+
+    def model(of):
+        return f"{of['provider']}/{of['model']}" if of and of.get("provider") and of.get("model") else None
+    turns.keep(state, chat=lambda: conversations.get(conv["id"], conv["principal"]), turn_id=turn_id, started_at=started, outcome=outcome,
+               model_requested=model(route), model_served=model(served), reply=reply, calls=calls)
 
 
 def _hear_marks(conv, principal, note, note_id):

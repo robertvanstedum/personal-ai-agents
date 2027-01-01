@@ -43,7 +43,7 @@ class Records:
         if path == f"/api/v1/rooms/{ROOM}/archive-check":
             return 200, {"archived_at": None}
         if path == "/api/v1/approved-agents":
-            return 200, {"agents": [{"agent": a, "approved": a in self.approved} for a in ("mc", "claude-code", "codex")]}
+            return 200, {"agents": [{"agent": a, "approved": a in self.approved} for a in ("mc", "claude-code", "codex", "grok-build")]}
         if path == f"/api/v1/rooms/{ROOM}":
             return 200, {"title": "Discuss #296 and #297", "events": self.events}
         return 404, {}
@@ -308,3 +308,39 @@ def test_a_completed_handoff_whose_report_did_not_reach_the_room_stays_open_for_
     out = sync(client, token).get_json()
     assert out["posted"] == 2 and out["open"] == 0                           # pickup and report, then the room can stop polling
     assert sync(client, token).get_json()["open"] == 0 and len(rec.posts) == 2
+
+
+def test_one_click_to_grok_build_alone_creates_one_request_addressed_to_grok_build(hand):
+    asks, client, token, rec = hand
+    rec.approved.add("grok-build")
+    r = post(client, token, agents=["grok-build"])
+    assert r.status_code == 200
+    docs = all_requests(asks)
+    assert len(docs) == 1
+    req = docs[0]["request"]
+    assert req["to"] == "grok-build" and req["from"] == "robert" and req["origin"] == "owner_handoff_from_room"
+    assert req["to"] != "grok"
+
+
+def test_a_repeated_click_to_grok_build_creates_no_second_request(hand):
+    asks, client, token, rec = hand
+    rec.approved.add("grok-build")
+    first = post(client, token, agents=["grok-build"]).get_json()["handed"]
+    again = post(client, token, agents=["grok-build"]).get_json()["handed"]
+    assert first[0]["request_id"] == again[0]["request_id"] and again[0]["created"] is False
+    assert len(all_requests(asks)) == 1
+
+
+def test_work_thread_grok_is_not_a_room_handoff_target(hand):
+    asks, client, token, rec = hand
+    r = post(client, token, agents=["grok"])
+    assert r.status_code == 422 and all_requests(asks) == []
+
+
+def test_three_handoff_agents_are_allowed_and_duplicates_are_refused(hand):
+    asks, client, token, rec = hand
+    rec.approved.add("grok-build")
+    r = post(client, token, agents=["claude-code", "codex", "grok-build"])
+    assert r.status_code == 200 and len(all_requests(asks)) == 3
+    again = post(client, token, agents=["grok-build", "grok-build"])
+    assert again.status_code == 422

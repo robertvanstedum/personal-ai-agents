@@ -34,8 +34,9 @@ import logging
 import re
 import secrets
 import time
+from datetime import datetime, timezone
 
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, g, jsonify, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from domains.cos import action_log_tool
@@ -77,8 +78,8 @@ def _answer(status, code, message, data=None, http=200):
     return Response(encoded, status=http, mimetype="application/json")
 
 
-def _occurrence(wanted, offset):
-    """One occurrence whole, or the list of those not shown, as Chief of Staff may read them (core/occurrences/reading.py)."""
+def _occurrence(wanted, offset, on_delivery=None, *, preview=False):
+    """Read one original, waiting items or private recall previews under specs/partner-recall-p2.md."""
     from core import occurrences
     from core.occurrences import reading
     if not occurrences.enabled():
@@ -86,15 +87,23 @@ def _occurrence(wanted, offset):
     number, listing = wanted
     try:
         record = occurrences.record()
-        lines, facts = (reading.unshown(record, "cos") if listing else
+        lines, facts = (reading.listed(record, "cos", listing, offset if type(offset) is int else 1,
+                                       on_delivery=on_delivery, preview=preview) if listing else
                         reading.one(record, "cos", number, offset if type(offset) is int and offset > 0 else 0))
     except LookupError:
+        if on_delivery is not None:
+            on_delivery.clear()
         return _answer("refused", "not_found", reading.NOT_HERE)
     except Exception:
+        if on_delivery is not None:
+            on_delivery.clear()
         _log.exception("cos tool cos_shared_lookup: the record of what happened was not read")
         return _answer("unknown", "lookup_unavailable", "I could not read the record of what happened. That does not mean "
                                                         "nothing happened.")
-    return _answer("done", "ok", "\n".join(lines), facts)
+    response = _answer("done", "ok", "\n".join(lines), facts)
+    if on_delivery is not None and (not isinstance(response, Response) or response.status_code != 200):
+        on_delivery.clear()
+    return response
 
 
 def _strict_json(raw: bytes):
@@ -149,7 +158,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                wait_s: float | None = None, task_tools=None, board_tool=None, mc_send=None,
                telegram_send=None, due_reminders=None, vault=None, own_action=None, restarted=None,
                meeting_open=None, output_sink=None, action_log=None, tutor_tool=None,
-               connect_tutor=None, curator_save=None, business_mail=None) -> Flask:
+               connect_tutor=None, curator_save=None, history_reader=None, business_mail=None) -> Flask:
     """``task_tools`` (``domains.cos.task_tools.CosTaskTools``) serves ``cos_tasks`` and ``board_tool``
     (``domains.cos.board_tool.CosBoardTool``) serves ``cos_board``; ``mc_send`` (``domains.cos.mc_send.CosMcSend``) serves
     ``cos_send_to_mc``; ``telegram_send`` (``domains.cos.telegram_send.CosTelegramSend``) serves ``cos_send_telegram``
@@ -190,6 +199,15 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
         except (ValueError, UnicodeError, RecursionError):
             raise RequestEntityTooLarge()
         return None
+
+    @app.after_request
+    def noted(response):
+        """The cube's turn record: this call belonged to a turn. Read from the answer that is sent; never changes it."""
+        call = g.pop("turn_call", None)
+        if call is not None:
+            from core.cube import turns
+            turns.called("cos", *call[:3], response.get_json(silent=True), call[3])
+        return response
 
     @app.errorhandler(RequestEntityTooLarge)
     def too_large(_error):
@@ -299,6 +317,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
 
     @app.post(PREFIX + "/tools/<name>")
     def call(name):
+        began = datetime.now(timezone.utc)
         body, refused = preflight()
         if refused:
             return refused
@@ -337,6 +356,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                                        instance_id=ids["instance_id"], agent_id=ids["agent_id"],
                                        session_user=user, **kwargs)
             args = dict(body["arguments"])
+            g.turn_call = (binding.turn_id, name, dict(args), began)
             if name == "cos_shared_lookup":
                 op = args.get("operation", "lookup")
             else:
@@ -367,16 +387,18 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
         if name == "cos_shared_lookup":
             # Central information flow, step 0 (INIT-2026-0038): open "o-<number>" reads one occurrence whole, and
             # open "o-unshown" lists what arrived and was not shown. Until the stream is on the work-thread log this
-            # lookup is how Chief of Staff recovers an original. Reading only; her own, owner turns only.
-            from core.occurrences.reading import parse as occurrence_reference
+            # lookup also finds earlier work by o-recent and o-find. These reads require her own owner turn.
+            from core.occurrences.reading import Follow, Pending, parse as occurrence_reference
             wanted = occurrence_reference(args.get("open"))
             if wanted is not None:
-                if set(args) - {"operation", "open", "offset"} or getattr(binding, "origin", None) != "owner" or getattr(binding, "scope", None) != "owner":
+                if op != "lookup" or set(args) - {"operation", "open", "offset"} or getattr(binding, "origin", None) != "owner" or getattr(binding, "scope", None) != "owner":
                     return _answer("refused", "lookup_denied", "The record was not read: this is for Robert's own turns, "
                                                                "with open and, for a long one, offset.")
-                return _occurrence(wanted, args.get("offset", 0))
+                offset = args.get("offset", 0)
+                if type(offset) is not int or not 0 <= offset <= (999999 if isinstance(wanted[0], (str, Follow, Pending)) else 10000000):
+                    return _answer("refused", "arguments_invalid", "Give a valid offset. Nothing was read.")
             from core.shared_files.host_inject import adapter as planning_adapter, journal as planning_journal, kwargs as planning_kwargs
-            from core.shared_files.host_lookup import cos_lookup
+            from core.shared_files.host_lookup import cos_lookup, cos_record_lookup
             from core.shared_files.host_working import enabled as working_enabled, working as working_files
             from core.shared_files.working_view import NotCurrent, Unavailable
             # Issue 977: "find" and "open" read the owner's working files; "planning" + "view" stay the sealed lookup.
@@ -386,17 +408,32 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             except ValueError:
                 return _answer("refused", "arguments_invalid",
                                "Give find, or open (with offset), or a planning id and view, so nothing was read.")
-            if not (working_enabled() if wants_working else planning_enabled()):
+            if wanted is None and not (working_enabled() if wants_working else planning_enabled()):
                 return _answer("refused", "tool_unavailable",
                                "Working files are not connected here, so nothing was read." if wants_working
                                else "The sealed Planning lookup is not connected here, so nothing was read.")
             try:
+                headers = dict(run_id=ids["run_id"], tool_call_id=ids["tool_call_id"],
+                               instance_id=ids["instance_id"], agent_id=ids["agent_id"], session_user=user)
+                if wanted is not None:
+                    def read_bound(pending):
+                        # A source reference belongs to the binding. A missing history record cannot clear the queue.
+                        ref = binding.source_ref
+                        preview = False
+                        if wanted[1] and ref is not None:
+                            try:
+                                cid = ref["conversation_id"]
+                                chat = history_reader(cid)
+                                preview = not (isinstance(cid, str) and cid and isinstance(chat, dict)
+                                               and chat.get("conversation_id") == cid and not chat.get("uat"))
+                            except Exception:
+                                preview = True
+                        return _occurrence(wanted, offset, pending, preview=preview)
+                    return cos_record_lookup(bindings, headers, LIMITS[name], planning_journal(), read_bound)
                 sealed_on = not wants_working
                 hits = cos_lookup(
                     planning_adapter(binding.principal) if sealed_on else None,
-                    bindings,
-                    dict(run_id=ids["run_id"], tool_call_id=ids["tool_call_id"],
-                         instance_id=ids["instance_id"], agent_id=ids["agent_id"], session_user=user),
+                    bindings, headers,
                     lambda b: getattr(b, "origin", None) == "owner" and getattr(b, "scope", None) == "owner",
                     LIMITS[name],
                     {key: args[key] for key in ("planning", "view", "find", "open", "offset") if key in args},
@@ -413,6 +450,8 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                     return _answer("refused", "quota_exceeded",
                                    "Nothing was read: this was more than the %d lookups one reply may make. Answer from "
                                    "what you have read, and say what you have not read yet." % LIMITS[name])
+                if wanted is not None:
+                    return _answer("refused", exc.code, "The CoS turn is no longer live. No record was returned.")
                 return _answer("refused", exc.code, "This call does not belong to a live CoS turn, so nothing was read.")
             except PermissionError:
                 return _answer("refused", "lookup_denied", "The lookup was refused, so nothing was read.")

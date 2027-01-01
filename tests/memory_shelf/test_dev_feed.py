@@ -364,3 +364,194 @@ def test_an_unfinished_meaning_seed_keeps_dev_keyword_only_and_resumes(tmp_path,
     monkeypatch.setattr(dev_feed, "SEED_BUDGET_S", 150)
     second = run(**args, embedder=FakeEmbedder(digest=PIN_DIGEST_FULL))
     assert second["state"] == "ok" and second["meaning_seed"]["code"] == "ok" and second["mc_index"]["kind"] == "meaning"
+
+
+def test_dev_archive_and_inventory_agree_at_capacity(tmp_path, monkeypatch):
+    import io
+    import tarfile
+    from scripts.memory import dev_feed
+    from scripts.vault import dev_cycle
+
+    assert dev_feed.MAX_FILES == dev_cycle.MAX_FILES == 4000
+    # Exercise the real boundary without thousands of disk writes.
+    archive = tmp_path / "export.tar"
+    with tarfile.open(archive, "w") as tar:
+        for i in range(dev_cycle.MAX_FILES):
+            tar.addfile(tarfile.TarInfo(f"dev--c-{i:012x}.json"))
+        receipt = json.dumps({"status": "ok", "counts": {"exported": dev_cycle.MAX_FILES}}).encode()
+        info = tarfile.TarInfo("EXPORT.json")
+        info.size = len(receipt)
+        tar.addfile(info, io.BytesIO(receipt))
+    monkeypatch.setattr(Path, "write_bytes", lambda self, raw: pytest.fail("unexpected content") if raw else 0)
+    dev_cycle.unpack(archive, tmp_path)
+    assert len(dev_feed.mc_inventory(tmp_path)) == dev_feed.MAX_FILES
+    monkeypatch.setattr(dev_cycle, "MAX_FILES", 3999)
+    monkeypatch.setattr(dev_feed, "MAX_FILES", 3999)
+    with pytest.raises(ValueError, match="export_limit"):
+        dev_cycle.unpack(archive, tmp_path)
+    with pytest.raises(cos.Refused, match="export_inventory"):
+        dev_feed.mc_inventory(tmp_path)
+
+
+@pytest.mark.parametrize("embedded,elapsed,ok", [(False, 241, False), (True, 241, True), (True, 601, False)])
+def test_dev_admission_budget(tmp_path, monkeypatch, embedded, elapsed, ok):
+    from types import SimpleNamespace
+    from scripts.memory import dev_feed
+    from core.memory_index.embedder import PIN_DIGEST_FULL
+    from tests.memory_index.helpers import FakeEmbedder
+
+    root, _, _ = source(tmp_path)
+    mc_export(tmp_path / "mc")
+    args = dict(cos_root=root, mc_root=tmp_path / "mc", shelf_root=tmp_path / "shelf",
+                index_path=tmp_path / "index" / "memory.sqlite", jobs_root=tmp_path / "jobs", min_free=0,
+                mc_index_path=tmp_path / "index" / "mc.sqlite")
+    assert run(**args)["state"] == "ok"
+    paths = [args["index_path"], args["mc_index_path"]]
+    assert all(p.exists() for p in paths)
+    meta = root / "conversations" / (CID + ".json")
+    meta.write_text(json.dumps(dict(json.loads(meta.read_text()), private=True)))
+    ticks = iter([0, 1, elapsed])
+    monkeypatch.setattr(dev_feed, "time", SimpleNamespace(monotonic=lambda: next(ticks), time=dev_feed.time.time))
+    result = run(**args, embedder=FakeEmbedder(digest=PIN_DIGEST_FULL) if embedded else None)
+    if ok:
+        assert result["state"] == result["mc_index"]["code"] == "ok"
+    else:
+        assert result["state"] == "failed" and result["errors"]["run_deadline"] == 1
+        assert result["counts"]["cos_private"] == 1
+        assert all(not p.exists() and p.with_name("." + p.name + ".withdrawn").exists() for p in paths)
+        monkeypatch.undo()
+        assert run(**args)["state"] == "ok"
+        for path in paths:
+            hits = search.search("amber otter", shelf_root=args["shelf_root"], index_path=path,
+                                 embedder=NoModel(), caller=policy.Caller(tier="all", scopes=("robert",)))
+            assert not hits["keyword"]
+
+
+@pytest.mark.parametrize("damage", ["older_source", "edition", "body", "missing", "main_missing", "invalid_main"])
+def test_dev_feed_refuses_unsubstantiated_receipts_and_recovers(tmp_path, damage):
+    from core.memory_shelf.shelf import Shelf
+
+    root, _, _ = source(tmp_path)
+    mc = tmp_path / "mc"
+    mc_export(mc)
+    args = dict(cos_root=root, mc_root=mc, shelf_root=tmp_path / "shelf",
+                index_path=tmp_path / "index" / "memory.sqlite", jobs_root=tmp_path / "jobs", min_free=0,
+                mc_index_path=tmp_path / "index" / "memory-mc.sqlite")
+    path = next(mc.glob("dev--*.json"))
+    original = path.read_bytes()
+    assert run(**args)["state"] == "ok"
+    doc = json.loads(original)
+    doc["turns"][0]["text"] += "!"
+    path.write_text(json.dumps(doc))
+    manifest(mc)
+    second = run(**args)
+    assert second["state"] == "ok"
+    current = next(r for r in second["receipts"] if r["source"].startswith("minimoi-mc:"))
+    shelf = Shelf(args["shelf_root"])
+    main = shelf.main_path(shelf.index()[current["source"]])
+    editions = sorted((main.parent / "editions").glob("*.jsonl"))
+    assert len(editions) == 2
+    target = path if damage == "older_source" else main if damage in ("body", "main_missing", "invalid_main") else editions[-1]
+    saved = target.read_bytes()
+    if damage in ("missing", "main_missing"):
+        target.unlink()
+    elif damage == "invalid_main":
+        target.write_bytes(b"!")
+    else:
+        target.write_bytes(original if damage == "older_source" else saved + b"!")
+    manifest(mc)
+    failed = run(**args)
+    assert failed["state"] == "failed" and failed["errors"].get("receipt_mismatch") == 1
+    assert all(r["source"] != current["source"] for r in failed["receipts"])
+    assert all(not args[k].exists() for k in ("index_path", "mc_index_path"))
+    retry = run(**args)
+    assert retry["state"] == "failed" and retry["errors"].get("receipt_mismatch") == 1
+    target.write_bytes(saved)
+    manifest(mc)
+    recovered = run(**args)
+    assert recovered["state"] == recovered["mc_index"]["code"] == "ok"
+    assert sorted((main.parent / "editions").glob("*.jsonl")) == editions
+    assert any(r["record_id"] == current["record_id"] and r["edition_hash"] == current["edition_hash"]
+               for r in recovered["receipts"])
+
+
+def test_verified_replay_preserves_catalogue_and_ledgers_every_source(tmp_path, monkeypatch):
+    from core.memory_shelf import fsio
+    from core.memory_shelf.shelf import Shelf
+
+    root, _, _ = source(tmp_path)
+    mc = tmp_path / "mc"
+    mc_export(mc)
+    args = dict(cos_root=root, mc_root=mc, shelf_root=tmp_path / "shelf",
+                index_path=tmp_path / "index" / "memory.sqlite", jobs_root=tmp_path / "jobs", min_free=0)
+    shelf = Shelf(args["shelf_root"])
+    first = run(**args)
+    assert first["state"] == "ok"
+    log = shelf.ledger_dir / "ledger.jsonl"
+    rows = fsio.read_jsonl(log)
+    writes = []
+    write = fsio.write_json
+
+    def observe(path, doc):
+        if path == shelf.index_path:
+            writes.append(path)
+        return write(path, doc)
+
+    monkeypatch.setattr(fsio, "write_json", observe)
+    again = run(**args)
+    assert again["state"] == "ok" and not writes
+    assert again["receipts"] == [dict(r, outcome="unchanged") for r in first["receipts"]]
+    replay = fsio.read_jsonl(log)[len(rows):]
+    assert len(rows) == len(replay) == 2
+    assert replay == [dict(old, at=new["at"], outcome="unchanged") for old, new in zip(rows, replay)]
+    shelf._dirty.write_bytes(b"1")
+    assert run(**args)["state"] == "ok"
+    assert len(writes) == 1 and not shelf._dirty.exists()
+
+
+def test_replay_cannot_skip_low_disk_or_failed_ledger(tmp_path, monkeypatch):
+    from core.memory_shelf import ledger
+
+    root, _, _ = source(tmp_path)
+    mc = tmp_path / "mc"
+    mc_export(mc)
+    args = dict(cos_root=root, mc_root=mc, shelf_root=tmp_path / "shelf",
+                index_path=tmp_path / "index" / "memory.sqlite", jobs_root=tmp_path / "jobs")
+    assert run(**args, min_free=0)["state"] == "ok"
+    assert run(**args, min_free=2**62)["state"] == "failed"
+    assert not args["index_path"].exists()
+    assert run(**args, min_free=0)["state"] == "ok"
+
+    def fail(*args, **kwargs):
+        raise OSError
+
+    monkeypatch.setattr(ledger, "record", fail)
+    report = run(**args, min_free=0)
+    assert report["state"] == "failed" and not report["receipts"]
+    assert not args["index_path"].exists()
+
+
+@pytest.mark.parametrize("dirty", [False, True])
+def test_misdirected_dev_catalogue_cannot_change_another_record(tmp_path, dirty):
+    from core.memory_shelf import fsio
+    from core.memory_shelf.shelf import Shelf
+
+    root, _, _ = source(tmp_path)
+    mc = tmp_path / "mc"
+    mc_export(mc)
+    args = dict(cos_root=root, mc_root=mc, shelf_root=tmp_path / "shelf",
+                index_path=tmp_path / "index" / "memory.sqlite", jobs_root=tmp_path / "jobs", min_free=0)
+    assert run(**args)["state"] == "ok"
+    shelf = Shelf(args["shelf_root"])
+    index = shelf.index()
+    cos_key = next(k for k in index if k.startswith("minimoi-cos:"))
+    mc_key = next(k for k in index if k.startswith("minimoi-mc:"))
+    folder = shelf.main_path(index[mc_key]).parent
+    before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    index[cos_key] = dict(index[mc_key])
+    fsio.write_json(shelf.index_path, index)
+    if dirty:
+        shelf._dirty.write_bytes(b"1")
+    result = run(**args)
+    assert result["errors"].get("receipt_mismatch") == 1
+    assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before

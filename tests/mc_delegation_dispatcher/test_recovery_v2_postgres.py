@@ -358,6 +358,28 @@ class Recovery(PostgresFixture, unittest.TestCase):
         self.assertNotIn(rec["lease"]["token"], bodies)
         self.assertNotIn('"arguments"', bodies)
 
+    def test_a_stopped_job_reassigned_to_a_runner_waits_and_goes_to_it_when_lifted(self):
+        from unittest import mock
+        import os
+        import tempfile
+        from core import stop
+        job, env = self.claimed()
+        self.progress(env, checkpoint=CP1)
+        self.lapse(job)
+        self.beat("mac-a2", "mac-a")
+        self.store.sweep()
+        self.store.reassign(env["request_id"], "mac-a2", by="robert", note="its runner is gone")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {stop.FILE: folder + "/stops.json"}):
+            path = os.environ[stop.FILE]
+            stop.create(path)
+            stop.put(path, "work", job, "owner")
+            self.assertIsNone(self.store.claim("mac-a2", CAPS, protocol=2))
+            with mock.patch.object(stop, "named", return_value=([], [])):          # set after the scan read the file
+                self.assertIsNone(self.store.claim("mac-a2", CAPS, protocol=2))
+            self.assertEqual((self.row(job)["state"], self.row(job)["runner_id"]), ("queued", "mac-a2"))
+            stop.lift(path, "work", job, "owner")
+            self.assertEqual(self.store.claim("mac-a2", CAPS, protocol=2)["envelope"]["request_id"], env["request_id"])
+
     def test_t4c_an_unknown_outcome_decides_once_and_waits_on_the_owner_dup6(self):
         job, env = self.claimed()
         gid = self.effect_grant(job, "e1")

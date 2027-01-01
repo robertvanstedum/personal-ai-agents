@@ -33,6 +33,12 @@ const source = fs.readFileSync(process.argv[1], 'utf8').replace(/^import .*;$/mg
 vm.runInContext(source, context);
 vm.runInContext(String.raw`
 (async () => {
+  // One press proves an agent again AND brings it into this meeting; in the meeting already, it only proves.
+  const again={principal:'codex',label:'Codex',connected:true,proven_at:'2026-10-02',proof_needed_here:true};
+  const proveIn=members=>{ room={id:'r',state:'active'}; meeting={turns:[],participants:members}; cards=[again]; renderCards(); return $('[data-rm-cards]').find('[data-rm-prove]')[0]; };
+  assert.equal(proveIn([]).textContent,'Prove again, then invite'); assert.equal(proveIn([]).attrs['data-rm-then-invite'],'yes');
+  assert.equal(proveIn([{id:'codex',rsvp:'accepted'}]).textContent,'Prove again');
+  room=null; cards=[]; meeting={turns:[]};
   // Availability, speaking eligibility, and actual work are separate states.
   meeting={turns:[]};
   const participant={id:'mc',label:'Master Craftsman',rsvp:'accepted',reach:{state:'reachable'}};
@@ -148,7 +154,7 @@ vm.runInContext(String.raw`
   records=async()=>({status:503,body:{}}); await loadMeeting();
   assert.equal(meeting.room,current); assert.equal(meetingStale,true);
   assert.equal($('[data-rm-connection]').hidden,false);
-  assert.ok($('[data-rm-participation]').find('[data-rm-participation-actor]').every(b=>b.disabled));
+  assert.ok($('[data-rm-people]').find('[data-rm-participation-actor]').every(b=>b.disabled));
   meetingStale=false;
   let changed=0;
   records=async()=>{changed++;return {status:200,body:{}};};
@@ -328,3 +334,12 @@ def test_guildhall_reads_the_room_at_once_when_its_tab_shows_again():
     from pathlib import Path
     js = (Path(__file__).resolve().parents[3] / "minimoi_portal/guild_ui/static/js/rooms.js").read_text()
     assert "document.addEventListener('visibilitychange', () => { if (!document.hidden && current && !signedOut) loadRoom(current); });" in js
+
+
+def test_nothing_about_the_agents_stays_fixed_under_the_talk():
+    """31 December: rows about agents filled the meeting, and stayed (P3-14). They now scroll with the talk; an agent's state
+    and its Wait button stand beside its name in the Meeting panel. Drawn for real in browser_checks_rooms_talk.py."""
+    html = (JS.parents[2] / "templates/guild_floor/rooms.html").read_text()
+    scroll = html[html.index("data-rm-scroll"):html.index("data-rm-connection")]
+    assert all(part in scroll for part in ("data-rm-thread", "data-rm-turns", "data-rm-proof-needed"))
+    assert "data-rm-participation>" not in html and "data-rm-participation " not in html

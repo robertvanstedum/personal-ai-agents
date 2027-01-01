@@ -325,7 +325,7 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
                          "input_tokens": None, "output_tokens": None, "served": None}
         req.route["attempts"] = [quick_attempt]
         try:
-            for event in self._stream(first, self._headers(req), cancel):
+            for event in self._stream(first, self._headers(req), cancel, req.in_flight_wait_s):
                 if isinstance(event, RunStarted):
                     run_id = event.run_id
                     quick_attempt["run_id"] = run_id
@@ -387,7 +387,7 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
         if deep_payload is None:
             yield Failure("request_too_large", "refused")
             return
-        for event in self._stream(deep_payload, self._headers(req, deep), cancel):
+        for event in self._stream(deep_payload, self._headers(req, deep), cancel, req.in_flight_wait_s):
             if isinstance(event, RunStarted):
                 deep["attempts"][-1].update(run_id=event.run_id, outcome="started")
                 yield RunStarted(event.run_id, replaces=run_id, required=True)
@@ -410,7 +410,7 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
     def _stream_with_failover(self, req, payload: bytes, cancel):
         """One attempt, and at most one more. Nothing here can start a third: the moved route has no failover."""
         route, plan_run, down = req.route or {}, None, None
-        for event in self._stream(payload, self._headers(req), cancel):
+        for event in self._stream(payload, self._headers(req), cancel, req.in_flight_wait_s):
             if isinstance(event, RunStarted):
                 plan_run = event.run_id
             if isinstance(event, Failure) and event.plan_signal:
@@ -429,7 +429,7 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
         moved = switched_route(route, down.plan_signal)
         yield Switched(moved)
         answered, served, tail = False, None, []
-        for event in self._stream(payload, self._headers(req, moved), cancel):
+        for event in self._stream(payload, self._headers(req, moved), cancel, req.in_flight_wait_s):
             if isinstance(event, RunStarted):
                 yield RunStarted(event.run_id, replaces=plan_run or event.run_id)
             elif isinstance(event, Failure):
@@ -450,11 +450,11 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
                 yield Delta("\n\n" + words)
         yield from tail
 
-    def _stream(self, payload: bytes, headers: dict, cancel):
+    def _stream(self, payload: bytes, headers: dict, cancel, wait_s=None):
         if cancel is not None and cancel.is_set():
             yield Failure("stopped", "cancelled")
             return
-        waited_until = self.clock() + IN_FLIGHT_WAIT_S
+        waited_until = self.clock() + (IN_FLIGHT_WAIT_S if wait_s is None else wait_s)
         while True:
             try:
                 response = self._post_completion(

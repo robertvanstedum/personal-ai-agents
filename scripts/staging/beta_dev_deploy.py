@@ -161,6 +161,8 @@ TARGETS = {
                                  "minimoi_portal/guild_ui/board", "minimoi_portal/guild_ui/stores.py", "utils/payment_scrub.py")),
     "supervisor": dict(container="minimoi-supervisor", repo="supervisor", tier=1, base="portal", wait=DEFAULT_WAIT,
                        rules=_app("services/supervisor/", "core/activity/", "core/supervision/", "core/canonical_json.py", "core/durable_files.py",
+                                  # the cube's pass (core/cube/passes.py) and what it loads
+                                  "core/cube/", "core/occurrences/", "core/caller_identity/", "core/jobs/", "core/owner_telegram.py",
                                   "core/mc_delegation_dispatcher/snapshot.py")),
 }
 WORKERS = tuple(t["container"] for t in TARGETS.values() if t.get("worker"))

@@ -957,6 +957,16 @@ def test_the_wait_is_bounded_and_then_it_says_another_turn_is_still_running(monk
     assert now["t"] >= 45 and len(runtime.posts) < 60                          # it waited about the limit, not forever and not in a hot loop
 
 
+def test_a_turn_can_ask_for_a_longer_wait_and_a_meeting_does():
+    runtime = _busy_then_free(80)                                              # 80 polls of 1.5 s: two minutes on another turn
+    b = _backend(runtime)
+    now = {"t": 0.0}
+    b.clock = lambda: now["t"]
+    b.sleep = lambda s: now.__setitem__("t", now["t"] + s)
+    out = list(b._stream(b'{"model":"m","messages":[]}', {}, None, 240))
+    assert len(runtime.posts) == 81 and not any(type(x).__name__ == "Failure" for x in out)
+
+
 def test_a_real_rate_limit_is_not_waited_out_and_the_owner_can_stop_the_wait(monkeypatch):
     monkeypatch.setattr("minimoi_portal.guild_ui.mc.openclaw.IN_FLIGHT_WAIT_S", 45)
     runtime = StreamRuntime()
@@ -1243,3 +1253,42 @@ def test_a_streamed_turn_looks_for_the_files_of_its_own_ledger_turn(streaming, m
     end = _events(_stream(client, token, note["request_id"], request_id="req-" + "f" * 20))[-1]
     assert end["t"] == "error" and "saved and checked: a.txt." in end["message"]
     assert len(asked) == 1 and asked[0][0] and asked[0][1] == 1               # the claim's own ledger id
+
+
+# ── the cube's turn record (INIT-2026-0038, slice 4): one row, whichever way the turn ends, on both endpoints ─────────
+
+@pytest.mark.parametrize("live,script,outcome,reply", [
+    (True, HAPPY, "answered", "Item **12** is in build."),
+    (True, HAPPY, "answered", "Item **12** is in build. The record changed."),
+    (False, None, "answered", "ok The record changed."),
+    (True, [nd({"t": "delta", "text": "half an"}), nd({"t": "finish", "reason": "length"})], "cut_off", "half an"),
+    (True, [nd({"t": "delta", "text": "half"}), nd({"t": "error", "class": "stopped"})], "stopped", None),
+    (True, [nd({"t": "delta", "text": "half"}), nd({"t": "error", "class": "deadline"})], "failed", None),
+    (False, None, "answered", "ok"),
+])
+def test_a_turn_is_kept_once_as_it_ended_with_the_reply_that_was_kept(streaming, monkeypatch, live, script, outcome, reply):
+    import minimoi_portal.guild_ui.api as api
+    from core.cube import turns
+    from core.occurrences.told import Told
+    kept, block = [], Told(object(), "mc", "what happened", [])
+    if reply and reply.endswith("changed."):
+        block.closing_note = lambda: " The record changed."      # added after the guard has seen the reply
+    monkeypatch.setattr(api, "_agent_state", lambda conv, owner_words=None: block)
+    monkeypatch.setattr(turns, "keep", lambda state, **turn: kept.append((state, turn)))
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    note = _keep(client, token, "hello")
+    if live:
+        streaming.extra["runtime"].script = script
+        turn_id = _events(_stream(client, token, note["request_id"]))[0]["turn_id"]
+    else:
+        streaming.extra["services"].mc_stream = False
+        turn_id = client.post(f"{API}/mc/turns", json={"note_request_id": note["request_id"], "record_mode": "on_record",
+                                                       "request_id": "rid-" + "f" * 20}, headers=write_headers(token)).get_json()["turn_id"]
+    _wait_idle()
+    assert len(kept) == 1 and kept[0][0] is block
+    turn = kept[0][1]
+    assert turns.filed(turn["chat"]())                          # the chat as it is saved, read again after the turn
+    assert (turn["turn_id"], turn["outcome"], turn["reply"]) == (turn_id, outcome, reply)
+    if reply is not None:                                       # the fingerprint is of the reply he can read
+        assert reply in [n["text"] for n in client.get(f"{API}/notes").get_json()["notes"]]

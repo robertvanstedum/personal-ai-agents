@@ -2,9 +2,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
+import os
+import tempfile
 import unittest
+from unittest import mock
 from uuid import uuid4
 
+from psycopg2.extras import RealDictCursor
+
+from core import stop
 from core.minimoi_actions.context import ActionContext, ActionContractError
 from core.minimoi_actions.grants import CapabilityRule, GrantDefinition, GrantStore, GrantExecution
 from core.minimoi_actions.receipts import EffectIntent, ReceiptStore
@@ -65,6 +71,33 @@ class ReceiptPostgresTests(PostgresFixture, unittest.TestCase):
         with self.assertRaisesRegex(ActionContractError, 'operation_reused|effect_not_covered'):
             self.prepare(replace(self.intent, request=ToolRequest('guest.reject', 1, b'{"id":"other"}')))
         self.assertEqual(self.read()['event_sequence'], 1)
+
+    def test_a_stop_bars_the_claim_and_the_dispatch_and_leaves_reconciling_open(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {stop.FILE: folder + '/stops.json'}):
+            path = os.environ[stop.FILE]
+            stop.create(path)
+            self.prepare()
+            stop.put(path, 'installation', '', 'owner')
+            with self.assertRaisesRegex(ActionContractError, 'stopped_installation'):
+                self.claim()
+            stop.lift(path, 'installation', '', 'owner')
+            lease = self.claim()
+            stop.put(path, 'work', self.intent.operation_id, 'owner')          # set between the claim and the send
+            with self.assertRaisesRegex(ActionContractError, 'stopped_work'), self.connect() as conn:
+                self.store.dispatch(conn, lease, authority=self.authority())
+            self.assertEqual(self.read()['state'], 'prepared')
+            stop.lift(path, 'work', self.intent.operation_id, 'owner')
+            with self.connect() as conn:
+                self.store.dispatch(conn, lease, authority=self.authority())
+            stop.put(path, 'installation', '', 'owner')
+            with self.connect() as conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+                pending = stop.standing(cur)
+            # This class empties the actions, not the delegated jobs: another class's job in this database is pending too.
+            self.assertEqual([x for x in pending['left'] if x.startswith('partner action ')],
+                             ['partner action ' + self.intent.operation_id])
+            self.assertIn(f"CANCELLATION PENDING for {len(pending['left'])}: ", pending['say'])
+            self.expire()
+            self.assertEqual(self.claim(mode='reconcile').mode, 'reconcile')
 
     def test_scope_isolation_and_expired_context(self):
         self.prepare()

@@ -199,6 +199,7 @@ class StreamContext:
     on_end: Callable | None = None
     paired_stream: bool = False
     mirror_warning: str | None = None
+    closing_note: Callable[[], str] | None = None
     on_start: Callable[[], None] = lambda: None      # called once at stream start, for the turn's timing line only
 
 
@@ -431,6 +432,9 @@ class StreamRun:
                                 keep_text = ctx.guard(keep_text)
                             except Exception:
                                 _log.exception("mc turn %s: the reply guard failed", ctx.turn_id)
+                            # Preserve the final-answer suffix and never turn the no-response marker into success.
+                            if ctx.closing_note and self._clean_finish and keep_text.strip() and not self.job:
+                                keep_text += ctx.closing_note()
                             answered, reply_note = self._keep(keep_text)      # kept now: a disconnect cannot lose it
                         else:
                             failure = Failure("no_run_status")

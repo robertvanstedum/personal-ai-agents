@@ -28,7 +28,8 @@
 #   mc_prod_db_migrate.sh version     prints this script's version; a copy older than P1-a has no `version` and prints
 #                                    its usage instead (it would ignore --host-runtime: never run that copy with it). A copy
 #                                    that doesn't print partnership-1 leaves out task fences; one that doesn't print
-#                                    connection-alerts-1 leaves out supervision 004. The
+#                                    connection-alerts-1 leaves out supervision 004; one that doesn't print cube-13
+#                                    leaves out the record's 002 to 013 (the Agent Cube). The
 #                                    script and the SQL reach /opt/minimoi only through an MC image release (mc-agent-v*,
 #                                    deploy-mc-agent.yml installs /opt/minimoi/scripts/ and /opt/minimoi/mc-migrations).
 #
@@ -90,6 +91,29 @@ MIGRATIONS=(
   # record both partners read. Both only add; both before the Mac's sync is told to send exchanges whole.
   core/supervision/sql/005_exchanges_whole.sql
   core/occurrences/sql/001_occurrences.sql
+  # Pillar 2 cube, slice 1: who wrote each occurrence, beside the record. Only adds; after 001, whose table it names.
+  core/occurrences/sql/002_callers.sql
+  # Slice 2: the server's own events. Widens two of 001's lists and adds two tables; after 001.
+  core/occurrences/sql/003_producers.sql
+  # Slices 2b and 5: what is owed, and the dated status. Only adds; after 003, whose expected_sources the status reads.
+  core/occurrences/sql/004_obligations_and_status.sql
+  # Slice 6: warnings and incidents. Only adds.
+  core/occurrences/sql/005_warnings.sql
+  # Slice 3: who opened which original. Only adds.
+  core/occurrences/sql/006_read_audit.sql
+  # Slice 4: one row for each partner turn. Only adds.
+  core/occurrences/sql/007_turn_records.sql
+  # Slice 2b at volume: an exchange found by its request. Adds one index; after 001, whose table it is on.
+  core/occurrences/sql/008_exchange_request.sql
+  # What the task service last answered about its unconfirmed effects. Only adds.
+  core/occurrences/sql/009_effect_readings.sql
+  # What was decided, judged and learned, on what, and what came of it. Only adds.
+  core/occurrences/sql/010_judgments.sql
+  # A kept turn's tool calls, guidance and cited references, without their words. Only adds.
+  core/occurrences/sql/011_turn_detail.sql
+  # Withdrawn access numbered and sealed, so a restored database can be told from the one it replaces. After 005 of the grants.
+  core/occurrences/sql/012_access_changes.sql
+  core/occurrences/sql/013_handoff_entries.sql
   # The partnership worker's: after everything else, 002 then 003 (DispatcherStore needs 002's columns).
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql
@@ -103,7 +127,7 @@ HOST_RUNTIME_MIGRATIONS=(
   # #778: connection alerts and the health mirror; needs 003's outbox, so it comes after it.
   core/supervision/sql/004_connection_alerts.sql
 )
-VERSION="mc-migrate partnership-1 connection-alerts-1 three-builders-1 occurrences-1"
+VERSION="mc-migrate partnership-1 connection-alerts-1 three-builders-1 occurrences-1 cube-13"
 if [[ "${1:-}" == version && $# -eq 1 ]]; then echo "$VERSION"; exit 0; fi
 HOST_RUNTIME=0
 case "${2:-}" in
@@ -167,6 +191,20 @@ verify_partnership() {  # container $1: every dispatcher 002 and 003 object is t
     "select count(*) from guild.mc_delegations") rows)"
 }
 
+verify_cube() {  # container $1: every step of the Agent Cube (occurrences 002 to 013) is there, or the run is refused
+  local c="$1" q
+  q="select (select count(*) from unnest(array['occurrence_callers', 'intake_held', 'expected_sources', 'obligations', 'status_passes',
+       'owner_notices', 'incidents', 'read_audit', 'turn_records', 'effect_readings', 'judgments', 'outcomes', 'turn_tool_calls',
+       'turn_cited', 'access_changes']) t where to_regclass('guild.' || t) is null) = 0
+     and to_regclass('guild.occurrences_exchange_request') is not null
+     and (select count(*) from pg_constraint where conrelid = to_regclass('guild.occurrences')
+          and pg_get_constraintdef(oid) like '%handoff%') = 2
+     and (select count(*) from pg_trigger where tgrelid = to_regclass('guild.occurrences')
+          and tgname in ('access_readers', 'access_remembered')) = 2"
+  [[ "$(docker exec "$c" psql -U postgres -d "$DB" -Atc "$q")" == "t" ]] || die "Agent Cube objects missing after apply"
+  log "Agent Cube: the record's steps 002 to 013 present"
+}
+
 verify_host_runtime() {  # container $1: after --host-runtime, every supervision 003 and 004 object is there, or the run is refused
   local c="$1" q
   q="select to_regclass('guild.supervision_decision_messages') is not null and to_regclass('guild.supervision_contacts') is not null
@@ -186,6 +224,7 @@ timed_apply() {  # container $1: apply_all, timed (the rehearsal's measure of 00
   apply_all "$1"
   log "the one transaction took $((SECONDS - start)) s"
   verify_partnership "$1"
+  verify_cube "$1"
   if [[ "$HOST_RUNTIME" == "1" ]]; then verify_host_runtime "$1"; fi
 }
 

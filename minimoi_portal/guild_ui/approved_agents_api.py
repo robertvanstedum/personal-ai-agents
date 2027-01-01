@@ -15,7 +15,7 @@ def change(agent, brief_only=False):
     from . import api
     refusal,body=api._write_body()
     if refusal is not None: return refusal
-    if agent not in ('mc','claude-code','codex') or (not brief_only and type(body.get('enabled')) is not bool):
+    if agent not in ('mc','claude-code','codex','grok-build') or (not brief_only and type(body.get('enabled')) is not bool):
         return json_error('invalid','Choose an agent and On or Off.',422)
     payload={} if brief_only else {'enabled':body['enabled']}
     if 'brief' in body: payload['brief']=body['brief']

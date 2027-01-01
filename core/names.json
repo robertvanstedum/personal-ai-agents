@@ -1,6 +1,6 @@
 {
   "caller_kinds": ["person", "agent", "program"],
-  "seats": ["owner", "mc", "cos", "claude-code", "codex", "grok", "apprentice", "ea", "merger"],
+  "seats": ["owner", "mc", "cos", "claude-code", "codex", "grok", "grok-build", "apprentice", "ea", "merger"],
   "principal": "robert",
   "environments": ["dev", "staging", "prod"],
   "installations": {

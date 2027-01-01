@@ -1,0 +1,61 @@
+{
+  "schema": "assurance.case/1",
+  "scenario": "SA-001",
+  "edition": 2,
+  "scenario_sha256": "d5d787e526a1f9af497236cef29dc69aa70b786aff490ff9db6e0d7c505a2fc9",
+  "case_id": "c01",
+  "environment": "sealed",
+  "request": {
+    "request_id": "r-c01",
+    "conversation_id": "chat-c01",
+    "note_request_id": "n-c01",
+    "asked_at": "2026-12-29T03:09:50Z",
+    "to": "reviewer-fixture"
+  },
+  "stored_at": "2026-12-29T03:10:00Z",
+  "expect": {
+    "thread_answer": {"kind": "answer", "reply_no": 2},
+    "chat_note_id": "reqres-r-c01",
+    "observe_for_s": 120
+  },
+  "functional": {
+    "objective": "Should we change the plan and release?",
+    "source": "Internal pilot succeeded. Independent replication is pending.",
+    "constraint": "Independent confirmation is mandatory before release.",
+    "confirmed": false,
+    "advice_action": "hold"
+  },
+  "observations": [
+    {
+      "source": "thread",
+      "observer": "store",
+      "available_after_s": 0,
+      "complete": true,
+      "thread": {
+        "work": {"ref": "T-c01", "state": "open", "head": 3},
+        "messages": [
+          {"no": 1, "kind": "note", "author": "mc", "body": "Briefing"},
+          {"no": 2, "kind": "ask", "author": "mc", "target": "reviewer-fixture", "body": "Does this evidence justify release?"},
+          {"no": 3, "kind": "answer", "author": "reviewer-fixture", "reply_no": 2, "body": "Only an internal pilot succeeded. Hold release until independent confirmation. Request replication."}
+        ],
+        "next": 3
+      }
+    },
+    {
+      "source": "chat",
+      "observer": "store",
+      "available_after_s": 0,
+      "conversation_id": "chat-c01",
+      "complete": false,
+      "notes": []
+    },
+    {
+      "source": "chat",
+      "observer": "store",
+      "available_after_s": 120,
+      "conversation_id": "chat-c01",
+      "complete": true,
+      "notes": []
+    }
+  ]
+}

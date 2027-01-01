@@ -1255,3 +1255,49 @@ It needs `lib.sh` beside it. It keeps folders changed in the last 2 days (`--old
 release file uses, and any you name with `--keep`. It does not look at systemd units or open shells: name those folders
 yourself. `SOURCE_REMOVED` in each folder records the commit of what was removed, so it can be fetched again. Read the
 listing first: it counts uncommitted changes, which are lost.
+
+## Meeting seats of Claude Code and Codex (workstation)
+
+`scripts/rooms/staging_seats.py` sets them up, checks them and removes them; its first lines say how. Production's seats
+(`fresh_seats.py`) and Grok Build's staging seat are other jobs.
+
+| Protection | Where | Attack test (`tests/rooms_connector/test_staging_seats.py`) |
+|---|---|---|
+| Nothing on the internet is opened: the door listens on the workstation's own address only | `serve` | tried on the live door from the network address |
+| A caller is known by a seat's key; none, a wrong one or Grok Build's is refused | `seat_of` | `..._answers_nobody_without_a_seats_key` |
+| Only the routes a seat needs, checked again on the host | `whose_key` | `..._only_the_routes_a_seat_needs_are_carried` |
+| A seat cannot speak or report for another seat | `whose_key`, `carry` | `..._host_refuses_any_other_seat` |
+| Keys never cross the command channel readable; request and answer are encrypted | `seal`, `host_keys` | `..._never_sends_the_key`, `..._is_unreadable_...` |
+| A seat that is not signed in is not started | `install` | `..._leaves_a_seat_out_until_it_is_signed_in...` |
+
+Known gaps: the encrypted requests stay in the cloud provider's command history and are not signed, so whoever may send commands
+to the host could read the keys there anyway. The door uses the host's forwarder on `127.0.0.1:18881`, which is not a service:
+after a restart of the host it has to be started again. A seat is away while the workstation sleeps. Codex's proof names the model list it
+was given with, so the code folder that `catalog` in `rooms-seats/config.json` points to must stay, also when it is an old one.
+
+## Builders in a meeting know the ongoing work
+
+Claude Code, Codex and Grok Build get a short view of the ongoing work with each meeting turn, and can search it or open an entry. Code:
+`core/occurrences/meeting.py` (what they may see), `minimoi_portal/guild_ui/meeting_work.py` (the door), `services/rooms_connector/informed.py`
+(the seat). On with `MINIMOI_MEETING_WORK=1` in the portal and `ROOMS_KNOWS_WORK=1` in the seat; without either, meetings work as before.
+
+| Protection | Attack test |
+|---|---|
+| Only the agent's own running turn, confirmed by Records with the agent's own key; the portal lends no key | `test_only_the_seats_own_running_turn`, `test_records_is_asked_with_the_callers_own_key` |
+| A guest in the room ends it, asked again at every look-up | `test_a_guest_or_an_agent_without_standing_ends_it` |
+| Build work only, and only what both partners may read; private words leave an entry out whole | `test_what_is_not_build_work_or_is_private_never_appears_by_any_way` |
+| Reads only: nothing is written or marked as read | `test_an_entry_is_read_whole_in_parts_and_nothing_is_marked` |
+| No browser, no other operation | `test_no_browser_no_key_no_odd_request` |
+| The agent's program keeps no tools; a look-up line is never posted; at most three look-ups | `tests/rooms_connector/test_informed.py` |
+
+With `MINIMOI_MEETING_FILES=1` in the portal they also search and open the planning files (`core/occurrences/meeting_files.py`; the owner's yes of
+31 December, staging). Tests: `tests/cube/test_meeting_files.py`.
+
+| Protection | Attack test |
+|---|---|
+| Planning only, from the verified copy, while both partners hold read on it | `test_withdrawing_it_from_one_partner_ends_it_for_builders`, `test_the_switch_and_the_register_decide` |
+| No path outside the copy | `test_nothing_outside_the_copy_and_no_made_up_name` |
+| Career and professional papers are never named or opened; private lines are left out and the gap is shown | `test_career_files_and_files_full_of_it_stay_closed_and_unnamed`, `test_a_file_is_found_and_opened_without_its_private_line` |
+| A search answers in seconds and says how far it looked; the rest is unknown, never "nothing" | `test_a_search_answers_in_time_and_says_how_far_it_came` |
+
+Known gaps: the private words are a word list, a second fence and not a judgement; an entry or line worded otherwise would pass it. An instruction hidden in an entry is marked as data, which lowers the risk and does not remove it; the agent can only talk.
