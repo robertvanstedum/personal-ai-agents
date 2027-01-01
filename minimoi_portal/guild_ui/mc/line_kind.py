@@ -92,7 +92,13 @@ def _assurance(text):
     return sa.active() and sa.parse(text) is not None
 
 
+def _model(text):
+    from core.model_routes import ask
+    return ask.claims(text, "mc")
+
+
 RECOGNISERS = {
+    "_owner_model_command": _model,
     "_owner_assurance_command": _assurance,
     "_owner_register_command": _register, "_owner_library_command": _library, "_owner_board_command": _board,
     "_owner_action_command": _action, "_owner_guest_command": _guest, "_owner_lesson_command": _lesson,

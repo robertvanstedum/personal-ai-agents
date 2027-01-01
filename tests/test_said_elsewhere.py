@@ -119,6 +119,9 @@ def test_a_new_chat_knows_the_meeting_and_the_other_chats_but_not_itself_or_a_te
     mc.chat("A test", ("uat words", OWNER), uat=True)
     out = mc.block(mc.chat("New", ("What happened with the Vault today?", OWNER)))
     assert {r["text"] for r in said(out)} == {"What now?", "No ticket covers the timeout.", "The search timed out", "Registered as item 175."}
+    assert "never to this chat" in out
+    assert next(r for r in said(out) if r["text"] == "The search timed out")["origin"] == "another chat"
+    assert all("origin" not in r for r in said(out) if "meeting" in r)
     assert out.startswith(T.ELSEWHERE)
 
 

@@ -7,11 +7,12 @@ so moving a task to another model is that one line. Tier (strong/mid/low, shown 
 conversation, from the next turn.
 
 A route is offered to an agent only when ``offered[agent]`` says ``available``, which means it was proved on that
-agent with real tools; anything else there is the reason it is not. A route that cannot serve stops the turn, with one
-exception Robert decided on 6 Nov 2026: a plan route may declare ``failover``, its own provider's API route. A turn moves
-to it automatically, and says so, only on a declared plan-unavailable signal (``PLAN_SIGNALS``) before the turn did
-anything. One level only: an API route never fails over, and nothing ever fails over onto Grok. The browser only ever
-names a ``route_id``, never a model, endpoint, header or credential.
+agent with real tools; anything else there is the reason it is not. A route that cannot serve hands the turn on, and says
+so, only on a declared unavailable signal (``PLAN_SIGNALS``) before the turn did anything
+(specs/partner-model-switch-and-fallback-2027-01-01.md): first to the lower models of the same provider and billing
+(``lower_routes``), then to the one route it declares as ``failover``, its own provider's API or Claude's API behind Grok.
+A declared target declares none of its own, and no other provider ever falls back onto Grok. The browser only ever names a
+``route_id``, never a model, endpoint, header or credential.
 """
 from __future__ import annotations
 
@@ -175,25 +176,78 @@ def snapshot(catalogue: dict, role_name: str, conv: dict | None = None) -> dict:
         raise RouteRefused("route_unavailable", f"This model route is not available{why}. Nothing was sent. "
                                                 "Choose another in the ••• menu, under Model.")
     return {"route_id": route["route_id"], "agent": agent, "role": role_name, "tier": route["tier"],
-            "provider": route["provider"], "model": route["model"], "reasoning_effort": route["reasoning_effort"],
+            "provider": route["provider"], "model": route["model"], "label": route.get("label") or route["model"],
+            "reasoning_effort": route["reasoning_effort"],
             "billing_mode": route["billing_mode"], "runtime": route["runtime"],
             "runtime_override": route.get("runtime_override", True),
             "session_history": route.get("session_history", "shared"), "catalogue_revision": catalogue["revision"],
-            "selection_revision": int(selection.get("revision") or 0), "failover": _failover_of(catalogue, route)}
+            "selection_revision": int(selection.get("revision") or 0),
+            "lower": [_target(r) for r in lower_routes(catalogue, route, agent)], "failover": _failover_of(catalogue, route)}
+
+
+def _target(route: dict) -> dict:
+    return {key: route[key] for key in ("route_id", "tier", "provider", "model", "label", "reasoning_effort", "billing_mode", "runtime")}
 
 
 def _failover_of(catalogue: dict, route: dict) -> dict | None:
     target = route_of(catalogue, route["failover"]) if route.get("failover") else None
-    if target is None:
+    return _target(target) if target is not None else None
+
+
+_TIER_ORDER = ("strong", "mid", "low")
+_FAMILY = re.compile(r"(?:plan|api|minimoi)-(openai|anthropic|xai)-")
+
+
+def family(route: dict | None) -> str | None:
+    """The model family a route serves: openai, anthropic or xai; None for a gateway role (its chain decides)."""
+    if not route:
         return None
-    return {key: target[key] for key in ("route_id", "tier", "provider", "model", "label", "reasoning_effort", "billing_mode", "runtime")}
+    if route.get("provider") in ("openai", "anthropic"):
+        return route["provider"]
+    match = _FAMILY.match(str(route.get("model") or "")) or _FAMILY.match(str(route.get("route_id") or ""))
+    return match.group(1) if match else None
 
 
-def switched_route(route: dict, signal: str) -> dict:
-    """The route a switched turn was sent on: the target, on the same turn's role and revisions. It has no failover of
-    its own, so a second switch cannot be read from it. The conversation's choice is not touched."""
-    return {**route, **route["failover"], "runtime_override": True, "session_history": "shared", "failover": None,
-            "switched_from": route["route_id"], "switch_signal": signal}
+def lower_routes(catalogue: dict, route: dict, agent: str) -> list[dict]:
+    """The models that stand in for this one, in order: the next lower tiers of the same provider, one each, that this host
+    offers this agent. Never another billing, so this step cannot turn a plan turn into a paid one. Empty for the deep
+    route (the owner asked for that depth) and for a gateway role. A target that keeps its own session is left out: the
+    conversation so far would be missing there."""
+    pair = (catalogue["roles"].get(conversation_role(agent)) or {}).get("depth_routes") or {}
+    effort = {pair.get("deep"), pair.get("light")} - {pair.get("quick"), None}
+    mine = family(route)
+    asked_deep = route["route_id"] == pair.get("deep") and pair.get("deep") != pair.get("quick")
+    if mine is None or asked_deep or route["tier"] not in _TIER_ORDER:
+        return []
+    out = []
+    for tier in _TIER_ORDER[_TIER_ORDER.index(route["tier"]) + 1:]:
+        found = next((r for r in catalogue["routes"] if r["tier"] == tier and family(r) == mine
+                      and r["billing_mode"] == route["billing_mode"] and r["offered"].get(agent) == AVAILABLE
+                      and r.get("runtime") == "openclaw" and r.get("runtime_override", True)
+                      and r.get("session_history", "shared") == "shared" and r["route_id"] not in effort), None)
+        if found is not None:
+            out.append(found)
+    return out
+
+
+def switched_route(route: dict, signal: str) -> dict | None:
+    """The route a turn moves to when ``route`` could not serve, on the same turn's role and revisions; None when nothing
+    stands behind it. ``signal`` is the latest attempt's. Call it again with what it returned for the step after: each step
+    is used once, so the chain ends. ``switched_from`` and ``switch_signal`` stay the first attempt's, ``passed`` names
+    every model that could not answer. The conversation's choice is not touched."""
+    lower = [] if signal == "signin_expired" else route.get("lower") or []     # the lower models use the same sign-in
+    target, rest, last = (lower[0], lower[1:], route.get("failover")) if lower else (route.get("failover"), [], None)
+    if not target:
+        return None
+    return {**route, **target, "runtime_override": True, "session_history": "shared", "lower": rest, "failover": last,
+            "switched_from": route.get("switched_from") or route["route_id"],
+            "switch_signal": route.get("switch_signal") or signal, "switch_step": "lower" if lower else "failover",
+            "passed": [*(route.get("passed") or []), {"route_id": route["route_id"], "label": plain_label(route)}]}
+
+
+def plain_label(route: dict) -> str:
+    """The route's name without its billing suffix, which is always said apart."""
+    return re.sub(r"\s*\((?:API|pay per use)\)\s*$", "", route.get("label") or route["model"])
 
 
 def billing_served(route: dict, served: dict | None) -> str:
@@ -210,9 +264,31 @@ def _provider_of(model_or_route: str) -> str | None:
     return PROVIDER_WORDS.get(match.group(1)) if match else None
 
 
+def _and(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _lower_words(route: dict, served: dict | None) -> str:
+    """The sentence for a turn a lower model of the same provider took."""
+    passed = [p["label"] for p in route["passed"]]
+    why = SIGNAL_WORDS.get(route.get("switch_signal"), "The plan could not serve")
+    who = PROVIDER_WORDS.get(family(route), "The provider")
+    why = why.replace("The plan", f"the {who} plan" if route["billing_mode"] == "subscription" else who, 1)
+    bill = "billed per use" if billing_served(route, served) == "metered_api" else "on the same plan"
+    if served and served.get("model") == route["model"]:
+        ran = f"ran on {plain_label(route)}, {bill}"
+    elif served:
+        ran = f"was sent to {plain_label(route)} and ran on {served.get('model')}, {bill}"
+    else:
+        ran = f"was sent to {plain_label(route)}, {bill}; the runtime's record of it was not read"
+    return f"[{_and(passed)} could not answer ({why}), so this turn {ran}. The next turn tries {passed[0]} again.]"
+
+
 def switch_words(route: dict, served: dict | None) -> str:
     """The plain sentence a switched turn's answer carries. It names the provider that could not serve and the one that
     answered, so the owner never has to guess which account ran out. The turn's evidence decides what it claims."""
+    if route.get("switch_step") == "lower":
+        return _lower_words(route, served)
     why = SIGNAL_WORDS.get(route.get("switch_signal"), "The plan could not serve")
     source = str(route.get("switched_from") or "")
     who = _provider_of(source)
@@ -222,6 +298,8 @@ def switch_words(route: dict, served: dict | None) -> str:
         why, again = why.replace("The plan", f"The {who} plan", 1), f"the {who} plan"
     else:
         again = "the plan"
+    if len(route.get("passed") or []) > 1:
+        why += f" ({_and([p['label'] for p in route['passed']])} could not answer)"
     if served and served.get("provider") == "minimoi-gateway":
         answered = _provider_of(served.get("model"))
         ran = (f"so this turn ran on the {answered + ' ' if answered else ''}API: {served.get('model')}, "
@@ -255,6 +333,8 @@ def served_receipt(route: dict | None, served: dict | None) -> dict | None:
         # A CLI runtime records itself as the provider ("claude-cli" for Anthropic's plan route).
         matches = served.get("provider") in (route["provider"], route.get("runtime")) and served.get("model") == route["model"]
     switched = {key: route[key] for key in ("switched_from", "switch_signal") if route.get(key)}
+    if len(route.get("passed") or []) > 1:
+        switched["passed"] = [p["route_id"] for p in route["passed"]]
     billing = billing_served(route, served)
     return {"route_id": route["route_id"], "role": route["role"], "tier": route["tier"], "provider": route["provider"],
             "model": route["model"], "reasoning_effort": route["reasoning_effort"], "billing_mode": billing,

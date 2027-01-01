@@ -97,8 +97,9 @@ def test_the_list_names_each_model_once_and_leaves_out_what_is_not_a_model_choic
 @BOTH
 def test_rows_say_billing_failover_and_why_not_and_never_a_price(cat, agent):
     rows = {r["id"]: r for r in model_options(cat, agent, None, {})}
-    assert rows[SOL]["detail"] == "Billing: Plan. If unavailable, falls back to GPT-6.1 Sol (API)."
-    assert rows[GROK]["detail"] == "Billing: API, rate not recorded. If unavailable, falls back to Claude Opus 5.5 (API)."
+    assert rows[SOL]["detail"] == "Billing: Plan. If unavailable, falls back to GPT-6 Luna (Plan), then GPT-6.1 Sol (API)."
+    assert rows[GROK]["detail"] == ("Billing: API, rate not recorded. If unavailable, falls back to Grok 4.6 (API), "
+                                    "then Grok 4.3 (API), then Claude Opus 5.5 (API).")
     opus = rows["plan-anthropic-strong"]
     assert not opus["available"] and opus["reason"] in opus["detail"] and opus["reason"]
     assert "$" not in json.dumps(list(rows.values()))

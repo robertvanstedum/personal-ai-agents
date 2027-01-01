@@ -8,6 +8,7 @@ import inspect
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -1508,3 +1509,21 @@ def test_a_withdrawn_name_never_stops_a_call(monkeypatch, tmp_path):
     store.set_voice_choice("robert", 0, name=("openai", "gone"), delivery="gone")
     answer = _begin(r, "openai", voice_revision=1)
     assert answer.status_code == 200 and r.mints[-1]["voice"] == CARD["openai"] and "voice_notices" not in answer.get_json()
+
+
+def test_a_spoken_switch_uses_the_menus_own_store_and_asks_no_model(ready, monkeypatch, tmp_path):
+    """Switch by asking, in voice: the owner's transcript item is his message (specs/partner-model-switch-and-fallback-2027-01-01.md)."""
+    from core.model_routes import CATALOGUE_VAR
+    from core.partner_settings import PartnerSettings
+    r, chosen = ready, []
+    template = Path(__file__).resolve().parents[3] / "scripts/operations/production_route_catalogue.json"
+    monkeypatch.setenv(CATALOGUE_VAR, str(template))
+    settings = PartnerSettings(tmp_path / "settings", "mc")
+    monkeypatch.setattr(api, "_route_agent", lambda services: "mc")
+    monkeypatch.setattr(api, "_partner_settings", lambda services: settings)
+    monkeypatch.setattr(r.convs, "set_route", lambda *a: chosen.append(a[3]), raising=False)
+    sid = start(r)["voice_session_id"]
+    said = call(r, sid, words="Switch to Grok four point six.").get_json()
+    assert said["ok"] is True and "Grok 4.6, paid per use" in said["spoken"] and chosen == ["api-xai-mid"] and r.turns == []
+    call(r, sid, call_id="call-2", words="He said switch to Grok four point six and I was surprised")
+    assert chosen == ["api-xai-mid"] and len(r.turns) == 1
