@@ -4,7 +4,9 @@
 What it keeps, pieces normally streamed straight to S3 (a changed volume may retry via bounded private temporary storage) with its SHA-256 taken on the way:
 
 * ``files/opt-minimoi-staging.tar.gz``: all of /opt/minimoi-staging (settings, operator records, Dev's own keys);
-* ``volumes/<name>.tar.gz``: every Docker volume, read-only, through a container with no network;
+* ``volumes/<name>.tar.gz``: every Docker volume, read-only, through a container with no network. One exception: the data
+  volume of a running required Postgres may change under every try. It then counts as covered, and is named in the status, only
+  when that server's dump of the same night was kept: a raw copy of a running database restores to nothing certain, the dump does;
 * ``databases/<container>.pg_dumpall.sql.gz``: a dump of each *required* Postgres container
   (``postgres-ai-agents``). Guild-lab and other disposable databases (``ms1-postgres``,
   ``*lab*``, ``*skeleton*``, ``native43*``) are skipped so a lab dump cannot fail the night
@@ -148,6 +150,19 @@ def required_postgres(name: str) -> bool:
     return not any(marker in n for marker in LAB_POSTGRES_MARKERS)
 
 
+def database_volumes() -> dict[str, str]:
+    """{volume piece: dump piece} for each running required Postgres. Empty when the host cannot say: then nothing is excused."""
+    out = {}
+    try:
+        for name in lines(["docker", "ps", "--format", "{{.Names}}"]):
+            if required_postgres(name):
+                for volume in lines(["docker", "inspect", "--format", '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}', name]):
+                    out[f"volumes/{volume.strip()}.tar.gz"] = f"databases/{name}.pg_dumpall.sql.gz"
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+    return out
+
+
 def pieces(with_images: bool, root: str = ROOT, include_lab_databases: bool = False, *, volume_failure=None) -> list[tuple[str, list[str], bool]]:
     """Plan backup pieces. Raise on missing archive coverage unless the job records that failure."""
     out = [("files/opt-minimoi-staging.tar.gz",
@@ -184,11 +199,11 @@ def pieces(with_images: bool, root: str = ROOT, include_lab_databases: bool = Fa
 
 
 def run(*, label: str, with_images: bool, jobs_root: str = JOBS_ROOT, prefix: str = BUCKET_PREFIX,
-        uploader=upload_command, plan=None, include_lab_databases: bool = False) -> int:
+        uploader=upload_command, plan=None, include_lab_databases: bool = False, covers=database_volumes) -> int:
     started = utc()
     dest = f"{prefix}/{started.strftime('%Y-%m-%dT%H%MZ')}-{label}"
     running = status.start_run(jobs_root, JOB, secrets.token_hex(12), started)
-    manifest, failed, database = [], [], {}
+    manifest, failed, database, changed, kept = [], [], {}, set(), set()
     print(f"staging backup to {dest}", flush=True)
     if plan is None:
         def plan(with_images, include_lab_databases=include_lab_databases):
@@ -214,13 +229,21 @@ def run(*, label: str, with_images: bool, jobs_root: str = JOBS_ROOT, prefix: st
                         raise
                     print(f"volume archive changed, retry {attempt}", flush=True)
             manifest.append(f"{digest}  {name}")
+            kept.add(name)
             if name.startswith("databases/") and required_postgres(name.split("/", 1)[1]):
                 # What a restore is checked against first: the status allows 40 characters, the manifest has the whole digest.
                 database = {"database_sha256_32": digest[:32], "database_bytes": str(sizes[-1])}
             print(f"kept {name} {digest[:16]}", flush=True)
         except Exception as exc:
             failed.append(name)
+            if isinstance(exc, ArchiveChanged) and name.startswith("volumes/"):
+                changed.add(name)
             print(f"FAILED {name}: {type(exc).__name__}: {exc}", flush=True)
+    dumps = covers() if changed else {}
+    covered = sorted(n for n in changed if dumps.get(n) in kept)
+    for name in covered:
+        failed.remove(name)
+        print(f"covered {name}: it changed under every try, and {dumps[name]} of this night was kept", flush=True)
     if manifest:
         try:
             stream(["printf", "%s\n", *manifest], f"{dest}/MANIFEST.sha256", uploader=uploader)
@@ -231,7 +254,7 @@ def run(*, label: str, with_images: bool, jobs_root: str = JOBS_ROOT, prefix: st
     night = dest.rsplit("/", 1)[1].lower()
     # The status contract allows plain words only (core.jobs.status: no slashes, short codes): names say ':' for '/'.
     named = ", ".join(n.replace("/", ":") for n in failed)
-    summary = (f"{len(manifest)} pieces kept, night {night}" if state == "ok"
+    summary = (f"{len(manifest)} pieces kept, night {night}" + (f", {len(covered)} live database volume covered by its dump" if covered else "") if state == "ok"
                else f"{len(failed)} of {len(todo) + (1 if manifest else 0)} pieces failed: {named}")[:status.SUMMARY_MAX]
     status.finish_run(jobs_root, JOB, running, state=state, now=utc(), exit_code=0 if state == "ok" else 1,
                       summary=summary, results={"night": night[:40], "kept": str(len(manifest)),
