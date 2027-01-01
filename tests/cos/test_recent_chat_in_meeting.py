@@ -189,7 +189,9 @@ def test_nothing_comes_into_a_private_or_test_chat(cos, chats, monkeypatch, tmp_
     chats.chat("Vault", "Find the kiln notes", "Timed out.")
     here = chats.history.create("Here", **{kind: True})["conversation_id"]
     brought = message(cos, chats, monkeypatch, here, 1)[0]
-    assert T.ELSEWHERE not in brought and "kiln" not in brought and "14:45" not in brought and said(brought) == []
+    # The daily catch-up can itself be timestamped 14:45. Check both meeting lines and the chat content.
+    assert T.ELSEWHERE not in brought and "kiln" not in brought and said(brought) == []
+    assert "Restate it, CoS" not in brought and "It timed out at 14:45" not in brought
 
 
 def test_nothing_comes_when_this_chat_cannot_be_read_or_the_turn_stands_in_no_chat(cos, chats, monkeypatch, tmp_path):
