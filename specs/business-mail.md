@@ -33,11 +33,12 @@ A turn that is stopped while Zoho answers gets none of the mail.
 |---|---|---|
 | `COS_BUSINESS_MAILBOX` | `cos-scheduler` | the address; empty means off |
 | `COS_BUSINESS_MAIL_KEY_FILE` | `cos-scheduler` | path of the key file |
-| `COS_BUSINESS_MAIL` | `cos-agent-a` | `1` offers her the tool |
+| `COS_BUSINESS_MAIL` | `cos-agent-a` | `1` offers her the tool. Set by the layer `docker-compose.partner-business-mail.yml`, so staging's agent keeps production's own settings |
 
 The owner makes the key with `scripts/connect_business_mail.sh`, which refuses a code that allows more than reading. He takes it back in his Zoho account at any time.
 
 ## Not built
 
+- Production: the deploy scripts do not know the layer yet.
 - Filing, moving and archiving on his request; writing a reply that goes after his yes. Each needs its own permission from him and its own part of this spec.
 - Pictures, and files that have no text.

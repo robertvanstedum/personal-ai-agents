@@ -1,0 +1,7 @@
+# Chief of Staff is offered the tool that reads the owner's business mailbox (specs/business-mail.md).
+# Opt-in, and a layer of its own so that staging's agent keeps exactly production's settings. The tool answers
+# "not connected" until cos-scheduler has COS_BUSINESS_MAILBOX and the key file. No deploy script puts this layer in yet.
+services:
+  cos-agent-a:
+    environment:
+      COS_BUSINESS_MAIL: "1"
