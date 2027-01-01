@@ -1211,6 +1211,12 @@ def attach(app, blueprint_name, services):
                                       if getattr(services.store, "folder", None) else None))
     thread = serve(listener, host=host, port=cfg["port"])
     app.extensions["mc_tools_listener"] = thread
+    # Prepare the same bounded search cache as CoS after startup. Lookups still check both grants.
+    try:
+        from core.shared_files.host_working import read_ahead
+        read_ahead(environ)
+    except Exception as exc:
+        _log.warning("mc tools: working files will load on first search (%s)", type(exc).__name__)
     _log.info("mc tools: listener on %s:%s (agents %s)", host, cfg["port"], ",".join(cfg["agents"]))
     if agent_worker_sha and environ.get("MINIMOI_MC_WORKER_PUBLIC") == "1":
         attach_worker_door(app, cfg["port"])

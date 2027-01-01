@@ -110,9 +110,11 @@ with psycopg2.connect(os.environ['MC_BINDING_TEST_DSN']) as conn:
         with mock.patch.dict(os.environ, {"DATABASE_URL": "postgresql://unused"}), \
                 mock.patch.object(wiring, "_connect", return_value=broken), \
                 mock.patch.object(wiring, "build_service", return_value=self.service), \
+                mock.patch("core.shared_files.host_working.read_ahead") as warm, \
                 mock.patch("services.mc_tools.listener.serve") as serve:
             self.assertIsNone(wiring.attach(app, "bp", NS(mc=None)))
         serve.assert_not_called()
+        warm.assert_not_called()
 
     def test_r2_turns_of_the_current_epoch_survive_its_own_start(self):
         with self.connect() as conn:
