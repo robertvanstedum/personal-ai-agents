@@ -87,6 +87,10 @@ def test_only_completed_answers_get_the_refresh(text, finish, expected):
 
 @pytest.mark.parametrize("text", [
     "What did the handoff say about migration 123 and what runs now?",
+    "What did handoff 7a80f5fd1 approve, and does that still stand?",
+    "What did the handoff for 7a80f5fd1 say and has anything changed?",
+    "What was decided in the handoff on 7a80f5fd1, and what should we do next?",
+    "What did the handoff say about migration 071 and was it corrected later?",
     "Historical handoff migration 123 and migration 124",
     "What does the handoff migration 123 say about current delivery?",
     "Historical question about the handoff",

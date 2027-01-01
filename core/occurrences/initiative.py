@@ -229,7 +229,8 @@ def historical_scope(question):
     if not isinstance(question, str) or not _handoff_key(question):
         return False
     if _KEY.search(question) or _LATEST.search(question) or re.search(
-            r"\b(?:now|today|current(?:ly)?|live status|latest deployment|since then|right now|real.time)\b", question, re.I):
+            r"\b(?:now|today|current(?:ly)?|live status|latest deployment|right now|real.time|"
+            r"still|changes?|changed|corrected|superseded|withdrawn|valid|stands?|since|later|next)\b", question, re.I):
         return False
     return bool(re.search(r"\b(?:historical|as of|at the time|at that point|back then|what did|what was)\b", question, re.I))
 
