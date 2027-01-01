@@ -542,7 +542,15 @@ class Store:
             self.ready()
         headers = dict(headers, Authorization="Bearer " + self.token)
         for attempt in (1, 2, 3):
-            status, answer, wait = self.send(url, headers, body)
+            try:
+                status, answer, wait = self.send(url, headers, body)
+            except StoreError as exc:
+                # A line that drops for a moment must not end a long first upload. Every call here may be sent twice:
+                # a listing, or a file written whole over the same path.
+                if exc.why != "unreachable" or attempt == 3 or url.endswith("files/delete_v2"):
+                    raise
+                self.sleep(5 * attempt)
+                continue
             if status == 429 and attempt < 3:                      # the store asks for a pause
                 try:
                     pause = float(wait or 2)

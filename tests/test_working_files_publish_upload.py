@@ -572,3 +572,20 @@ def test_a_paper_named_exactly_may_hold_a_word_but_a_key_file_never_goes(desk):
     for bad in ("*token*", "a/b.md", "token.json", "deploy.pem", "prod.env", ""):
         with pytest.raises(wfp.Refused):
             wfp.load_manifest(desk["write"](names_ok=[bad]))
+
+
+def test_a_line_that_drops_for_a_moment_does_not_end_the_upload(desk, monkeypatch):
+    real, drops = desk["fake"].send, [2]
+
+    def send(url, headers, body):
+        if url.endswith("files/upload") and drops[0]:
+            drops[0] -= 1
+            raise wfp.StoreError("reach the store", "unreachable")
+        return real(url, headers, body)
+    monkeypatch.setattr(desk["fake"], "send", send)
+    assert desk["run"]()["copied"] == 2
+    drops[0] = 99
+    (desk["approved"] / "notes.md").write_text("again\n")
+    with pytest.raises(wfp.StoreError):
+        desk["run"]()
+    assert drops[0] == 96                                         # three tries, then it says so
