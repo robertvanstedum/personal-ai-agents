@@ -719,6 +719,7 @@ async function streamTurn(res, body, correlation, echo, started, claim, routeHea
     let emitted = 0;
     let runId = null;
     let streamed = "";
+    let recordedAnswer = null;  // the finished answer, when the stream showed something else
     let finish = null;          // held, with what follows it, until the stream ends, so the run's answer line can go first
     const after = [];
     steps = stepWatch(body, send);
@@ -741,10 +742,11 @@ async function streamTurn(res, body, correlation, echo, started, claim, routeHea
           if (event.t === "error") {
             const { detail, appendOnly, ...line } = event;
             failed = detail;
-            // Only this one error, and only when OpenClaw's record of this exact run ended normally ("stop") with the very
-            // text already streamed. Anything less keeps the failure.
+            // Only this one error, and only when OpenClaw's record of this exact run ended normally ("stop"). That recorded text
+            // is the answer, also when it differs from what was streamed (issue 1066). Anything less keeps the failure.
             const whole = appendOnly && !finish && streamed.trim() ? await answerOf(body, runId) : null;
-            if (whole && !why && streamed.trimEnd().endsWith(whole.trim())) {
+            if (whole && whole.trim() && !why) {
+              if (!streamed.trimEnd().endsWith(whole.trim())) recordedAnswer = whole.trim();
               finish = { t: "finish", reason: "stop" };
               recovered = true;
               break read;
@@ -771,8 +773,9 @@ async function streamTurn(res, body, correlation, echo, started, claim, routeHea
     steps.stop();
     if (finish && !why && outcome !== "upstream") {
       // Only when the streamed text holds more than the answer (narration between tool steps) and ends with it exactly.
-      const answer = await answerOf(body, runId);
-      if (answer && answer.trim() !== streamed.trim() && streamed.trimEnd().endsWith(answer.trim())) send({ t: "answer", text: answer.trim() });
+      const answer = recordedAnswer === null ? await answerOf(body, runId) : null;
+      if (recordedAnswer !== null) send({ t: "answer", text: recordedAnswer, whole: true });
+      else if (answer && answer.trim() !== streamed.trim() && streamed.trimEnd().endsWith(answer.trim())) send({ t: "answer", text: answer.trim() });
     }
     flush();
     if (why) { send({ t: "error", class: why }); outcome = why; }

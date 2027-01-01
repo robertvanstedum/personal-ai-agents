@@ -23,7 +23,8 @@ _log = logging.getLogger("action_waiting")
 # module needs no import of the MC tools package.
 INVITE_REASON = "Invited by Robert through Master Craftsman"
 APPS = {"portuguese": "Meu Português", "german": "Mein Deutsch"}
-AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok", "mc": "Master Craftsman"}
+AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok", "mc": "Master Craftsman",
+               "cos": "Chief of Staff"}
 FILE_STORES = {"pending": "pending.json", "resets": "reset_requests.json"}
 STORES = ("guild", "pending", "resets", "decisions")
 

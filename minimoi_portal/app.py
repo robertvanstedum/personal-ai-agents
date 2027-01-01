@@ -3268,6 +3268,8 @@ def health():
 def main():
     port = _cfg.PORT
     debug = os.environ.get("FLASK_DEBUG", "false").lower() == "true"
+    from minimoi_portal import mail_watch as _mail_watch
+    _mail_watch.attach(app, _notices.current(), _cfg.COS_BACKEND)      # tells the owner when a partner's mailbox is not read
     _notices.start()                 # the one sweep thread; nothing when the notices service is off
     _push.start()                    # the phone push thread (#787); nothing when MINIMOI_PUSH is off
     from minimoi_portal.guild_ui import escalations as _escalations

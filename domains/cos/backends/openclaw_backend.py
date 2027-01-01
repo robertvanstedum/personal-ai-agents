@@ -48,7 +48,10 @@ def answer_text(streamed: str, answer: str | None) -> str:
 # OpenClaw's stream check refuses a finished reply whose final text no longer starts with what it streamed. A line that is
 # only a [name](file:///path) link or a MEDIA: line is taken out of the final text as an attachment, so a complete answer
 # ending with one arrives whole and is then followed by this error (seen on MC, 24 Dec 2026; the same runtime serves CoS).
+# The final text can also differ in other ways (issue 1066), so the runtime's own record decides, not the streamed words.
 _APPEND_ONLY = "Assistant output cannot be represented as an append-only response stream."
+_BROKE_OFF = ("The answer broke off before it was finished, and no complete version of it was recorded. Your message is kept in "
+              "this chat. Something may already have been done, so check that before you ask again.")
 _LOG_WORD = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
 
@@ -444,13 +447,18 @@ class OpenClawBackend:
 
     def _require_recorded_answer(self, result) -> None:
         """After OpenClaw's append-only error: the reply stands, as ended normally, only when the plugin reported this exact
-        run's final step (it reports only a step that ended with "stop") and the stream already ended with those words.
-        Otherwise the turn fails as before."""
+        run's final step (it reports only a step that ended with "stop"). That finished text is the answer, also when it
+        differs from what was streamed (issue 1066). Without such a report the turn fails and says so in plain words."""
         choice = result["choices"][0]
-        answer = self._run_answer(result.get("id"))
-        if not answer or not answer.strip() or not choice["message"]["content"].rstrip().endswith(answer.strip()):
-            raise AgentRuntimeError("COS Agent A returned an invalid response.")
-        log.warning("CoS run %s: the answer was complete and recorded; the runtime's closing error is set aside", result.get("id"))
+        answer = (self._run_answer(result.get("id"), must=True) or "").strip()
+        if not answer:
+            log.warning("CoS run %s: no finished answer was recorded", result.get("id"))
+            raise AgentRuntimeError(_BROKE_OFF)
+        same = choice["message"]["content"].rstrip().endswith(answer)
+        if not same:
+            choice["message"]["content"] = answer
+        log.warning("CoS run %s: the answer was complete and recorded (%s as streamed); the runtime's closing error is set aside",
+                    result.get("id"), "the same" if same else "not the same")
         choice["finish_reason"] = "stop"
 
     def healthy(self) -> bool:
@@ -532,10 +540,10 @@ class OpenClawBackend:
             }
         return reply
 
-    def _run_answer(self, run_id) -> str | None:
-        """The run's final step, as the plugin reported it at the run's end. Its report lands just before the run's end
-        receipt, which can be just after the stream closes: on a host that records end receipts, wait for either, at most
-        2 s. A host without them never waits and keeps the streamed text."""
+    def _run_answer(self, run_id, must: bool = False) -> str | None:
+        """The run's final step, as the plugin reported it at the run's end, which can be just after the stream closes. On a
+        host where runs report, or when the reply depends on it (``must``), wait for it or for the run's end receipt, at
+        most 2 s. Where nothing has ever reported, never wait and keep the streamed text."""
         if self._binder is None or not isinstance(run_id, str):
             return None
         deadline = time.monotonic() + 2.0
@@ -544,7 +552,7 @@ class OpenClawBackend:
                 answer, ended, receipts = self._binder.run_report(run_id)
             except Exception:
                 return None
-            if answer or ended or not receipts or time.monotonic() > deadline:
+            if answer or ended or not (receipts or must) or time.monotonic() > deadline:
                 return answer
             time.sleep(0.1)
 

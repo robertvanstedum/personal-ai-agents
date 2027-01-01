@@ -403,7 +403,7 @@ const TURN = {agentId: 'cos-agent-a', sessionKey: SESSION, runId: RUN, toolCallI
 test('with depth proof off, a review is refused its program and every other tool, may list, view and draft, and an ordinary turn is untouched', t => {
   for (const proof of [undefined, '0', '']) {                              // not set is the case of production
     const {hooks, tools, native, ask} = registered(t, {proof}), review = reviewOf('cos-agent-a');
-    assert.deepEqual([Object.keys(hooks).sort(), tools.length], [['before_tool_call', 'model_call_ended'], 1]);
+    assert.deepEqual([Object.keys(hooks).sort(), tools.length], [['agent_end', 'before_tool_call', 'model_call_ended'], 1]);
     for (const action of ['list', 'view', 'draft']) {
       assert.equal(ask({toolName: 'skill_workshop', params: {action, name: 'x'}}, review), undefined);
       for (const agentId of ['cos-meeting', 'cos-closed']) assert.match(ask({toolName: 'skill_workshop', params: {action}}, reviewOf(agentId)).blockReason, /not available in this meeting/);
@@ -451,15 +451,17 @@ test("the start of a review's program is not put in the record of shell calls, e
   assert.deepEqual(fetchImpl.calls.map(c => [c.url.endsWith('/native'), c.body.target]), [[true, 'ls'], [true, PRIVATE]]);
 });
 
-test('hooks that read conversation content are registered only where the host grants that access', () => {
+test('the only hook that reads conversation content on every host is the one for the finished answer, and the settings grant it', () => {
   const source = readFileSync(new URL('../../docker/cos-agent-a/plugins/cos-bound/index.mjs', import.meta.url), 'utf8');
   const start = source.indexOf("if (process.env.MINIMOI_DEPTH_PROOF === '1') {"), end = source.indexOf("} else api.on('before_tool_call', reviewFirst(toolsHook, refused));");
   assert.ok(start > 0 && end > start);
   const hooks = text => [...text.matchAll(/api\.on\('([a-z_]+)'/g)].map(m => m[1]).sort();
-  // Outside the granted branch: only hooks that carry no conversation text.
-  assert.deepEqual(hooks(source.slice(0, start) + source.slice(end)), ['before_tool_call', 'model_call_ended']);
-  // agent_end (the run proof and the run answer) only inside it; apply-config.sh grants access exactly there.
-  assert.deepEqual(hooks(source.slice(start, end)), ['agent_end', 'agent_end', 'before_tool_call', 'model_call_started']);
+  // Issue 1066: without it production recorded no answer at all, so a reply the runtime ended badly could not be saved.
+  assert.deepEqual(hooks(source.slice(0, start) + source.slice(end)), ['agent_end', 'before_tool_call', 'model_call_ended']);
+  assert.match(source.slice(end), /api\.on\('agent_end', answerHook\(/);
+  assert.deepEqual(hooks(source.slice(start, end)), ['agent_end', 'before_tool_call', 'model_call_started']);          // the run proof
+  const settings = JSON.parse(readFileSync(new URL('../../docker/cos-agent-a/openclaw.json', import.meta.url), 'utf8')).plugins.entries;
+  assert.deepEqual(Object.keys(settings).filter(id => settings[id].hooks?.allowConversationAccess), ['cos-bound']);
 });
 
 // Dev, 11 Nov: CoS saved her narration between tool steps ("I'll review it first.") as part of her answer.
@@ -634,4 +636,10 @@ test('INIT-0036 tutor calls need the owner seat, explicit enablement and exact q
   }
   const sent = trial.fetchImpl.calls.filter(c => c.url.endsWith('/tools/cos_tutor'));
   assert.deepEqual(sent.map(c => c.body), [{arguments:{operation:'open',language:'german',reference:{installation:'test',environment:'dev',domain:'german',kind:'exc',platform_id:'example'}}},{arguments:save},{arguments:word}]);
+});
+
+test('with the settings of production, the finished answer of an ordinary turn is reported, and a review reports nothing', t => {
+  const {hooks} = registered(t, {proof: undefined}), step = {role: 'assistant', stopReason: 'stop', content: [{type: 'text', text: 'The answer.'}]};
+  for (const end of hooks.agent_end) { end({success: true, messages: [step]}, TURN); end({success: true, messages: [step]}, reviewOf('cos-agent-a')); }
+  assert.deepEqual(globalThis.fetch.calls.filter(c => c.url.endsWith('/answer')).map(c => c.body), [{text: 'The answer.'}]);
 });

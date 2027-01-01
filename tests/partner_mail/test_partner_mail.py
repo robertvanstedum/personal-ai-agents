@@ -177,9 +177,20 @@ def test_a_failing_look_waits_longer_and_says_so_without_words(desk):
     intake().look()
     reader, box.down = B.Reader(intake(), "t"), True
     assert [reader.once() for _ in range(5)] == [240.0, 480.0, 900.0, 900.0, 900.0]
-    assert json.loads(state.read_text())["problem"] == "OSError"
+    assert json.loads(state.read_text())["problem"] == "not_reached"
+    assert {k: reader.status()[k] for k in ("on", "problem", "gave_up")} == {"on": True, "problem": "not_reached", "gave_up": 0}
     box.down = False
     assert reader.once() == B.EVERY_S and json.loads(state.read_text())["problem"] == ""
+    assert reader.status()["problem"] == "" and reader.status()["for_s"] < 5
+
+
+def test_a_missing_or_empty_password_and_a_refused_sign_in_are_told_apart(tmp_path):
+    (tmp_path / "empty").write_text(" \n")
+    for name in ("none", "empty"):
+        with pytest.raises(B.NoPassword) as no:
+            B.gmail("p@example.net", str(tmp_path / name))()
+        assert B.problem_of(no.value) == "no_password"
+    assert B.problem_of(B.imaplib.IMAP4.error("x")) == "sign_in_refused" and B.problem_of(TimeoutError()) == "not_reached"
 
 
 def test_nothing_runs_until_everything_is_set(tmp_path):

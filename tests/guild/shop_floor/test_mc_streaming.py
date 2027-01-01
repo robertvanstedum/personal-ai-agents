@@ -1190,6 +1190,19 @@ def test_a_tool_using_turn_shows_its_narration_live_and_keeps_only_the_answer(st
     assert done["status"] == "answered" and done["reply_note"]["text"] == "Item **12** is in build."
 
 
+def test_the_finished_answer_of_record_is_kept_when_the_stream_broke_with_other_words(streaming):
+    """Issue 1066: the relay marks it ``whole``. Without the mark, text the page did not see is never kept."""
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    for mark, kept in (({"whole": True}, "The finished answer."), ({}, "The finished ans")):
+        note = _keep(client, token, f"What is in build? {len(mark)}")
+        streaming.extra["runtime"].script = [nd({"t": "delta", "text": "The finished ans"}),
+                                             nd({"t": "answer", "text": "The finished answer.", **mark}), nd({"t": "finish", "reason": "stop"})]
+        done = _events(_stream(client, token, note["request_id"], request_id="req-" + str(len(mark)) * 20))[-1]
+        assert done["status"] == "answered" and done["reply_note"]["text"] == kept
+        _wait_idle()
+
+
 def test_a_streamed_reply_that_asks_for_a_yes_with_no_card_is_kept_with_the_platform_line(streaming, monkeypatch):
     """Typed chat streams, and keeps its own reply: the card check has to run there too."""
     from domains.cos.claim_truth import CARD_NOTICE

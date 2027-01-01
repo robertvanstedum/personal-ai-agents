@@ -105,6 +105,8 @@ def answer(item) -> str:
     if for_information(item):
         return f"nothing to do; say \"dismiss {item['code']}\" here to clear it"
     if kind == "agent_ask":                          # the session is named in the headline
+        if facts.get("agent") in ("mc", "cos"):      # the partners have a chat, not a session
+            return f"as its words say, or \"dismiss {item['code']}\" here"
         return f"in {agent_name(facts.get('agent'))}'s own session, or \"dismiss {item['code']}\" here"
     return "in MiniMoi"
 

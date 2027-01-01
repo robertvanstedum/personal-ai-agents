@@ -19,6 +19,7 @@ The owner forwards an email to Chief of Staff or Master Craftsman; it becomes hi
 | `core/partner_mail/mailbox.py` | one mailbox: what is new, each message once, how the last look went |
 | `domains/cos/mail_in.py` | puts it in Chief of Staff's chat, in her process |
 | `minimoi_portal/guild_ui/mc_mail_in.py` | puts it in Master Craftsman's chat, in the portal |
+| `minimoi_portal/mail_watch.py` | tells the owner when a mailbox is not read, or a mail was given up |
 
 From the held line on, nothing is new: the senders of `in-flight-notes.md`, sections 17 and 18, send it with the partner's usual context, tools and record.
 
@@ -38,6 +39,10 @@ The lines above a known forwarding mark are the owner's note. It is quoted insid
 - The first look starts behind what is already there. If the mailbox is renumbered, it does so again.
 - Each message has a key made from the mailbox and its number there. The chat, the note, the documents and the place in line are found again by that key, so a stop at any point repeats nothing.
 - A partner whose line is full gets it later, and that counts as no try. After five failed tries a message is left and counted.
+
+## When a mailbox is not read
+
+After 30 minutes without a successful look the owner gets one "waiting for you" notice: no password saved, sign-in refused, or no answer, and what to do. It is settled by itself when the mailbox is read again. A notice he dismissed does not come back for the same trouble. A mail given up after five tries is told too. The notices carry no address and no word of any mail. They need the action-waiting service; while that is off, only the log says it.
 
 ## Access
 

@@ -38,6 +38,10 @@ _log = logging.getLogger("partner_mail")
 _NAMESPACE = uuid.UUID("5d0b0a56-6b0e-4b6f-9a53-0f4f8f0f9580")
 
 
+class NoPassword(OSError):
+    """No password is saved for this mailbox."""
+
+
 class NotNow(Exception):
     """The partner's side cannot take a message at the moment: the rest waits for the next look, no try is counted."""
 
@@ -163,10 +167,15 @@ class Intake:
         """Keep what went wrong, without the server's words: they may name the account."""
         try:
             state = self._state()
-            state.update(problem="sign_in_refused" if isinstance(exc, imaplib.IMAP4.error) else type(exc).__name__, problem_at=_now())
+            state.update(problem=problem_of(exc), problem_at=_now())
             self._write(state)
         except (OSError, ValueError):
             pass
+
+
+def problem_of(exc) -> str:
+    return ("no_password" if isinstance(exc, NoPassword) else "sign_in_refused" if isinstance(exc, imaplib.IMAP4.error)
+            else "not_reached")
 
 
 def _now() -> str:
@@ -176,9 +185,12 @@ def _now() -> str:
 def gmail(mailbox: str, password_file: str):
     """A function that signs in to this Gmail account over TLS. Google shows app passwords in groups of four; spaces go."""
     def connect():
-        password = "".join(Path(password_file).read_text("utf-8").split())
+        try:
+            password = "".join(Path(password_file).read_text("utf-8").split())
+        except FileNotFoundError:
+            password = ""
         if not password:
-            raise OSError("the password file is empty")
+            raise NoPassword("no password is saved")
         box = imaplib.IMAP4_SSL(HOST, ssl_context=ssl.create_default_context(), timeout=30)
         try:
             box.login(mailbox, password)
@@ -193,17 +205,28 @@ class Reader(threading.Thread):
     def __init__(self, intake: Intake, name: str):
         super().__init__(name=name, daemon=True)
         self.intake, self._over, self.failures = intake, threading.Event(), 0
+        self._read_at, self._problem = time.monotonic(), ""
 
     def once(self) -> float:
         """One look; how long to wait before the next."""
         try:
             self.intake.look()
-            self.failures = 0
+            self.failures, self._problem, self._read_at = 0, "", time.monotonic()
         except Exception as exc:
             self.failures += 1
+            self._problem = problem_of(exc)
             self.intake.failed(exc)
             _log.warning("mail: a look failed (%s), %s in a row", type(exc).__name__, self.failures)
         return min(SLOW_S, EVERY_S * 2 ** min(self.failures, 4))
+
+    def status(self) -> dict:
+        """What the owner may be told: how long ago the mailbox was last read (or this started), why not, and how many mails
+        were given up. No address and no word of any mail."""
+        try:
+            gave_up = int(self.intake._state().get("gave_up") or 0)
+        except (OSError, ValueError):
+            gave_up = 0
+        return {"on": True, "problem": self._problem, "for_s": int(time.monotonic() - self._read_at), "gave_up": gave_up}
 
     def run(self):
         while not self._over.wait(self.once()):
