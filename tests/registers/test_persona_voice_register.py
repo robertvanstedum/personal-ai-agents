@@ -1,6 +1,5 @@
 """The register matches the pinned files, and a pinned card without a change note fails."""
 import importlib.util
-import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,9 +29,7 @@ def test_pinned_partner_cards_have_change_notes_and_the_settled_voices():
 
 
 def test_a_pinned_card_without_a_change_note_fails_the_page(tmp_path, monkeypatch):
-    voice = ROOT / "domains/cos/voice"
-    release = json.loads((voice / "pin.json").read_text())["release"]
-    note = voice / "releases" / release / "CHANGES.md"
+    note = ROOT / "domains/cos/voice/releases/0.1.7/CHANGES.md"
     text = note.read_text(encoding="utf-8")
     note.write_text("", encoding="utf-8")
     try:

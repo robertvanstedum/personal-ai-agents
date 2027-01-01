@@ -11,7 +11,7 @@ import pytest
 
 from core.mc_tools import cards, policy
 from scripts.mc_persona import pin_release
-from tests.mc_persona.test_container_persona import CONTAINER_WORKSPACE, RELEASES, REPO, lay_out, pinned_release, sha
+from tests.mc_persona.test_container_persona import CONTAINER_WORKSPACE, RELEASES, REPO, lay_out, sha
 
 NEW, OLD = RELEASES / "0.1.38", RELEASES / "0.1.36"
 CARD = "skills/mc-workshop/SKILL.md"
@@ -77,7 +77,7 @@ def tree(tmp_path):
     for name in {f for f, _ in pin_release.NAMED} | {pin_release.RUNTIME, *pin_release.CATALOGUES}:
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO / name, tmp_path / name)
-    for v in sorted({"0.1.36", "0.1.38", pinned_release()}):
+    for v in ("0.1.36", "0.1.38"):
         shutil.copytree(RELEASES / v, tmp_path / pin_release.PERSONA / "releases" / v)
     move(tmp_path, "0.1.36")
     return tmp_path
