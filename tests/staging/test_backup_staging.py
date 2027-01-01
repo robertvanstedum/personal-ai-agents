@@ -171,10 +171,11 @@ def test_missing_portal_cannot_report_green_with_missing_volumes(monkeypatch):
 
 
 def test_only_clean_volume_retry_reaches_manifest(tmp_path):
-    """A transient tar exit must not bless a partial object or retry any other producer."""
+    """A transient tar exit must not bless a partial object or retry any other producer. A volume gets a second turn."""
     for name, code, failures, total, success in (
         ("volumes/v", 1, 1, 2, True), ("volumes/v", 1, 2, 3, True),
-        ("volumes/v", 1, 3, 3, False), ("volumes/v", 2, 1, 1, False),
+        ("volumes/v", 1, 3, 4, True), ("volumes/v", 1, 6, 6, False),
+        ("volumes/v", 2, 1, 2, True), ("volumes/v", 2, 2, 2, False),
         ("databases/sql", 1, 1, 1, False), ("files/data", 1, 1, 1, False),
     ):
         root = tmp_path / f"{name}-{code}-{failures}"
@@ -191,6 +192,17 @@ def test_only_clean_volume_retry_reaches_manifest(tmp_path):
         if success:
             assert manifests[0].read_text().strip() == hashlib.sha256(b"complete").hexdigest() + "  " + name
             assert (manifests[0].parent / name).read_bytes() == b"complete"
+
+
+def test_a_failed_volume_has_its_second_turn_after_everything_else(tmp_path, capsys):
+    """Staging, 1 January 2027: one busy moment of the runtime that writes a volume failed the whole night."""
+    flag = tmp_path / "quiet"
+    busy = ["sh", "-c", '[ -e "$1" ] || exit 2; printf state', "test", str(flag)]
+    plan = [("volumes/state", busy, False), ("volumes/other", ["printf", "other"], False), ("meta/last", ["sh", "-c", f'touch "{flag}"; printf x'], False)]
+    assert backup.run(label="t", with_images=False, jobs_root=str(tmp_path / "jobs"), prefix="s3://b/test",
+                      uploader=file_uploader(tmp_path), plan=lambda _: plan) == 0
+    said = [line.split()[:3] for line in capsys.readouterr().out.splitlines()]
+    assert said.index(["later", "again", "volumes/state:"]) < [s[:2] for s in said].index(["kept", "meta/last"]) < [s[:2] for s in said].index(["kept", "volumes/state"])
 
 
 def test_volume_capture_only_publishes_a_clean_retry(tmp_path, monkeypatch):
