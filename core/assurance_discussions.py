@@ -2,9 +2,8 @@
 
 Automatic UAT trial chats stay marked and stay out of the Vault. A marked chat
 is an assurance discussion only when its title carries SA39-LIVE or SA39-D1.
-Staging may admit those marked discussions. Production keeps the UAT door
-closed, so production trial chats are ordinary unmarked chats and already
-export. A marked chat on production still stays out.
+Staging may admit those marked discussions. Production test chats are marked
+as tests and stay out of the Vault, the shared record, and recall.
 """
 from __future__ import annotations
 
@@ -28,7 +27,7 @@ def admit_marked_chat(*, marked, title, staging: bool) -> bool:
 
 
 def vault_chat_allowed(*, marked, title, instance=None, environment=None) -> bool:
-    """Admit unmarked chats, and marked staging discussions. Production marked chats stay out."""
+    """Admit unmarked chats, and marked staging discussions. Production test chats stay out."""
     if marked in (None, False):
         return True
     staging = instance == STAGING_MC_INSTANCE or environment == STAGING_COS_ENVIRONMENT

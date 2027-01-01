@@ -121,7 +121,7 @@ def admit(state_dir, body):
     directory = Path(state_dir)
     directory.mkdir(parents=True, exist_ok=True)
     inbox_dir(state_dir).mkdir(parents=True, exist_ok=True)
-    handle = store.acquire_lock(str(directory / "_inbox_lock"))
+    handle = store.acquire_lock(str(directory / "_inbox_lock"), wait=True)
     try:
         path = item_path(state_dir, request_id)
         existing = read_doc(path)

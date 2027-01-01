@@ -23,12 +23,14 @@ class History:
     def turns_path(self, cid: str) -> Path:
         return self.root / "turns" / f"{cid}.jsonl"
 
-    def conversation(self, *turns, private=False, environment=None, scope="personal", cid=None, omit_private=False) -> str:
+    def conversation(self, *turns, private=False, environment=None, scope="personal", cid=None, omit_private=False, uat=None) -> str:
         cid = cid or "cosc-" + secrets.token_hex(12)
         meta = {"schema": "minimoi.cos.conversation/1", "conversation_id": cid, "title": "TITLE-SECRET", "private": private,
                 "created_at": AT, "read_only": False, "data_scope": scope, "environment": environment or self.environment}
         if omit_private:
             del meta["private"]
+        if uat is not None:
+            meta["uat"] = uat
         self.meta_path(cid).write_text(json.dumps(meta, sort_keys=True))
         self.seq[cid] = 0
         for user, reply in turns:

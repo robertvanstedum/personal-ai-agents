@@ -65,7 +65,7 @@ def payload_digest(request_id, origin):
 
 
 def _lock(state_dir):
-    return store.acquire_lock(str(live_dir(state_dir) / "_lock"))
+    return store.acquire_lock(str(live_dir(state_dir) / "_lock"), wait=True)
 
 
 def load_item(state_dir, request_id):

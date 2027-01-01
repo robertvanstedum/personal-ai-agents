@@ -287,10 +287,10 @@ def main():
         raise RuntimeError("missing dedicated credentials")
     if kind == "staging" and not Path("/run/uat_token").is_file():
         raise RuntimeError("missing dedicated credentials")
-    if kind == "production" and not Path("/run/assurance_owner").is_file():
+    if kind == "production" and not Path("/run/assurance_token").is_file():
         raise RuntimeError("missing dedicated credentials")
-    if kind == "production" and Path("/run/uat_token").is_file():
-        raise RuntimeError("production refuses the staging test identity")
+    if kind == "production" and (Path("/run/uat_token").is_file() or Path("/run/assurance_owner").is_file()):
+        raise RuntimeError("production refuses the staging test identity and any owner identity file")
     os.umask(0o077)
     state = Path("/var/lib/assurance")
     lane = Standing(state, Trial, GatewayJudge())

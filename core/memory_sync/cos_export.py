@@ -21,9 +21,10 @@ on the host for its state and the age encryption, so a direct read adds no privi
 
 **What is sent (owner decision D-G1, 11 Nov):** every owner CoS conversation of this environment EXCEPT private ones, fail closed
 (``select``). A conversation travels only when its metadata reads as the CoS conversation schema, names its own id, says ``"private":
-false`` exactly, and names this environment and the ``personal`` data scope. Counted, never sent:
+false`` exactly, is not marked as a test chat, and names this environment and the ``personal`` data scope. Counted, never sent:
 
   ``private``            ``private`` is anything but ``false`` (true, null, absent, a string): privacy not proven is private
+  ``uat``                ``uat`` is anything but absent or ``false``: a marked test chat stays out of the Vault
   ``other_environment``  another environment's conversation (a copied folder)
   ``other_scope``        a data scope other than ``personal``
   ``unreadable``         metadata or journal that cannot be read or parsed, or is not UTF-8 (privacy cannot be determined: not sent)
@@ -32,8 +33,8 @@ false`` exactly, and names this environment and the ``personal`` data scope. Cou
   ``bad_name``           a file in ``conversations/`` that is not ``<conversation id>.json``
 
 The last four make the export ``partial`` (exit 1): the run goes on with what was read, and nothing pending is retired for a conversation
-this run could not read. Private, other-environment and other-scope conversations are deliberate exclusions, not partial: a pending name
-that turned private leaves the pending set on a complete export (``gone_from_export``), so it is never re-sent.
+this run could not read. Private, marked test, other-environment and other-scope conversations are deliberate exclusions, not partial: a
+pending name that turned private or marked leaves the pending set on a complete export (``gone_from_export``), so it is never re-sent.
 
 Each capture still waits for the owner's approval on the Mac (the ``minimoi-cos`` source, ``moi approve-source minimoi-cos``), exactly
 like MC's. What leaves the host in plain text is conversation ids, hashes, sizes, counts and fixed codes: never a title or a turn.
@@ -62,9 +63,9 @@ EXPORT_DOC = X.EXPORT_DOC
 DEFAULT_HISTORY = "/opt/minimoi/cos/conversations/history"
 MAX_CONVERSATIONS = 20000
 TURN_SCHEMA = "minimoi.cos.turn/1"
-COUNTS = ("exported", "private", "other_environment", "other_scope", "unreadable", "unstable", "too_large", "bad_name")
+COUNTS = ("exported", "private", "uat", "other_environment", "other_scope", "unreadable", "unstable", "too_large", "bad_name")
 PARTIAL_COUNTS = ("unreadable", "unstable", "too_large", "bad_name")
-EXTRA_COUNTS = ("private", "other_environment", "other_scope", "unreadable", "unstable", "too_large")
+EXTRA_COUNTS = ("private", "uat", "other_environment", "other_scope", "unreadable", "unstable", "too_large")
 
 
 def _extra(ec: dict) -> dict:
@@ -143,6 +144,8 @@ def _one(root: Path, cid: str, environment: str) -> bytes:
         raise _Skip("unreadable")                           # privacy cannot be determined: fail closed
     if meta.get("private") is not False:
         raise _Skip("private")
+    if meta.get("uat") not in (None, False):
+        raise _Skip("uat")
     if meta.get("environment") != environment:
         raise _Skip("other_environment")
     if meta.get("data_scope") != "personal":

@@ -42,9 +42,10 @@ MAX_FILE_BYTES = MB.MAX_FILE_BYTES                                  # == core/me
 
 def meta_ok(meta, environment: str, conversation_id: str) -> bool:
     """The conversation may travel: its own schema and id, ``private`` exactly ``false`` (absent, null or anything else is private),
-    this environment and the personal data scope."""
+    not marked as a test chat, this environment and the personal data scope."""
     return isinstance(meta, dict) and meta.get("schema") == CONVERSATION_SCHEMA and meta.get("conversation_id") == conversation_id \
-        and meta.get("private") is False and meta.get("environment") == environment and meta.get("data_scope") == "personal"
+        and meta.get("private") is False and meta.get("uat") in (None, False) \
+        and meta.get("environment") == environment and meta.get("data_scope") == "personal"
 
 
 def doc_ok(doc, instance: str, conversation_id: str) -> bool:

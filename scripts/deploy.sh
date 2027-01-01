@@ -82,6 +82,13 @@ if [[ -f "$WORKING_FILES_LAYER" ]]; then
   COMPOSE+=(-f "$WORKING_FILES_LAYER")
 fi
 
+# Service Assurance's production layer: same rule. On the host only once switched on; dropping it would take the worker
+# and the partner command sockets away. The worker image is built here because the overlay never pulls it.
+ASSURANCE_LAYER=/opt/minimoi/docker-compose.assurance.prod.yml
+if [[ -f "$ASSURANCE_LAYER" ]]; then
+  COMPOSE+=(-f "$ASSURANCE_LAYER")
+fi
+
 # MINIMOI_PARTNERSHIP_CARD_REF for this release; an exported value beats .env. EXACT=1: this release recreates the portal, so
 # the commit must be this tag's. EXACT=0: the portal isn't recreated, so any good commit lets the layer render; with none,
 # nothing is exported and the render below stops the release. Reads no other setting from the portal.
@@ -140,6 +147,15 @@ aws ecr get-login-password --region ${REGION} | \
 
 echo "=== Pulling image set: ${MINIMOI_IMAGE_TAG} ==="
 "${COMPOSE[@]}" pull
+
+if [[ -f "$ASSURANCE_LAYER" ]]; then
+  echo "=== Building assurance worker image: ${MINIMOI_IMAGE_TAG} ==="
+  [[ -f /opt/minimoi/docker/Dockerfile.assurance ]] || { echo "missing assurance worker Dockerfile. Nothing was changed." >&2; exit 1; }
+  docker build \
+    -f /opt/minimoi/docker/Dockerfile.assurance \
+    -t "${ECR}/minimoi/assurance:${MINIMOI_IMAGE_TAG}" \
+    /opt/minimoi
+fi
 
 echo "=== Restarting containers ==="
 "${COMPOSE[@]}" up -d --remove-orphans

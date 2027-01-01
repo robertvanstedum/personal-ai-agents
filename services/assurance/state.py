@@ -20,11 +20,12 @@ def _lock_path(directory):
     return Path(directory) / "run.lock"
 
 
-def acquire_lock(directory):
+def acquire_lock(directory, wait=False):
     Path(directory).mkdir(parents=True, exist_ok=True)
     handle = open(_lock_path(directory), "a+b")
+    flags = fcntl.LOCK_EX if wait else (fcntl.LOCK_EX | fcntl.LOCK_NB)
     try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(handle.fileno(), flags)
     except BlockingIOError as exc:
         handle.close()
         raise WriterBusy("writer_busy", "another process holds this run") from exc

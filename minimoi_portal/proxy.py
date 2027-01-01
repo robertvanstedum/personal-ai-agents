@@ -308,10 +308,12 @@ def proxy_to(backend_url: str, path: str, portal_prefix: str,
     fwd_headers = _forward_headers(user, strip_header_prefixes)
     body = request.get_data()
     if (verified_cos_voice_write is True and portal_prefix == "/app/cos" and
-            request.method not in ("GET", "HEAD", "OPTIONS") and user and user.get("tier") == "owner"):
-        assertion = _cos_owner_assertion(user, "/" + path.lstrip("/"), body)
-        if assertion:                       # without a key nothing is added and CoS refuses the write (fails closed)
-            fwd_headers[_COS_OWNER_HEADER] = assertion
+            request.method not in ("GET", "HEAD", "OPTIONS") and user):
+        from minimoi_portal import assurance_signin
+        if assurance_signin.cos_write_may_be_signed(user, path, request.method):
+            assertion = _cos_owner_assertion(user, "/" + path.lstrip("/"), body)
+            if assertion:                       # without a key nothing is added and CoS refuses the write (fails closed)
+                fwd_headers[_COS_OWNER_HEADER] = assertion
 
     try:
         resp = requests.request(
@@ -537,10 +539,10 @@ def _cos_owner_assertion(user, backend_path, body):
         logging.getLogger(__name__).warning("CoS owner write sent unsigned: PORTAL_COS_OWNER_KEY_FILE/ENV not usable; "
                                             "CoS will refuse it")
         return None
-    from minimoi_portal import uat_signin
+    from minimoi_portal import assurance_signin
     return PA.sign(key, audience="cos-owner", subject=f"owner:{owner}", method=request.method,
                    target=PA.canonical_target(backend_path, request.query_string), body=body, env=env,
-                   uat=uat_signin.is_uat(user))       # the staging UAT session: CoS marks the chats it creates
+                   uat=assurance_signin.marks_test_chat(user))  # staging UAT or production worker: CoS marks the chats
 
 
 def _route_timeout(portal_prefix: str, path: str, method: str):

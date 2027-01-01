@@ -62,14 +62,12 @@ class LiveTrial(Transport):
                 if not re.fullmatch(r"c-[0-9a-f]{12}", cid):
                     raise ValueError("bad MC id")
             else:
-                title = ("uat-" + key + " SA39-LIVE") if self.kind == "staging" else ("SA39-LIVE " + key)
+                title = "uat-" + key + " SA39-LIVE"
                 conv = self.call(COS, "/history/conversations", {"title": title})
                 cid = conv["conversation_id"]
                 marked = conv.get("uat") is True
-                if self.kind == "staging" and not marked:
+                if not marked:
                     raise ValueError("CoS not marked")
-                if self.kind == "production" and marked:
-                    raise ValueError("production refuses a marked trial chat")
                 if not re.fullmatch(r"cosc-[0-9a-f]{12,32}", cid):
                     raise ValueError("CoS not marked")
         else:

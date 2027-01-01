@@ -1,4 +1,4 @@
-"""SA39 MiniMoi API binding. Staging uses the marked UAT session. Production uses a host identity file."""
+"""SA39 MiniMoi API binding. Staging uses the marked UAT session. Production uses the restricted worker door."""
 import os, requests, uuid, time, re, json
 from html.parser import HTMLParser
 from pathlib import Path
@@ -12,17 +12,6 @@ class Meta(HTMLParser):
     def handle_starttag(self,tag,attrs):
         d=dict(attrs)
         if tag=='meta' and d.get('name')=='minimoi-csrf-token':self.token=d.get('content')
-
-def _owner_file(path):
-    raw=Path(path).read_text()
-    data=json.loads(raw)
-    if not isinstance(data, dict):
-        raise RuntimeError('missing production identity')
-    username=str(data.get('username') or '').strip()
-    password=str(data.get('password') or '')
-    if not username or not password:
-        raise RuntimeError('missing production identity')
-    return username, password
 
 class Transport:
     """One bounded run with two conversations. Sign-in material stays in process."""
@@ -41,13 +30,14 @@ class Transport:
             auth=self.session.post(self.base+'/uat/sign-in',headers={'X-MiniMoi-UAT-Token':secret},data='',timeout=20,allow_redirects=False)
             if auth.status_code!=200 or auth.json().get('uat') is not True:raise RuntimeError('staging sign-in refused '+str(auth.status_code))
         else:
-            if Path("/run/uat_token").is_file():
-                raise RuntimeError('production refuses the staging test identity')
-            username, password=_owner_file("/run/assurance_owner")
-            self.session.get(self.base+'/login', timeout=20, allow_redirects=False)
-            auth=self.session.post(self.base+'/login', data={'username': username, 'password': password}, timeout=20, allow_redirects=False)
-            username=password=None
-            if auth.status_code not in (200, 302) or not self.session.cookies:
+            if Path("/run/uat_token").is_file() or Path("/run/assurance_owner").is_file():
+                raise RuntimeError('production refuses the staging test identity and any owner identity file')
+            secret=Path("/run/assurance_token").read_text().strip()
+            if not secret:raise RuntimeError('missing production worker identity')
+            auth=self.session.post(self.base+'/assurance/sign-in',headers={'X-MiniMoi-Assurance-Token':secret},data='',timeout=20,allow_redirects=False)
+            secret=None
+            body=auth.json() if auth.headers.get('content-type','').startswith('application/json') else {}
+            if auth.status_code!=200 or body.get('uat') is not True or body.get('tier')!='assurance':
                 raise RuntimeError('production sign-in refused '+str(auth.status_code))
         self.csrf={}
         self.csrf[MC]=self.call(MC,'/session')['csrf_token']
@@ -97,14 +87,12 @@ class Trial(Transport):
                 # MC public() omits the flag. New chats inherit the verified staging session.
                 if not re.fullmatch('c-[0-9a-f]{12}',cid):raise ValueError('bad MC id')
             else:
-                title=('uat-'+key+' SA39-D1') if self.kind=='staging' else ('SA39-D1 '+key)
+                title='uat-'+key+' SA39-D1'
                 conv=self.call(COS,'/history/conversations',{'title': title})
                 cid=conv['conversation_id']
                 marked = conv.get('uat') is True
-                if self.kind=='staging' and not marked:
+                if not marked:
                     raise ValueError('CoS not marked')
-                if self.kind=='production' and marked:
-                    raise ValueError('production refuses a marked trial chat')
                 if not re.fullmatch('cosc-[0-9a-f]{12,32}',cid):raise ValueError('CoS not marked')
             self.ids[role]=cid
         cid=self.ids[role]

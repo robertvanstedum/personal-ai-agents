@@ -86,7 +86,8 @@ def test_an_mc_batch_is_not_a_cos_batch(tmp_path, h):
 
 @pytest.mark.parametrize("change", [
     {"private": True}, {"private": None}, {"private": "false"}, {"private": 0}, "omit_private", {"environment": "dev"},
-    {"data_scope": "work"}, {"conversation_id": "cosc-ffffffffffffffffffffffff"}, {"schema": "something/1"}])
+    {"data_scope": "work"}, {"conversation_id": "cosc-ffffffffffffffffffffffff"}, {"schema": "something/1"},
+    {"uat": True}, {"uat": "yes"}])
 def test_a_placed_file_whose_packed_metadata_may_not_travel_is_not_an_export(tmp_path, h, change):
     cid = h.conversation(("PRIVATE-SECRET words", "PRIVATE-SECRET reply"))
     meta = json.loads(h.meta_path(cid).read_text())

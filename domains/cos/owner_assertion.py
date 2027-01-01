@@ -90,12 +90,16 @@ def verified_owner_write(environ=None, *, max_body=MAX_BODY):
 
 
 def verified_uat(environ=None, *, max_body=MAX_BODY) -> bool:
-    """True when THIS request is an owner write the portal signed for its staging UAT session (the ``uat`` claim, which
-    only minimoi_portal/uat_signin.py's door leads to), and this CoS is the staging standby itself. A conversation
-    created by such a request is marked ``uat`` and never reaches Vault search. A header, a body field or an unsigned
-    request can never say so, and outside staging the claim is ignored."""
+    """True when THIS request is a write the portal signed with the ``uat`` claim. Staging accepts that claim only
+    from the UAT door on the standby host. Production accepts it only from the restricted assurance worker door.
+    A conversation created by such a request is marked ``uat`` and never reaches Vault search. A header, a body
+    field or an unsigned request can never say so."""
     env = os.environ if environ is None else environ
-    if (env.get("MINIMOI_ENV") or "").strip() != "staging" or (env.get("MINIMOI_ROLE") or "").strip() != "standby":
+    env_name = (env.get("MINIMOI_ENV") or "").strip()
+    role = (env.get("MINIMOI_ROLE") or "").strip()
+    staging = env_name == "staging" and role == "standby"
+    production = env_name in {"prod", "production"} and role == "production"
+    if not (staging or production):
         return False
     return verified_subject(environ, max_body=max_body) is not None and request.environ.get(_UAT_CACHE) is True
 

@@ -1,6 +1,7 @@
 # Optional production layer for INIT-0039. Add only after approval of the reviewed diff.
 # Default production compose stays unchanged until this overlay is loaded.
-# The staging UAT door stays closed. This file does not configure UAT sign-in.
+# The staging UAT door stays closed. This file does not configure UAT sign-in
+# and does not give the worker an owner login.
 services:
   assurance:
     image: 332704997792.dkr.ecr.us-east-1.amazonaws.com/minimoi/assurance:${MINIMOI_IMAGE_TAG:?set MINIMOI_IMAGE_TAG}
@@ -14,7 +15,7 @@ services:
       MINIMOI_MODEL_GATEWAY_URL: http://model-gateway:4000/v1
     env_file: ${MINIMOI_ROOT:-/opt/minimoi}/config/assurance.env
     volumes:
-      - ${MINIMOI_ROOT:-/opt/minimoi}/config/assurance-owner:/run/assurance_owner:ro
+      - ${MINIMOI_ROOT:-/opt/minimoi}/config/assurance-signin-token:/run/assurance_token:ro
       - assurance-records:/var/lib/assurance
       - assurance-mc:/run/sa-mc
       - assurance-cos:/run/sa-cos
@@ -28,6 +29,7 @@ services:
       MINIMOI_ENV: prod
       MINIMOI_ROLE: production
       BASE_URL: https://minimoi.ai
+      MINIMOI_ASSURANCE_SIGNIN_SHA256: ${MINIMOI_ASSURANCE_SIGNIN_SHA256:?}
       MINIMOI_ASSURANCE_OWNER: ${ASSURANCE_MC_OWNER:?}
       MINIMOI_ASSURANCE_SOCKET: /run/sa-mc/owner.sock
     volumes:
