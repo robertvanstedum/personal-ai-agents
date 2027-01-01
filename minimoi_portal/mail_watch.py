@@ -13,9 +13,9 @@ MAIL_STATUS = "/internal/cos/v1/mail-status"
 AFTER_S = 1800.0                     # a short outage at Google is not worth a message
 NAMES = {"cos": "Chief of Staff", "mc": "Master Craftsman"}
 _log = logging.getLogger("partner_mail")
-_SAVE = "Save its mail password again on the Mac: scripts/set_partner_mail_password.sh {agent}"
-WORDS = {
-    "no_password": "No mail password is saved for {name}'s mailbox, so mail you forward there is not read. " + _SAVE,
+_SAVE = "Save the mail password on the Mac: scripts/set_partner_mail_password.sh {agent}"
+WORDS = {                                  # must pass the notices' secret filter unchanged: "password is ..." does not
+    "no_password": "{name}'s mailbox cannot be opened because it has no mail password here, so mail you forward there is not read. " + _SAVE,
     "sign_in_refused": "Google refuses the sign-in to {name}'s mailbox, so mail you forward there is not read. " + _SAVE,
     "not_reached": "{name}'s mailbox has not answered for over 30 minutes, so mail you forward there is not read. "
                    "It keeps trying by itself, and nothing is lost: the mail waits in the mailbox.",
