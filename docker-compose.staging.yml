@@ -87,8 +87,6 @@ services:
     pull_policy: never
     ports:
       - "127.0.0.1:18790:18789"
-    environment:
-      - COS_BUSINESS_MAIL=${COS_BUSINESS_MAIL:-0}
     # Staging's own mounted folders under data/, pinned for CoS like the ones in docker-compose.prod.yml.
     volumes:
       - ${MINIMOI_ROOT:?}/data/cos-turns:/minimoi/data/cos-turns
@@ -251,7 +249,7 @@ services:
       - COS_QUEUE_SEND=${COS_QUEUE_SEND:-0}
       # Email the owner forwards to Chief of Staff, as for Master Craftsman above. Her password file is hers alone.
       # Chief of Staff reads the owner's business mailbox (specs/business-mail.md). Off while it is empty. The key is a file
-      # that only this container mounts; her runtime needs COS_BUSINESS_MAIL=1 as well.
+      # that only this container mounts; her runtime needs the layer docker-compose.partner-business-mail.yml as well.
       - COS_BUSINESS_MAILBOX=${COS_BUSINESS_MAILBOX:-}
       - COS_BUSINESS_MAIL_KEY_FILE=${COS_BUSINESS_MAIL_KEY_FILE:-}
       - COS_MAILBOX=${COS_MAILBOX:-}

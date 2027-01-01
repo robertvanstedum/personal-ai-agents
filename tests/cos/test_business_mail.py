@@ -239,3 +239,9 @@ def test_her_runtime_offers_it_only_when_named(tmp_path, value, on):
     env = {k: v for k, v in os.environ.items() if k != "COS_BUSINESS_MAIL"}
     subprocess.run(["sh", "-euc", f'dest="{config}"\n{step}'], check=True, env={**env, **({"COS_BUSINESS_MAIL": value} if value else {})})
     assert json.loads(config.read_text())["plugins"]["entries"]["cos-bound"]["config"].get("businessMailEnabled") is on
+
+
+def test_the_layer_switches_on_her_tool_and_nothing_else():
+    import yaml
+    layer = yaml.safe_load((ROOT / "docker-compose.partner-business-mail.yml").read_text())
+    assert layer == {"services": {"cos-agent-a": {"environment": {"COS_BUSINESS_MAIL": "1"}}}}
