@@ -21,7 +21,7 @@ from services.assurance.application import run_cross_chat_control, run_portal_jo
 from services.assurance.app_inbox import admit as admit_app
 from services.assurance.app_inbox import load_item
 from services.assurance.errors import IsolationError
-from services.assurance.portal_host import portal_available
+from tests.assurance.portal_host import portal_available
 from services.assurance.worker import Worker
 
 ASK = "Ask Codex for a second opinion: should we change the plan and release?"
@@ -161,6 +161,20 @@ class PortalApplicationTest(unittest.TestCase):
                 except WorkerUnavailable:
                     worker.request_stop()
                 thread.join(5.0)
+
+
+class Packaging(unittest.TestCase):
+    def test_worker_without_checkout_refuses_scripted_portal(self):
+        from unittest.mock import patch
+        from services.assurance.application import _disposable_portal, IsolationError
+        with patch.object(Path, 'is_file', return_value=False), self.assertRaises(IsolationError):
+            _disposable_portal(None)
+
+    def test_worker_without_checkout_refuses_scripted_ledger(self):
+        from unittest.mock import patch
+        from services.assurance.application import submit_second_opinion, IsolationError
+        with patch.object(Path, 'is_file', return_value=False), self.assertRaises(IsolationError):
+            submit_second_opinion(None, 'fixture')
 
 
 if __name__ == "__main__":

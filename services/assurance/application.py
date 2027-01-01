@@ -6,7 +6,6 @@ No claim of rendered UI. Scripted answers are not MC or CoS judgment.
 """
 
 import os
-import secrets
 from pathlib import Path
 
 from .errors import IsolationError, RejectedInput
@@ -39,74 +38,30 @@ def prove_isolation(root):
     return path
 
 
-def _hex_id(prefix, n):
-    return prefix + secrets.token_hex(n)
+def _ledger_fixture():
+    """Only a checkout with the SA-001 fixture can exercise the Guild ledger."""
+    fixture = Path(__file__).resolve().parents[2] / "tests" / "assurance" / "ledger_host.py"
+    if not fixture.is_file():
+        raise IsolationError("isolation_unproven", "isolated ledger requires the test checkout")
+    from tests.assurance import ledger_host
+    if Path(ledger_host.__file__).resolve() != fixture:
+        raise IsolationError("isolation_unproven", "unexpected ledger fixture")
+    return ledger_host
 
 
 def submit_second_opinion(root, text, profile="isolated_ledger", conversation_id=None):
-    if profile not in APPROVED_PROFILES:
-        raise RejectedInput("unknown_profile", "operator must choose an approved target profile")
-    if isinstance(text, str) and (text.startswith("http://") or text.startswith("https://") or text.startswith("/")):
-        raise RejectedInput("client_authority_refused", "caller-provided URLs and paths are not a profile")
-    prove_isolation(root)
-    try:
-        from core import agent_requests as ar
-    except ImportError as exc:
-        raise IsolationError("isolation_unproven", "application ledger is not importable") from exc
-    rid = _hex_id("r-", 12)
-    cid = conversation_id or _hex_id("c-", 8)
-    doc, created = ar.create_request(
-        str(root),
-        request_id=rid,
-        frm="mc",
-        to="codex",
-        action=text,
-        conversation_id=cid,
-        origin="owner_message_via_mc",
-    )
-    return {
-        "evidence_kind": "isolated_application_scripted",
-        "application_revision": getattr(ar, "__file__", None),
-        "request_id": rid,
-        "conversation_id": cid,
-        "created": created,
-        "stage": doc.get("stage") if isinstance(doc, dict) else None,
-        "profile": profile,
-        "ui_claimed": False,
-        "partner_claimed": False,
-    }
+    """Submit a scripted request only through the checkout's isolated SA-001 fixture."""
+    return _ledger_fixture().submit_second_opinion(root, text, profile, conversation_id)
 
 
 def scripted_return(root, request_id, body, session_ref="thread-assurance"):
-    prove_isolation(root)
-    from core import agent_requests as ar
-
-    event, created = ar.result(str(root), request_id, "codex", body, session_ref=session_ref)
-    return {"event": event, "created": created, "evidence_kind": "isolated_application_scripted"}
+    """Simulate a return only through the isolated ledger fixture."""
+    return _ledger_fixture().scripted_return(root, request_id, body, session_ref)
 
 
 def observe(root, request_id):
-    prove_isolation(root)
-    from core import agent_requests as ar
-
-    doc = ar.load(str(root), request_id)
-    if doc is None:
-        raise RejectedInput("unknown_request", "application ledger has no such request")
-    events = doc.get("events") or []
-    results = [e for e in events if e.get("kind") == "result"]
-    return {
-        "evidence_kind": "isolated_application_scripted",
-        "request_id": request_id,
-        "conversation_id": (doc.get("request") or {}).get("conversation_id"),
-        "action": (doc.get("request") or {}).get("action"),
-        "to": (doc.get("request") or {}).get("to"),
-        "stage": doc.get("stage"),
-        "event_kinds": [e.get("kind") for e in events],
-        "result_count": len(results),
-        "result_text": results[0].get("text") if results else None,
-        "result_actor": results[0].get("actor") if results else None,
-        "ui_claimed": False,
-    }
+    """Read the scripted result from the isolated fixture only."""
+    return _ledger_fixture().observe(root, request_id)
 
 
 def _advice_action_from_observed(text):
@@ -234,6 +189,17 @@ def _portal_notes_for(sync_out, conversation_id, result_text):
     return notes, floor
 
 
+def _disposable_portal(root):
+    """SA-001 runs only with the local test harness. The standing image has no disposable Guild queue."""
+    fixture = Path(__file__).resolve().parents[2] / "tests" / "assurance" / "portal_host.py"
+    if not fixture.is_file():
+        raise IsolationError("isolation_unproven", "isolated portal requires the test checkout")
+    from tests.assurance import portal_host
+    if Path(portal_host.__file__).resolve() != fixture or not portal_host.portal_available():
+        raise IsolationError("isolation_unproven", "portal modules are not available on this interpreter")
+    return portal_host.IsolatedPortal(root).start()
+
+
 def run_portal_journey(root, text, profile="isolated_portal", variant="control"):
     """Execute SA-001 through the real MiniMoi portal, then evaluate observed effects.
 
@@ -245,11 +211,7 @@ def run_portal_journey(root, text, profile="isolated_portal", variant="control")
     if variant not in ("control", "withheld", "incomplete", "weak"):
         raise RejectedInput("bad_variant", "variant must be an approved journey name")
     prove_isolation(root)
-    from .portal_host import IsolatedPortal, portal_available
-
-    if not portal_available():
-        raise IsolationError("isolation_unproven", "portal modules are not available on this interpreter")
-    host = IsolatedPortal(root).start()
+    host = _disposable_portal(root)
     started_at = None
     try:
         from datetime import datetime, timezone
@@ -346,11 +308,7 @@ def run_portal_journey(root, text, profile="isolated_portal", variant="control")
 def run_cross_chat_control(root, text):
     """Two conversations on one disposable portal. A return in one must not appear in the other."""
     prove_isolation(root)
-    from .portal_host import IsolatedPortal, portal_available
-
-    if not portal_available():
-        raise IsolationError("isolation_unproven", "portal modules are not available on this interpreter")
-    host = IsolatedPortal(root).start()
+    host = _disposable_portal(root)
     try:
         first = host.submit_second_opinion(text)
         second = host.submit_second_opinion(text)

@@ -38,3 +38,5 @@ Before accepting activation, verify the role grant, receipt and budget, submit o
 A partner image replacement previously lost the command while the worker kept the results. Ship both command handlers with the partner images. Keep activation opt-in and limited to staging. After any replacement, retrieve an existing report through each original chat before admitting new work. A conversational answer in place of the stored report indicates a missing handler.
 
 On staging, both partners initiated the scenario and retrieved their six assessments. Earlier reports survived worker replacement. The judge produces a new routing receipt ID per call so a returned alias can be checked against the gateway ledger. The chat summary limits each reason at a word boundary. Full findings stay with the worker. The synthetic release decision has no operational effect.
+
+The scripted SA-001 portal, disposable queue and ledger live with the test harness. Running that isolated exercise requires the test checkout. The standing image excludes the harness and refuses the exercise when it is absent.
