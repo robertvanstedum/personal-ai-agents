@@ -42,6 +42,8 @@ elif "select count(*) from pg_tables" in text:
     print("50")
 elif "column_name='queue_seq'" in text:
     print(os.environ.get("STUB_PARTNERSHIP_OBJECTS", "t"))
+elif "occurrence_callers" in text:
+    print(os.environ.get("STUB_CUBE_OBJECTS", "t"))
 elif "supervision_decision_messages" in text:
     print("t")
 elif "select count(*) from guild.mc_delegations" in text:
@@ -103,6 +105,13 @@ def test_a_run_whose_objects_are_missing_is_refused(sandbox):
     assert proc.returncode == 2 and "partnership objects missing" in proc.stderr
 
 
+def test_a_run_without_the_agent_cubes_steps_is_refused(sandbox):
+    """A copy of the migrations older than the release would leave them out and say nothing (1 January 2027)."""
+    proc, _ = _run(sandbox, "rehearse", STUB_CUBE_OBJECTS="f")
+    assert proc.returncode == 2 and "Agent Cube objects missing" in proc.stderr
+    assert "steps 002 to 013 present" in _run(sandbox, "rehearse")[0].stdout
+
+
 def test_apply_runs_the_same_list_and_the_same_check_as_the_rehearsal():
     """apply writes its backup under /opt, so it isn't run here. Both modes go through timed_apply and the one MIGRATIONS."""
     script = SCRIPT.read_text()
@@ -160,7 +169,7 @@ def test_the_opt_in_adds_supervision_003_last_and_checks_its_objects(sandbox):
 
 def test_the_version_names_a_copy_that_knows_the_opt_in(sandbox):
     proc, calls = _run(sandbox, "version")
-    assert (proc.returncode, proc.stdout.strip(), calls) == (0, "mc-migrate partnership-1 connection-alerts-1 three-builders-1 occurrences-1", [])
+    assert (proc.returncode, proc.stdout.strip(), calls) == (0, "mc-migrate partnership-1 connection-alerts-1 three-builders-1 occurrences-1 cube-13", [])
     proc, _ = _run(sandbox, "version", "--host-runtime")
     assert proc.returncode == 2
 
