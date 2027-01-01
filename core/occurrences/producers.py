@@ -32,6 +32,7 @@ HEALTH_DIR = "/app/runtime/mc-observations/health"
 EVERY_S = 30
 GUARD_EVERY_S = 60
 REPORT_FRESH = timedelta(hours=3)                          # the watchdog writes every hour
+CLOCK_AHEAD = timedelta(minutes=1)                         # == core.jobs.judge.SKEW_S
 GUARD_WORKS = 40                                           # the most recent works looked at
 SETTLED = ("done", "failed", "held", "expired")
 AUTHOR = "platform"
@@ -145,11 +146,12 @@ def backup(record, folder=HEALTH_DIR) -> int:
 
 
 def timely(produce, host, folder=HEALTH_DIR):
-    """``produce``, and then a failure when this host's own watchdog has written nothing for hours."""
+    """``produce``, and then a failure when this host's own watchdog has written nothing for hours, or its report carries a
+    time to come, which would look fresh for as long as the clock was wrong."""
     def made(record):
         added = produce(record, folder)
         at = max((_time(r["checked_at"]) for r in _reports(folder) if r["host"] == host and _time(r["checked_at"])), default=None)
-        if at is None or datetime.now(timezone.utc) - at > REPORT_FRESH:
+        if at is None or not -CLOCK_AHEAD <= datetime.now(timezone.utc) - at <= REPORT_FRESH:
             raise ValueError("old_health_report")
         return added
     return made
