@@ -49,7 +49,7 @@ def _result(original, correction, explanation):
     return {"feedback": {"overall_summary": "The meaning is clear.",
                          "strengths": ["Good verb choice."],
                          "errors": [{"original": original, "correction": correction,
-                                     "explanation": explanation}]}}
+                                     "explanation": explanation, "source": "learner"}]}}
 
 
 class TutorReturns(unittest.TestCase):
