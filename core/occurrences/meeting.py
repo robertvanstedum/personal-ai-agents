@@ -84,7 +84,7 @@ def _others(record, seat, now):
 
 
 def _owed(record, now):
-    return _ask(record, f"""SELECT b.ask_ref, b.goal, b.asked_by, b.owed_by, b.asked_at, b.review_at, b.state, count(*) OVER () AS total
+    return _ask(record, f"""SELECT b.ask_ref, b.goal, b.asked_by, b.owed_by, b.asked_at, b.accepted_at, b.review_at, b.state, count(*) OVER () AS total
         FROM guild.obligations b JOIN guild.occurrences o ON o.no = b.ask_ref
         WHERE b.state IN ('open', 'overdue') AND {VISIBLE} AND b.goal !~* %(private)s AND b.asked_at > %(now)s - interval '14 days'
         ORDER BY b.asked_at DESC, b.ask_ref DESC LIMIT %(n)s""", n=OWED, now=now)

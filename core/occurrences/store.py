@@ -146,6 +146,17 @@ class Occurrences:
                     "state": "recorded" if new else "held" if differs else "same"}
         return self._run(q)
 
+    def readers_of(self, source, readers) -> int:
+        """Exactly these partners may read this source's entries from now on. For a source whose reading is granted elsewhere; the
+        database numbers each change (012), so a restored copy cannot give a withdrawn read back."""
+        readers = sorted(_reader(r) for r in readers)
+
+        def q(cur):
+            cur.execute("UPDATE guild.occurrences SET readers = %s::text[] WHERE source = %s AND NOT (readers @> %s::text[] AND readers <@ %s::text[])",
+                        (readers, source, readers, readers))
+            return cur.rowcount
+        return self._run(q)
+
     # ---- sources ------------------------------------------------------------------------------------------------
     def heard(self, source, at=None):
         """This source was heard from at ``at`` (now when None). Never moves backwards."""
@@ -415,7 +426,7 @@ class Occurrences:
             # Match on the preferred visible copy, never on a stale preview or on a hidden revision.
             cur.execute("""WITH editions AS (
                 SELECT DISTINCT ON (source, source_id) source, source_id, no
-                FROM guild.occurrences WHERE source IN ('exchange','note') AND %(reader)s = ANY(readers)
+                FROM guild.occurrences WHERE source IN ('exchange','note','handoff') AND %(reader)s = ANY(readers)
                 ORDER BY source, source_id, whole DESC, no DESC
             ), matches AS (
                 SELECT o.no, o.source, o.source_id, o.author, o.recipient, o.happened_at, o.arrived_at,

@@ -7,15 +7,20 @@ What closes it is fixed, and is always an occurrence of this very request that h
     withdrawn               a cancel from the party that asked
     closed_without_result   a cancel from anyone else
 
-A receipt is a pickup and progress is a message; neither closes anything or counts as acceptance. ``met`` says that proof
+A receipt is a pickup and progress is a message; neither closes anything. Acceptance is its own fixed first line in a progress
+report of the party that owes it (``agent_requests.py accept``); the first one counts. ``met`` says that proof
 arrived, not that the work is good. A result that arrives late still closes what was overdue.
 
 An ask says when it wants proof with ``review_by`` in its links (``agent_requests.py ask --review-by``). One that does not
-is kept, and is reported as missing terms: nothing here invents a deadline.
+is kept, and is reported as missing terms, unless the party that owes it names a time when it accepts: nothing here invents a
+deadline, and an acceptance never moves the one the ask set.
 """
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
+
+from core.agent_requests.ledger import accepted
 
 INTAKE = """INSERT INTO guild.obligations (source, ask_id, ask_ref, goal, asked_by, owed_by, asked_at, review_at, readers)
     SELECT DISTINCT ON (o.relations->>'request') 'exchange', o.relations->>'request', o.no,
@@ -29,6 +34,14 @@ INTAKE = """INSERT INTO guild.obligations (source, ask_id, ask_ref, goal, asked_
       AND NOT EXISTS (SELECT 1 FROM guild.obligations b WHERE b.source = 'exchange' AND b.ask_id = o.relations->>'request')
     ORDER BY o.relations->>'request', o.no DESC
     ON CONFLICT DO NOTHING"""
+
+ACCEPTANCES = """SELECT x.source, x.ask_id, x.revision, o.no, o.author, o.happened_at, o.body
+    FROM guild.obligations x JOIN guild.occurrences o ON o.source = 'exchange' AND o.relations->>'request' = x.ask_id
+     AND o.relations->>'entry' = 'progress' AND o.author = x.owed_by AND o.happened_at >= x.asked_at
+    WHERE x.source = 'exchange' AND x.state IN ('open', 'overdue') AND x.accepted_at IS NULL AND o.body LIKE 'Accepted this request%'
+    ORDER BY o.happened_at, o.no LIMIT 500"""
+ACCEPT = """UPDATE guild.obligations SET accepted_at = %s, accepted_by = %s, accepted_ref = %s, review_at = COALESCE(review_at, %s)
+    WHERE (source, ask_id, revision) = (%s, %s, %s) AND accepted_at IS NULL"""
 
 # The first occurrence that closes it. A result and a cancel can both be there: what happened first counts.
 SETTLE = """UPDATE guild.obligations b SET state = c.state, closing_ref = c.no, closed_by = c.author, closed_at = c.happened_at
@@ -48,6 +61,20 @@ FINDINGS = """SELECT CASE WHEN state = 'overdue' THEN 'overdue' ELSE 'missing_te
     WHERE state = 'overdue' OR (state = 'open' AND review_at IS NULL) ORDER BY 1 DESC, since LIMIT 200"""
 
 
+def _accept(cur) -> int:
+    """Write the first acceptance of each open ask. Its time is read here and not in the query: words an agent typed must not be
+    able to stop the whole comparison with a date that does not exist."""
+    cur.execute(ACCEPTANCES)
+    n = 0
+    for r in cur.fetchall():
+        said = accepted({"kind": "progress", "text": r["body"]})
+        if said is not None:
+            by = datetime.strptime(said["by"], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc) if said["by"] else None
+            cur.execute(ACCEPT, (r["happened_at"], r["author"], r["no"], by, r["source"], r["ask_id"], r["revision"]))
+            n += cur.rowcount
+    return n
+
+
 def verify(cur) -> dict:
     """One comparison of what is owed with what arrived, inside the caller's transaction. ``clean``: nothing overdue.
     An ask with no review time is listed and does not make a run unclean: it is unfinished terms, not missed work."""
@@ -55,6 +82,7 @@ def verify(cur) -> dict:
     started = cur.fetchone()["at"]
     cur.execute(INTAKE)
     new = cur.rowcount
+    taken_on = _accept(cur)                 # before what closes it: both can arrive in one pass
     cur.execute(SETTLE)
     closed = cur.rowcount
     cur.execute(OVERDUE)
@@ -64,4 +92,4 @@ def verify(cur) -> dict:
     cur.execute("""INSERT INTO guild.verifier_runs (started_at, finished_at, clean, findings)
         VALUES (%s, clock_timestamp(), %s, %s) RETURNING run_id, finished_at""", (started, clean, json.dumps(findings)))
     row = cur.fetchone()
-    return {"run_id": row["run_id"], "at": row["finished_at"], "clean": clean, "findings": findings, "new": new, "closed": closed}
+    return {"run_id": row["run_id"], "at": row["finished_at"], "clean": clean, "findings": findings, "new": new, "accepted": taken_on, "closed": closed}

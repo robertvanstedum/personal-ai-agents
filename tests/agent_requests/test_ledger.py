@@ -292,3 +292,32 @@ def test_claude_chat_is_not_a_connected_or_managed_writer(root):
     req, _ = _ask(root, to="claude-chat")
     assert ar.connection_owner(root, "claude-chat") is None
     ar.receipt(root, req["request_id"], "claude-chat")      # no managed-session lease blocks it
+
+
+def test_acceptance_is_explicit_once_and_only_the_recipients(root):
+    """Contracts of the cube, section 13.1: a receipt is a pickup; taking a request on is said in so many words."""
+    from core.agent_requests import ledger
+    rid = _ask(root)[0]["request_id"]
+    with pytest.raises(ar.Refused):
+        ar.accept(root, rid, "codex")
+    with pytest.raises(ar.Refused):
+        ar.accept(root, rid, "claude-code", by="tomorrow")
+    ar.receipt(root, rid, "claude-code")
+    assert not any(ledger.accepted(e) for e in ar.load(root, rid)["events"])
+    ev, new = ar.accept(root, rid, "claude-code", "I start now.", by="20261231T180000Z")
+    assert new and ev["kind"] == "progress" and ledger.accepted(ev) == {"by": "20261231T180000Z"}
+    with pytest.raises(ar.Refused):
+        ar.accept(root, rid, "claude-code", by="20270101T180000Z")               # a promise is not moved
+    other = _ask(root, seed="n2")[0]["request_id"]
+    ar.result(root, other, "claude-code", "Done.")
+    with pytest.raises(ar.Refused):
+        ar.accept(root, other, "claude-code")
+
+
+def test_the_helper_accepts_with_a_time_from_now(root):
+    rid = _ask(root)[0]["request_id"]
+    done = subprocess.run([sys.executable, CLI, "--root", root, "accept", rid, "--as", "claude-code", "--by", "+4h", "On it."], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    said = ar.load(root, rid)["events"][-1]["text"]
+    assert said.startswith("Accepted this request; result by 20") and said.endswith("Z.\nOn it.")
+    assert subprocess.run([sys.executable, CLI, "--root", root, "accept", rid, "--as", "claude-code", "--by", "soon"], capture_output=True).returncode == 1

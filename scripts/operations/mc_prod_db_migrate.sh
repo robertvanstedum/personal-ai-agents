@@ -112,6 +112,7 @@ MIGRATIONS=(
   core/occurrences/sql/011_turn_detail.sql
   # Withdrawn access numbered and sealed, so a restored database can be told from the one it replaces. After 005 of the grants.
   core/occurrences/sql/012_access_changes.sql
+  core/occurrences/sql/013_handoff_entries.sql
   # The partnership worker's: after everything else, 002 then 003 (DispatcherStore needs 002's columns).
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql

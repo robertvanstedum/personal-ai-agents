@@ -110,6 +110,39 @@ class Followed(PostgresFixture, unittest.TestCase):
         self.assertTrue(self.pass_()["verifier"]["clean"])
         self.assertEqual(self.owed(), {"r-1": "met"})
 
+    def reports(self, request, author, minutes_ago, words):
+        return self.record.ingest("exchange", f"{request}:{author}{minutes_ago}", "", "message", author=author, recipient="", happened_at=ago(minutes_ago),
+                                  body=words, relations={"request": request, "entry": "progress"})["no"]
+
+    def terms(self, request):
+        return self.sql("SELECT accepted_by, accepted_ref, review_at, state FROM guild.obligations WHERE ask_id = %s", request)[0]
+
+    def test_only_the_party_that_owes_it_accepts_and_only_in_the_fixed_words(self):
+        late = ago(5).strftime("%Y%m%dT%H%M%SZ")
+        for r in ("r-1", "r-2", "r-3", "r-4", "r-5"):
+            self.ask(r)
+        first = self.reports("r-1", "codex", 50, f"Accepted this request; result by {late}.\nI start now.")
+        self.reports("r-1", "codex", 40, "Accepted this request; result by 20990101T000000Z.")          # the first promise stands
+        self.reports("r-2", "grok", 50, "Accepted this request.")                                          # not the one who owes it
+        self.reports("r-3", "codex", 50, "Accepted this request, I think. Accepted this request.")        # only talk
+        bad = self.reports("r-4", "codex", 50, "Accepted this request; result by 20260231T250000Z.")     # no such day: accepted, no date
+        both = self.reports("r-5", "codex", 50, "Accepted this request.")
+        self.put("r-5", "result", "codex", 45)
+        got = self.pass_()["verifier"]
+        self.assertEqual((got["accepted"], got["clean"]), (3, False))
+        self.assertEqual(self.terms("r-1")[:2] + self.terms("r-1")[3:], ("codex", first, "overdue"))
+        self.assertEqual(self.terms("r-2"), (None, None, None, "open"))
+        self.assertEqual(self.terms("r-3"), (None, None, None, "open"))
+        self.assertEqual(self.terms("r-4"), ("codex", bad, None, "open"))
+        self.assertEqual(self.terms("r-5"), ("codex", both, None, "met"))
+        self.assertEqual(self.pass_()["verifier"]["accepted"], 0)
+
+    def test_an_acceptance_does_not_move_the_time_the_ask_set(self):
+        self.ask("r-1", due=10)
+        self.reports("r-1", "codex", 50, "Accepted this request; result by 20990101T000000Z.")
+        self.assertFalse(self.pass_()["verifier"]["clean"])
+        self.assertEqual(self.terms("r-1")[3], "overdue")
+
     def test_an_ask_without_a_review_time_is_listed_and_is_not_missed_work(self):
         self.ask("r-1")
         got = self.pass_()["verifier"]

@@ -31,6 +31,8 @@ day. Nothing here is on in production.
 | A writer claims to be someone else | With writer keys on, an entry carries a seal that is checked. Off today: the writer is shown as not proved | `tests/caller_identity` |
 | A backup is damaged or incomplete | The database piece's digest and size are in the job's status, to compare before a restore | `tests/staging/test_backup_staging.py` |
 | A private chat leaves a second copy | The turn record keeps no words of what a tool was asked or answered, and nothing at all of a private chat | `tests/cube/test_turns.py` |
+| A hand-over file holds words its reader may not see, or the right to read those files is withdrawn | Only partners who hold read on the planning files get its entries; a withdrawn read ends here within about a minute and is numbered like every other withdrawal. An entry is a dated claim, never an approval. Gap: until that minute has passed the entry is still found | `tests/cube/test_handoffs.py` |
+| An agent claims a request was accepted, or promises an impossible date | Only the party that owes it can accept, in one fixed first line; the first acceptance stands, and a date that does not exist is dropped without stopping the check | `tests/cube/test_obligations_and_status.py`, `tests/agent_requests/test_ledger.py` |
 | Withdrawals made at the same moment, or a cut while the witness is written | No number is skipped, and the last good file stays | `tests/cube/test_probes.py` |
 
 ## After a restore

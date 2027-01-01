@@ -137,6 +137,16 @@ def _event(row, now) -> str:
     return f"- {_times(row, now)} {said(row['sort'], 40)[0]}, recorded by the platform (o-{row['no']})" + _quoted(row)
 
 
+def _handoff(row, now) -> str:
+    """An entry of a handoff file (handoffs.py). Who wrote it stands in its heading and is not checked."""
+    return f"- {_times(row, now)} entry in a handoff file (o-{row['no']})" + _quoted(row)
+
+
+def line(row, now) -> str:
+    """One entry that talk is about."""
+    return {"note": _note, "handoff": _handoff}.get(row["source"], lambda r, at: _exchange([r], at))(row, now)
+
+
 def _file(row, now) -> str:
     return f"- {_times(row, now)} file at a new revision (o-{row['no']}): {said(row['source_id'], 200)[0]}"
 

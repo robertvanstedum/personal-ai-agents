@@ -16,7 +16,24 @@ def _producers(environ):
         return None
     from . import work_threads
     threads = work_threads.client if work_threads.enabled() else None
-    return producers.start(environ, threads=threads, owner=work_threads.OWNER, task_client=_tasks(environ))
+    return producers.start(environ, threads=threads, owner=work_threads.OWNER, task_client=_tasks(environ),
+                           handoffs=_handoffs(environ))
+
+
+def _handoffs(environ):
+    """The handoff files' entries, or None: switched off, or no planning files on this host."""
+    import os
+    from core import cube
+    from core.occurrences import handoffs
+    env = os.environ if environ is None else environ
+    if not cube.enabled(handoffs.FLAG, env):
+        return None
+    from core.shared_files import host_working
+    try:
+        return handoffs.producer(host_working.working(env), "robert")
+    except PermissionError:
+        print("cube: handoff entries are on but the planning files are not set up on this host", flush=True)
+        return None
 
 
 def _tasks(environ):

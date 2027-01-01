@@ -31,7 +31,7 @@ RULE = ("An open ask is not work done, and its result arriving is not a judgemen
         "say what this says, unknown parts included.")
 _log = logging.getLogger("cube.where")
 
-OWED = """SELECT b.ask_ref, b.goal, b.asked_by, b.owed_by, b.asked_at, b.review_at, b.state, count(*) OVER () AS total,
+OWED = """SELECT b.ask_ref, b.goal, b.asked_by, b.owed_by, b.asked_at, b.accepted_at, b.review_at, b.state, count(*) OVER () AS total,
         count(*) FILTER (WHERE b.state = 'overdue') OVER () AS overdue
     FROM guild.obligations b JOIN guild.occurrences o ON o.no = b.ask_ref
     WHERE b.state IN ('open', 'overdue') AND %(reader)s = ANY(b.readers) AND %(reader)s = ANY(o.readers)
@@ -44,7 +44,7 @@ OWED = """SELECT b.ask_ref, b.goal, b.asked_by, b.owed_by, b.asked_at, b.review_
 MENTIONS = f"""WITH seen AS MATERIALIZED (
         SELECT no, lower(left(body, 8000) || ' ' || COALESCE(relations->>'topic', '')) AS words, COALESCE(happened_at, arrived_at) AS at,
             least(body_chars, 8000) AS chars
-        FROM guild.occurrences WHERE source IN ('exchange', 'note') AND %(reader)s = ANY(readers)
+        FROM guild.occurrences WHERE source IN ('exchange', 'note', 'handoff') AND %(reader)s = ANY(readers)
             AND COALESCE(relations->>'entry', '') <> 'receipt'
             AND COALESCE(happened_at, arrived_at) BETWEEN %(now)s - interval '14 days' AND %(now)s + interval '2 minutes'),
     hits AS (SELECT s.no, s.at, s.chars, w.word FROM seen s JOIN unnest(%(words)s::text[]) AS w(word) ON strpos(s.words, w.word) > 0
@@ -121,7 +121,8 @@ def ask_line(row, now, room=110) -> str:
     due = (f"was due {told.clock(row['review_at'], now)} UTC" if row["state"] == "overdue" else
            f"due {told.clock(row['review_at'], now)} UTC" if row["review_at"] else "no review time was set")
     return (f"- {'OVERDUE' if row['state'] == 'overdue' else 'open'}: {told.name(row['owed_by'])} owes "
-            f"{told.name(row['asked_by'])} a result on o-{row['ask_ref']}, asked {told.clock(row['asked_at'], now)} UTC, {due}: "
+            f"{told.name(row['asked_by'])} a result on o-{row['ask_ref']}, asked {told.clock(row['asked_at'], now)} UTC, "
+            + (f"accepted {told.clock(row['accepted_at'], now)} UTC, " if row.get("accepted_at") else "not accepted yet, ") + f"{due}: "
             f"“{told.said(row['goal'], room)[0]}”")
 
 
@@ -182,7 +183,7 @@ def where(reader, record, now=None, preview=False, owner_words=None) -> Where:
     if about:
         lines.append("Recent entries that share words with the owner's message, newest first. They may be about something else: "
                      "check, and read one whole before you rely on it.")
-        lines += [told._note(r, now) if r["source"] == "note" else told._exchange([r], now) for r in about]
+        lines += [told.line(r, now) for r in about]
     text, shown = "", []
     if waiting is not None and sources is not None:
         text, shown = part("what happened", lambda: told.compose(reader, waiting, sources, now), ("", []))

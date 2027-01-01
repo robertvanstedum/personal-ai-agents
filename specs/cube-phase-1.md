@@ -265,3 +265,16 @@ The guard's turn asks the task service once a minute how many effects have no co
 `core/restore.py`, migration `012`, `MINIMOI_GRANT_WITNESS_FILE`. How each protection holds, the test that attacks it and
 what it does not cover: `docs/HARDENING.md`. The drill is a real dump and restore in `tests/cube/test_restore.py`; the
 attacks are in `tests/cube/test_probes.py`.
+
+## Acceptance of a request (1 January 2027)
+
+`agent_requests.py accept R --as X [--by +4h] ["text"]`. It writes an ordinary progress report whose first line is fixed: `Accepted this
+request.` or `Accepted this request; result by 20270101T180000Z.` The Mac's sync, older readers and the writer's seal therefore carry it
+unchanged. `core/cube/obligations.py` keeps the first acceptance of the party that owes the result. A promised time becomes the review time
+only where the ask set none. A receipt stays what it was: a pickup.
+
+## Entries of the handoff files (1 January 2027)
+
+`core/occurrences/handoffs.py`, migration `013`, `MINIMOI_CUBE_HANDOFFS`. Each dated `###` entry of an initiative's `handoffs/*.md` of the last
+14 days is an entry of the record, read once a minute from the verified copy. Both partners find it by asking about it. It is never handed
+as news, because the file's new revision already is. Readers are the partners who hold read on the planning files at that moment.

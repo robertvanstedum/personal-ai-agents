@@ -284,6 +284,19 @@ class WorkingView:
             raise ValueError
         return self._on_one_index(lambda index: self._open(index, reference.strip(), 0, 64 * 1024 * 1024))
 
+    def texts(self, pick, limit) -> list:
+        """[(row, opened)] of at most ``limit`` files that ``pick(row)`` chooses, newest first, all from one index. ``opened`` is as
+        whole() gives it, or None for a file that cannot be read as text here."""
+        def read(index):
+            out = []
+            for row in sorted(filter(pick, index["files"]), key=lambda r: (_written(r) or "", r["path"]), reverse=True)[:limit]:
+                try:
+                    out.append((row, self._open(index, row["ref"], 0, 64 * 1024 * 1024)))
+                except NotCurrent:
+                    out.append((row, None))
+            return out
+        return self._on_one_index(read)
+
     def look(self, words, seconds, limit=12, leave=lambda path: False) -> dict:
         """Files by how many of the words their path or text holds, best first, then newest; within about ``seconds``.
 

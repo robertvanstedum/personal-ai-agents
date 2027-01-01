@@ -68,6 +68,7 @@ KINDS = ("ask", "brief", "work")         # what a request asks for (specs/mm13-p
 WORK_SWITCH = "MINIMOI_THREAD_WORK"      # "1" switches on work requests (section 8.3). Read on the server, which makes them, and on the Mac, which runs them: both must say so
 WORK_WORDS = "Work only in the worktree and branch this session was started in."      # how the portal's text for a work request sets its bounds
 HANDOFF_HEAD = "Closing handoff"         # how the first line of a progress report starts when it is a session's closing handoff (section 7); the portal puts it on the thread
+ACCEPTED_LINE = re.compile(r"Accepted this request(?:; result by ([0-9]{8}T[0-9]{6}Z))?\.")      # the whole first line of a progress report that accepts
 ON_DEMAND = "on-demand"                  # what a connection with no standing session records in place of a session id; no session ever acts under it
 
 
@@ -593,6 +594,26 @@ def _report(root: str, rid: str, actor: str, kind: str, text: str, *, once: bool
 
 def progress(root: str, rid: str, actor: str, text: str, *, session_ref: str = ""):
     return _report(root, rid, actor, "progress", text, once=False, session_ref=session_ref)
+
+
+def accept(root: str, rid: str, actor: str, text: str = "", *, by: str | None = None, session_ref: str = ""):
+    """The recipient takes the request on, and may say by when the result comes (``review_time``). It is a progress report with a fixed
+    first line: every older reader and the Mac's sync carry it as they are, and its writer's seal covers it with the words.
+    A receipt is a pickup; only this is acceptance. Refused once a result is there, and a second time: what was promised stays."""
+    if by is not None and review_time(by) != by:
+        raise Refused("invalid", "That is not a time a result can be promised for.")
+    request = _request(root, rid)
+    for e in _events(root, rid) if request is not None else ():
+        if e.get("actor") == request["to"] and (e["kind"] == "result" or accepted(e) is not None):
+            raise Refused("exists", "This request already has its " + ("result." if e["kind"] == "result" else "acceptance. Nothing was changed."))
+    line = "Accepted this request" + (f"; result by {by}" if by else "") + "."
+    return _report(root, rid, actor, "progress", f"{line}\n{text}".strip(), once=False, session_ref=session_ref)
+
+
+def accepted(event) -> dict | None:
+    """``{"by": time or None}`` when this ledger event is an acceptance, else None."""
+    said = ACCEPTED_LINE.fullmatch(str(event.get("text") or "").split("\n", 1)[0].strip()) if event.get("kind") == "progress" else None
+    return {"by": review_time(said[1]) if said[1] else None} if said else None
 
 
 def result(root: str, rid: str, actor: str, text: str, *, session_ref: str = ""):
