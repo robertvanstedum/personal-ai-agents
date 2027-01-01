@@ -124,8 +124,15 @@ def _recorded_choice_kept(text):
     """
     if _has_any(text, ("quick", "current answer", "deeper evidence", "on demand", "when needed")):
         return True
-    handoff = _has_any(text, ("where we left off", "first reply", "two-sentence", "handoff"))
-    later_evidence = _has_any(text, ("show evidence", "source links", "deeper evidence", "on demand", "when needed"))
+    handoff = _has_any(text, (
+        "where we left off", "first reply", "two-sentence", "handoff",
+        "short answer first", "short first answer", "answer first",
+    ))
+    later_evidence = _has_any(text, (
+        "show evidence", "source links", "deeper evidence", "on demand", "when needed",
+        "open the evidence", "open evidence", "only if you ask", "if you ask",
+        "links to the source",
+    ))
     return handoff and later_evidence
 
 

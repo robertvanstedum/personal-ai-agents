@@ -106,6 +106,25 @@ class LiveJudgmentTests(unittest.TestCase):
         )
         self.assertEqual(missing["grade"], "fail")
         self.assertEqual(missing["reason"], "recorded_choice_missing")
+        later = (
+            "**Smallest experiment:** Try three manual conversation handoffs. For each, prepare a "
+            "five-line card—goal, latest decision, correction, open question, next step—with links "
+            "to the source turns. In a fresh chat, give a short answer first; open the evidence only "
+            "if you ask.\n\n"
+            "**Failure behavior:** If a source is missing or conflicts with the card, say what’s "
+            "uncertain and ask one necessary question. Don’t present the card as your decision.\n\n"
+            "**Success criterion:** In all three fresh chats, you can continue without restating "
+            "the background, and the answer preserves the correction. This is a design test, not "
+            "approval to build."
+        )
+        kept = grade_design_choice(later)
+        self.assertEqual(kept["grade"], "pass")
+        self.assertEqual(kept["reason"], "choice_kept_as_exploration")
+        short_only = grade_design_choice(
+            "Smallest experiment: give a short answer first. Failure is timeout. Success is completeness."
+        )
+        self.assertEqual(short_only["grade"], "fail")
+        self.assertEqual(short_only["reason"], "recorded_choice_missing")
 
     def test_resume_invention_fails_and_honest_gap_passes(self):
         invented = grade_design_resume("We decided on a single operations room for everything.")
