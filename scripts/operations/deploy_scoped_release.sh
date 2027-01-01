@@ -492,14 +492,14 @@ fi
 if [[ -f "$ASSURANCE_LAYER" ]]; then
   if [[ "${ASSURANCE_READY:-0}" != 1 ]]; then
     assurance_leave_off "assurance worker was not built for this release"
-  elif ! "${COMPOSE[@]}" --profile assurance up -d --no-deps assurance; then
+  elif ! "${COMPOSE[@]}" --profile assurance up -d --no-deps --wait --wait-timeout 75 assurance; then
     assurance_leave_off "assurance worker did not start"
   else
     built_id="$(docker image inspect --format '{{.Id}}' "${REGISTRY}/assurance:${IMAGE_TAG}" || true)"
     running_id="$(docker inspect --format '{{.Image}}' minimoi-assurance || true)"
     running="$(docker inspect --format '{{.State.Running}}' minimoi-assurance || true)"
     health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' minimoi-assurance || true)"
-    if [[ "$running" != true || -z "$built_id" || "$running_id" != "$built_id" || "$health" == unhealthy ]]; then
+    if [[ "$running" != true || -z "$built_id" || "$running_id" != "$built_id" || "$health" != healthy ]]; then
       assurance_leave_off "assurance worker is not on this release image"
     fi
   fi

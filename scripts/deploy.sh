@@ -187,7 +187,7 @@ if [[ -n "${ASSURANCE_LAYER:-}" && -f "$ASSURANCE_LAYER" ]]; then
   if [[ "${ASSURANCE_READY:-0}" != 1 ]]; then
     echo "assurance worker left off: assurance worker was not built for this release" >&2
     docker stop minimoi-assurance >/dev/null 2>&1 || true
-  elif ! "${COMPOSE[@]}" --profile assurance up -d --no-deps assurance; then
+  elif ! "${COMPOSE[@]}" --profile assurance up -d --no-deps --wait --wait-timeout 75 assurance; then
     echo "assurance worker left off: assurance worker did not start" >&2
     docker stop minimoi-assurance >/dev/null 2>&1 || true
   else
@@ -195,7 +195,7 @@ if [[ -n "${ASSURANCE_LAYER:-}" && -f "$ASSURANCE_LAYER" ]]; then
     running_id="$(docker inspect --format '{{.Image}}' minimoi-assurance || true)"
     running="$(docker inspect --format '{{.State.Running}}' minimoi-assurance || true)"
     health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' minimoi-assurance || true)"
-    if [[ "$running" != true || -z "$built_id" || "$running_id" != "$built_id" || "$health" == unhealthy ]]; then
+    if [[ "$running" != true || -z "$built_id" || "$running_id" != "$built_id" || "$health" != healthy ]]; then
       echo "assurance worker left off: running image or health does not match this release" >&2
       docker stop minimoi-assurance >/dev/null 2>&1 || true
     fi

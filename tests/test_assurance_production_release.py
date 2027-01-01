@@ -23,16 +23,16 @@ def test_scoped_release_loads_overlay_builds_matching_revision_and_retains_worke
     assert "container_name: minimoi-assurance" in (ROOT / "docker-compose.assurance.prod.yml").read_text()
     assert "org.opencontainers.image.revision" in SCOPED
     assert '"${COMPOSE[@]}" up -d --no-deps --remove-orphans "${SERVICES[@]}"' in SCOPED
-    assert '"${COMPOSE[@]}" --profile assurance up -d --no-deps assurance' in SCOPED
+    assert '"${COMPOSE[@]}" --profile assurance up -d --no-deps --wait --wait-timeout 75 assurance' in SCOPED
     assert "profiles: [assurance]" in (ROOT / "docker-compose.assurance.prod.yml").read_text()
     assert SCOPED.index('"${COMPOSE[@]}" up -d --no-deps --remove-orphans') < SCOPED.index(
-        '"${COMPOSE[@]}" --profile assurance up -d --no-deps assurance'
+        '"${COMPOSE[@]}" --profile assurance up -d --no-deps --wait --wait-timeout 75 assurance'
     )
     deploy = (ROOT / "scripts/deploy.sh").read_text()
     assert '"${COMPOSE[@]}" up -d --remove-orphans' in deploy
-    assert '"${COMPOSE[@]}" --profile assurance up -d --no-deps assurance' in deploy
+    assert '"${COMPOSE[@]}" --profile assurance up -d --no-deps --wait --wait-timeout 75 assurance' in deploy
     assert deploy.index('"${COMPOSE[@]}" up -d --remove-orphans') < deploy.index(
-        '"${COMPOSE[@]}" --profile assurance up -d --no-deps assurance'
+        '"${COMPOSE[@]}" --profile assurance up -d --no-deps --wait --wait-timeout 75 assurance'
     )
 
 
@@ -118,7 +118,7 @@ IMAGE_TAG="oldtag"
     recorded = (tmp_path / "calls.compose").read_text()
     assert str(layer) in recorded
     logged = calls.read_text()
-    assert "--profile assurance up -d --no-deps assurance" in logged
+    assert "--profile assurance up -d --no-deps --wait --wait-timeout 75 assurance" in logged
 
 
 def _bundle(folder, commit, extra=None, omit=()):
@@ -272,3 +272,44 @@ echo RELEASE_CONTINUED
     assert "STARTED_WORKER" not in result.stdout
     assert "RELEASE_CONTINUED" in result.stdout
     assert "assurance worker left off" in result.stderr
+
+
+def test_both_release_paths_require_health_and_continue_when_unavailable(tmp_path):
+    full = (ROOT / "scripts/deploy.sh").read_text()
+    layer = tmp_path / "overlay.yml"
+    layer.touch()
+    for source, start, stop in (
+        (full, 'if [[ -n "${ASSURANCE_LAYER:-}"', 'echo "=== Pruning old images ==="'),
+        (SCOPED, "# Service Assurance worker stays", "# The production Vault Ask"),
+    ):
+        block = source[source.rindex(start):source.rindex(stop)]
+        for state in ("healthy", "starting", "none", "unhealthy", "timeout"):
+            script = """
+set -euo pipefail
+exec 3>&1
+ASSURANCE_LAYER="$1"
+ASSURANCE_READY=1
+state="$2"
+ECR=registry.example
+REGISTRY=registry.example/minimoi
+IMAGE_TAG=fixture
+MINIMOI_IMAGE_TAG=fixture
+COMPOSE=(compose)
+compose() {
+    [[ "$*" == *"--wait --wait-timeout 75"* && "$state" != timeout ]]
+}
+assurance_leave_off() { echo STOPPED; }
+docker() {
+    case "$*" in
+      stop*) echo STOPPED >&3 ;;
+      *Health*) echo "$state" ;;
+      *Running*) echo true ;;
+      *Image*|image*) echo sha256:fixture ;;
+      *) return 1 ;;
+    esac
+}
+""" + block + "\necho CONTINUED"
+            run = subprocess.run(["bash", "-c", script, "probe", str(layer), state],
+                                 text=True, capture_output=True, timeout=5)
+            assert run.returncode == 0 and "CONTINUED" in run.stdout, (state, run.stderr)
+            assert ("STOPPED" in run.stdout) == (state != "healthy"), (state, run.stdout)

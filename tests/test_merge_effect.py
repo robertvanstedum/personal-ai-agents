@@ -88,7 +88,7 @@ def test_the_notes_own_files_redeploy_nothing():
 
 def test_every_container_the_release_script_recreates_beside_a_service_is_listed():
     script = (ROOT / "scripts/operations/deploy_scoped_release.sh").read_text()
-    named = set(re.findall(r"up -d --no-deps ([a-z][a-z0-9-]*)", script))
+    named = set(re.findall(r"up -d --no-deps (?:--wait --wait-timeout [0-9]+ )?([a-z][a-z0-9-]*)", script))
     for group in re.findall(r"MINIMOI_1_2_COMPANIONS\+=\(([^)]*)\)", script):
         named.update(group.split())
     listed = {name for group in me.COMPANIONS.values() for name in group}
