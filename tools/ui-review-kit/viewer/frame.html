@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8"><title>frame</title>
+<!-- Chrome-CLI capture fallback: renders ?src=<same-origin path> in an iframe of exactly w x h CSS pixels
+     (headless Chrome has a ~500px minimum window, so narrow widths cannot be a plain window). -->
+<style>html,body{margin:0;background:#8d8168}iframe{border:0;background:#fff;display:block}</style>
+<script>
+const q = new URLSearchParams(location.search), src = q.get('src') || '';
+if (!/^\/[^/]/.test(src)) document.write('src must be a same-origin absolute path');
+else {
+  const f = document.createElement('iframe');
+  f.src = src; f.style.width = (+q.get('w') || 390) + 'px'; f.style.height = (+q.get('h') || 780) + 'px';
+  addEventListener('DOMContentLoaded', () => document.body.append(f));
+}
+</script>

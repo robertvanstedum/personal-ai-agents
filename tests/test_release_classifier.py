@@ -1205,6 +1205,16 @@ def test_the_outside_watcher_is_release_only():
     assert classify(["config/watch_other.json"]) == ("full", ALL_SERVICES)
 
 
+def test_the_ui_review_kit_is_release_only():
+    """A builder's tool: no service reads it, so a merge restarts nothing. A similar folder name stays a full release."""
+    assert classify(["tools/ui-review-kit/bin/run.mjs", "tools/ui-review-kit/TEMPLATE/index.html",
+                     ".github/workflows/ui-review-kit.yml"]) == ("documents", ())
+    assert classify(["tools/ui-review-kit-other/run.mjs"]) == ("full", ALL_SERVICES)
+    assert not [path for folder in ("core", "domains", "minimoi_portal", "services", "docker")
+                for path in Path(folder).rglob("*")
+                if path.is_file() and path.suffix in {".py", ".sh", ".yml", ""} and b"ui-review-kit" in path.read_bytes()]
+
+
 def test_ops_only_scripts_are_release_only():
     for path in ("scripts/credentials/sync_cos_runtime_secrets_from_ssm.sh", "scripts/credentials/credential_manager.py",
                  "scripts/credentials/ensure_model_gateway_key.py", "scripts/operations/deploy_mc_container_ec2.sh",

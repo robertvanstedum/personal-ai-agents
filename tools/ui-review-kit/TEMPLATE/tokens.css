@@ -1,0 +1,7 @@
+/* STARTER tokens snapshot. Replace with a snapshot of the application's shared tokens and record
+   its source and version/hash in review.config.json (tokens.source / tokens.version / tokens.hash). */
+:root {
+  --bg: #f6f1e7; --surface: #fffaf1; --border: #bfae92; --text: #1f1a12; --muted: #54473a;
+  --accent: #8a4b14; --accent-ink: #fff; --danger: #8c1c13; --danger-bg: #fbe4e1;
+  --radius: 10px; --gap: 12px; --tap: 48px;
+}

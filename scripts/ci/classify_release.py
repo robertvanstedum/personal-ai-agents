@@ -51,6 +51,8 @@ def _is_release_only(path: str) -> bool:
         # A nightly full-suite run on GitHub's runners; it deploys nothing.
         ".github/workflows/nightly-tests.yml",
         ".github/workflows/branch-guards.yml",
+        # The UI review kit's clean-machine proof; it deploys nothing.
+        ".github/workflows/ui-review-kit.yml",
         # The pull request's note on what a merge deploys, and its workflow: CI only, they deploy nothing.
         "scripts/ci/merge_effect.py",
         ".github/workflows/merge-note.yml",
@@ -88,6 +90,8 @@ def _is_release_only(path: str) -> bool:
         or path in MC_RUNNER_LOCAL_FILES
         or path.startswith("services/agent_installer/")
         or path.startswith(PRIVATE_SERVER_PREFIXES)
+        # The UI review kit (tools/ui-review-kit/SPEC.md): a builder's command line tool; no service starts or imports it.
+        or path.startswith("tools/ui-review-kit/")
         or path.startswith(OPS_ONLY_PREFIXES)
         or path in OPS_ONLY_FILES
         or path in WORKSTATION_ONLY_FILES

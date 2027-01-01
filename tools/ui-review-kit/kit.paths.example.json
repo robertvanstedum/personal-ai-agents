@@ -1,0 +1,6 @@
+{
+  "_comment": "Copy to kit.paths.json (kept next to the kit, or in the directory you run from, or point KIT_PATHS at it). Environment variables win over this file. All keys optional.",
+  "CHROME_PATH": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "PLAYWRIGHT_MODULE": "/path/to/node_modules/playwright",
+  "PORT": 8899
+}

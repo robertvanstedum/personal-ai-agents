@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UI review viewer</title>
+<!-- ui-review-kit viewer: plain HTML/JS, no dependencies. Served by bin/serve.mjs; load a package with ?pkg=/pkg/ (default).
+     Consolidates the predecessor build-design-package/index.html (page/alt/state/width/keyboard controls) and adds:
+     revision header, state/viewport matrix with last results.json outcome, ledger, tokens provenance,
+     and a clearly labelled SIMULATION of the anchored-comment review interaction (localStorage only). -->
+<style>
+:root{--bg:#d9ccb5;--surface:#f5efe4;--border:#bfae92;--text:#1f1a12;--muted:#54473a;--nav:#2a1f14;--accent:#c68a5e;--ok:#2d6a2d;--bad:#a3261b;--sim:#fff7d6;--simb:#d9b84a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,'Segoe UI',sans-serif}
+header{background:var(--nav);color:#f5ede0;padding:8px 14px;position:sticky;top:0;z-index:5}
+.row{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}.row+.row{margin-top:6px}
+.grp{display:flex;gap:4px;align-items:center;flex-wrap:wrap}.grp>span{opacity:.75;font-size:12px;margin-right:2px}
+button,select,input,textarea{font:inherit}
+button{border:1px solid #9c8a6c;background:var(--surface);color:var(--text);border-radius:999px;padding:3px 12px;cursor:pointer;min-height:30px}
+button[aria-pressed=true]{background:var(--accent);border-color:var(--accent)}button:disabled{opacity:.5;cursor:not-allowed}
+.meta b{font-size:15px}.meta .pill{background:#4a3a28;border-color:#6b5a44;color:#f5ede0}
+.meta .pill.ok{background:#dcefd9;border-color:#2d6a2d;color:#1f1a12}.meta .pill.bad{background:#f6d8d4;border-color:#a3261b;color:#1f1a12}
+.pill{font-size:11px;border-radius:999px;padding:1px 8px;border:1px solid #9fb3c0;background:#e5ecf0;display:inline-block;color:var(--text)}
+.pill.sim{background:var(--sim);border-color:var(--simb)}.pill.bad{background:#f6d8d4;border-color:var(--bad)}.pill.ok{background:#dcefd9;border-color:var(--ok)}
+label.k{display:flex;gap:6px;align-items:center;font-size:13px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:14px;padding:14px;align-items:start}
+@media(max-width:1000px){main{grid-template-columns:1fr}}
+.stage{background:#c9bda6;border:1px solid var(--border);border-radius:10px;padding:12px;overflow:auto}
+.stage .cap{font-size:12px;color:var(--muted);margin-bottom:8px}
+#wrap{margin:0 auto}iframe{display:block;border:0;outline:1px solid #6b5f4a;background:#fff;border-radius:6px;box-shadow:0 6px 24px #2a1f1440;transform-origin:0 0}
+.side{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;min-width:0}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}.tabs button{border-radius:6px}
+.side h3{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:12px 0 4px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}td,th{padding:3px 5px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+td.c{text-align:center}td.c.sel{outline:2px solid var(--accent)}
+.c span.c{cursor:pointer}.c .ok{color:var(--ok)}.c .bad{color:var(--bad);font-weight:700}
+.banner{background:var(--sim);border:1px solid var(--simb);border-radius:6px;padding:6px 8px;font-size:12.5px;margin-bottom:8px}
+.card{border:1px solid var(--border);background:#fffaf1;border-radius:8px;padding:8px;margin:8px 0;font-size:13px}
+.card.resolved{opacity:.7}.card .anchor{font-size:11.5px;color:var(--muted);word-break:break-all}
+.card .rep{border-left:3px solid var(--border);margin:6px 0 0 4px;padding-left:8px}
+.field{display:flex;gap:6px;margin:4px 0;align-items:center;flex-wrap:wrap}.field input,.field textarea,.field select{flex:1 1 120px;min-width:0;border:1px solid var(--border);border-radius:6px;padding:4px 6px;background:#fff}
+a.lnk{color:#6f4718;cursor:pointer;text-decoration:underline}
+textarea.out{width:100%;height:220px;font:11.5px/1.4 ui-monospace,Menlo,monospace}
+.muted{color:var(--muted)}small{font-size:11.5px}
+</style></head><body>
+<header>
+  <div class="row meta" id="meta"><b id="title">UI review viewer</b><span class="pill" id="pRev">revision ?</span><span id="pEd"></span><span class="pill" id="pStatus"></span><span id="pRes"></span></div>
+  <div class="row">
+    <div class="grp"><span>Page</span><span id="gPage" class="grp"></span></div>
+    <div class="grp"><span>Alternative</span><span id="gAlt" class="grp"></span></div>
+    <div class="grp"><span>State</span><span id="gState" class="grp"></span></div>
+  </div>
+  <div class="row">
+    <div class="grp"><span>Width</span><span id="gWidth" class="grp"></span></div>
+    <label class="k"><input type="checkbox" id="kb"> Keyboard open <span class="pill sim">simulated</span> <small id="kbNote"></small></label>
+    <label class="k"><input type="checkbox" id="cm"> Comment mode <span class="pill sim">simulation</span></label>
+  </div>
+</header>
+<main>
+  <div class="stage"><div class="cap" id="cap"></div><div id="wrap"><iframe id="f" title="Package preview"></iframe></div></div>
+  <aside class="side">
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <div id="panel"></div>
+  </aside>
+</main>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const params = new URLSearchParams(location.search);
+const base = new URL(params.get('pkg') || '/pkg/', location.href); if (!base.pathname.endsWith('/')) base.pathname += '/';
+const HEIGHTS = { 320: 640, 390: 780, 768: 900, 900: 900, 1280: 800, 1440: 900 };
+const SIM_TEXT = 'Simulated: stored in this browser only. Not shared, not private storage.';
+const SIM_SOURCE = 'ui-review-kit viewer simulation (localStorage, unauthenticated name)';
+let cfg, rev, ledger, results, cur = { page: null, alt: null, state: null, width: 390, kb: false }, tab = params.get('tab') || 'review', pick = null;
+const LS = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
+const STORE_KEY = 'uiReviewKit:sim:' + base.pathname;
+let store = (() => { try { return JSON.parse(LS(STORE_KEY) || '') || { comments: [] }; } catch { return { comments: [] }; } })();
+const save = () => LS(STORE_KEY, JSON.stringify(store));
+const getJson = async (f) => { const r = await fetch(new URL(f, base), { cache: 'no-store' }); if (!r.ok) throw new Error(f + ' ' + r.status); return r.json(); };
+
+async function boot() {
+  try { cfg = await getJson('review.config.json'); }
+  catch (e) { document.body.innerHTML = `<p style="padding:20px">Could not load <code>${esc(base)}review.config.json</code>: ${esc(e.message)}. Start <code>node bin/serve.mjs &lt;packageDir&gt;</code> and open <code>/viewer/index.html?pkg=/pkg/</code>.</p>`; return; }
+  [rev, ledger, results] = await Promise.all(['REVISION.json', 'FEEDBACK_LEDGER.json', 'results.json'].map((f) => getJson(f).catch(() => null)));
+  cfg.pages = cfg.pages || [{ id: 'main', label: 'Main' }];
+  cfg.widths = cfg.widths || [320, 390, 768, 900, 1440];
+  cur.page = params.get('p') || cfg.pages[0].id; cur.alt = params.get('a') || cfg.alternatives[0].id;
+  cur.state = params.get('s') || cfg.states[0].id; cur.width = +(params.get('w') || (cfg.widths.includes(390) ? 390 : cfg.widths[0])); cur.kb = params.get('kb') === '1';
+  $('#title').textContent = cfg.title || 'Package'; document.title = (cfg.title || 'Package') + ' - UI review viewer';
+  header(); buildControls(); render();
+}
+
+function header() {
+  $('#pRev').textContent = 'revision ' + (rev?.revision ?? 'unknown');
+  $('#pEd').innerHTML = rev ? `editor: <b>${esc(rev.editor)}</b>${rev.editor_since ? ' since ' + esc(rev.editor_since) : ''}${rev.next_editor ? ' &middot; next: ' + esc(rev.next_editor) : ''}` : '<span class="pill bad">REVISION.json missing</span>';
+  $('#pStatus').textContent = rev?.status ? 'status: ' + rev.status : '';
+  let r = '<span class="pill">no results.json yet</span>';
+  if (results) {
+    const stale = rev && results.revision !== rev.revision, s = results.summary || {};
+    r = `<span class="pill ${stale ? 'bad' : (s.cells_failed || s.interactions_failed ? 'bad' : 'ok')}">${stale ? 'results are for ' + esc(results.revision) + ' (stale)' : `results: ${s.cells_passed}/${s.cells} cells, ${s.interactions_passed}/${s.interactions} interactions`}</span>`;
+  }
+  $('#pRes').innerHTML = r;
+}
+
+function group(id, items, key, label) {
+  $(id).innerHTML = items.map((it) => `<button data-k="${key}" data-v="${esc(it.id)}" aria-pressed="${String(cur[key]) === String(it.id)}">${esc(label(it))}</button>`).join('');
+}
+function buildControls() {
+  $('#gPage').parentElement.style.display = cfg.pages.length > 1 ? '' : 'none';
+  const widths = cfg.widths.includes(1280) ? cfg.widths : [...cfg.widths, 1280].sort((a, b) => a - b);
+  const wl = (w) => (w === 1280 ? 'Desktop 1280 (optional)' : String(w));
+  const states = cfg.states.filter((s) => !s.applies_to || s.applies_to.includes(cur.alt));
+  if (!states.some((s) => s.id === cur.state)) cur.state = states[0].id;
+  group('#gPage', cfg.pages, 'page', (p) => p.label || p.id);
+  group('#gAlt', cfg.alternatives, 'alt', (a) => a.label);
+  group('#gState', states, 'state', (s) => s.label);
+  group('#gWidth', widths.map((w) => ({ id: w })), 'width', (w) => wl(w.id));
+  $('#kb').checked = cur.kb;
+  const kbOk = cur.width <= 768; $('#kb').disabled = !kbOk;
+  $('#kbNote').textContent = kbOk ? `(frame ${cfg.keyboard_simulation?.shrink_px ?? 300}px shorter)` : '(widths up to 768 only)';
+  document.querySelectorAll('header button[data-k]').forEach((b) => b.onclick = () => { cur[b.dataset.k] = b.dataset.k === 'width' ? +b.dataset.v : b.dataset.v; buildControls(); render(); });
+}
+$('#kb').onchange = (e) => { cur.kb = e.target.checked; render(); };
+$('#cm').onchange = () => { attach(); };
+
+function frameSize() { const shrink = cfg.keyboard_simulation?.shrink_px ?? 300; const h = (cfg.heights || {})[cur.width] ?? HEIGHTS[cur.width] ?? 900; return { w: cur.width, h: cur.kb && cur.width <= 768 ? h - shrink : h }; }
+function entryFor(c) { const p = cfg.pages.find((x) => x.id === c.page); const e = (p && p.url) || cfg.entry || 'index.html'; return `${e}${e.includes('?') ? '&' : '?'}alt=${encodeURIComponent(c.alt)}&state=${encodeURIComponent(c.state)}&bare=1`; }
+
+function fit() {
+  const f = $('#f'), { w, h } = frameSize(), stage = document.querySelector('.stage');
+  const avail = Math.max(200, stage.clientWidth - 26), sc = Math.min(1, avail / w);
+  f.style.width = w + 'px'; f.style.height = h + 'px'; f.style.transform = sc < 1 ? `scale(${sc})` : 'none';
+  $('#wrap').style.width = w * sc + 'px'; $('#wrap').style.height = h * sc + 'px';
+  $('#cap').textContent = `${w} x ${h} CSS px${sc < 1 ? ` (shown at ${Math.round(sc * 100)}%, layout is still ${w}px)` : ''}${cur.kb && cur.width <= 768 ? ' - keyboard simulated (shorter viewport, not a real keyboard)' : ''}`;
+}
+function render() {
+  const f = $('#f');
+  fit();
+  const src = new URL(entryFor(cur), base).href;
+  if (f.dataset.src !== src) { f.dataset.src = src; f.src = src; } else attach();
+  const q = new URLSearchParams({ pkg: params.get('pkg') || '/pkg/', p: cur.page, a: cur.alt, s: cur.state, w: cur.width, kb: cur.kb ? 1 : 0, tab });
+  try { history.replaceState(null, '', '?' + q); } catch {}
+  renderTabs(); renderPanel();
+}
+$('#f').onload = () => attach();
+addEventListener('resize', fit);
+
+// ---------- side panel ----------
+const TABS = [['review', 'Review (simulated)'], ['matrix', 'Matrix'], ['ledger', 'Ledger'], ['prov', 'Provenance']];
+function renderTabs() { $('#tabs').innerHTML = TABS.map(([id, l]) => `<button data-tab="${id}" aria-pressed="${tab === id}">${l}</button>`).join(''); document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { tab = b.dataset.tab; render(); }); }
+function renderPanel() { $('#panel').innerHTML = { review: panelReview, matrix: panelMatrix, ledger: panelLedger, prov: panelProv }[tab](); wire(); }
+
+function panelMatrix() {
+  const cells = new Map(((results && results.cells) || []).map((c) => [c.id, c]));
+  const kbOn = cfg.keyboard_simulation && cfg.keyboard_simulation.enabled;
+  let h = `<h3>State / viewport matrix</h3><p class="muted"><small>Last result per cell from results.json (${results ? esc(results.generated_at) : 'none'}). ok = all required automated checks passed; x = failed; &middot; = not run. Click a cell to view it.</small></p>`;
+  h += '<table><tr><th>Alt / state</th>' + cfg.widths.map((w) => `<th>${w}</th>`).join('') + '</tr>';
+  for (const p of cfg.pages) for (const a of cfg.alternatives) for (const s of cfg.states) {
+    if (s.applies_to && !s.applies_to.includes(a.id)) continue;
+    h += `<tr><td>${cfg.pages.length > 1 ? esc(p.id) + ' / ' : ''}${esc(a.id)} / ${esc(s.id)}</td>`;
+    for (const w of cfg.widths) {
+      const draw = (kb) => { const id = `${p.id}|${a.id}|${s.id}|${w}${kb ? '|kb' : ''}`, c = cells.get(id); const cls = !c ? '' : c.pass ? 'ok' : 'bad';
+        return `<span class="c ${cls}" data-cell="${esc(id)}" title="${esc(c ? (c.pass ? 'passed' : (c.failures || []).join('; ')) : 'no result')}">${!c ? '&middot;' : c.pass ? 'ok' : 'x'}${kb ? '<sup>kb</sup>' : ''}</span>`; };
+      const hasKb = kbOn && cfg.keyboard_simulation.applies_to_states?.includes(s.id) && (cfg.keyboard_simulation.widths || [320, 390]).includes(w);
+      const sel = cur.page === p.id && cur.alt === a.id && cur.state === s.id && cur.width === w;
+      h += `<td class="c ${sel ? 'sel' : ''}">${draw(false)}${hasKb ? ' ' + draw(true) : ''}</td>`;
+    }
+    h += '</tr>';
+  }
+  h += '</table>';
+  if (results?.interactions?.length) h += '<h3>Interactions</h3><table>' + results.interactions.map((i) => `<tr><td>${i.pass ? 'ok' : '<b style="color:var(--bad)">x</b>'}</td><td>${esc(i.name)} <small class="muted">${esc(i.alt || '')} ${i.width ? i.width + 'px' : ''} ${esc(i.error || '')}</small></td></tr>`).join('') + '</table>';
+  return h;
+}
+function panelLedger() {
+  if (!ledger) return '<p class="muted">FEEDBACK_LEDGER.json not found.</p>';
+  let h = `<h3>Feedback / decision ledger</h3><p class="muted"><small>Read from FEEDBACK_LEDGER.json. Owner: <b>${esc(ledger.owner)}</b>. Approvals count only from the owner with scope and source. This viewer cannot create approvals.</small></p>`;
+  h += (ledger.entries || []).map((e) => `<div class="card"><b>${esc(e.type)}</b> ${esc(e.id)} by ${esc(e.by)} <small class="muted">${esc(e.at)} &middot; rev ${esc(e.revision ?? 'n/a')}</small>
+    ${e.disposition ? `<span class="pill">${esc(e.disposition)}</span>` : ''}${e.outcome ? `<span class="pill ${e.outcome === 'cleared' ? 'ok' : 'bad'}">${esc(e.gate || 'review')}: ${esc(e.outcome)}</span>` : ''}${e.status ? `<span class="pill">${esc(e.status)}</span>` : ''}${e.simulated ? '<span class="pill sim">simulated</span>' : ''}
+    ${e.scope ? `<div class="anchor">scope: ${esc(e.scope.screen)} / ${esc(e.scope.state)} / ${esc(e.scope.revision)}</div>` : ''}
+    ${e.anchor ? `<div class="anchor">anchor: ${esc(e.anchor.selector || e.anchor.screen || '')} ${esc(e.anchor.alt || '')} ${esc(e.anchor.state || '')}</div>` : ''}
+    ${(e.blockers || []).length ? `<div class="anchor">blockers: ${esc(e.blockers.join('; '))}</div>` : ''}<div>${esc(e.text || '')}</div>${e.source ? `<div class="anchor">source: ${esc(e.source)}</div>` : ''}</div>`).join('') || '<p class="muted">No entries.</p>';
+  return h;
+}
+function panelProv() {
+  const t = cfg.tokens;
+  let h = '<h3>Tokens provenance</h3>';
+  h += t ? `<table><tr><td>source</td><td>${esc(t.source)}</td></tr><tr><td>version</td><td>${esc(t.version || '')}</td></tr><tr><td>hash</td><td>${esc(t.hash || '')}</td></tr></table>
+    <h3>Deliberate departures</h3>${(t.deliberate_departures || []).length ? '<ul>' + t.deliberate_departures.map((d) => `<li>${esc(typeof d === 'string' ? d : d.what + ': ' + d.reason)}</li>`).join('') + '</ul>' : '<p class="muted">None recorded.</p>'}`
+    : '<p><span class="pill bad">tokens provenance missing in review.config.json</span></p>';
+  if (results) h += `<h3>Tools</h3><small>kit ${esc(results.kit?.version)} &middot; node ${esc(results.environment?.node)} &middot; playwright ${esc(results.environment?.playwright)} &middot; chromium ${esc(results.environment?.chromium)}</small>
+    <h3>Not covered by automation</h3><ul>${(results.not_covered || []).map((x) => `<li><small>${esc(x)}</small></li>`).join('')}</ul>`;
+  return h;
+}
+
+// ---------- SIMULATED review interaction ----------
+const person = () => (LS('uiReviewKit:name') || '');
+const ctxNow = () => ({ page: cur.page, alt: cur.alt, state: cur.state, width: cur.width, kb: cur.kb, revision: rev?.revision ?? 'unknown' });
+const sameCtx = (a) => a.page === cur.page && a.alt === cur.alt && a.state === cur.state && a.width === cur.width;
+function panelReview() {
+  const names = [...new Set([ledger?.owner, rev?.editor, 'Claude', 'Codex', 'Grok'].filter(Boolean))];
+  let h = `<div class="banner"><b>${esc(SIM_TEXT)}</b><br><small>Demonstrates the target review interaction. No sign-in: any name can be typed, so nothing here is an owner decision. Export turns it into ledger entries marked simulated.</small></div>
+    <div class="field"><label for="who">Acting as</label><input id="who" list="names" value="${esc(person())}" placeholder="name (required)"><datalist id="names">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></div>`;
+  if (pick) h += `<div class="card"><b>New comment</b><div class="anchor">${esc(pick.selector)}<br>"${esc(pick.snippet)}" &middot; ${esc(pick.alt)}/${esc(pick.state)}/${pick.width}px &middot; ${esc(pick.revision)}</div>
+    <div class="field"><textarea id="newText" rows="3" placeholder="Comment" aria-label="Comment text"></textarea></div><div class="field"><button id="addC">Add comment</button><button id="cancelC">Cancel</button></div></div>`;
+  else h += `<p class="muted"><small>Turn on <b>Comment mode</b> in the header, then click an element in the preview to anchor a comment (CSS selector path, text snippet, alternative, state, width, revision).</small></p>`;
+  const list = store.comments;
+  h += `<h3>Comments (${list.filter((c) => c.status === 'open').length} open / ${list.length})</h3>`;
+  h += list.map((c) => cardHtml(c)).join('') || '<p class="muted"><small>None yet.</small></p>';
+  const revs = [...new Set([...list.map((c) => c.anchor.revision), ...(ledger?.entries || []).map((e) => e.revision).filter(Boolean)])];
+  h += `<h3>Previous-revision comparison <span class="pill sim">placeholder</span></h3><p class="muted"><small>Needs stored revisions (a revision store is not built). Revisions referenced so far: ${revs.length ? esc(revs.join(', ')) : 'none'}. Only the current revision (${esc(rev?.revision ?? '?')}) can be shown here.</small></p>`;
+  h += `<h3>Export</h3><div class="field"><button id="exp" ${list.length ? '' : 'disabled'}>Export to ledger JSON</button><button id="clr" ${list.length ? '' : 'disabled'}>Clear simulation</button></div><div id="expOut"></div>`;
+  return h;
+}
+function cardHtml(c) {
+  const a = c.anchor, out = a.revision !== (rev?.revision ?? 'unknown');
+  return `<div class="card ${c.status === 'resolved' ? 'resolved' : ''}" data-c="${c.id}"><b>${esc(c.author)}</b> <small class="muted">${esc(c.at)}</small>
+    <span class="pill">${esc(c.status)}</span>${out ? `<span class="pill bad" title="made on ${esc(a.revision)}">outdated revision</span>` : ''}${c.disposition ? `<span class="pill ok">${esc(c.disposition.value)} @ ${esc(c.disposition.revision)}</span>` : ''}
+    <div>${esc(c.text)}</div><div class="anchor"><a class="lnk" data-go="${c.id}">${esc(a.selector)}</a> &middot; "${esc(a.snippet)}" &middot; ${esc(a.alt)}/${esc(a.state)}/${a.width}px &middot; ${esc(a.revision)}</div>
+    ${c.replies.map((r) => `<div class="rep"><b>${esc(r.author)}</b> <small class="muted">${esc(r.at)}</small><div>${esc(r.text)}</div></div>`).join('')}
+    <div class="field"><input data-rt="${c.id}" placeholder="Reply as the name above" aria-label="Reply text"><button data-reply="${c.id}">Reply</button></div>
+    <div class="field"><button data-res="${c.id}">${c.status === 'open' ? 'Resolve' : 'Reopen'}</button>
+      <select data-dv="${c.id}" aria-label="Owner disposition"><option value="">Owner disposition...</option>${['accepted', 'changed', 'declined', 'deferred'].map((d) => `<option ${c.disposition?.value === d ? 'selected' : ''}>${d}</option>`).join('')}</select>
+      <input data-dr="${c.id}" value="${esc(c.disposition?.revision || rev?.revision || '')}" size="6" title="revision reference" aria-label="revision reference"><button data-ds="${c.id}">Set</button></div></div>`;
+}
+const need = () => { const n = ($('#who')?.value || person()).trim(); if (!n) { alert('Enter the name you are acting as first (comments are attributed).'); $('#who')?.focus(); return null; } LS('uiReviewKit:name', n); return n; };
+const now = () => new Date().toISOString();
+function wire() {
+  const $$ = (s, fn) => document.querySelectorAll(s).forEach(fn);
+  $('#who') && ($('#who').onchange = () => LS('uiReviewKit:name', $('#who').value.trim()));
+  $$('[data-cell]', (el) => el.onclick = (ev) => { const [p, a, s, w, kb] = el.dataset.cell.split('|'); Object.assign(cur, { page: p, alt: a, state: s, width: +w, kb: !!kb }); buildControls(); render(); ev.stopPropagation(); });
+  if ($('#addC')) { $('#addC').onclick = () => { const n = need(); const t = $('#newText').value.trim(); if (!n || !t) return; store.comments.push({ id: 'c' + Date.now().toString(36), author: n, text: t, at: now(), anchor: pick, status: 'open', replies: [], disposition: null }); pick = null; save(); render(); };
+    $('#cancelC').onclick = () => { pick = null; render(); }; }
+  $$('[data-reply]', (b) => b.onclick = () => { const c = store.comments.find((x) => x.id === b.dataset.reply), t = document.querySelector(`[data-rt="${c.id}"]`).value.trim(), n = need(); if (!n || !t) return; c.replies.push({ id: 'r' + Date.now().toString(36), author: n, text: t, at: now(), revision: rev?.revision ?? 'unknown' }); save(); render(); });
+  $$('[data-res]', (b) => b.onclick = () => { const c = store.comments.find((x) => x.id === b.dataset.res), n = need(); if (!n) return; c.status = c.status === 'open' ? 'resolved' : 'open'; c.status_by = n; c.status_at = now(); save(); render(); });
+  $$('[data-ds]', (b) => b.onclick = () => { const c = store.comments.find((x) => x.id === b.dataset.ds), v = document.querySelector(`[data-dv="${c.id}"]`).value, r = document.querySelector(`[data-dr="${c.id}"]`).value.trim(), n = need(); if (!n) return; if (!v || !r) { alert('Choose a disposition and a revision reference.'); return; } c.disposition = { value: v, revision: r, by: n, at: now() }; save(); render(); });
+  $$('[data-go]', (a) => a.onclick = () => { const c = store.comments.find((x) => x.id === a.dataset.go).anchor; Object.assign(cur, { page: c.page, alt: c.alt, state: c.state, width: c.width, kb: !!c.kb }); buildControls(); render(); });
+  if ($('#clr')) $('#clr').onclick = () => { if (confirm('Delete all simulated comments in this browser?')) { store = { comments: [] }; save(); render(); } };
+  if ($('#exp')) $('#exp').onclick = exportLedger;
+}
+function exportLedger() {
+  const entries = [];
+  for (const c of store.comments) {
+    entries.push({ id: 'sim-' + c.id, type: 'comment', by: c.author, at: c.at, revision: c.anchor.revision, anchor: c.anchor, text: c.text, status: c.status,
+      ...(c.status_by ? { status_by: c.status_by, status_at: c.status_at } : {}), simulated: true, source: SIM_SOURCE });
+    for (const r of c.replies) entries.push({ id: 'sim-' + r.id, type: 'reply', in_reply_to: 'sim-' + c.id, by: r.author, at: r.at, revision: r.revision, text: r.text, simulated: true, source: SIM_SOURCE });
+    if (c.disposition) entries.push({ id: 'sim-d-' + c.id, type: 'decision', in_reply_to: 'sim-' + c.id, by: c.disposition.by, at: c.disposition.at, revision: c.disposition.revision,
+      disposition: c.disposition.value, simulated: true, source: SIM_SOURCE });
+  }
+  const have = new Set((ledger?.entries || []).map((e) => e.id));
+  const out = { ...(ledger || { owner: 'SET-OWNER-NAME' }), entries: [...(ledger?.entries || []), ...entries.filter((e) => !have.has(e.id))] };
+  const json = JSON.stringify(out, null, 2) + '\n';
+  $('#expOut').innerHTML = `<div class="banner"><small>Content for FEEDBACK_LEDGER.json. Entries are marked <code>simulated: true</code> and are never counted as approvals or gates. The package editor reviews them and records real dispositions with the owner's actual source.</small></div>
+    <textarea class="out" readonly aria-label="Ledger JSON">${esc(json)}</textarea><div class="field"><a class="lnk" id="dl" download="FEEDBACK_LEDGER.json">Download JSON</a></div>`;
+  $('#dl').href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+}
+
+// ---------- comment mode inside the same-origin iframe ----------
+function cssPath(el) {
+  const doc = el.ownerDocument, parts = [];
+  for (let e = el; e && e.nodeType === 1 && e !== doc.documentElement; e = e.parentElement) {
+    let s = e.localName;
+    if (e.id && doc.querySelectorAll('#' + CSS.escape(e.id)).length === 1) { parts.unshift('#' + CSS.escape(e.id)); break; }
+    const p = e.parentElement;
+    if (p) { const same = [...p.children].filter((c) => c.localName === e.localName); if (same.length > 1) s += ':nth-of-type(' + (same.indexOf(e) + 1) + ')'; }
+    parts.unshift(s);
+  }
+  return parts.join(' > ');
+}
+let hover = null;
+function attach() {
+  const f = $('#f'); let d; try { d = f.contentDocument; } catch { d = null; }
+  if (!d || !d.body) return;
+  if (!d.getElementById('__kit_style')) { const st = d.createElement('style'); st.id = '__kit_style'; st.textContent = '.__kit_hover{outline:2px dashed #c0392b!important;outline-offset:1px}.__kit_pin{outline:2px solid #d9a400!important;outline-offset:1px}'; d.head.append(st); }
+  if (!d.__kitWired) {
+    d.__kitWired = true;
+    d.addEventListener('mouseover', (e) => { if (!$('#cm').checked) return; hover && hover.classList.remove('__kit_hover'); hover = e.target; hover.classList.add('__kit_hover'); }, true);
+    d.addEventListener('click', (e) => {
+      if (!$('#cm').checked) return;
+      e.preventDefault(); e.stopPropagation();
+      const el = e.target; el.classList.remove('__kit_hover');
+      pick = { selector: cssPath(el), snippet: (el.innerText || el.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80), ...ctxNow() };
+      tab = 'review'; renderTabs(); renderPanel(); $('#newText')?.focus();
+    }, true);
+  }
+  d.querySelectorAll('.__kit_pin').forEach((x) => x.classList.remove('__kit_pin'));
+  for (const c of store.comments) if (c.status === 'open' && sameCtx(c.anchor)) { try { d.querySelector(c.anchor.selector)?.classList.add('__kit_pin'); } catch {} }
+  d.body.style.cursor = $('#cm').checked ? 'crosshair' : '';
+}
+boot();
+</script></body></html>

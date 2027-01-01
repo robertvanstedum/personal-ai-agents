@@ -1,0 +1,87 @@
+name: UI review kit
+
+# Proves that a clean machine can install and use tools/ui-review-kit from its README alone
+# (tools/ui-review-kit/SPEC.md). Deploys nothing, reads no secret. The captures it keeps are public:
+# they come only from the kit's synthetic TEMPLATE, never from a real review package.
+
+on:
+  push:
+    paths: ['tools/ui-review-kit/**', '.github/workflows/ui-review-kit.yml']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-review-kit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prove:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # No Chrome and no Playwright until the install steps: the clean-machine claim.
+          - { name: clean-container, image: 'node:24-bookworm-slim' }
+          # The runner's own Chrome: also covers the Chrome command-line fallback.
+          - { name: runner-chrome, image: '' }
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        if: matrix.image == ''
+        with:
+          node-version: '24'
+
+      - name: Show that this machine is clean
+        run: |
+          test ! -e /Users && test ! -e /Volumes
+          echo "node $(node --version), chrome: $(command -v google-chrome chromium || echo none)"
+          if [ "${{ matrix.name }}" = clean-container ]; then ! command -v google-chrome chromium; fi
+
+      # Outside the checkout, so the kit cannot lean on another file of this repository.
+      - name: Copy the kit out of the repository
+        run: |
+          mkdir -p "$RUNNER_TEMP/kit" proof
+          cp -R tools/ui-review-kit "$RUNNER_TEMP/kit/"
+          cp -R tools/ui-review-kit/TEMPLATE "proof/package"
+          rm "proof/package/ADOPT.md"
+
+      - name: Install from the README
+        run: |
+          cd "$RUNNER_TEMP/kit/ui-review-kit"
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Self-test
+        run: node "$RUNNER_TEMP/kit/ui-review-kit/test/selftest.mjs"
+
+      - name: Check, capture and validate a copy of the template
+        run: node "$RUNNER_TEMP/kit/ui-review-kit/bin/run.mjs" "proof/package"
+
+      - name: Use the viewer
+        run: node "$RUNNER_TEMP/kit/ui-review-kit/test/viewer-proof.mjs" "proof/package" "proof/viewer"
+
+      # In the workspace, not runner.temp: inside a container that name points at the host's folder, and the upload
+      # step stayed green while it left the pictures out.
+      - name: Phone and desktop captures are there
+        run: ls -l proof/package/screens/{a,b}-default-{390,1440}.png proof/viewer/viewer-{phone,desktop}-*.png
+
+      - name: Keep the captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-review-kit-${{ matrix.name }}
+          path: |
+            proof/package/results.json
+            proof/package/screens/
+            proof/viewer/
+          if-no-files-found: error
