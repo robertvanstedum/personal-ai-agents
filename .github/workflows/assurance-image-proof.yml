@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 4
+          fetch-depth: 6
           persist-credentials: false
       - name: Build two revisions and prove continuity across rollback
         shell: bash
@@ -41,3 +41,31 @@ jobs:
             test "$(docker inspect -f '{{.State.ExitCode}}' probe)" = 0
             docker rm probe
           done
+      - name: Verify worker profile and bounded Compose readiness on the real candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MINIMOI_ROOT="$RUNNER_TEMP/fixture"
+          mkdir -p "$MINIMOI_ROOT/config"
+          printf fixture > "$MINIMOI_ROOT/config/assurance-signin-token"
+          echo MINIMOI_GATEWAY_KEY_ASSURANCE_JUDGE=fixture > "$MINIMOI_ROOT/config/assurance.env"
+          rev=$(git rev-parse 5803b8b48)
+          export MINIMOI_IMAGE_TAG="$rev"
+          # Select only the worker and its private volumes. Run its actual healthcheck without a network.
+          awk '/^  portal:/{skip=1} /^volumes:/{skip=0} !skip {if (/^    image:/) {print "    image: probe:'"$rev"'";print "    network_mode: none"} else print}' docker-compose.assurance.prod.yml > isolated.yml
+          compose=(docker compose -p proof -f isolated.yml)
+          test -z "$("${compose[@]}" config --services)"
+          "${compose[@]}" --profile assurance up -d --no-deps --wait --wait-timeout 75 assurance
+          test "$(docker inspect -f '{{.Image}}' minimoi-assurance)" = "$(docker image inspect -f '{{.Id}}' "probe:$rev")"
+          test "$(docker inspect -f '{{.State.Health.Status}}' minimoi-assurance)" = healthy
+          docker exec -i minimoi-assurance python -B - < tests/assurance/image_probe.py
+          "${compose[@]}" --profile assurance down -v
+          # A worker without a dedicated key must fail the readiness gate.
+          echo MINIMOI_GATEWAY_KEY_ASSURANCE_JUDGE= > "$MINIMOI_ROOT/config/assurance.env"
+          if "${compose[@]}" --profile assurance up -d --no-deps --wait --wait-timeout 15 assurance; then
+            echo "Unexpectedly healthy without a key"
+            exit 1
+          fi
+          docker stop minimoi-assurance
+          test "$(docker inspect -f '{{.State.Running}}' minimoi-assurance)" = false
+          "${compose[@]}" --profile assurance down -v
