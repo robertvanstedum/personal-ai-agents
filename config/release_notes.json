@@ -20,9 +20,10 @@
     },
     {
       "id": "chat-models",
-      "summary": "Chats follow the owner's Voice: Grok is Grok 4.7, paid per use; OpenAI is GPT-6 Astra on the plan. The menu offers three models each from OpenAI, Claude and Grok. Turns with no route stay on GPT-6 Sol on the plan.",
+      "summary": "Three models each from OpenAI, Claude and Grok, in the menu or by asking: the owner says \"switch to Claude Opus\" or \"make it your default\" as its own message. A model that can't answer hands over to the next lower one; the reply says so.",
       "services": [
         "cos-agent-a",
+        "cos-scheduler",
         "portal"
       ]
     },
