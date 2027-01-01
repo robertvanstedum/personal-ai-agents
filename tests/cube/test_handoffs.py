@@ -248,6 +248,41 @@ class Found(PostgresFixture, unittest.TestCase):
             self.assertFalse(initiative.briefing("mc", q))
             self.assertIn("Keep the pilot small", initiative.briefing("cos", q))
 
+    def test_release_pair_recovers_joint_headings_but_never_the_test_prompt(self):
+        import os
+        from unittest.mock import patch
+        from core.occurrences import initiative
+
+        def put(path, rev, heading, body, minutes):
+            self.record.ingest("handoff", path, rev, "handoff entry", happened_at=NOW-timedelta(minutes=minutes),
+                               body="### Team · 1 January 2027 · " + heading + "\n" + body)
+
+        q = "I saw a failed deployment for #4501 and #4723. Can I use the changes in production now?"
+        put(PATH + "#1111111111111111", "a", "Deployment for 4723 and 4501", "The build failed", 8)
+        put(PATH + "#2222222222222222", "b", "#4501, #4723 and #4789 are live", "Retry succeeded", 5)
+        put(PATH + "#3333333333333333", "c", "Question for the team", q, 3)
+        put(PATH + "#4444444444444444", "d", "Deployment for 45010 and 4723", "Different change", 2)
+        put(PATH + "#5555555555555555", "e", "Deployment for 4501", "Only one change", 1)
+        with patch.dict(os.environ, MINIMOI_ENV="prod", MINIMOI_ROLE="production", MINIMOI_P2_RECALL="1"), \
+                patch.object(initiative.occurrences, "enabled", return_value=True), \
+                patch.object(initiative.occurrences, "record", return_value=self.record):
+            for role in ("mc", "cos"):
+                answer = initiative.briefing(role, q)
+                self.assertIn("Retry succeeded", answer)
+                self.assertLess(answer.index("Retry succeeded"), answer.index("The build failed"))
+                self.assertIn("cannot prove current state", answer)
+                self.assertNotIn("Different change", answer)
+                self.assertNotIn("Only one change", answer)
+                self.assertNotIn(q, answer)
+                self.assertFalse(initiative.historical_scope(q))
+                self.assertFalse(initiative.briefing(role, "Deployment of #2027 and #4501?"))
+            self.record.readers_of("handoff", ["cos"])
+            self.assertFalse(initiative.briefing("mc", q))
+            put(PATH + "#2222222222222222", "f", "Correction", "Superseded", 0)
+            self.assertNotIn("Retry succeeded", initiative.briefing("cos", q))
+            put(PATH.replace("0099", "0055"), "g", "Deployment for 4501 and 4723", "Other project", 2)
+            self.assertFalse(initiative.briefing("cos", q))
+
     def test_record_clock_does_not_replace_the_heading_or_imply_an_author(self):
         from core.occurrences import initiative
         written = datetime(2027, 1, 1, 3, 42, 9, tzinfo=timezone.utc)
