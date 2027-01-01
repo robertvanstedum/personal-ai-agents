@@ -18,6 +18,8 @@ import logging
 import os
 import re
 
+from types import SimpleNamespace
+
 from flask import Response, jsonify, request, send_from_directory, stream_with_context
 
 from core.realtime_voice import budget
@@ -325,8 +327,20 @@ def walk_utterance():
         str(body.get("session") or ""), str(body.get("text") or ""),
         hold_id=str(body.get("hold") or ""), principal=_principal(), notes_add=_notes_add,
         store=_walk_store(), conversation=_walk_conversation(body.get("conversation")),
-        sender=_walk_sender(),
+        sender=_walk_sender(), model=_walk_model(_walk_conversation(body.get("conversation"))),
     ))
+
+
+def _walk_model(conversation):
+    """The walk's way to a model request in the owner's words (api.model_by_asking), for this conversation; None without one."""
+    from .api import _principal, _route_agent, model_by_asking
+    agent = _route_agent() if conversation else None
+    if agent is None:
+        return None
+    from core.model_routes import ask
+    services, principal = cfg()["services"], _principal()
+    return SimpleNamespace(claims=lambda text: ask.claims(text, agent),
+                           run=lambda text: model_by_asking(services, principal, conversation, text))
 
 
 def walk_note():

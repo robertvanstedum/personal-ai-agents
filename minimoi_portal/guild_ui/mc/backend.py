@@ -248,6 +248,7 @@ UNAVAILABLE_WHY = {
     "route_refused": "this conversation's model route is not offered by its runtime",
     "plan_switch_uncertain": "its model is unavailable and a tool may have started, so it did not move to another",
     "plan_and_api_unavailable": "its model and every model behind it are unavailable",
+    "signin_expired": "its model's sign-in has expired and no other model is set to take over",
     "deadline": "the relay cancelled the run at its time limit; commands it started may still be running",
     "local_timeout": "no answer received; outcome unknown, work may still be running",
     "idle": "the relay cancelled the run after a long silence; commands it started may still be running",

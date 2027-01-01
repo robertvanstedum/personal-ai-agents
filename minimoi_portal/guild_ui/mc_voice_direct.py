@@ -472,6 +472,11 @@ class _MasterCraftsman(DirectVoiceAdapter):
             return {"error": "not_a_note", "saved": False, "spoken": NOT_A_NOTE}
         return None
 
+    def platform_command(self, text):
+        """Switching MC's model by asking (core.model_routes.ask): the typed turn answers it, no model does."""
+        from core.model_routes import ask
+        return ask.claims(text, "mc")
+
     def explicit_request(self, text):
         """v3's grammar fast path (core.direct_host.fast_label): his words are an explicit note or post-it by part 1's
         grammar, unchanged (owner_actions' note, the Board's post-it; _is_note_command's two parsers). A note the grammar
