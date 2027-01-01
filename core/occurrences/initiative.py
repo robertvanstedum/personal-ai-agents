@@ -239,7 +239,9 @@ def _handoffs(record, reader, key, *, historical=False):
     # Rank editions before matching. An edited entry with the identifier removed must not resurrect the old wording.
     def query(cur):
         cur.execute("SET LOCAL statement_timeout = '400ms'")
-        cur.execute("""WITH visible AS (
+        # Compute visible editions once. Repeat the source predicate on the body scan so PostgreSQL
+        # can use the source index before applying the regular expression to unrelated records.
+        cur.execute("""WITH visible AS MATERIALIZED (
             SELECT DISTINCT ON (source_id) no,source_id FROM guild.occurrences
             WHERE source='handoff' AND %(reader)s = ANY(readers)
             ORDER BY source_id, no DESC
@@ -247,7 +249,7 @@ def _handoffs(record, reader, key, *, historical=False):
             SELECT o.no,o.author,o.happened_at,o.whole,left(o.body,2401) AS words,
                regexp_replace(o.source_id, '#[a-f0-9]{16}$', '') AS path
         FROM visible v JOIN guild.occurrences o USING(no)
-        WHERE %(reader)s = ANY(o.readers) AND lower(left(o.body,1200)) ~ %(key)s)
+        WHERE o.source='handoff' AND %(reader)s = ANY(o.readers) AND lower(left(o.body,1200)) ~ %(key)s)
         SELECT * FROM matches WHERE (SELECT count(DISTINCT path) FROM matches)=1
         ORDER BY happened_at DESC NULLS LAST,no DESC LIMIT 3""", dict(reader=reader,key=key))
         return cur.fetchall()
