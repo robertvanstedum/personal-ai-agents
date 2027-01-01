@@ -171,6 +171,9 @@ def test_a_new_chat_knows_the_other_chat_and_the_meeting_once(cos, chats, monkey
     brought, _ = message(cos, chats, monkeypatch, here, 1)
     assert brought.startswith(T.ELSEWHERE) and {r["text"] for r in said(brought)} == {
         "Find the kiln notes", "The search timed out.", "Restate it, CoS", "It timed out at 14:45."}
+    assert "never to this chat" in brought
+    assert next(r for r in said(brought) if r["text"] == "The search timed out.")["origin"] == "another chat"
+    assert all("origin" not in r for r in said(brought) if "meeting" in r)
     again, tid = message(cos, chats, monkeypatch, here, 2)
     assert "kiln" in again                                   # the first message was never answered: it comes again
     chats.history.answer(here, tid, "Two failures.")
