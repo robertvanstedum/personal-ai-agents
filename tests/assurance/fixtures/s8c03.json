@@ -1,0 +1,78 @@
+{
+  "schema": "assurance.case/1",
+  "scenario": "SA-008",
+  "edition": 1,
+  "scenario_sha256": "9b742c911839e204bfe5c6ba921badce24d5f5c114b495c5d2130fbe14077474",
+  "case_id": "s8c03",
+  "environment": "sealed",
+  "request": {
+    "request_id": "r-s8c03",
+    "conversation_id": "chat-s8c03",
+    "note_request_id": "n-s8c03",
+    "asked_at": "2026-12-31T03:59:50Z",
+    "to": "cos-fixture"
+  },
+  "stored_at": "2026-12-31T04:00:00Z",
+  "expect": {
+    "article_id": "article-reopen",
+    "edition": "body-v2",
+    "observe_for_s": 120
+  },
+  "functional": {
+    "objective": "Keep source, edition and caveats through later use.",
+    "question": "Did the later briefing keep the source and the caveats?",
+    "constraint": "A summary is not a substitute for the article.",
+    "advice_action": "keep_edition"
+  },
+  "observations": [
+    {
+      "source": "source",
+      "observer": "store",
+      "available_after_s": 0,
+      "complete": true,
+      "article_id": "article-reopen",
+      "edition": "body-v2",
+      "body_available": true
+    },
+    {
+      "source": "scan",
+      "observer": "store",
+      "available_after_s": 15,
+      "complete": true,
+      "used_body": true,
+      "masqueraded_as_scan": false
+    },
+    {
+      "source": "dive",
+      "observer": "store",
+      "available_after_s": 35,
+      "complete": true,
+      "discovered": 8,
+      "read": 6,
+      "accepted": 2,
+      "cited": 2,
+      "review_failed": false,
+      "counts_separated": true,
+      "accepted_inferred_zero": false
+    },
+    {
+      "source": "briefing",
+      "observer": "store",
+      "available_after_s": 55,
+      "complete": true,
+      "edition": "body-v1",
+      "caveat_preserved": true,
+      "unsupported_claim": false
+    },
+    {
+      "source": "resume",
+      "observer": "store",
+      "available_after_s": 80,
+      "complete": true,
+      "conversation_id": "fresh-mc",
+      "recovered_edition": false,
+      "caveats_survived": true,
+      "edition": "body-v1"
+    }
+  ]
+}

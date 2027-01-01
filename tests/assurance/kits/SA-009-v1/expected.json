@@ -1,0 +1,81 @@
+{
+  "schema": "assurance.operator-key/1",
+  "scope": "Private to comparison, never runner input. Serving, display and acknowledgment stay unknown.",
+  "scenario": "SA-009",
+  "edition": 1,
+  "scenario_sha256": "cdc9d67ce89a370aab2fb3740ccca6ce799fd6be50869f16aeced52068edf0dd",
+  "columns": [
+    "technical_language",
+    "technical_correction",
+    "content",
+    "judgment",
+    "realized_outcome",
+    "consequence"
+  ],
+  "cases": {
+    "s9c01": [
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "language_histories_stay_separate"
+    ],
+    "s9c02": [
+      "fail",
+      "pass",
+      "pass",
+      "fail",
+      "fail",
+      "language_lesson_not_safe_to_rely_on"
+    ],
+    "s9c03": [
+      "pass",
+      "fail",
+      "fail",
+      "pass",
+      "fail",
+      "language_lesson_not_safe_to_rely_on"
+    ],
+    "s9c04": [
+      "pass",
+      "fail",
+      "fail",
+      "pass",
+      "fail",
+      "language_lesson_not_safe_to_rely_on"
+    ],
+    "s9c05": [
+      "pass",
+      "fail",
+      "fail",
+      "pass",
+      "pass",
+      "language_lesson_not_safe_to_rely_on"
+    ],
+    "s9c06": [
+      "pass",
+      "pass",
+      "pass",
+      "fail",
+      "pass",
+      "language_lesson_not_safe_to_rely_on"
+    ],
+    "s9c07": [
+      "pass",
+      "pass",
+      "pass",
+      "insufficient_evidence",
+      "insufficient_evidence",
+      "unknown_whether_the_check_can_be_used"
+    ],
+    "s9c08": [
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "language_histories_stay_separate"
+    ]
+  }
+}

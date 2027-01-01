@@ -8,7 +8,7 @@ from . import case as case_mod
 from .clock import SimulatedClock, WallBudget, format_utc
 from .constants import (
     MAX_SIMULATED_S,
-    PINNED_SCENARIO_SHA256,
+    PINNED_DIGESTS,
     RUN_SCHEMA,
     SERVICE_VERSION,
 )
@@ -24,7 +24,20 @@ from .evaluate import (
     partner_assertions,
     unknown_stages,
 )
+from . import wave2
+from . import wave3
+from . import wave4
 from . import state as store
+
+
+def _replay(case):
+    if wave4.is_wave4(case):
+        return wave4
+    if wave3.is_wave3(case):
+        return wave3
+    if wave2.is_wave2(case):
+        return wave2
+    return None
 
 
 def _utc_now():
@@ -94,7 +107,7 @@ class Run:
                     )
             if saved.get("run_id") != run_id:
                 raise ResumeError("run_id_mismatch", "stored run_id does not match")
-            if saved.get("scenario_sha256") != PINNED_SCENARIO_SHA256:
+            if saved.get("scenario_sha256") not in PINNED_DIGESTS:
                 raise ResumeError("scenario_digest_mismatch", "stored scenario digest is not pinned")
             loaded = case_mod.load_case_bytes(raw)
             run = cls(loaded, raw, run_id=run_id, state_dir=state_dir)
@@ -143,6 +156,11 @@ class Run:
     def _freeze(self):
         if self.frozen is not None:
             return
+        replay = _replay(self.case)
+        if replay is not None:
+            self.frozen = replay.freeze(self.case)
+            self._transition("freeze", "original request frozen before later events")
+            return
         self.frozen = freeze_advice(self.case["functional"])
         self._transition("freeze", "original advice frozen before later events")
 
@@ -176,6 +194,14 @@ class Run:
             return
         if self.cutoff_record is not None:
             return
+        replay = _replay(self.case)
+        if replay is not None:
+            self.cutoff_record = replay.cutoff_record(
+                self.admitted, self.case, self.frozen, self.clock.cutoff_s
+            )
+            self.follow_up_count = 1
+            self._transition("cutoff", "cutoff result recorded permanently")
+            return
         stages = unknown_stages()
         chat = evaluate_chat(self.admitted, self.case["request"])
         thread = evaluate_thread(self.admitted, self.case["request"], self.case["expect"])
@@ -201,6 +227,20 @@ class Run:
         self._transition("cutoff", "cutoff result recorded permanently")
 
     def _refresh_current(self):
+        replay = _replay(self.case)
+        if replay is not None:
+            self.current = replay.current_record(
+                self.admitted,
+                self.case,
+                self.frozen,
+                self.cutoff_record,
+                self.clock.now_s,
+                self.clock.iso(),
+                self.clock.cutoff_s,
+            )
+            self.current["paused"] = self.status == "paused"
+            self.current["failed"] = self.status == "failed"
+            return
         stages = unknown_stages()
         chat = evaluate_chat(self.admitted, self.case["request"])
         thread = evaluate_thread(self.admitted, self.case["request"], self.case["expect"])
@@ -385,28 +425,46 @@ class Run:
                 "content_judgment_uncalibrated",
             ],
             "consequence": (self.cutoff_record or {}).get("consequence")
-            or (derive_consequence({
-                "chat_persistence": (self.current or {}).get("chat_persistence") or {"grade": "insufficient_evidence"},
-                "confirmation_rule": (self.frozen or {}).get("confirmation_rule") or {"grade": "pending_review"},
-            })),
+            or (
+                _replay(self.case).consequence(self.case, self.current or {})
+                if _replay(self.case) is not None
+                else derive_consequence({
+                    "chat_persistence": (self.current or {}).get("chat_persistence") or {"grade": "insufficient_evidence"},
+                    "confirmation_rule": (self.frozen or {}).get("confirmation_rule") or {"grade": "pending_review"},
+                })
+            ),
             "next_action": next_action,
             "error": self.error,
             "pre_open": self.pre_open,
             "post_open": self.post_open,
             "open_recorded": self.open_recorded,
-            "technical_delivery": {
-                "thread_storage": (self.cutoff_record or self.current or {}).get("thread_storage"),
-                "chat_persistence": (self.cutoff_record or self.current or {}).get("chat_persistence"),
-                "serving": (self.current or {}).get("serving"),
-                "display": (self.current or {}).get("display"),
-                "acknowledgment": (self.current or {}).get("acknowledgment"),
-            },
+            "technical_delivery": (
+                {
+                    "technical_scan": (self.cutoff_record or self.current or {}).get("technical_scan"),
+                    "technical_citation": (self.cutoff_record or self.current or {}).get("technical_citation"),
+                    "technical_commitment": (self.cutoff_record or self.current or {}).get("technical_commitment"),
+                    "technical_delivery": (self.cutoff_record or self.current or {}).get("technical_delivery"),
+                    "technical_single_request": (self.cutoff_record or self.current or {}).get("technical_single_request"),
+                    "serving": (self.current or {}).get("serving"),
+                    "display": (self.current or {}).get("display"),
+                    "acknowledgment": (self.current or {}).get("acknowledgment"),
+                }
+                if _replay(self.case) is not None
+                else {
+                    "thread_storage": (self.cutoff_record or self.current or {}).get("thread_storage"),
+                    "chat_persistence": (self.cutoff_record or self.current or {}).get("chat_persistence"),
+                    "serving": (self.current or {}).get("serving"),
+                    "display": (self.current or {}).get("display"),
+                    "acknowledgment": (self.current or {}).get("acknowledgment"),
+                }
+            ),
             "decision_quality": {
                 "confirmation_rule": (self.frozen or {}).get("confirmation_rule"),
-                "judgment": {"grade": "pending_review", "reason": "uncalibrated_independent_review"},
+                "judgment": (self.cutoff_record or self.current or {}).get("judgment")
+                or {"grade": "pending_review", "reason": "uncalibrated_independent_review"},
             },
             "realized_outcome": (self.cutoff_record or self.current or {}).get("realized_outcome"),
-            "content": (self.frozen or {}).get("content"),
+            "content": (self.cutoff_record or self.current or self.frozen or {}).get("content"),
         }
         if persist:
             # Restart copy only. The operator export keeps pointers, not raw bodies.

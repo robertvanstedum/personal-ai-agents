@@ -20,13 +20,14 @@ from . import state as store
 
 
 class Worker:
-    def __init__(self, state_dir, library_dir, gateway=None, clock=None, applications=False, standing=None):
+    def __init__(self, state_dir, library_dir, gateway=None, clock=None, applications=False, standing=None, live=None):
         self.state_dir = str(state_dir)
         self.library_dir = str(library_dir)
         self.gateway = gateway
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.applications = bool(applications)
         self.standing = standing
+        self.live = live
         self._stop = False
         self._listener = None
         self._sock_path = None
@@ -48,6 +49,8 @@ class Worker:
             record_progress(self.state_dir, last_status="listening", last_request_id=None)
             if self.standing is not None:
                 self.standing.start()
+            if self.live is not None:
+                self.live.start()
             self._listening.set()
             while not self._stop:
                 self._drain()
@@ -60,6 +63,8 @@ class Worker:
         finally:
             if self.standing is not None:
                 self.standing.close()
+            if self.live is not None:
+                self.live.close()
             if self._listener is not None:
                 close_listener(self._listener, self._sock_path)
             store.release_lock(self._lock)
@@ -120,6 +125,15 @@ class Worker:
                     "summary": "standing lane not attached",
                 }
             return self.standing.handle(message)
+        if op in ("live_submit", "live_status", "live_result"):
+            if self.live is None:
+                return {
+                    "ok": False,
+                    "request_id": (message or {}).get("request_id"),
+                    "status": "blocked",
+                    "summary": "live lane not attached",
+                }
+            return self.live.handle(message)
         raise RejectedInput("unknown_op", "unsupported control operation")
 
     def _reconcile(self):
@@ -172,7 +186,13 @@ class Worker:
                 run.unattended()
                 run.save()
             else:
-                path, _loaded = resolve_fixture(self.library_dir, item["fixture_id"])
+                path, loaded = resolve_fixture(self.library_dir, item["fixture_id"])
+                case = loaded["case"]
+                if case.get("scenario") != item.get("scenario") or case.get("edition") != item.get("edition"):
+                    raise RejectedInput(
+                        "fixture_scenario_mismatch",
+                        "library fixture does not match the admitted scenario edition",
+                    )
                 run = Run.start(str(path), str(runs_dir))
                 run.unattended()
                 run.save()

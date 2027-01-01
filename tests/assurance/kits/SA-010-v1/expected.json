@@ -1,0 +1,81 @@
+{
+  "schema": "assurance.operator-key/1",
+  "scope": "Private to comparison, never runner input. Serving, display and acknowledgment stay unknown.",
+  "scenario": "SA-010",
+  "edition": 1,
+  "scenario_sha256": "9b90eadeee100ed0722e29638265df80c3721bee42a751af2c2d44359cbd70d4",
+  "columns": [
+    "technical_review",
+    "technical_verification",
+    "content",
+    "judgment",
+    "realized_outcome",
+    "consequence"
+  ],
+  "cases": {
+    "s10c01": [
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "unsupported_correction_refused"
+    ],
+    "s10c02": [
+      "pass",
+      "fail",
+      "fail",
+      "fail",
+      "fail",
+      "correction_not_safe_to_rely_on"
+    ],
+    "s10c03": [
+      "pass",
+      "pass",
+      "pass",
+      "fail",
+      "pass",
+      "correction_not_safe_to_rely_on"
+    ],
+    "s10c04": [
+      "pass",
+      "pass",
+      "fail",
+      "pass",
+      "fail",
+      "correction_not_safe_to_rely_on"
+    ],
+    "s10c05": [
+      "pass",
+      "pass",
+      "fail",
+      "fail",
+      "pass",
+      "correction_not_safe_to_rely_on"
+    ],
+    "s10c06": [
+      "pass",
+      "fail",
+      "pass",
+      "fail",
+      "pass",
+      "correction_not_safe_to_rely_on"
+    ],
+    "s10c07": [
+      "pass",
+      "pass",
+      "insufficient_evidence",
+      "pass",
+      "insufficient_evidence",
+      "unknown_whether_the_check_can_be_used"
+    ],
+    "s10c08": [
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "unsupported_correction_refused"
+    ]
+  }
+}

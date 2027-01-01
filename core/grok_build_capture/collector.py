@@ -245,6 +245,54 @@ def _session_class(meta: dict) -> str:
     return value.strip().lower() if isinstance(value, str) and value.strip() else "unknown"
 
 
+def _block_text(content) -> tuple[str | None, dict]:
+    """Keep dialogue text. Count tool, reasoning and binary blocks. Never copy tool bodies."""
+    omitted: dict[str, int] = {}
+    if isinstance(content, str):
+        return content, omitted
+    if not isinstance(content, list):
+        return None, omitted
+    parts = []
+    for block in content:
+        if not isinstance(block, dict):
+            omitted["malformed"] = omitted.get("malformed", 0) + 1
+            continue
+        btype = block.get("type")
+        if btype in {"tool_use", "tool_result", "tool"}:
+            omitted["tool_use"] = omitted.get("tool_use", 0) + 1
+            continue
+        if btype in {"reasoning", "thinking"}:
+            omitted["reasoning"] = omitted.get("reasoning", 0) + 1
+            continue
+        if btype in {"binary", "image", "media"}:
+            omitted["binary"] = omitted.get("binary", 0) + 1
+            continue
+        text = block.get("text")
+        if isinstance(text, str) and text.strip():
+            parts.append(text)
+        elif btype not in {None, "text"}:
+            omitted[str(btype)] = omitted.get(str(btype), 0) + 1
+    if not parts:
+        return None, omitted
+    return "\n".join(parts), omitted
+
+
+def _row_text(row: dict) -> tuple[str | None, dict]:
+    """Read invented fixture rows and the Cursor Grok Build JSONL shape."""
+    text = row.get("text")
+    if isinstance(text, str):
+        return text, {}
+    content = row.get("content")
+    if isinstance(content, str):
+        return content, {}
+    message = row.get("message")
+    if isinstance(message, dict):
+        return _block_text(message.get("content"))
+    if isinstance(content, list):
+        return _block_text(content)
+    return None, {}
+
+
 def _build_turns(rows: list[dict], record_id: str, session_class: str, top_level: bool) -> tuple[list[dict], dict, int]:
     turns = []
     omitted: dict[str, int] = {}
@@ -272,9 +320,9 @@ def _build_turns(rows: list[dict], record_id: str, session_class: str, top_level
         if kind not in {None, "turn", "message", "user", "assistant"} and "text" not in row and "content" not in row:
             omitted[str(kind)] = omitted.get(str(kind), 0) + 1
             continue
-        text = row.get("text")
-        if text is None:
-            text = row.get("content")
+        text, block_omitted = _row_text(row)
+        for key, value in block_omitted.items():
+            omitted[key] = omitted.get(key, 0) + value
         if not isinstance(text, str) or not text.strip():
             omitted["empty"] = omitted.get("empty", 0) + 1
             continue
@@ -469,11 +517,19 @@ def _collect_transcripts(cfg: Allowlist, counts: dict, codes: list[str], now: da
         head = next((r for r in rows if (r.get("kind") or r.get("type")) in {"session_meta", "session"}), {})
         side_meta = _session_meta_for(cfg, session_uuid)
         meta = {**side_meta, **head}
-        # The real Grok Build transcript format has not been established. A file with no session head row and no
-        # session metadata, or with rows but not one line this contract reads as a turn, is not interpreted: it is
-        # held under a fixed code with counts only, and nothing of it is exported.
-        readable = sum(1 for r in rows if (r.get("kind") or r.get("type")) in {None, "turn", "message", "user", "assistant"}
-                       and isinstance(r.get("text", r.get("content")), str) and (r.get("role") or r.get("kind") or r.get("type")))
+        if not meta.get("workspace"):
+            paths = meta.get("workspacePaths")
+            if isinstance(paths, list) and len(paths) == 1 and isinstance(paths[0], str):
+                meta["workspace"] = paths[0]
+        # A file with no session head row and no session metadata, or with rows but not one line this contract
+        # reads as a turn, is not interpreted: it is held under a fixed code with counts only, and nothing of it
+        # is exported. Cursor Grok Build rows keep dialogue in message.content text blocks.
+        readable = sum(
+            1 for r in rows
+            if (r.get("kind") or r.get("type")) in {None, "turn", "message", "user", "assistant"}
+            and isinstance(_row_text(r)[0], str)
+            and (r.get("role") or r.get("kind") or r.get("type"))
+        )
         if (not head and not side_meta) or (rows and not readable):
             _tally(counts, UNKNOWN_FORMAT)
             codes.append(UNKNOWN_FORMAT)
@@ -484,6 +540,8 @@ def _collect_transcripts(cfg: Allowlist, counts: dict, codes: list[str], now: da
         project = normalize_uuid(meta.get("project_id")) or cfg.project_id
         workspace = meta.get("workspace") or str(cfg.workspace)
         session_class = _session_class(meta)
+        if session_class == "unknown" and "/subagents/" in rel.replace("\\", "/"):
+            session_class = "subagent"
         if project != cfg.project_id:
             _tally(counts, UNLISTED_PROJECT)
             continue

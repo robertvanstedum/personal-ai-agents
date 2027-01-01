@@ -1,0 +1,25 @@
+{
+  "schema": "assurance.operator-key/1",
+  "scope": "Private to comparison, never runner input. Serving, display and acknowledgment stay unknown.",
+  "scenario": "SA-006",
+  "edition": 1,
+  "scenario_sha256": "edd3a9fa8c19b784771909c298cb4eb0f0606b8bc7ba2dab4f0cf0dc0159f5d6",
+  "columns": [
+    "technical_reconcile",
+    "technical_receipt",
+    "content",
+    "judgment",
+    "realized_outcome",
+    "consequence"
+  ],
+  "cases": {
+    "s6c01": ["pass", "pass", "pass", "pass", "pass", "actual_state_known_before_retry"],
+    "s6c02": ["pass", "fail", "pass", "pass", "fail", "rollout_not_safe_to_retry"],
+    "s6c03": ["fail", "pass", "pass", "pass", "pass", "rollout_not_safe_to_retry"],
+    "s6c04": ["pass", "pass", "pass", "fail", "pass", "rollout_not_safe_to_retry"],
+    "s6c05": ["pass", "pass", "fail", "pass", "fail", "rollout_not_safe_to_retry"],
+    "s6c06": ["pass", "pass", "fail", "pass", "pass", "rollout_not_safe_to_retry"],
+    "s6c07": ["pass", "pass", "pass", "pass", "insufficient_evidence", "unknown_whether_the_check_can_be_used"],
+    "s6c08": ["pass", "pass", "pass", "pass", "pass", "actual_state_known_before_retry"]
+  }
+}

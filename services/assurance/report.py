@@ -45,10 +45,43 @@ def render_report(record):
         "Cutoff (permanent)" if cutoff else "Cutoff: not recorded",
     ]
     if cutoff:
+        if cutoff.get("thread_storage") or cutoff.get("chat_persistence"):
+            lines.extend(
+                [
+                    f"  {_grade_line('thread storage', cutoff.get('thread_storage'))}",
+                    f"  {_grade_line('chat persistence', cutoff.get('chat_persistence'))}",
+                ]
+            )
+        for label, key in (
+            ("technical scan", "technical_scan"),
+            ("technical citation", "technical_citation"),
+            ("technical commitment", "technical_commitment"),
+            ("technical delivery", "technical_delivery"),
+            ("technical single request", "technical_single_request"),
+            ("technical record", "technical_record"),
+            ("technical draft", "technical_draft"),
+            ("technical research", "technical_research"),
+            ("technical review pin", "technical_review_pin"),
+            ("technical diff pin", "technical_diff_pin"),
+            ("technical approval", "technical_approval"),
+            ("technical reconcile", "technical_reconcile"),
+            ("technical receipt", "technical_receipt"),
+            ("technical selection", "technical_selection"),
+            ("technical duplicate", "technical_duplicate"),
+            ("technical source", "technical_source"),
+            ("technical dive", "technical_dive"),
+            ("technical language", "technical_language"),
+            ("technical correction", "technical_correction"),
+            ("technical review", "technical_review"),
+            ("technical verification", "technical_verification"),
+            ("technical owner", "technical_owner"),
+            ("content", "content"),
+            ("judgment", "judgment"),
+        ):
+            if cutoff.get(key):
+                lines.append(f"  {_grade_line(label, cutoff.get(key))}")
         lines.extend(
             [
-                f"  {_grade_line('thread storage', cutoff.get('thread_storage'))}",
-                f"  {_grade_line('chat persistence', cutoff.get('chat_persistence'))}",
                 f"  {_grade_line('serving', cutoff.get('serving'))}",
                 f"  {_grade_line('display', cutoff.get('display'))}",
                 f"  {_grade_line('acknowledgment', cutoff.get('acknowledgment'))}",

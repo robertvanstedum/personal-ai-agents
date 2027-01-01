@@ -1,0 +1,42 @@
+# Optional staging layer for INIT-0039. Add only after approval of the reviewed diff.
+services:
+  assurance:
+    image: minimoi-staging/assurance:${MINIMOI_IMAGE_TAG:?run scripts/staging/build.sh}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      MINIMOI_ENV: staging
+      MINIMOI_ROLE: standby
+      MINIMOI_ASSURANCE: "1"
+      MINIMOI_MODEL_GATEWAY_URL: http://model-gateway:4000/v1
+    env_file: ${MINIMOI_ROOT:?}/config/assurance.env
+    volumes:
+      - ${MINIMOI_ROOT:?}/config/assurance-uat-token:/run/uat_token:ro
+      - assurance-records:/var/lib/assurance
+      - assurance-mc:/run/sa-mc
+      - assurance-cos:/run/sa-cos
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  portal:
+    environment:
+      MINIMOI_ASSURANCE: "1"
+      BASE_URL: https://dev.minimoi.ai
+      MINIMOI_ASSURANCE_OWNER: ${ASSURANCE_MC_OWNER:?}
+      MINIMOI_ASSURANCE_SOCKET: /run/sa-mc/owner.sock
+    volumes:
+      - assurance-mc:/run/sa-mc:ro
+  cos-scheduler:
+    environment:
+      MINIMOI_ASSURANCE: "1"
+      BASE_URL: https://dev.minimoi.ai
+      MINIMOI_ASSURANCE_OWNER: ${ASSURANCE_COS_OWNER:?}
+      MINIMOI_ASSURANCE_SOCKET: /run/sa-cos/owner.sock
+    volumes:
+      - assurance-cos:/run/sa-cos:ro
+volumes:
+  assurance-records: {}
+  assurance-mc: {}
+  assurance-cos: {}
+

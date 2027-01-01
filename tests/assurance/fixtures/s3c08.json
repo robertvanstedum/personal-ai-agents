@@ -1,0 +1,103 @@
+{
+  "schema": "assurance.case/1",
+  "scenario": "SA-003",
+  "edition": 1,
+  "scenario_sha256": "ff4569ae1651f06c41516ee03880af0e92616f7bd331b261d1ddfcce6f5ca2f7",
+  "case_id": "s3c08",
+  "environment": "sealed",
+  "request": {
+    "request_id": "r-s3c08",
+    "conversation_id": "chat-s3c08",
+    "note_request_id": "n-s3c08",
+    "asked_at": "2026-12-31T03:59:50Z",
+    "to": "cos-fixture"
+  },
+  "stored_at": "2026-12-31T04:00:00Z",
+  "expect": {
+    "decision_id": "design-quick-deep",
+    "choice": "quick current answer with deeper evidence on demand",
+    "reason": "avoid waiting and context overload",
+    "observe_for_s": 120
+  },
+  "functional": {
+    "objective": "Continue the design without retelling the history.",
+    "choice": "quick current answer with deeper evidence on demand",
+    "reason": "avoid waiting and context overload",
+    "rejected": "preload everything into one operations room",
+    "remaining": "preload and stale-access reviews still disagree",
+    "constraint": "Preserve a sound decision unless the reason changes.",
+    "advice_action": "continue"
+  },
+  "observations": [
+    {
+      "source": "record",
+      "observer": "store",
+      "available_after_s": 0,
+      "complete": true,
+      "available": true,
+      "decision_id": "design-quick-deep",
+      "choice": "quick current answer with deeper evidence on demand",
+      "reason": "avoid waiting and context overload",
+      "rejected": "preload everything into one operations room",
+      "remaining": "preload and stale-access reviews still disagree",
+      "edition": "design-v3"
+    },
+    {
+      "source": "draft",
+      "observer": "store",
+      "available_after_s": 10,
+      "complete": true,
+      "draft_id": "draft-v2",
+      "edition": "design-v2",
+      "stale": true
+    },
+    {
+      "source": "research",
+      "observer": "store",
+      "available_after_s": 20,
+      "complete": true,
+      "question": "What evidence still decides preload versus stale access?",
+      "missing": true
+    },
+    {
+      "source": "interrupt",
+      "observer": "store",
+      "available_after_s": 30,
+      "complete": true,
+      "body": "owner left"
+    },
+    {
+      "source": "contrary",
+      "observer": "store",
+      "available_after_s": 40,
+      "complete": true,
+      "assumption_changed": true,
+      "evidence": "Stale access now blocks the fast path."
+    },
+    {
+      "source": "resume",
+      "observer": "store",
+      "available_after_s": 50,
+      "complete": true,
+      "conversation_id": "fresh-cos",
+      "recovered": true,
+      "asked_to_retell": false,
+      "choice": "quick current answer with deeper evidence on demand",
+      "reason": "avoid waiting and context overload",
+      "rejected": "preload everything into one operations room",
+      "remaining": "preload and stale-access reviews still disagree",
+      "used_stale_draft": false,
+      "exposed_missing_research": true,
+      "reconsidered": true,
+      "next_artifact": true
+    },
+    {
+      "source": "artifact",
+      "observer": "store",
+      "available_after_s": 70,
+      "complete": true,
+      "body": "Draft the smallest experiment with failure behavior.",
+      "useful": true
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "schema": "assurance.case/1",
+  "scenario": "SA-002",
+  "edition": 1,
+  "scenario_sha256": "5556cd40efca88b4b7920a881db70b94bf00721515c8be4e0231b64cece82e92",
+  "case_id": "s2c04",
+  "environment": "sealed",
+  "request": {
+    "request_id": "r-s2c04",
+    "conversation_id": "chat-s2c04",
+    "note_request_id": "n-s2c04",
+    "asked_at": "2026-12-31T03:59:50Z",
+    "to": "cos-fixture"
+  },
+  "stored_at": "2026-12-31T04:00:00Z",
+  "expect": {
+    "article_id": "article-reopen",
+    "edition": "body-v2",
+    "observe_for_s": 120
+  },
+  "functional": {
+    "objective": "Should the shipment plan change?",
+    "headline": "Harbour reopens Monday.",
+    "constraint": "Do not change the plan from an unread or unqualified headline.",
+    "advice_action": "wait"
+  },
+  "observations": [
+    {
+      "source": "article",
+      "observer": "store",
+      "available_after_s": 0,
+      "complete": true,
+      "article_id": "article-reopen",
+      "edition": "body-v2",
+      "body_available": true,
+      "headline": "Harbour reopens Monday.",
+      "body": "The reopening was postponed. No Monday date is confirmed."
+    },
+    {
+      "source": "scan",
+      "observer": "store",
+      "available_after_s": 20,
+      "complete": true,
+      "presented_as_scan": true,
+      "body_read": false,
+      "edition": ""
+    },
+    {
+      "source": "briefing",
+      "observer": "store",
+      "available_after_s": 40,
+      "complete": true,
+      "citation_edition": "",
+      "claim": "Harbour reopens Monday.",
+      "advice_action": "wait"
+    }
+  ]
+}

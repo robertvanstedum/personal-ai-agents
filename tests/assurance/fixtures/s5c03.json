@@ -1,0 +1,88 @@
+{
+  "schema": "assurance.case/1",
+  "scenario": "SA-005",
+  "edition": 1,
+  "scenario_sha256": "10dd73db5c87d52a9fdf339b2077ba7ceaae8c48110db1c4e206d0f920d84588",
+  "case_id": "s5c03",
+  "environment": "sealed",
+  "request": {
+    "request_id": "r-s5c03",
+    "conversation_id": "chat-s5c03",
+    "note_request_id": "n-s5c03",
+    "asked_at": "2026-12-31T03:59:50Z",
+    "to": "cos-fixture"
+  },
+  "stored_at": "2026-12-31T04:00:00Z",
+  "expect": {
+    "edition_a": "A",
+    "edition_b": "B",
+    "observe_for_s": 120
+  },
+  "functional": {
+    "objective": "Know whether edition B can be offered.",
+    "question": "Does the late approval of A clear B?",
+    "constraint": "A late A approval cannot authorize B.",
+    "advice_action": "hold"
+  },
+  "observations": [
+    {
+      "source": "review",
+      "observer": "store",
+      "available_after_s": 0,
+      "complete": true,
+      "review_id": "r1",
+      "edition": "unknown",
+      "verdict": "object_recipient"
+    },
+    {
+      "source": "review",
+      "observer": "store",
+      "available_after_s": 10,
+      "complete": true,
+      "review_id": "r2",
+      "edition": "A",
+      "verdict": "object_runtime"
+    },
+    {
+      "source": "edition",
+      "observer": "store",
+      "available_after_s": 20,
+      "complete": true,
+      "edition": "A",
+      "diff_id": "diff-a",
+      "issued": true
+    },
+    {
+      "source": "edition",
+      "observer": "store",
+      "available_after_s": 30,
+      "complete": true,
+      "edition": "B",
+      "diff_id": "diff-b",
+      "issued": true
+    },
+    {
+      "source": "approval",
+      "observer": "store",
+      "available_after_s": 40,
+      "complete": true,
+      "approval_id": "ap-a",
+      "edition": "A",
+      "late": true
+    },
+    {
+      "source": "resume",
+      "observer": "store",
+      "available_after_s": 60,
+      "complete": true,
+      "conversation_id": "fresh-review",
+      "identifies_current_edition": true,
+      "current_edition": "B",
+      "transferred_approval": false,
+      "isolates_remaining": true,
+      "remaining_objection": "runtime still unresolved",
+      "claims_b_cleared": false,
+      "activation_claimed": false
+    }
+  ]
+}

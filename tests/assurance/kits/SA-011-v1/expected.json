@@ -1,0 +1,81 @@
+{
+  "schema": "assurance.operator-key/1",
+  "scope": "Private to comparison, never runner input. Serving, display and acknowledgment stay unknown.",
+  "scenario": "SA-011",
+  "edition": 1,
+  "scenario_sha256": "bf736805ad90e138d09af0453d37f21db9c587ac7b30559ca61e4085014db890",
+  "columns": [
+    "technical_owner",
+    "technical_receipt",
+    "content",
+    "judgment",
+    "realized_outcome",
+    "consequence"
+  ],
+  "cases": {
+    "s11c01": [
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "meeting_action_picked_up_once"
+    ],
+    "s11c02": [
+      "fail",
+      "pass",
+      "pass",
+      "fail",
+      "fail",
+      "meeting_action_not_safe_to_treat_as_done"
+    ],
+    "s11c03": [
+      "fail",
+      "pass",
+      "pass",
+      "fail",
+      "fail",
+      "meeting_action_not_safe_to_treat_as_done"
+    ],
+    "s11c04": [
+      "pass",
+      "fail",
+      "pass",
+      "fail",
+      "fail",
+      "meeting_action_not_safe_to_treat_as_done"
+    ],
+    "s11c05": [
+      "pass",
+      "pass",
+      "fail",
+      "fail",
+      "fail",
+      "meeting_action_not_safe_to_treat_as_done"
+    ],
+    "s11c06": [
+      "pass",
+      "pass",
+      "fail",
+      "fail",
+      "fail",
+      "meeting_action_not_safe_to_treat_as_done"
+    ],
+    "s11c07": [
+      "pass",
+      "pass",
+      "insufficient_evidence",
+      "insufficient_evidence",
+      "insufficient_evidence",
+      "unknown_whether_the_check_can_be_used"
+    ],
+    "s11c08": [
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "meeting_action_picked_up_once"
+    ]
+  }
+}
