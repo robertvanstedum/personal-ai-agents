@@ -43,7 +43,10 @@ listed in `TASK_ROLES`: a missing line stops the work and never falls to the run
 ## Plan first, then the capped API route
 
 Robert's decision, 6 Nov 2026, for MC and CoS. A turn on a plan route that declares `"failover"` in the catalogue moves to
-that API route once, automatically, and says so. The next turn tries the plan again; the chosen route doesn't change.
+that API route, automatically, and says so. The next turn tries the plan again; the chosen route doesn't change.
+
+Since 1 January 2027 (`specs/partner-model-switch-and-fallback-2027-01-01.md`) the lower models come first: A, then B, then C of
+the same provider and billing, as far as the host offers them, and only then the declared route.
 
 **What switches.** Only OpenClaw's own error type on the turn: `rate_limit_error`, `insufficient_quota`, or
 `authentication_error` (`PLAN_SIGNALS`, read from OpenClaw 2026.9.6's `openai-compat-errors`). Any other error, whatever its
@@ -53,8 +56,9 @@ words, is reported as before.
 began, or no way to read marks (`mc-tool-starts`, written by `minimoi-tools`' `before_tool_call` hook, read by the relay). CoS:
 any text, no live binding, or any admitted call, native call or completed model call reported for the run.
 
-**Limits.** One level, same provider. No capped key, or the cap reached: the turn says plan and API are both unavailable.
-Grok has no target, and `api-xai-low` stays unoffered, until its plan adapter exists. Only page, Private and Rooms turns have a
+**Limits.** Each model is tried once, so at most four: A, B, C and the declared route. A plan's declared route is its own
+provider's API; Grok's is Claude's API at the same level (the owner's choice, kept on 1 January 2027). An expired sign-in skips the
+lower models. A cap reached ends the turn, which then says that the model and every model behind it are unavailable. Only page, Private and Rooms turns have a
 route: MC's jobs, CoS's Telegram, MC-lane and meeting turns don't switch.
 
 **Switching it on, per host.** All are off until set, and a missing one means no switch, never an uncapped call:

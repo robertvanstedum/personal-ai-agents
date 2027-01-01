@@ -182,6 +182,11 @@ def test_claude_keeps_its_own_session_and_openai_shares_its_transcript():
 
 # ── Failover, Robert's decision of 6 Nov 2026: plan first, then the capped API route, automatic and never silent ──
 
+def _declared(role="mc-conversation", conv=None):
+    """A route with no lower model offered behind it, so what is tested is the declared step (test_fallback_order.py: the order)."""
+    return {**snapshot(CAT, role, conv), "lower": []}
+
+
 PLANS = {"plan-openai-strong": ("api-openai-strong", "openai"), "plan-openai-mid": ("api-openai-mid", "openai"),
          "plan-openai-low": ("api-openai-low", "openai"), "plan-anthropic-strong": ("api-anthropic-strong", "anthropic"),
          "plan-anthropic-mid": ("api-anthropic-mid", "anthropic")}
@@ -228,14 +233,13 @@ def test_rule_7_an_api_route_may_not_fail_over_so_there_is_no_chain(tmp_path):
 
 
 def test_rule_7_a_switched_route_has_nowhere_further_to_go():
-    route = snapshot(CAT, "mc-conversation")
-    assert switched_route(route, "rate_limit")["failover"] is None
+    moved = switched_route(_declared(), "rate_limit")
+    assert moved["failover"] is None and switched_route(moved, "rate_limit") is None
 
 
 def test_rule_5_the_choice_stays_and_the_target_is_not_in_any_picker():
     conv = {"routes": {"mc": {"route_id": "plan-openai-strong", "revision": 3}}}
-    route = snapshot(CAT, "mc-conversation", conv)
-    moved = switched_route(route, "rate_limit")
+    moved = switched_route(_declared(conv=conv), "rate_limit")
     assert moved["route_id"] == "api-openai-strong" and moved["session_history"] == "shared"
     assert moved["selection_revision"] == 3 and moved["catalogue_revision"] == CAT["revision"]
     assert view(CAT, "mc", conv)["selected_route_id"] == "plan-openai-strong"
@@ -246,7 +250,7 @@ def test_rule_5_the_choice_stays_and_the_target_is_not_in_any_picker():
 
 
 def test_rule_4_a_switched_receipt_shows_api_and_which_model_and_where_it_came_from():
-    moved = switched_route(snapshot(CAT, "mc-conversation"), "plan_exhausted")
+    moved = switched_route(_declared(), "plan_exhausted")
     receipt = served_receipt(moved, {"provider": "minimoi-gateway", "model": "minimoi-openai-strong"})
     assert (receipt["billing_mode"], receipt["billing_label"], receipt["model"]) == ("metered_api", "API", "minimoi-openai-strong")
     assert receipt["served_matches"] is True and receipt["switched_from"] == "plan-openai-strong"
@@ -283,7 +287,7 @@ def test_rule_1_anything_else_is_no_signal_whatever_its_words_say(error):
 
 def test_the_switch_note_names_the_plan_that_ran_out_and_the_api_that_answered():
     """The owner reads which account ran out (here the OpenAI plan) and which provider's API answered instead (#475)."""
-    moved = switched_route(snapshot(CAT, "mc-conversation"), "rate_limit")
+    moved = switched_route(_declared(), "rate_limit")
     words = switch_words(moved, {"provider": "minimoi-gateway", "model": "minimoi-openai-strong"})
     assert words == ("[The OpenAI plan hit its rate or usage limit, so this turn ran on the OpenAI API: minimoi-openai-strong, "
                      "billed per use against the capped key. The next turn tries the OpenAI plan again.]")

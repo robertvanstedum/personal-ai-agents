@@ -160,3 +160,16 @@ def test_production_host_alone_cannot_read():
                     MINIMOI_OCCURRENCES="0"), patch.object(occurrences, "record", side_effect=AssertionError) as read:
         assert not initiative.briefing("mc", "What did the handoff say about migration 027?")
         read.assert_not_called()
+
+
+def test_handoff_lookup_limits_the_body_scan_to_handoffs():
+    """A join on record number alone let PostgreSQL scan every source under the 400 ms limit."""
+    from unittest.mock import Mock
+    record, cursor = Mock(), Mock()
+    record._run.side_effect = lambda query, *, serves: query(cursor)
+    cursor.fetchall.return_value = []
+    assert not initiative._handoffs(record, "mc", "pattern")
+    sql, params = cursor.execute.call_args.args
+    assert "visible AS MATERIALIZED" in sql
+    assert "o.source='handoff'" in sql
+    assert params == {"reader": "mc", "key": "pattern"}

@@ -449,6 +449,10 @@ def _scripted(runtime, *scripts):
 
 @pytest.fixture
 def switching(routed):
+    """No lower model is offered, so each rule below is tested on the declared step alone; the order has its own tests."""
+    for route in routed.extra["catalogue"]["routes"]:
+        if route["route_id"] in (SOL, "plan-openai-low"):
+            route["offered"]["mc"] = "Not offered in this test"
     return routed
 
 
@@ -503,13 +507,13 @@ def test_rule_2_text_already_shown_stops_the_turn_too(switching):
 def test_rule_3_a_runtime_without_the_capped_route_means_both_unavailable(switching):
     refused = (409, '{"error":{"type":"relay_route_refused"}}')
     body, sent, *_ = _run(switching, plan_down(), refused)
-    assert sent == [ASTRA, API_ROUTE] and "the API route is too" in body
+    assert sent == [ASTRA, API_ROUTE] and "so is every model behind it" in body
 
 
 def test_rule_3_the_cap_reached_means_both_unavailable(switching):
     cap = [nd({"t": "run", "id": RUN_B}), nd({"t": "error", "class": "upstream", "cap": True, "tools": "none"})]
     body, sent, *_ = _run(switching, plan_down(), cap)
-    assert sent == [ASTRA, API_ROUTE] and "the API route is too" in body
+    assert sent == [ASTRA, API_ROUTE] and "so is every model behind it" in body
 
 
 def test_rule_4_the_receipt_and_the_answer_say_api_and_which_model(switching):
@@ -562,13 +566,13 @@ def test_rule_6_a_host_that_removed_the_line_reports_as_it_always_did(switching,
 
 def test_rule_7_an_api_route_that_also_fails_ends_the_turn_with_no_third_attempt(switching):
     body, sent, *_ = _run(switching, plan_down(), plan_down("plan_exhausted"), API_ANSWER)
-    assert sent == [ASTRA, API_ROUTE] and "the API route is too" in body
+    assert sent == [ASTRA, API_ROUTE] and "so is every model behind it" in body
 
 
 def test_rule_7_an_api_failure_after_text_is_reported_as_a_failed_run_not_as_nothing_happened(switching):
     broke = [nd({"t": "run", "id": RUN_B}), nd({"t": "delta", "text": "Half"}), nd({"t": "error", "class": "upstream"})]
     body, sent, *_ = _run(switching, plan_down(), broke, API_ANSWER)
-    assert sent == [ASTRA, API_ROUTE] and "the API route is too" not in body
+    assert sent == [ASTRA, API_ROUTE] and "so is every model behind it" not in body
 
 
 def test_rule_7_the_api_route_when_chosen_or_tried_never_goes_back_to_plan(switching):
@@ -594,7 +598,7 @@ def test_a_stop_during_the_plan_attempt_sends_nothing_to_the_api():
 def _request():
     from core.model_routes import load_catalogue, snapshot
     return TurnRequest(conversation_id="c", text="hi", note_request_id="n", correlation_id="a" * 32,
-                       route=snapshot(load_catalogue(), "mc-conversation"))
+                       route={**snapshot(load_catalogue(), "mc-conversation"), "lower": []})
 
 
 class _Plain:
@@ -708,3 +712,67 @@ def test_pending_selection_is_rendered_after_answer_and_deduped_from_canonical_s
     assert answers[0].startswith('The answer first.') and answers[0].count(line) == 1
     assert answers[1] == 'The answer first.'
     assert answers[2].count(line) == 1
+
+
+# ── Lower models first (specs/partner-model-switch-and-fallback-2027-01-01.md) ──
+
+LUNA = "plan-openai-low"
+RUN_C = "chatcmpl_" + "3" * 8 + "-0000-4000-8000-000000000000"
+
+
+def _down(run, signal="rate_limit", tools="none"):
+    return [nd({"t": "run", "id": run}), nd({"t": "error", "class": "upstream", "signal": signal, "tools": tools})]
+
+
+SOL_ANSWER = [nd({"t": "run", "id": RUN_B}), nd({"t": "delta", "text": "Answer."}), nd({"t": "finish", "reason": "stop"}),
+              nd({"t": "served", "provider": "openai", "model": "gpt-6-sol"})]
+
+
+def test_a_failing_a_model_answers_on_b_says_so_and_stays_on_the_plan(routed):
+    body, sent, view, *_ = _run(routed, plan_down(), SOL_ANSWER)
+    assert sent == [ASTRA, SOL] and "GPT-6 Astra could not answer" in body and "ran on GPT-6 Sol, on the same plan" in body
+    last = view["last_turn"]
+    assert (last["route_id"], last["billing_label"], last["switched_from"]) == (SOL, "Plan", ASTRA)
+    assert view["selected_route_id"] == ASTRA                                  # the choice stays; the next turn tries A
+
+
+def test_b_and_c_failing_too_reaches_the_paid_route_and_says_every_step(routed):
+    body, sent, view, *_ = _run(routed, plan_down(), _down(RUN_B), _down(RUN_C), API_ANSWER)
+    assert sent == [ASTRA, SOL, LUNA, API_ROUTE]
+    assert "GPT-6 Astra, GPT-6 Sol and GPT-6 Luna could not answer" in body and "billed per use" in body
+    assert view["last_turn"]["billing_label"] == "API"
+
+
+def test_a_possible_tool_on_b_ends_the_turn(routed):
+    body, sent, *_ = _run(routed, plan_down(), _down(RUN_B, tools="may_have_begun"), API_ANSWER)
+    assert sent == [ASTRA, SOL] and "Answer." not in body
+
+
+def test_text_from_b_before_it_failed_ends_the_turn(routed):
+    half = [nd({"t": "run", "id": RUN_B}), nd({"t": "delta", "text": "Half"}), *_down(RUN_B)[1:]]
+    _, sent, *_ = _run(routed, plan_down(), half, API_ANSWER)
+    assert sent == [ASTRA, SOL]
+
+
+def test_a_lower_model_the_relay_does_not_know_is_passed_over(routed):
+    body, sent, *_ = _run(routed, plan_down(), (409, '{"error":{"type":"relay_route_refused"}}'), _down(RUN_C), API_ANSWER)
+    assert sent == [ASTRA, SOL, LUNA, API_ROUTE] and "Answer." in body
+
+
+def test_a_spending_cap_ends_the_turn(routed):
+    cap = [nd({"t": "run", "id": RUN_B}), nd({"t": "error", "class": "upstream", "cap": True, "tools": "none"})]
+    body, sent, *_ = _run(routed, plan_down(), cap, API_ANSWER)
+    assert sent == [ASTRA, SOL] and "so is every model behind it" in body
+
+
+def test_the_buffered_path_takes_the_same_order():
+    from core.model_routes import load_catalogue, snapshot
+    limit = _Plain(429, {"error": {"type": "rate_limit_error"}}, DOWN)
+    mc, sent = _buffered(limit, limit, _Plain(200, OK, {"X-MC-Served": json.dumps({"provider": "openai", "model": "gpt-6-luna"})}))
+    result = mc.turn(TurnRequest(conversation_id="c", text="hi", note_request_id="n", correlation_id="a" * 32,
+                                 route=snapshot(load_catalogue(), "mc-conversation")))
+    assert sent == [ASTRA, SOL, LUNA] and "ran on GPT-6 Luna, on the same plan" in result.text
+    mc, sent = _buffered(limit, _Plain(429, {"error": {"type": "rate_limit_error"}}, {**DOWN, "X-MC-Plan-Tools": "unknown"}))
+    result = mc.turn(TurnRequest(conversation_id="c", text="hi", note_request_id="n", correlation_id="a" * 32,
+                                 route=snapshot(load_catalogue(), "mc-conversation")))
+    assert sent == [ASTRA, SOL] and result.failure_class == "plan_switch_uncertain"
