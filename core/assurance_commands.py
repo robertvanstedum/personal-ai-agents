@@ -361,7 +361,7 @@ def cos_reply(history, kept, binding, body):
     parsed = parse((body or {}).get("text"))
     unavailable = _off_for(parsed)
     principal = (binding or {}).get("principal")
-    if not principal or binding.get("origin") != "owner" or body.get("attachments"):
+    if not principal or binding.get("origin") not in ("owner", "assurance") or body.get("attachments"):
         return unavailable
     cid, tid = kept['conversation_id'], kept['turn_id']
     chat = history.conversation(cid)

@@ -93,8 +93,9 @@ def test_production_worker_cos_claim_marks_the_chat(tmp_path, monkeypatch):
 
     worker = assurance_signin.worker_session_user()
     assert claims(worker)["uat"] is True
-    assert claims(worker)["sub"] == "owner:assurance-worker"
+    assert claims(worker)["sub"] == "assurance:assurance-worker"
     assert "uat" not in claims({"username": "robert", "tier": "owner"})
+    assert claims({"username": "robert", "tier": "owner"})["sub"] == "owner:robert"
 
 
 def test_production_worker_cos_writes_may_be_signed_only_for_chat_paths(monkeypatch):

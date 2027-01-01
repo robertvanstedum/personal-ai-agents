@@ -445,6 +445,17 @@ def _conversations():
     return conversations_of(cfg()["services"])
 
 
+def _worker_run():
+    from minimoi_portal import assurance_signin
+    from domains.cos.assurance_chats import RUN_QUERY, valid_run
+    if not assurance_signin.is_worker(cfg()["current_user"]()):
+        return None, None
+    run = request.args.get(RUN_QUERY)
+    if not valid_run(run):
+        return None, json_error("not_allowed", "This needs the worker's run.", 403)
+    return run, None
+
+
 def _conversation(cid):
     """(conversation, refusal). A request that names no conversation is the
     Shop floor thread, as before conversations existed (older clients, the
@@ -453,8 +464,14 @@ def _conversation(cid):
     body = request.get_json(silent=True) if _server_turn() is None else None
     if not cid and isinstance(body, dict) and body.get("chat_scope"):
         return None, json_error("unavailable", "This area conversation is unavailable. Reload to retry.", 503)
+    run, refused = _worker_run()
+    if refused is not None:
+        return None, refused
     try:
-        return _conversations().get(cid or LEGACY_ID, _principal()), None
+        conv = _conversations().get(cid or LEGACY_ID, _principal())
+        if run is not None and conv.get("assurance_run") != run:
+            return None, json_error("not_found", CONV_WORDS["not_found"], 404)
+        return conv, None
     except ConversationNotFound:
         return None, json_error("not_found", CONV_WORDS["not_found"], 404)
     except ConversationStoreUnavailable:
@@ -1172,6 +1189,13 @@ def _owner_model_command(found):
 def _platform_command(found):
     """The owner's deterministic commands, in their existing order; None for an ordinary message. With MC's tools on,
     the guest-rejection phrases are not parsed at all and lessons are adopted only through MC's offer (A15)."""
+    from minimoi_portal import assurance_signin
+    if assurance_signin.is_worker(cfg()["current_user"]()):
+        text = ((found[4] or {}).get("text") if found and len(found) > 4 else "") or ""
+        from core import assurance_commands as sa
+        if not (sa.active() and sa.parse(text)):
+            return None
+        return _owner_assurance_command(found)
     tools = _tools_own_actions(found[1])
     for name in PLATFORM_COMMANDS:
         if tools and name == "_owner_guest_command":
@@ -2850,6 +2874,11 @@ def conversations_list():
         store = _conversations()
         rows = store.list(_principal(), archived=view == "archived", hide_empty=request.args.get("hide_empty") == "1",
                            keep=request.args.get("keep"))
+        run, refused = _worker_run()
+        if refused is not None:
+            return refused
+        if run is not None:
+            rows = [row for row in rows if row.get("assurance_run") == run]
     except ConversationStoreUnavailable:
         return json_error("unavailable", CONV_WORDS["unavailable"], 503)
     total = len(rows)
@@ -2899,8 +2928,12 @@ def conversation_create():
         if scope is not None and (not isinstance(scope, str) or scope not in CHAT_SCOPES):
             return json_error("invalid", "Unknown conversation area.", 422), None
         from minimoi_portal import assurance_signin
+        run, refused = _worker_run()
+        if refused is not None:
+            return refused, None
         conv, repeated = store.create(_principal(), key=body["_key"], work_item=work_item, scope=scope,
-                                      uat=assurance_signin.marks_test_chat(cfg()["current_user"]()))
+                                      uat=assurance_signin.marks_test_chat(cfg()["current_user"]()),
+                                      assurance_run=run)
         return conv, ("repeated" if repeated else "created")
     return _conv_write(action)
 

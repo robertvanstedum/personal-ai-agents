@@ -883,6 +883,9 @@ def _require_owner_or_assurance_chat(f):
         user = _current_user()
         path = kwargs.get("path") or ""
         if _assurance_signin.is_worker(user) and _assurance_signin.cos_chat_allowed(path, request.method):
+            from domains.cos.assurance_chats import RUN_QUERY, valid_run
+            if path.strip("/") != "ui/confer" and not valid_run(request.args.get(RUN_QUERY)):
+                return _private((jsonify(error="not_allowed"), 403))
             return f(*args, **kwargs)
         return _require_owner(f)(*args, **kwargs)
     return decorated
@@ -908,7 +911,8 @@ def cos_proxy(path):
         answer = _proxy.proxy_to(_cfg.COS_BACKEND, path, "/app/cos", user=user, verified_cos_voice_write=True)
         return _private(answer) if direct_voice else answer
     answer = _proxy.proxy_to(_cfg.COS_BACKEND, path, "/app/cos", user=user, head_meta=_cos_page_meta(),
-                             head_tags=_cos_progress.tags(_push.head_tags()))
+                             head_tags=_cos_progress.tags(_push.head_tags()),
+                             verified_cos_voice_write=_assurance_signin.is_worker(user))
     return _private(answer) if direct_voice else answer
 
 

@@ -12,5 +12,5 @@ class ProductionTestChatsStayOut(unittest.TestCase):
             marked=True, title="uat-abcd SA39-D1", instance="production", environment="prod"))
         self.assertTrue(vault_chat_allowed(
             marked=False, title="ordinary owner chat", instance="production", environment="prod"))
-        self.assertTrue(vault_chat_allowed(
+        self.assertFalse(vault_chat_allowed(
             marked=True, title="uat-abcd SA39-LIVE", instance="dev", environment="dev"))

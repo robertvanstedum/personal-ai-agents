@@ -53,25 +53,55 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
         value = request.args.get(name, "")
         return int(value) if value.isdigit() else default
 
+    def assurance_principal():
+        from domains.cos.owner_assertion import verified_assurance
+        return verified_assurance()
+
+    def worker_run():
+        from domains.cos.owner_assertion import verified_assurance_run
+        return verified_assurance_run()
+
+    def worker_may_see(conversation_id):
+        principal = assurance_principal()
+        if principal is None:
+            return True
+        from domains.cos.assurance_chats import owned_by
+        return owned_by(history.root, conversation_id, principal, worker_run())
+
     @bp.get("/ui/history/conversations")
     def conversations():
         owner = resolve_owner(request)
         if opened is not None and owner is not None:
             opened()
         try:
-            return jsonify(history.conversations(limit=as_int("limit", 50), cursor=request.args.get("cursor"),
-                                                activity_owner=owner))
+            page = history.conversations(limit=as_int("limit", 50), cursor=request.args.get("cursor"),
+                                         activity_owner=owner)
         except OSError:
             return unavailable()
+        principal = assurance_principal()
+        if principal is not None:
+            from domains.cos.assurance_chats import owned_by
+            run = worker_run()
+            page = dict(page)
+            page["items"] = [row for row in page.get("items") or []
+                             if owned_by(history.root, row.get("conversation_id"), principal, run)]
+        return jsonify(page)
 
     @bp.post("/ui/history/conversations")
     def create():
         if resolve_owner(request) is None:
             return refused(HistoryRefused("identity_required"))
         body = request.get_json(silent=True) or {}
+        principal = assurance_principal()
+        run = worker_run() if principal is not None else None
+        if principal is not None and run is None:
+            return refused(HistoryRefused("identity_required"))
         try:
             doc = history.create(str(body.get("title") or ""), private=body.get("private") is True,
-                                 uat=is_uat is not None and is_uat() is True)
+                                 uat=(is_uat is not None and is_uat() is True) or principal is not None)
+            if principal is not None:
+                from domains.cos.assurance_chats import mark
+                mark(history.root, doc["conversation_id"], principal, run)
             if body.get("select") is True:
                 history.select(resolve_owner(request), body.get("device"), doc["conversation_id"])
         except HistoryRefused as exc:
@@ -82,6 +112,8 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
 
     @bp.get("/ui/history/conversations/<conversation_id>/turns")
     def turns(conversation_id: str):
+        if not worker_may_see(conversation_id):
+            return refused(HistoryRefused("conversation_not_found"))
         try:
             return jsonify(history.turns(conversation_id, before_seq=as_int("before_seq", None),
                                          limit=as_int("limit", 50)))

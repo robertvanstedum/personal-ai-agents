@@ -1124,6 +1124,8 @@ def _request_binding() -> dict | None:
                 request_id = None
     if subject.startswith("owner:") and len(subject) > 6:
         return {"origin": "owner", "principal": subject[6:], "owner_request_id": request_id}
+    if subject.startswith("assurance:") and len(subject) > 10:
+        return {"origin": "assurance", "principal": subject[10:], "owner_request_id": request_id}
     if subject in ("service:mc", "service:telegram"):
         return {"origin": subject, "principal": os.environ.get("COS_OWNER_PRINCIPAL", "robert"),
                 "owner_request_id": request_id}
@@ -1908,9 +1910,18 @@ _WRITE_BODY_CAPS = {"/ui/upload": cos_files.MAX_UPLOAD_BYTES + 1_000_000, "/ui/t
 
 @app.before_request
 def _signed_writes_only():
-    if request.method in ("GET", "HEAD", "OPTIONS"):
-        return None
     path = request.path
+    worker_header = request.headers.get("X-Minimoi-Username") == "assurance-worker" or request.headers.get("X-Minimoi-User-Tier") == "assurance"
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        if not worker_header:
+            return None
+        subject = _verified_subject()
+        if isinstance(subject, str) and subject.startswith("assurance:"):
+            from domains.cos.owner_assertion import verified_assurance_run
+            if request.path.rstrip("/") == "/ui/confer" or verified_assurance_run() is not None:
+                return None
+            return jsonify({"error": "not_allowed", "message": "This needs the worker's signed run."}), 403
+        return jsonify({"error": "not_allowed", "message": "This needs the worker's signed request through mini-moi."}), 403
     if path.startswith("/internal/") or path.startswith(_SELF_GATED_WRITES):
         return None
     subject = _verified_subject(max_body=_WRITE_BODY_CAPS.get(path, 1_000_000))
@@ -1918,6 +1929,13 @@ def _signed_writes_only():
         header_owner = resolve_user_id(request)
         if header_owner is None or str(header_owner) == subject[len(_OWNER_SUBJECT):]:
             return None
+    elif subject is not None and subject.startswith("assurance:"):
+        header_owner = resolve_user_id(request)
+        if header_owner is None or str(header_owner) == subject[len("assurance:"):]:
+            from domains.cos.owner_assertion import verified_assurance_run
+            if path.rstrip("/") == "/ui/confer" or verified_assurance_run() is not None:
+                return None
+            return jsonify({"error": "not_allowed", "message": "This needs the worker's signed run."}), 403
     elif subject is not None and subject in _SERVICE_WRITES.get(path, ()):
         return None
     return jsonify({"error": "not_allowed", "message": "This needs the owner's signed request through mini-moi."}), 403
@@ -2571,7 +2589,10 @@ def _start_ui_turn(body: dict, binding: dict | None = None) -> str:
         now = time.time()
         for k in [k for k, v in _ui_turns.items() if v.get("done_at") and now - v["done_at"] > _UI_TURN_KEEP_S]:
             del _ui_turns[k]
-        _ui_turns[handle] = {"state": "running", "started_at": now}
+        _ui_turns[handle] = {"state": "running", "started_at": now,
+                             "conversation_id": str((body or {}).get("conversation_id") or ""),
+                             "origin": (binding or {}).get("origin"),
+                             "principal": (binding or {}).get("principal")}
 
     def progress(text):
         with _ui_turns_lock:
@@ -2580,7 +2601,10 @@ def _start_ui_turn(body: dict, binding: dict | None = None) -> str:
     def run():
         payload, code = _background_turn(body, binding, progress)
         with _ui_turns_lock:
-            _ui_turns[handle] = {"state": "done", "status": code, "payload": payload, "done_at": time.time()}
+            held = _ui_turns.get(handle) or {}
+            _ui_turns[handle] = {"state": "done", "status": code, "payload": payload, "done_at": time.time(),
+                                 "conversation_id": held.get("conversation_id"),
+                                 "origin": held.get("origin"), "principal": held.get("principal")}
     threading.Thread(target=run, name=f"cos-ui-turn-{handle[:8]}", daemon=True).start()
     return handle
 
@@ -2796,6 +2820,12 @@ def _history_begin(body: dict, owner_text: str, attachment_names: list, channel:
                         raise cos_history.HistoryRefused("chat_busy")
 
             before_admit = guard
+        from domains.cos.owner_assertion import verified_assurance, verified_assurance_run
+        worker = verified_assurance()
+        if worker is not None:
+            from domains.cos.assurance_chats import owned_by
+            if not owned_by(_history.root, cid, worker, verified_assurance_run()):
+                raise cos_history.HistoryRefused("conversation_not_found")
         extra = {"lines": lines, "owner": owner, "from_queue": from_queue, "priority": priority} if lines else {}
         turn, replayed = (_history.begin(send, before_admit=before_admit, **extra) if before_admit
                           else _history.begin(send, **extra))
@@ -2908,6 +2938,12 @@ def ui_send():
     binding = _request_binding()
     body = _take_send(request.get_json(silent=True) or {}, owner=resolve_user_id(request), binding=binding,
                       uat=_held_by_uat())
+    if (binding or {}).get("origin") == "assurance":
+        cid = str(body.get("conversation_id") or "")
+        from domains.cos.assurance_chats import owned_by
+        from domains.cos.owner_assertion import verified_assurance_run
+        if _history is None or not owned_by(_history.root, cid, binding.get("principal"), verified_assurance_run()):
+            return jsonify({"error": "conversation_not_found"}), 404
     if body.get("send_now") is True and _line_kind(str(body.get("text") or "")) == "command":
         # Held first, with nothing to wait for: answered at once, never as a background turn that looks like an
         # interruption on the page.
@@ -3004,6 +3040,13 @@ def ui_turn_status(handle):
         turn = _ui_turns.get(handle)
     if turn is None:
         return jsonify({"state": "unknown", "reply": "This turn is not known here (CoS may have restarted)."}), 404
+    binding = _request_binding()
+    if (binding or {}).get("origin") == "assurance":
+        from domains.cos.assurance_chats import owned_by
+        from domains.cos.owner_assertion import verified_assurance_run
+        if _history is None or not owned_by(_history.root, turn.get("conversation_id"), binding.get("principal"),
+                                            verified_assurance_run()):
+            return jsonify({"state": "unknown", "reply": "This turn is not known here (CoS may have restarted)."}), 404
     if turn["state"] == "running":
         return jsonify({"state": "running", "seconds": int(time.time() - turn["started_at"]),
                         **({"progress": turn["progress"]} if turn.get("progress") else {})})

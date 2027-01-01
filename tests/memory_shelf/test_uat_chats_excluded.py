@@ -130,7 +130,7 @@ def test_a_chat_marked_at_creation_is_never_exported_or_read(staging):
     assert not any(b"BORNMARKED" in p.read_bytes() for p in staging.args["shelf_root"].rglob("*") if p.is_file())
 
 
-def test_staging_assurance_discussions_are_admitted_and_the_trial_set_stays_out(staging):
+def test_staging_assurance_discussions_stay_out_with_the_trial_set(staging):
     from core.memory_shelf import cos
     trial, _ = staging.world.store.create(M.PRINCIPAL, key="uat" + "bbbbbbbbbbbbbbbbbbbbbbbb", uat=True)
     staging.world.say(trial, ("owner", "Did we ever discuss collecting the foreign-language slip-ups for a study list?"),
@@ -145,14 +145,14 @@ def test_staging_assurance_discussions_are_admitted_and_the_trial_set_stays_out(
          "Did we ever talk about employers?", "UATCOSREPLY: automatic trial reply.", uat=True)
     exported, report = staging.cycle()
     names = sorted(p.name for p in staging.world.out.glob("dev--*.json"))
-    assert f"dev--{discussion['id']}.json" in names
+    assert f"dev--{discussion['id']}.json" not in names
     assert f"dev--{trial['id']}.json" not in names
-    assert exported["counts"].get("assurance_discussion") == 1 and exported["counts"]["uat"] == 1
-    assert report["state"] == "ok" and report["counts"]["cos_uat"] == 1 and not report["errors"], report
+    assert exported["counts"].get("assurance_discussion") in (None, 0) and exported["counts"]["uat"] == 2
+    assert report["state"] == "ok" and report["counts"]["cos_uat"] == 2 and not report["errors"], report
     found = staging.passages("ASSURANCEMC", "mc_index_path")
-    assert "ASSURANCEMC" in found["keyword"] + found["meaning"]
+    assert "ASSURANCEMC" not in found["keyword"] + found["meaning"]
     found = staging.passages("ASSURANCECOS")
-    assert "ASSURANCECOS" in found["keyword"] + found["meaning"]
+    assert "ASSURANCECOS" not in found["keyword"] + found["meaning"]
     trial_found = staging.passages("automatic trial reply")
     assert "automatic trial reply" not in trial_found["keyword"] + trial_found["meaning"]
     prod_out = staging.world.out.parent / "mc-prod"

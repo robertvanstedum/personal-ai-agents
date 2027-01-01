@@ -48,9 +48,12 @@ class Transport:
         self.device=str(uuid.uuid4())
         self.ids={}
         self.seen={}
+        self.run=uid()
     def call(self,service,path,data=None,html=False):
         headers={} if data is None else {'X-CSRF-Token':self.csrf[service],'X-Record-Mode':'on_record'}
-        r=self.session.request('GET' if data is None else 'POST',self.base+service+path,json=data,headers=headers,timeout=(10,210),allow_redirects=False)
+        join='&' if '?' in path else '?'
+        bound=path if path.endswith('/session') or path=='/session' else path+join+'assurance_run='+self.run
+        r=self.session.request('GET' if data is None else 'POST',self.base+service+bound,json=data,headers=headers,timeout=(10,210),allow_redirects=False)
         if r.status_code not in (200,201,202):
             raise RuntimeError(f'{service}{path.split("?")[0]} refused HTTP {r.status_code}')
         return r.text if html else r.json()
