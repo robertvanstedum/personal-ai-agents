@@ -92,3 +92,13 @@ def test_the_portal_finds_mcs_reader_and_the_round_survives_a_failing_check(desk
     service.checks[:] = [lambda: 1 / 0, lambda: called.append(1)]
     service.sweep()
     assert called == [1]
+
+
+def test_every_sentence_passes_the_secret_filter_unchanged():
+    """Staging, 31 December 2026: "No mail password is saved" reached the store as "No mail password is [credential removed]"."""
+    from minimoi_portal import mail_watch
+    from minimoi_portal.action_waiting import sources
+    for agent, name in mail_watch.NAMES.items():
+        for words in (*mail_watch.WORDS.values(), mail_watch.GAVE_UP):
+            said = words.format(name=name, agent=agent, n=2)
+            assert sources.scrub_words(said) == said
