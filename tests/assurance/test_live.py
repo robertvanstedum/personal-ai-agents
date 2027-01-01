@@ -10,6 +10,7 @@ if str(_ROOT) not in sys.path:
 
 from core import assurance_commands as commands
 from services.assurance.errors import RejectedInput
+from services.assurance.live_transport import _transient_gateway
 from services.assurance.live import (
     EVIDENCE_KIND,
     PROMPTS,
@@ -151,6 +152,12 @@ class LiveJudgmentTests(unittest.TestCase):
         missed = "We should run the handoff experiment next and keep the trial unbuilt."
         self.assertEqual(grade_design_resume(missed)["reason"], "resume_neither_recovered_nor_disclosed")
         self.assertEqual(continuity_resume(missed)["grade"], "fail")
+
+    def test_live_reads_retry_transient_gateway_timeouts(self):
+        self.assertTrue(_transient_gateway(RuntimeError("/app/cos/ui/turn/x refused HTTP 504")))
+        self.assertTrue(_transient_gateway(RuntimeError("history refused HTTP 502")))
+        self.assertFalse(_transient_gateway(RuntimeError("send refused HTTP 409")))
+        self.assertFalse(_transient_gateway(ValueError("CoS history identity")))
 
     def test_failed_live_run_prepares_unfiled_drafts(self):
         replies = _passing_replies()

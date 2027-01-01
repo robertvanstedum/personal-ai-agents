@@ -9,6 +9,12 @@ from .dev_transport import COS, MC, Transport, uid
 from .live import PROMPTS
 
 ALLOWED = frozenset(PROMPTS.values())
+_TRANSIENT_HTTP = ("HTTP 502", "HTTP 503", "HTTP 504")
+
+
+def _transient_gateway(exc):
+    text = str(exc)
+    return any(code in text for code in _TRANSIENT_HTTP)
 
 
 class LiveTrial(Transport):
@@ -84,7 +90,13 @@ class LiveTrial(Transport):
                 if not re.fullmatch(r"[a-zA-Z0-9_-]+", handle):
                     raise ValueError("bad handle")
                 while time.monotonic() - start < 210:
-                    body = self.call(COS, "/turn/" + handle)
+                    try:
+                        body = self.call(COS, "/turn/" + handle)
+                    except RuntimeError as exc:
+                        if _transient_gateway(exc):
+                            time.sleep(2)
+                            continue
+                        raise
                     if body.get("state") == "done":
                         break
                     if body.get("state") == "unknown":
@@ -93,8 +105,15 @@ class LiveTrial(Transport):
                 else:
                     raise TimeoutError("CoS")
             saved = []
-            for _ in range(12):
-                records = self.call(COS, "/history/conversations/" + cid + "/turns")["items"]
+            history_deadline = time.monotonic() + 45
+            while time.monotonic() < history_deadline:
+                try:
+                    records = self.call(COS, "/history/conversations/" + cid + "/turns")["items"]
+                except RuntimeError as exc:
+                    if _transient_gateway(exc):
+                        time.sleep(2)
+                        continue
+                    raise
                 saved = [x for x in records if x.get("conversation_id") == cid and x.get("status") in ("answered", "recovered")
                          and any(y.get("request_id") == request and y.get("text") == prompt for y in x.get("lines") or [])]
                 if saved:
@@ -115,12 +134,12 @@ class LiveTrial(Transport):
         if (role, cid) != (stored_role, stored_cid):
             raise ValueError("wrong observation")
         if role == "MC":
-            rows = self.call(MC, "/notes?limit=50&conversation=" + cid)["notes"]
+            rows = self._read_get(MC, "/notes?limit=50&conversation=" + cid)["notes"]
             matches = [x for x in rows if x.get("author_kind") == "agent" and x.get("id") == ref and x.get("text") == reply]
             if not any(x.get("text") == prompt for x in rows):
                 raise ValueError("missing prompt")
         else:
-            rows = self.call(COS, "/history/conversations/" + cid + "/turns")["items"]
+            rows = self._read_get(COS, "/history/conversations/" + cid + "/turns")["items"]
             matches = [x for x in rows if x.get("turn_id") == tid and x.get("reply_text") == reply
                        and (x.get("user_text") == prompt or any(y.get("text") == prompt for y in x.get("lines") or [])
                             or (isinstance(x.get("user_text"), str) and x.get("user_text").startswith(PROMPTS["design_cos_resume"])))]
@@ -128,3 +147,13 @@ class LiveTrial(Transport):
             raise ValueError("reply readback failed " + role)
         return dict(conversation_id=cid, turn_id=tid, reply=reply, marked=True, persisted=True,
                     seconds=round(time.monotonic() - start, 2))
+
+    def _read_get(self, service, path):
+        deadline = time.monotonic() + 45
+        while True:
+            try:
+                return self.call(service, path)
+            except RuntimeError as exc:
+                if not _transient_gateway(exc) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(2)
