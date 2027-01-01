@@ -192,10 +192,18 @@ if [[ -n "${ASSURANCE_LAYER:-}" && -f "$ASSURANCE_LAYER" ]]; then
     docker stop minimoi-assurance >/dev/null 2>&1 || true
   else
     built_id="$(docker image inspect --format '{{.Id}}' "${ECR}/minimoi/assurance:${MINIMOI_IMAGE_TAG}" || true)"
-    running_id="$(docker inspect --format '{{.Image}}' minimoi-assurance || true)"
-    running="$(docker inspect --format '{{.State.Running}}' minimoi-assurance || true)"
-    health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' minimoi-assurance || true)"
-    if [[ "$running" != true || -z "$built_id" || "$running_id" != "$built_id" || "$health" == unhealthy ]]; then
+    healthy=0
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
+      running_id="$(docker inspect --format '{{.Image}}' minimoi-assurance || true)"
+      running="$(docker inspect --format '{{.State.Running}}' minimoi-assurance || true)"
+      health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' minimoi-assurance || true)"
+      if [[ "$running" == true && -n "$built_id" && "$running_id" == "$built_id" && "$health" == healthy ]]; then
+        healthy=1
+        break
+      fi
+      sleep 5
+    done
+    if [[ "$healthy" != 1 ]]; then
       echo "assurance worker left off: running image or health does not match this release" >&2
       docker stop minimoi-assurance >/dev/null 2>&1 || true
     fi

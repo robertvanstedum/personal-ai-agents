@@ -244,6 +244,35 @@ echo RELEASE_CONTINUED
     assert "assurance worker left off" in result.stderr
 
 
+def test_starting_health_does_not_keep_the_worker_on(tmp_path):
+    retain = _block("# Service Assurance worker stays with the overlay", "\n# The production Vault Ask")
+    layer = tmp_path / "docker-compose.assurance.prod.yml"
+    layer.write_text("services: {}\n")
+    script = f"""
+set -euo pipefail
+ASSURANCE_LAYER="{layer}"
+ASSURANCE_READY=1
+REGISTRY="registry.example/minimoi"
+IMAGE_TAG="newtag"
+COMPOSE=(compose)
+assurance_leave_off() {{ echo "assurance worker left off: $1" >&2; }}
+compose() {{ return 0; }}
+sleep() {{ return 0; }}
+docker() {{
+  if [[ "$1" == inspect && "$*" == *".Image"* ]]; then echo "sha256:built"; fi
+  if [[ "$1" == inspect && "$*" == *"State.Running"* ]]; then echo "true"; fi
+  if [[ "$1" == inspect && "$*" == *"Health"* ]]; then echo "starting"; fi
+  if [[ "$1" == image ]]; then echo "sha256:built"; fi
+}}
+{retain}
+echo RELEASE_CONTINUED
+"""
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "RELEASE_CONTINUED" in result.stdout
+    assert "assurance worker left off" in result.stderr
+
+
 def test_full_release_starts_the_worker_only_after_the_rest(tmp_path):
     deploy = (ROOT / "scripts/deploy.sh").read_text()
     start = deploy.index('echo "=== Restarting containers ==="')
