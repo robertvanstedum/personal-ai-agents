@@ -398,8 +398,12 @@ production opens a PDF from the professional folder and finds a Planning file ou
   own index and status; one that fails leaves the other alone. The first professional copy is fetched over several
   passes of about 25 seconds and reports `catching-up` until it is whole, so Planning is still read every minute.
 - **Reader.** `find` covers both, keeps room for each, and names the workspace of each hit. A professional path begins with
-  `Professional/`, so it cannot be taken for a Planning path. `open` takes the reference or that path. Word and PDF open as
-  text, as before, and are still found by name only.
+  `Professional/`, so it cannot be taken for a Planning path. `open` takes the reference or that path. Documents open
+  as text and are found by name only.
+- **Reading documents** (`core/shared_files/document_text.py`). Found on staging with the real folder: 274 of 502 Word and PDF files did not
+  open, because the reader used the gate for files that are saved, which refuses any web link. Reading now has its own
+  text extraction: it follows nothing, runs nothing and returns only text, with Word tables, slides with their notes, and
+  spreadsheets. The gate for saving is unchanged. A scanned PDF opens with a sentence that no text could be read.
 - **Who may read.** The register decides for each workspace and each partner, on every call and again at delivery. Without
   the grant nothing of the professional folder is named. The lookup answers only in the owner's own private chat.
   Meetings and the record of builder work read `view` directly, which stays Planning alone.
