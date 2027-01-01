@@ -1260,7 +1260,7 @@
       "verify": null,
       "undo": null,
       "egress": "none",
-      "max_operations_per_turn": 5
+      "max_operations_per_turn": 10
     }
   ]
 }

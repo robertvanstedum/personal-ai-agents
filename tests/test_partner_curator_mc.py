@@ -215,11 +215,11 @@ def test_productions_policy_holds_exactly_the_rule_the_owner_approved():
 
 def test_productions_policy_adds_only_the_file_lookup_he_allowed():
     """His words, 1 January 2027: "Yes, allow reading". Only Master Craftsman, only in the owner's own turn, reading only, nothing
-    sent outside, at most five in one turn. Every rule he approved before is unchanged."""
+    sent outside. At most ten in one turn: "Yes, raise it", the same day. Every rule he approved before is unchanged."""
     assert PROD["rules"][-1] == dict(
         capability="planning.harbor.lookup", version=1, actors=["mc"], origins=["owner_turn"], tier=1, approval="none",
         source_requirement="current_owner_turn", handler="shared_lookup_v1", verify=None, undo=None, egress="none",
-        max_operations_per_turn=5)
+        max_operations_per_turn=10)
     assert PROD["revision"] == "mc-prod-20270101-working-files" and len(PROD["rules"]) == 70
     before = dict(PROD, revision="mc-prod-20261228-curator", rules=PROD["rules"][:-1])
     assert policy.digest_of(before) == "9213840f5927730e67efccf6b38a34e9422713cf2d1e770b812f64b3f18beace"            # in force in production since 28 December

@@ -10,8 +10,8 @@ Status:       section 1 approved by the owner on 1 January 2027 and built; secti
 # Proposed change to Master Craftsman's production policy
 
 **1 January 2027.** The owner allowed Master Craftsman to read the working files in production: "Yes, allow reading". The policy file
-now has the rule of section 1 and nothing else new: revision `mc-prod-20270101-working-files`, 70 rules, digest
-`59d158be76914f0123456232199e965c2d1af559d06cfb9890ef3c6c8cac54af`. The raised read counts of sections 2 and 3 are not in it.
+now has the rule of section 1, with ten lookups per message instead of five ("Yes, raise it"), and nothing else new: revision `mc-prod-20270101-working-files`, 70 rules, digest
+`f7736e63b483db80f2ebe582f89385d2f7906ea62b3d4d72502cc279316fa584`. The raised read counts of sections 2 and 3 are not in it.
 The steps on the host are those of section 5. The text below is the proposal as it was written.
 
 `services/mc_operations/policy/mc-policy.prod.json` is unchanged: revision `mc-prod-20261228-curator`, 69 rules, digest
