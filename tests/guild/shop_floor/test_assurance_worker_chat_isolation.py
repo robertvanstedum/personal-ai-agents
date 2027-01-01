@@ -44,3 +44,13 @@ def test_mc_worker_api_refuses_owner_chat_and_other_run(load_portal, monkeypatch
     assert a in ids and b not in ids
     crossed = worker.get("/guild-next/api/v1/notes?conversation=" + b + "&assurance_run=" + RUN_A)
     assert crossed.status_code == 404
+    wrote = worker.post("/guild-next/api/v1/notes?assurance_run=" + RUN_A,
+                        json={"conversation_id": owner_id, "text": "worker write",
+                              "idempotency_key": "worker-owner-write-01"},
+                        headers=write_headers(worker_token))
+    assert wrote.status_code == 404
+    owner_list = owner.get("/guild-next/api/v1/conversations")
+    assert owner_list.status_code == 200
+    owner_ids = [row.get("id") for row in owner_list.get_json().get("conversations") or []]
+    assert owner_id in owner_ids
+    assert a not in owner_ids and b not in owner_ids

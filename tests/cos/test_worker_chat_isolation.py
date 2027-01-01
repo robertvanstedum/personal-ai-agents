@@ -141,6 +141,31 @@ def test_worker_can_send_in_its_own_labelled_chat(cos):
     assert any("synthetic worker line" in (row.get("user_text") or "") for row in turns.json.get("items") or [])
 
 
+def test_ordinary_history_does_not_list_or_open_a_worker_chat(cos):
+    client = cos.app.test_client()
+    ordinary = _owner_chat(client)
+    made = client.post("/ui/history/conversations",
+                       **_signed("POST", "/ui/history/conversations", {"title": "worker chat"},
+                                 subject="assurance:assurance-worker", query="assurance_run=" + RUN_A, uat=True))
+    assert made.status_code == 201
+    worker_chat = made.json["conversation_id"]
+    listed = client.get("/ui/history/conversations", headers={**OWNER, "X-Test-Sign-Owner": "1"})
+    assert listed.status_code == 200
+    ids = [row.get("conversation_id") for row in listed.json.get("items") or []]
+    assert ordinary in ids
+    assert worker_chat not in ids
+    turns = client.get(f"/ui/history/conversations/{worker_chat}/turns",
+                       headers={**OWNER, "X-Test-Sign-Owner": "1"})
+    assert turns.status_code == 404
+    chosen = client.post("/ui/history/selection",
+                         json={"device": "desk", "conversation_id": worker_chat},
+                         headers={**OWNER, "X-Test-Sign-Owner": "1"})
+    assert chosen.status_code in {200, 400, 404}
+    shown = client.get("/ui/history/selection?device=desk", headers={**OWNER, "X-Test-Sign-Owner": "1"})
+    assert shown.status_code == 200
+    assert shown.json.get("conversation_id") != worker_chat
+
+
 def test_worker_binding_is_not_owner_origin(cos):
     client = cos.app.test_client()
     made = client.post("/ui/history/conversations",

@@ -56,5 +56,33 @@ def owned_by(root: Path, conversation_id: str, principal: str, run: str | None =
     if not doc or doc.get("principal") != principal:
         return False
     if run is None:
-        return True
+        return False
     return doc.get("run") == run
+
+
+def labelled_ids(root: Path) -> set[str]:
+    folder = Path(root) / "assurance"
+    if not folder.is_dir():
+        return set()
+    found = set()
+    for path in folder.glob("*.json"):
+        doc = fsio.read_doc(path)
+        if isinstance(doc, dict) and isinstance(doc.get("conversation_id"), str):
+            found.add(doc["conversation_id"])
+    return found
+
+
+def run_ids(root: Path, principal: str, run: str) -> list[str]:
+    if not principal or not valid_run(run):
+        return []
+    folder = Path(root) / "assurance"
+    if not folder.is_dir():
+        return []
+    found = []
+    for path in folder.glob("*.json"):
+        doc = fsio.read_doc(path)
+        if isinstance(doc, dict) and doc.get("principal") == principal and doc.get("run") == run:
+            cid = doc.get("conversation_id")
+            if isinstance(cid, str):
+                found.append(cid)
+    return found

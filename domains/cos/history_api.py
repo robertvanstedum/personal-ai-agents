@@ -63,28 +63,43 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
 
     def worker_may_see(conversation_id):
         principal = assurance_principal()
+        from domains.cos.assurance_chats import label_of, owned_by
         if principal is None:
-            return True
-        from domains.cos.assurance_chats import owned_by
-        return owned_by(history.root, conversation_id, principal, worker_run())
+            return label_of(history.root, conversation_id) is None
+        run = worker_run()
+        if run is None:
+            return False
+        return owned_by(history.root, conversation_id, principal, run)
 
     @bp.get("/ui/history/conversations")
     def conversations():
         owner = resolve_owner(request)
         if opened is not None and owner is not None:
             opened()
+        principal = assurance_principal()
+        if principal is not None:
+            run = worker_run()
+            if run is None:
+                return refused(HistoryRefused("identity_required"))
+            from domains.cos.assurance_chats import run_ids
+            items = []
+            try:
+                for cid in run_ids(history.root, principal, run):
+                    doc = history.conversation(cid)
+                    if doc is not None:
+                        items.append(doc)
+            except OSError:
+                return unavailable()
+            return jsonify({"items": items, "next": None})
         try:
             page = history.conversations(limit=as_int("limit", 50), cursor=request.args.get("cursor"),
                                          activity_owner=owner)
         except OSError:
             return unavailable()
-        principal = assurance_principal()
-        if principal is not None:
-            from domains.cos.assurance_chats import owned_by
-            run = worker_run()
-            page = dict(page)
-            page["items"] = [row for row in page.get("items") or []
-                             if owned_by(history.root, row.get("conversation_id"), principal, run)]
+        from domains.cos.assurance_chats import labelled_ids
+        hidden = labelled_ids(history.root)
+        page = dict(page)
+        page["items"] = [row for row in page.get("items") or [] if row.get("conversation_id") not in hidden]
         return jsonify(page)
 
     @bp.post("/ui/history/conversations")
@@ -129,7 +144,9 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
             return refused(HistoryRefused("identity_required"))
         try:
             cid = history.selected(owner, request.args.get("device"))
-            return jsonify({"conversation_id": cid, "conversation": history.conversation(cid),
+            if cid and not worker_may_see(cid):
+                cid = None
+            return jsonify({"conversation_id": cid, "conversation": history.conversation(cid) if cid else None,
                             "voice_conversation_id": history.ensure_default()["conversation_id"]})
         except OSError:
             return unavailable()
