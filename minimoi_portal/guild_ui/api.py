@@ -1158,7 +1158,7 @@ def _platform_command(found):
 PLATFORM_COMMANDS = ("_owner_register_command", "_owner_library_command", "_owner_board_command",
                      "_owner_action_command", "_owner_guest_command", "_owner_lesson_command",
                      "_owner_send_card_command", "_owner_tool_proposal_command", "_owner_decision_command",
-                     "_owner_waiting_command")
+                     "_owner_waiting_command", "_owner_assurance_command")
 
 
 def _recognised(name, found, result):
@@ -1803,6 +1803,21 @@ def _owner_decision_command(found):
     if result is None:
         return None
     return _platform_outcome(found[3], "owner-decision-" + found[5] + "-reply", result, area="Guild")
+
+
+def _owner_assurance_command(found):
+    """Preserve a direct owner receipt verbatim, without model rephrasing."""
+    from core import assurance_commands as sa
+    _, principal, conv, floor, note, note_id, _, attachments = found
+    text = note.get("text")
+    if not sa.active() or not sa.parse(text):
+        return None
+    reply = sa.OFF
+    if (not attachments and not getattr(g, "topic_context", None) and not _voice_named_only()
+            and note.get("author_kind") == "owner" and note.get("who") == principal and conv):
+        reply = sa.command("MC", principal, conv["id"], note_id, text)
+    result = {"reply": reply, "operation": {"type": "assurance", "state": "listed"}}
+    return PlatformOutcome(floor, "assurance-" + note_id + "-reply", result, "Guild").respond()
 
 
 def _owner_waiting_command(found):

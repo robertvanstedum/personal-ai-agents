@@ -2321,6 +2321,13 @@ def _ui_turn_inner(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                 if stopped:
                     return {"reply": "Stopped before the reply started.", "history": dict(kept, saved=True, status="failed",
                                                                                          failure_code="owner_stop")}, 200
+            from core import assurance_commands as assurance
+            if (kept and not joined and channel == "html_text" and assurance.active()
+                    and assurance.parse(body.get("text"))):
+                reply = assurance.cos_reply(_history, kept, binding, body)
+                payload = dict(reply=reply, turn_id=_receipt_turn_id(kept["turn_id"]),
+                               conversation_id=kept["conversation_id"])
+                return _with_history(kept, payload, channel, owner_text, attachment_names)
             if kept and not immediate and not joined and os.getenv("MINIMOI_COS_FLOW") == "1":
                 from domains.cos import work_files
                 payload = work_files.handle(_history, _cos_files, kept, channel, binding, body)
@@ -2713,6 +2720,9 @@ def _line_kind(text: str) -> str:
     except InvalidConferTurn:
         return "command"                  # a note or reminder the platform will refuse: still its own to refuse
     from domains.cos import mc_send, work_files
+    from core import assurance_commands as assurance
+    if assurance.active() and assurance.parse(text):
+        return "command"
     return "command" if work_files._command(text) is not None or mc_send.explicit_agent_task(text) else "conversation"
 
 

@@ -212,6 +212,11 @@ model_list:
       mode: chat
 
 
+  # SA39-D1 is dev only. The stable role follows the selected tier on gateway restart.
+  - model_name: minimoi-assurance-judge
+    litellm_params: {<<: *anthropic-mid, timeout: 55}
+    model_info: {id: assurance-judge, mode: chat, supports_function_calling: false}
+
 router_settings:
   fallbacks:
     - minimoi-cos-agent:

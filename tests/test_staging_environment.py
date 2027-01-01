@@ -508,7 +508,10 @@ def test_build_sh_uses_the_same_image_map_as_deploy_yml():
     deploy = _case_lines(DEPLOY)
     build = _case_lines(SCRIPTS / "build.sh")
     assert len(deploy) == len(ALL_SERVICES)
-    assert build == deploy
+    # All shared images must stay identical. The one staging-only image
+    # is opt-in and must never enter the production deployment map.
+    assert build == ['assurance) dockerfile="docker/Dockerfile.assurance"; repository="assurance"; tag="$SHA" ;;', *deploy]
+    assert 'if assurance_on; then SERVICES="$SERVICES assurance"; fi' in (SCRIPTS / "build.sh").read_text()
     services = re.search(r'^SERVICES="([^"]+)"', (SCRIPTS / "build.sh").read_text(), re.M).group(1).split()
     assert tuple(services) == ALL_SERVICES
 
@@ -536,7 +539,7 @@ def test_staging_gateway_keeps_production_names_and_settings():
     # Production's names (MC's discussion route last) plus the explicitly requested local regression route. The deep
     # route of the opt-in depth policy (0a60e6de) is on both since #567; it differs only in its key name and comment.
     assert [m["model_name"] for m in staging["model_list"]] == \
-        [m["model_name"] for m in prod["model_list"]] + ["minimoi-cos-agent-local"]
+        [m["model_name"] for m in prod["model_list"]] + ["minimoi-cos-agent-local", "minimoi-assurance-judge"]
     deep = {name: _routes(path)["minimoi-xai-strong-deep"]["litellm_params"] for name, path in
             (("prod", GATEWAY_PROD), ("staging", GATEWAY_STAGING))}
     assert deep["prod"] == {**deep["staging"], "api_key": "os.environ/XAI_API_KEY"}
@@ -569,8 +572,13 @@ def test_staging_cos_agent_route_is_sonnet_and_other_routes_stay_stable():
     renamed = {"os.environ/GATEWAY_ANTHROPIC_API_KEY": "os.environ/ANTHROPIC_API_KEY",
                "os.environ/GATEWAY_OPENAI_API_KEY": "os.environ/OPENAI_API_KEY",
                "os.environ/GATEWAY_XAI_API_KEY": "os.environ/XAI_API_KEY"}
+    assert "minimoi-assurance-judge" not in prod
+    judge = staging["minimoi-assurance-judge"]
+    assert judge["model_info"]["id"] == "assurance-judge"
+    assert any(judge["litellm_params"] == {**v["litellm_params"], "timeout": 55}
+               for k,v in staging.items() if v.get("model_info", {}).get("id", "").startswith("tier-"))
     for name in staging:
-        if name in ("minimoi-cos-agent", "minimoi-cos-agent-anthropic", "minimoi-xai-strong-deep",
+        if name in ("minimoi-assurance-judge", "minimoi-cos-agent", "minimoi-cos-agent-anthropic", "minimoi-xai-strong-deep",
                     "minimoi-xai-strong-light") or name.startswith("minimoi-mc-"):
             continue                                   # the deep (#586) and light (#593) routes are not in the local config
         route = __import__("copy").deepcopy(staging[name])
@@ -1273,3 +1281,10 @@ def test_up_with_curator_stopped_and_named_services_skips_curator_sources(tmp_pa
     result = _up(shell, env, "portal")
     assert result.returncode == 0, result.stderr
     assert "up -d --no-build --no-deps portal" in (fake / "compose.log").read_text()
+
+
+def test_assurance_binds_each_partner_to_its_own_identity_source():
+    import yaml
+    services = yaml.safe_load((SCRIPTS.parents[1] / "docker-compose.assurance.yml").read_text())["services"]
+    assert services["portal"]["environment"]["MINIMOI_ASSURANCE_OWNER"] == "${ASSURANCE_MC_OWNER:?}"
+    assert services["cos-scheduler"]["environment"]["MINIMOI_ASSURANCE_OWNER"] == "${ASSURANCE_COS_OWNER:?}"

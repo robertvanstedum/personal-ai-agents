@@ -112,6 +112,7 @@ mc_enabled() { [[ -f "$STAGING_MC_ENABLED" ]]; }
 STAGING_KEYS_FILE="$STAGING_ROOT/state/gateway.keys"
 STAGING_KEYS_OVERLAY="docker-compose.staging-keys.yml"
 STAGING_GATEWAY_ENV="$STAGING_ROOT/gateway.env"
+assurance_on() { [[ -f "$STAGING_ROOT/state/assurance" && "$(tr -d '[:space:]' < "$STAGING_ROOT/state/assurance")" == on ]]; }
 gateway_keys_on() { [[ -f "$STAGING_KEYS_FILE" && "$(tr -d '[:space:]' < "$STAGING_KEYS_FILE")" == on ]]; }
 # CoS's own capped gateway key (cos.sh key): cos.env (600, interpolation only)
 # and an overlay that gives Agent A that key instead of the master key, only
@@ -299,6 +300,16 @@ staging_compose() {
     [[ -f "$STAGING_PORTAL_RELEASE_DIR/docker-compose.staging-mc-turns.yml" ]] || die "mc.capture is on but the pinned release lacks its overlay"
     mkdir -p "$STAGING_ROOT/data/mc-turns"; chmod 700 "$STAGING_ROOT/data/mc-turns"
     files+=(-f "$STAGING_PORTAL_RELEASE_DIR/docker-compose.staging-mc-turns.yml")
+  fi
+  if assurance_on; then
+    gateway_keys_on || die "assurance requires the staging gateway key database"
+    [[ -f "$RELEASE_DIR/docker-compose.assurance.yml" ]] || die "missing assurance overlay"
+    local credential
+    for credential in assurance.env assurance-uat-token; do
+      [[ -s "$STAGING_ROOT/config/$credential" && "$(file_mode "$STAGING_ROOT/config/$credential")" == 600 ]] \
+        || die "missing or invalid staging assurance credential file"
+    done
+    files+=(-f "$RELEASE_DIR/docker-compose.assurance.yml")
   fi
   mode=$(mc_mode)
   turns=$(mc_turns)
