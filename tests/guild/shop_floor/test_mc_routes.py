@@ -490,6 +490,15 @@ def test_rule_1_a_signal_before_the_stream_opens_switches_from_the_relays_header
     assert sent == [ASTRA, API_ROUTE]
 
 
+@pytest.mark.parametrize("tools, words", [("none", "sign-in has expired"), ("unknown", "run failed part way")])
+def test_an_expired_sign_in_with_nothing_behind_it_says_so(switching, tools, words):
+    """Staging, 1 January 2027: it read as a run that failed part way, though nothing had run."""
+    for route in switching.extra["catalogue"]["routes"]:
+        route["failover"] = None
+    body, sent, *_ = _run(switching, plan_down("signin_expired", tools), API_ANSWER)
+    assert sent == [ASTRA] and words in body and "Answer." not in body
+
+
 @pytest.mark.parametrize("tools", ["may_have_begun", "unknown", None, "something new"])
 def test_rule_2_any_doubt_about_tools_stops_the_turn_and_says_so(switching, tools):
     script = [nd({"t": "run", "id": RUN_A}), nd({k: v for k, v in {"t": "error", "class": "upstream", "signal": "rate_limit", "tools": tools}.items() if v})]

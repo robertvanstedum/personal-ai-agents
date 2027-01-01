@@ -439,6 +439,9 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
             passed_over = moved and unused and down.cls == "route_refused"
             step = switched_route(route, down.plan_signal or route.get("switch_signal")) if down.plan_signal or passed_over else None
             if not moved and step is None:
+                if down.plan_signal == "signin_expired" and unused:
+                    yield Failure("signin_expired", "unavailable", down.http_status)       # nothing ran: say what is wrong
+                    return
                 yield Failure(down.cls, down.turn_status, down.http_status)     # nothing stands behind it: reported as ever
                 return
             if down.plan_signal and down.tools != "none":
@@ -565,6 +568,9 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
             route, moved = step, True
             result = self._attempt(req, cancel, route)
         if not moved:
+            if result.status != "answered" and (result.trace or {}).get("plan_signal") == "signin_expired" and result.trace.get("plan_tools") == "none":
+                return TurnResult("unavailable", self.kind, failure_class="signin_expired", trace=result.trace,
+                                  message="The model's sign-in has expired; nothing ran")
             return result
         trace = {**(result.trace or {}), "route": route}
         if result.status == "answered":
