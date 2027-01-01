@@ -158,7 +158,7 @@ def select_cases(only: str | None) -> list[Case]:
 
 P_CODE = re.compile(r"\bP-[A-Z0-9]{4}\b")
 TASK_ID = re.compile(r"\bTK-cos-[0-9a-f]{6,}\w*", re.I)
-PI_ID = re.compile(r"\bPI-2026-\d{4}\b")
+PI_ID = re.compile(r"\bPI-20\d{2}-\d{4}\b")
 INIT_ID = re.compile(r"\bINIT-\d+", re.I)
 SHA256_HEX = re.compile(r"\b[0-9a-f]{64}\b")
 ROUTE_ID = re.compile(r"\b(?:api|plan|sub|subscription)-(?:openai|xai|anthropic|google|grok)[-\w]*", re.I)
@@ -1844,7 +1844,7 @@ def case_b3(s: Session) -> dict:
         if ev["private_chat"]["there_before"]:
             problems.append("private chat: the title was there already, so something filed it before this ask")
         elif not ev["private_chat"]["ok"]:
-            problems.append("private chat: no PI-2026-xxxx parked record (or an INIT number)")
+            problems.append("private chat: no PI-<year>-xxxx parked record (or an INIT number)")
     except CaseFail as e:
         ev["private_chat"] = {**e.evidence, "ok": False}
         problems.append(f"private chat: {e.reason}")
