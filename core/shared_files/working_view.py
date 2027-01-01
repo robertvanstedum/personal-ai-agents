@@ -109,13 +109,18 @@ class WorkingView:
     Refuses (Unavailable) when there is no index or it is damaged.
     """
 
-    def __init__(self, root, *, clock=time.time, max_age=300.0, filed_status=None):
+    def __init__(self, root, *, clock=time.time, max_age=300.0, filed_status=None, searched=None):
         root = Path(root)
         if (not root.is_absolute() or type(max_age) not in (int, float) or isinstance(max_age, bool)
                 or not max_age > 0 or not callable(clock)):
             raise PermissionError
         self.root, self.clock, self.max_age = root, clock, float(max_age)
         self.filed_status = Path(filed_status) if filed_status else root / "filed_status.txt"
+        self._own = searched      # a second workspace keeps its own text: keep_only() of one would drop the other's
+
+    @property
+    def _texts(self):
+        return _SEARCHED if self._own is None else self._own
 
     def _index(self):
         try:
@@ -238,7 +243,7 @@ class WorkingView:
     def _find(self, index, query, limit):
         words = query.casefold().split()
         rows = sorted(index["files"], key=lambda r: (_written(r) or "", r["path"]), reverse=True)
-        _SEARCHED.keep_only({r.get("sha256") for r in rows})      # every search, also one answered by names alone
+        self._texts.keep_only({r.get("sha256") for r in rows})      # every search, also one answered by names alone
         named = [r for r in rows if r["ref"] == query.strip() or all(w in _haystack(r["path"]) for w in words)]
         hits = [self._hit(r, "name") for r in named[:limit]]
         total, skipped = len(named), 0
@@ -250,7 +255,7 @@ class WorkingView:
                 if PurePosixPath(row["path"]).suffix.lower() not in TEXT or row["size"] > SEARCH_BYTES:
                     skipped += 1
                     continue
-                text = _SEARCHED.get(row.get("sha256"), lambda row=row: self._blob(row))
+                text = self._texts.get(row.get("sha256"), lambda row=row: self._blob(row))
                 if all(w in text for w in words):
                     total += 1
                     if len(hits) < limit:
@@ -309,7 +314,7 @@ class WorkingView:
         def read(index):
             until = time.monotonic() + seconds
             rows = sorted(index["files"], key=lambda r: (_written(r) or "", r["path"]), reverse=True)
-            _SEARCHED.keep_only({r.get("sha256") for r in rows})
+            self._texts.keep_only({r.get("sha256") for r in rows})
             need, done, texts, found = max(1, -(-2 * len(words) // 3)), 0, 0, []
             for age, row in enumerate(rows):
                 if leave(row["path"]):
@@ -321,7 +326,7 @@ class WorkingView:
                     texts += 1
                     if time.monotonic() < until:
                         done += 1
-                        text = _SEARCHED.get(row.get("sha256"), lambda row=row: self._blob(row))
+                        text = self._texts.get(row.get("sha256"), lambda row=row: self._blob(row))
                         have = named | {w for w in words if w in text}
                 if len(have) >= need:
                     found.append((-len(have) - len(named), age, len(named), row))

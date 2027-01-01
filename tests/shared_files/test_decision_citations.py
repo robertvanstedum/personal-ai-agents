@@ -45,7 +45,8 @@ def test_delivery_rechecks_access_before_hint(actor):
 
     def run(action, allowed):
         grants = iter(allowed)
-        working = SimpleNamespace(view=view, allowed=lambda *args: next(grants))
+        working = SimpleNamespace(find=view.find, open=view.open, extra=lambda *args: "no",
+                                  allowed=lambda *args: next(grants))
         return _working(working, actor, binding, "chat", lambda: binding, lambda _: True,
                         lambda: None, nullcontext, {"tool_call_id": "call"}, 1, {action: "ref"},
                         calls, lambda _, data: data)

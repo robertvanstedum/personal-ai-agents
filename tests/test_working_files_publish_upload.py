@@ -502,3 +502,61 @@ def test_the_publishers_own_hash_of_bytes_agrees_with_its_hash_of_files(tmp_path
         path = tmp_path / ("b%d" % size)
         path.write_bytes(b"z" * size)
         assert wfp.store_hash(b"z" * size) == wfp.both_ids(path)[1] == store_hash(b"z" * size)
+
+
+def test_the_whole_source_takes_new_folders_and_a_checkout_only_by_name(desk):
+    (desk["src"] / "START.md").write_text("top\n")
+    (desk["src"] / "career" / "checkout" / ".git").mkdir(parents=True)
+    (desk["src"] / "career" / "checkout" / "cv.md").write_text("made up\n")
+    assert not any("cv.md" in p for p in (desk["run"](["."]), desk["fake"].files)[1])
+    assert BASE + "/START.md" in desk["fake"].files
+    desk["run"]([".", "career/checkout"])
+    assert BASE + "/career/checkout/cv.md" in desk["fake"].files
+    (desk["src"] / "START.md").unlink()
+    assert desk["run"](["."])["no_longer_in_source"] == 2          # never the marker
+    desk["run"]([".", "career/checkout"], prune=True)
+    assert BASE + "/" + wfp.MARKER in desk["fake"].files and BASE + "/START.md" not in desk["fake"].files
+
+
+def test_an_untouched_file_is_not_read_again_and_a_changed_one_is(desk, monkeypatch):
+    doc = desk["approved"] / "notes.md"
+    for path in (doc, desk["approved"] / "docs" / "SPEC_v1.md"):
+        os.utime(path, (1_000_000, 1_000_000))
+    real = wfp.time.time
+    monkeypatch.setattr(wfp.time, "time", lambda: real() + 60)     # the change time is a minute ago
+    desk["run"]()
+    read = []
+    both = wfp.both_ids
+    monkeypatch.setattr(wfp, "both_ids", lambda path: read.append(path.name) or both(path))
+    assert desk["run"]()["copied"] == 0 and read == []
+    doc.write_text("edited\n")
+    assert desk["run"]()["copied"] == 1 and read == ["notes.md"]
+
+
+def test_a_second_manifest_is_published_on_its_own_and_its_failure_stops_nothing(desk, monkeypatch, capsys):
+    done = []
+    monkeypatch.setattr(wfp, "publish_upload", lambda m, *, home, **kw: done.append((m["upload"]["path"], home.name)) or {"files": 1})
+    home = wfp.HOME
+    (home / "manifest.d").mkdir(parents=True)
+    (home / "manifest.json").write_text(desk["write"]().read_text())
+    (home / "manifest.d" / "broken.json").write_text("{}")
+    (home / "manifest.d" / "second.json").write_text(desk["write"](folders=["."]).read_text())
+    assert wfp.main([]) == 1
+    assert [d[1] for d in done] == [home.name, "second"]
+    assert json.loads((home / "status.json").read_text())["ok"] and json.loads((home / "status-second.json").read_text())["ok"]
+    assert json.loads((home / "status-broken.json").read_text())["ok"] is False
+    done.clear()
+    assert wfp.main(["--manifest", str(home / "manifest.d" / "second.json")]) == 0 and len(done) == 1
+
+
+def test_a_part_that_lies_elsewhere_leaves_the_first_publish_time_alone(desk, tmp_path):
+    desk["run"]()
+    before = desk["fake"].files[BASE + "/" + wfp.MARKER]
+    far = tmp_path / "elsewhere" / "initiatives" / "INIT-2026-0036-pier"
+    far.mkdir(parents=True)
+    (far / "PLAN.md").write_text("made up\n")
+    manifest = wfp.load_manifest(desk["write"](source=str(tmp_path / "elsewhere"), folders=["initiatives/INIT-2026-0036-pier"], marker=False))
+    out = wfp.publish_upload(manifest, home=tmp_path / "second",
+                             store=wfp.Store(manifest["upload"], send=desk["fake"].send, sleep=lambda _s: None))
+    assert out["copied"] == 1 and BASE + "/initiatives/INIT-2026-0036-pier/PLAN.md" in desk["fake"].files
+    assert desk["fake"].files[BASE + "/" + wfp.MARKER] == before and BASE + "/initiatives/INIT-2026-0099-harbor/notes.md" in desk["fake"].files

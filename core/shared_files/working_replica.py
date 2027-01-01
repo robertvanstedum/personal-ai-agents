@@ -28,6 +28,7 @@ MARKER = "_minimoi_publish.json"       # written by the workstation publisher; n
 MAX_FILE = 25 * 1024 * 1024            # larger files are listed, marked held, and not copied
 KEEP_REPLACED = 900                    # how long a replaced reference still leads to its document (issue 1004)
 FULL_EVERY = 6 * 3600                  # a complete listing replaces the incremental one this often
+FETCHED = "fetched.json"               # bytes already verified by a pass that stopped before the end
 _BLOCK = 4 * 1024 * 1024
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 
@@ -143,18 +144,35 @@ def _replaced(prior, files, at):
     return {ref: row for ref, row in kept.items() if row["id"] in ids and ref not in refs}
 
 
-def sync(transport, folder: Folder, root, *, owner: str, clock=time.time, max_file=MAX_FILE) -> dict:
+class CatchingUp(Exception):
+    """The time for this pass is up and files remain. What was fetched is kept for the next pass."""
+
+
+def _fetched(root):
+    """{(id, rev): {"hash", "sha256"}} of an unfinished pass. Anything unreadable is nothing: it is fetched again."""
+    try:
+        rows = json.loads((root / FETCHED).read_text())
+        return {(r["id"], r["rev"]): r for r in rows if _HEX.match(r["hash"]) and _HEX.match(r["sha256"])}
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError):
+        return {}
+
+
+def sync(transport, folder: Folder, root, *, owner: str, clock=time.time, max_file=MAX_FILE, seconds=None) -> dict:
     """One pass. Guarantees: the index on disk is replaced only by a complete listing in which every copied file
     matched the provider's id, revision, size and content hash; a failure leaves the previous index and its files
     in place and records only a reason code. Refuses a replica bound to another owner, account or folder.
     It reads the store and writes only under root. It never writes to the store.
+    With ``seconds`` a pass stops fetching after about that long, reports "catching-up", and the next one goes on from
+    there; the index is still published only when every file is there.
     """
     root = Path(root)
     if not root.is_absolute() or not root.is_dir() or not isinstance(owner, str) or not owner.strip():
         raise PermissionError
     now = clock()
     try:
-        summary = _pass(transport, folder, root, owner, now, max_file, clock)
+        summary = _pass(transport, folder, root, owner, now, max_file, clock, seconds)
+    except CatchingUp:
+        reason = "catching-up"
     except PermissionError:
         reason = "access-unverified"
     except (Gap, CursorExpired, KeyError, ValueError, TypeError, AttributeError):
@@ -168,7 +186,7 @@ def sync(transport, folder: Folder, root, *, owner: str, clock=time.time, max_fi
     return {"ok": False, "reason": reason}
 
 
-def _pass(transport, folder, root, owner, now, max_file, clock):
+def _pass(transport, folder, root, owner, now, max_file, clock, seconds=None):
     binding = {"owner": owner, "account": folder.account, "folder_id": folder.folder_id,
                "workspace": folder.workspace, "root": folder.root}
     prior = load_index(root)
@@ -189,7 +207,8 @@ def _pass(transport, folder, root, owner, now, max_file, clock):
     prefix = "/" + folder.root.casefold() + "/"
     blobs = root / BLOBS
     blobs.mkdir(mode=0o755, exist_ok=True)
-    have = {(f["id"], f["rev"]): f for f in (prior["files"] if prior else ()) if f.get("sha256")}
+    begun, have = _fetched(root), {(f["id"], f["rev"]): f for f in (prior["files"] if prior else ()) if f.get("sha256")}
+    have, until = {**begun, **have}, None if seconds is None else time.monotonic() + seconds
     files, excluded, publisher, copied = [], 0, None, 0
     for lower in sorted(entries):
         row = _record(folder, entries[lower], prefix)
@@ -205,6 +224,9 @@ def _pass(transport, folder, root, owner, now, max_file, clock):
         if old and old["hash"] == row["hash"] and (blobs / old["sha256"]).is_file() and not marker:
             row["sha256"] = old["sha256"]
         else:
+            if until is not None and time.monotonic() > until and not marker:
+                _atomic(root / FETCHED, json.dumps(list(begun.values())))
+                raise CatchingUp
             meta, data = transport.fetch(row["rev"])
             if (meta.get("id") != row["id"] or meta.get("rev") != row["rev"] or len(data) != row["size"]
                     or content_hash(data) != row["hash"]):
@@ -221,6 +243,10 @@ def _pass(transport, folder, root, owner, now, max_file, clock):
                 os.replace(tmp, target)
             row["sha256"] = name
             copied += 1
+            if until is not None:
+                begun[(row["id"], row["rev"])] = {k: row[k] for k in ("id", "rev", "hash", "sha256")}
+                if copied % 10 == 0:         # a pass that is cut off loses at most the last few
+                    _atomic(root / FETCHED, json.dumps(list(begun.values())))
         if marker:
             continue
         files.append(row)
@@ -230,6 +256,7 @@ def _pass(transport, folder, root, owner, now, max_file, clock):
                  publisher=publisher, excluded=excluded, files=files, entries=entries,
                  replaced=_replaced(prior, files, clock()))   # timed at the swap: a pass can be longer than the window
     _atomic(root / INDEX, json.dumps(index, separators=(",", ":")) + "\n")
+    (root / FETCHED).unlink(missing_ok=True)
     keep = {f["sha256"] for f in files if f.get("sha256")}
     for path in blobs.iterdir():
         if path.name not in keep:
