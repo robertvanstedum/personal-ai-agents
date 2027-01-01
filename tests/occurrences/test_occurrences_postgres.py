@@ -472,6 +472,27 @@ class OccurrencesFlow(PostgresFixture, unittest.TestCase):
             self.assertFalse(self.sql("SELECT * FROM guild.occurrence_handed"))
             self.assertFalse(self.sql("SELECT * FROM guild.occurrence_opened"))
 
+    def test_only_complete_visible_return_can_supply_deployment_evidence(self):
+        from unittest.mock import patch
+        from core.occurrences import initiative
+        from core import occurrences
+        import os
+        now = datetime.now(timezone.utc)
+        result = "Staging portal deployed " + "a1" * 20
+        self.report(exchange(text="check staging", at=now-timedelta(minutes=4)),
+                    exchange("00aaa002", text=result, actor="codex", to="claude-code", at=now-timedelta(minutes=2)))
+        self.record.ingest_exchanges()
+        self.sql("UPDATE guild.occurrences SET readers=ARRAY['mc'] WHERE relations->>'entry'='result'")
+        query = "What is the latest exchange between Codex and Claude Code?"
+        with patch.dict(os.environ, MINIMOI_ENV="staging"), patch.object(occurrences, "enabled", return_value=True), \
+                patch.object(occurrences, "record", return_value=self.record), \
+                patch.object(initiative, "delivery_check", return_value=["host observation"]) as compare:
+            self.assertNotIn("host observation", initiative.briefing("cos", query))
+            compare.assert_not_called()
+            self.assertIn("host observation", initiative.briefing("mc", query))
+            self.assertEqual(compare.call_args.args, ("mc", result))
+            self.assertFalse(self.sql("SELECT * FROM guild.occurrence_opened"))
+
     def test_latest_exchange_keeps_request_identity_and_filters_each_event(self):
         from unittest.mock import patch
         from core.occurrences import initiative

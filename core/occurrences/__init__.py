@@ -28,3 +28,13 @@ def record():
     from .store import Occurrences
     dsn = os.environ["DATABASE_URL"]
     return Occurrences(lambda: psycopg2.connect(dsn, connect_timeout=5, options="-c statement_timeout=8000"))
+
+
+def recall_host(environ=None, *, handoffs=False) -> bool:
+    """P2-01 host gate only. Callers still require a kept owner turn, the record switch and reader visibility."""
+    env = os.environ if environ is None else environ
+    if env.get("MINIMOI_ENV") == "staging":
+        return not handoffs or env.get("MINIMOI_ROLE") == "standby"
+    # A role copied from staging, a missing host label or a partial rollout must not open production recall.
+    return (env.get("MINIMOI_ENV") == "prod" and env.get("MINIMOI_ROLE") == "production"
+            and env.get("MINIMOI_P2_RECALL") == "1")

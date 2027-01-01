@@ -1,4 +1,4 @@
-"""Help partners find original wording without assigning a decision. See specs/partner-decision-memory-p2.md."""
+"""Help partners find original wording without assigning a decision. See specs/partner-decision-memory-p2.md and specs/partner-handoff-recall-p2.md."""
 import re
 
 # Fixed headings prevent source text from entering host instructions. Even a negated phrase can match.
@@ -95,3 +95,46 @@ _FIELDS = {
 def record_fields(hit):
     """Retain known Vault annotations only. Never forward successor content or infer a missing value."""
     return {k: hit[k] for k, allowed in _FIELDS.items() if hit.get(k) in allowed}
+
+
+# These labels locate possible evidence. In particular, "no rollback" still deserves inspection.
+_HANDOFF_CUES = {
+    "scope": re.compile(r"\b(?:approv\w*|authoriz\w*|clearance|cleared|permission|window)\b", re.I),
+    "reported change": re.compile(r"\b(?:deployed|installed|completed?|removed|running|verified|live)\b", re.I),
+    "reversal": re.compile(r"\b(?:rollback|rolled back|reverted|revoked|withdrawn|superseded|cancelled|canceled)\b", re.I),
+}
+
+
+def handoff_review(role, visible, offset, more):
+    """Point both partners to dated claims on this page. Never infer delivery, authority or a successor from word matches."""
+    rows = [row for row in visible[:8] if row.get("source") == "handoff"]
+    if not rows:
+        return {}, []
+    # A file can contain multiple workstreams. Even equal timestamps may be inherited from a heading.
+    dated = [r for r in rows if r.get("happened_at") is not None]
+    latest = max((r["happened_at"] for r in dated), default=None)
+    refs = [r["no"] for r in dated if r["happened_at"] == latest]
+    facts = dict(latest_dated_on_page=refs, partial_page=bool(offset or more),
+                 undated=[r["no"] for r in rows if not r.get("happened_at")], effect="unverified")
+    hints = []
+    if refs:
+        hints.append("Newest dated handoff on this page: " + ", ".join(f"o-{n}" for n in refs) +
+                     ". Open the original. Compare only the same work, scope and owner. Equal dates cannot settle order.")
+    # Search result order cannot settle which service changed. Give only visible references, never inferred states.
+    cues = {kind: [r["no"] for r in rows if rx.search(str(r.get("excerpt") or ""))]
+            for kind, rx in _HANDOFF_CUES.items()}
+    facts["possible_evidence"] = {k: v for k, v in cues.items() if v}
+    if facts["possible_evidence"]:
+        hints.append("Possible wording only. " + ". ".join(k + " " + ", ".join(f"o-{n}" for n in v)
+                     for k, v in facts["possible_evidence"].items()) + ". Check for negation and later changes.")
+    if facts["partial_page"] or facts["undated"]:
+        hints.append("Incomplete chronology. Check the other pages or undated entries before deciding what still stands.")
+    hints.append("Resolve the latest applicable change before repeating work. A request, clearance and observed outcome are distinct. "
+                 "If the evidence conflicts, name the gap and say what would change your advice.")
+    if any(re.search(r"\b(?:deploy\w*|portal|scheduler|rollout|rollback|staging|production)\b",
+                     str(r.get("excerpt", "")), re.I) for r in rows):
+        hints.append("Check each service, environment and running revision separately, including any rollback. "
+                     "A newer build alone proves no deployment. " +
+                     ("Verify the live result before claiming success." if role == "mc" else
+                      "Separate the owner's authorization from operational readiness."))
+    return facts, hints
