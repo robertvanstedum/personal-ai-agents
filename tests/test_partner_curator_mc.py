@@ -205,13 +205,24 @@ def test_off_without_the_switch_or_with_a_bad_key():
 def test_productions_policy_holds_exactly_the_rule_the_owner_approved():
     """His words, 28 December: only Master Craftsman, only in the owner's own turn, nothing sent outside, a link with its title
     and his reason, without asking each time, at most five in one turn, each with a receipt."""
-    assert PROD["rules"][-1] == dict(
+    assert PROD["rules"][-2] == dict(
         capability="library.link.save", version=1, actors=["mc"], origins=["owner_turn"], tier=2, approval="standing",
         source_requirement="current_owner_turn", handler="curator_save_v1", verify="library_receipt_v1", undo=None,
         egress="none", max_operations_per_turn=5)
-    assert PROD["revision"] == "mc-prod-20261228-curator" and len(PROD["rules"]) == 69
-    before = dict(PROD, revision="mc-prod-20261227-tutors-actions", rules=PROD["rules"][:-1])
+    before = dict(PROD, revision="mc-prod-20261227-tutors-actions", rules=PROD["rules"][:-2])
     assert policy.digest_of(before) == "8ef696f5b1a7a41594ed78d4e78935dcf82e29c1f7c9e490f04fb8ba2f4a9e95"            # the file he approved on 27 December, unchanged
+
+
+def test_productions_policy_adds_only_the_file_lookup_he_allowed():
+    """His words, 1 January 2027: "Yes, allow reading". Only Master Craftsman, only in the owner's own turn, reading only, nothing
+    sent outside, at most five in one turn. Every rule he approved before is unchanged."""
+    assert PROD["rules"][-1] == dict(
+        capability="planning.harbor.lookup", version=1, actors=["mc"], origins=["owner_turn"], tier=1, approval="none",
+        source_requirement="current_owner_turn", handler="shared_lookup_v1", verify=None, undo=None, egress="none",
+        max_operations_per_turn=5)
+    assert PROD["revision"] == "mc-prod-20270101-working-files" and len(PROD["rules"]) == 70
+    before = dict(PROD, revision="mc-prod-20261228-curator", rules=PROD["rules"][:-1])
+    assert policy.digest_of(before) == "9213840f5927730e67efccf6b38a34e9422713cf2d1e770b812f64b3f18beace"            # in force in production since 28 December
 
 
 @needs_node

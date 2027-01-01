@@ -4,10 +4,15 @@ Serves:       GitHub issue 1062
 Purpose:      The exact change to Master Craftsman's production policy that lets him use the working-files lookup and read more in one message
 Departs:      None
 Supersedes:   None
-Status:       proposal, not applied · Claude Code · 30 December 2026 · needs the owner's approval on the host
+Status:       section 1 approved by the owner on 1 January 2027 and built; sections 2 and 3 stay proposals · Claude Code
 ```
 
 # Proposed change to Master Craftsman's production policy
+
+**1 January 2027.** The owner allowed Master Craftsman to read the working files in production: "Yes, allow reading". The policy file
+now has the rule of section 1 and nothing else new: revision `mc-prod-20270101-working-files`, 70 rules, digest
+`59d158be76914f0123456232199e965c2d1af559d06cfb9890ef3c6c8cac54af`. The raised read counts of sections 2 and 3 are not in it.
+The steps on the host are those of section 5. The text below is the proposal as it was written.
 
 `services/mc_operations/policy/mc-policy.prod.json` is unchanged: revision `mc-prod-20261228-curator`, 69 rules, digest
 `9213840f5927730e67efccf6b38a34e9422713cf2d1e770b812f64b3f18beace`. A new digest needs the owner's own words on the host.
