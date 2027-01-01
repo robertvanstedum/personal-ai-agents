@@ -50,7 +50,7 @@ def tutor(request, tmp_path, monkeypatch):
         original, corrected = "Precisamos levar em conta os custo.", "Precisamos levar em conta os custos."
         why, topic, target = "Plural noun after os.", "supplier", "custos"
     raw = json.dumps({"overall_summary": "Clear.", "strengths": ["Good verb."],
-                      "errors": [{"original": original, "correction": corrected, "explanation": why}]})
+                      "errors": [{"original": original, "correction": corrected, "explanation": why, "source": "learner"}]})
     provider = Mock(return_value={"feedback": router._parse_feedback(raw)})
     monkeypatch.setattr(router, "_review_claude", provider)
     caller = _caller("cos")
