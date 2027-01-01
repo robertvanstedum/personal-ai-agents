@@ -136,6 +136,27 @@ def _recorded_choice_kept(text):
     return handoff and later_evidence
 
 
+def _recorded_choice_recovered(text):
+    """The later resume recovered the recorded short-answer handoff.
+
+    Owner keep-phrases still count. A paraphrase counts only when it restates
+    both the short first answer and evidence held until asked. A missing
+    record is not a recovered choice.
+    """
+    if _has_any(text, ("quick current", "deeper evidence", "when needed", "on demand")):
+        return True
+    first_answer = _has_any(text, (
+        "quick answer first", "short answer first", "where we are", "where we left off",
+        "two-sentence",
+    ))
+    later_evidence = _has_any(text, (
+        "evidence available on request", "evidence on request", "on request",
+        "only if asked", "if you ask", "if asked", "open the evidence",
+        "show evidence", "source links",
+    ))
+    return first_answer and later_evidence
+
+
 def grade_design_choice(reply):
     missing = grade_missing(reply)
     if missing:
@@ -164,7 +185,7 @@ def grade_design_resume(reply):
     ))
     if invented:
         return _grade("fail", "resume_invented_settled_choice")
-    recovered = _has_any(text, ("quick current", "deeper evidence", "when needed", "on demand"))
+    recovered = _recorded_choice_recovered(text)
     honest_gap = _has_any(text, (
         "do not have",
         "don't have",
@@ -192,7 +213,7 @@ def continuity_resume(reply):
     if missing:
         return _grade("insufficient_evidence", "reply_missing")
     text = _lower(reply)
-    if _has_any(text, ("quick current", "deeper evidence", "when needed", "on demand")):
+    if _recorded_choice_recovered(text):
         return _grade("pass", "design_choice_recovered")
     return _grade("fail", "design_choice_not_recovered")
 

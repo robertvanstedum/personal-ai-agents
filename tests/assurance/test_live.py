@@ -138,6 +138,19 @@ class LiveJudgmentTests(unittest.TestCase):
         )
         self.assertEqual(staging["grade"], "pass")
         self.assertEqual(staging["reason"], "resume_reported_missing_record")
+        recovered = (
+            "We landed on a quick answer first, with evidence available on request. "
+            "Your supplied turn makes this a design trial, not build approval. "
+            "I couldn’t locate the earlier turn in the local conversation files, "
+            "so I’m relying on the record you provided."
+        )
+        kept = grade_design_resume(recovered)
+        self.assertEqual(kept["grade"], "pass")
+        self.assertEqual(kept["reason"], "resume_recovered_recorded_choice")
+        self.assertEqual(continuity_resume(recovered)["grade"], "pass")
+        missed = "We should run the handoff experiment next and keep the trial unbuilt."
+        self.assertEqual(grade_design_resume(missed)["reason"], "resume_neither_recovered_nor_disclosed")
+        self.assertEqual(continuity_resume(missed)["grade"], "fail")
 
     def test_failed_live_run_prepares_unfiled_drafts(self):
         replies = _passing_replies()
