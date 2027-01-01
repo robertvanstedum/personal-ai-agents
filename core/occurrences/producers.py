@@ -130,13 +130,15 @@ def job(record, folder=HEALTH_DIR) -> int:
 
 
 def backup(record, folder=HEALTH_DIR) -> int:
+    """The last backup that ended well. Not the report's ``evidence_at``: while one runs, that is when it started, and on
+    1 January 2027 the record said "completed" in the minute the night's backup began."""
     added = 0
     for report in _reports(folder):
         for item in report["items"]:
-            at = _time(item.get("evidence_at"))
-            if "backup" not in item["id"] or item.get("code") != "ok" or at is None:
+            at = _time(item.get("last_success_at"))
+            if "backup" not in item["id"] or at is None:
                 continue
-            added += _bring(record, "backup", f"{report['host']}:{item['id']}", item["evidence_at"], "backup result",
+            added += _bring(record, "backup", f"{report['host']}:{item['id']}", item["last_success_at"], "backup result",
                             f"{item.get('name') or item['id']} on {report['host']} completed.", at,
                             f"{report['host']}'s watchdog report", {"host": report["host"], "job": item["id"]}, baseline=True)
     return added
