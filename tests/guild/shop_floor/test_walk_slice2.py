@@ -240,3 +240,24 @@ def test_another_owners_session_or_a_longer_sentence_is_not_a_request():
     open_session(session, "robert")
     assert not _walk_says(session, "He said switch to Claude Opus and I was surprised", ran).get("say")
     assert ran == []
+
+
+def test_voice_confirmation_cannot_follow_a_change_of_conversation():
+    from types import SimpleNamespace
+
+    request = "Switch to Claude Opus"
+    for i, (chat, reply) in enumerate((("c-other", "Yes."), (None, "Something else."), (None, "Yes."))):
+        session, ran = f"{i}f" * 16, []
+        open_session(session, "owner")
+        model = SimpleNamespace(claims=lambda text: text == request,
+                                run=lambda text: ran.append(text) or {"reply": "Changed."})
+
+        def speak(conversation, text, seconds):
+            return hear(session, text, hold_id="", principal="owner", notes_add=_notes,
+                        conversation=conversation, now=WHEN + timedelta(seconds=seconds),
+                        model=model if conversation else None)
+
+        assert "Shall I" in speak(CONV, request, 0)["say"]
+        speak(chat, reply, 1)
+        speak(CONV, "Yes.", 2)
+        assert not ran, (chat, reply)
