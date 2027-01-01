@@ -1394,10 +1394,14 @@ def _tutor_tool(listener):
     return connected.access
 
 
+_mail_reader = None
+
+
 def _start_mail_in():
     """The reader of the mailbox the owner forwards to (specs/partner-mail.md). None unless COS_MAILBOX is set."""
     from domains.cos import mail_in
-    return mail_in.start(os.environ, _history, lambda: _cos_files, os.getenv("COS_MAIL_DIR") or "")
+    global _mail_reader
+    _mail_reader = mail_in.start(os.environ, _history, lambda: _cos_files, os.getenv("COS_MAIL_DIR") or "")
 
 
 def _start_tool_listener():
@@ -1954,6 +1958,12 @@ def model_gateway_receipt():
 @app.route("/static/realtime-voice/<path:filename>")
 def realtime_voice_static(filename):
     return send_from_directory(_REALTIME_VOICE_STATIC_DIR, filename)
+
+
+@app.route("/internal/cos/v1/mail-status")
+def mail_status():
+    """For the portal, which tells the owner when her mailbox stops answering. No address and no word of any mail."""
+    return jsonify(_mail_reader.status() if _mail_reader is not None else {"on": False})
 
 
 @app.route("/internal/cos/v1/mc-reply", methods=["POST"])

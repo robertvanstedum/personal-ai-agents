@@ -99,6 +99,9 @@
       },
       "cos-bound": {
         "enabled": true,
+        "hooks": {
+          "allowConversationAccess": true
+        },
         "config": {
           "enabled": true,
           "endpoint": "http://cos-scheduler:8771/internal/cos/v1",

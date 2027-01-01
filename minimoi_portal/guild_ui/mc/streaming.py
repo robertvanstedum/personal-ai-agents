@@ -335,7 +335,7 @@ class StreamRun:
         decided = False
         run_seen = False
         emitted = 0
-        answer_only = None
+        answer_only, answer_whole = None, False
         _log.info("mc turn %s stream start backend=%s", ctx.turn_id, ctx.backend.kind)
         try:
             ctx.on_start()
@@ -351,7 +351,7 @@ class StreamRun:
                     self._put(("progress", {"t": "progress", "text": event.text}))
                     continue
                 if isinstance(event, Answer):
-                    answer_only = event.text
+                    answer_only, answer_whole = event.text, event.whole
                     continue
                 if isinstance(event, Step):
                     shown = self.steps.add(event)
@@ -413,7 +413,7 @@ class StreamRun:
                     if final_at is None:
                         final_at = self.clock()
                         self._clean_finish = event.reason == "stop"       # a reply cut short (e.g. "length") is kept, but is not a complete answer
-                        text = answer_text("".join(parts), answer_only)
+                        text = answer_text("".join(parts), answer_only, whole=answer_whole)
                         if (event.reason in STREAM_ANSWER_FINISH_REASONS and text.strip()
                                 and text.strip() != OPENCLAW_NO_RESPONSE):
                             keep_text = text
@@ -600,9 +600,12 @@ class StreamRun:
             self._put(("end", outcome), essential=True)
 
 
-def answer_text(streamed: str, answer: str | None) -> str:
+def answer_text(streamed: str, answer: str | None, *, whole: bool = False) -> str:
     """What is kept: the run's final step when the stream ends with it exactly, so narration between tool steps ("I'll
-    read X.") is shown live but not saved as the answer. Otherwise the streamed text, as before."""
+    read X.") is shown live but not saved as the answer. ``whole``: the stream broke after the answer was finished, and this
+    is the finished answer of record. Otherwise the streamed text, as before."""
+    if whole and answer and answer.strip():
+        return answer.strip()
     if answer and answer.strip() and streamed.rstrip().endswith(answer.strip()) and len(answer.strip()) < len(streamed.strip()):
         return answer.strip()
     return streamed

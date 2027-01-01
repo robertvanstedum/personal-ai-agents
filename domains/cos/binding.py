@@ -549,12 +549,12 @@ class BindingStore:
         return row["text"] if row else None
 
     def run_report(self, run_id: str) -> tuple[str | None, bool, bool]:
-        """(this run's final step or None, whether its end receipt has arrived, whether this host records end receipts)."""
+        """(this run's final step or None, whether its end receipt has arrived, whether runs report on this host)."""
         with self._tx() as db:
             row = db.execute("SELECT text FROM run_answers WHERE run_id=?", (run_id,)).fetchone()
             ended = db.execute("SELECT 1 FROM terminal_runs WHERE run_id=? UNION SELECT 1 FROM terminal_audit_runs WHERE run_id=?",
                                (run_id, run_id)).fetchone() is not None
-            receipts = ended or db.execute("SELECT 1 FROM terminal_runs LIMIT 1").fetchone() is not None
+            receipts = ended or db.execute("SELECT 1 FROM terminal_runs UNION ALL SELECT 1 FROM run_answers LIMIT 1").fetchone() is not None
         return (row["text"] if row else None), ended, receipts
 
     def served_for_turn(self, turn_id: str) -> dict | None:

@@ -248,12 +248,13 @@ def lineage(req: dict) -> set:
             | {e["source_event_id"] for e in req["refinements"]})
 
 
-def correction_events(journal: Journal, readable) -> list[dict]:
+def correction_events(journal: Journal, readable, read=None) -> list[dict]:
     """Every recorded correction the caller may see. Out-of-scope corrections are neither counted nor revealed."""
+    read = read or journal.read
     folder = journal.root / DIRS["source_event"]
     events = []
     for path in sorted(folder.glob("SE-*.json")) if folder.is_dir() else []:
-        ev = journal.read(f"{DIRS['source_event']}/{path.name}")
+        ev = read(f"{DIRS['source_event']}/{path.name}")
         if ev and ev["data_scope"] in readable and ev["correction_of"]:
             events.append(ev)
     return events
