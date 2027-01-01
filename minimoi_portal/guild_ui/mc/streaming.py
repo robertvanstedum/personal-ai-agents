@@ -78,6 +78,7 @@ MESSAGES = {
     "no_run_status": "Master Craftsman's answer carried no reply, so it was not kept.",
     "plan_switch_uncertain": "No answer was saved: the model became unavailable and a tool may already have started, so this turn did not move to another model and nothing was sent again. Your message is kept. Check what happened before you ask again.",
     "plan_and_api_unavailable": "No answer: this model is unavailable, and so is every model behind it (a limit or a spending cap reached, or the turn refused). Your message is kept. You can choose another model in the ••• menu.",
+    "signin_expired": "No answer: this model's sign-in has expired, and no other model is set to take over. Nothing was done and your message is kept. Choose another model in the ••• menu, or have the sign-in renewed.",
     "not_kept": "Master Craftsman answered, but the answer could not be kept, so it is not shown. Treat it as unknown.",
 }
 PARTIAL_CLASSES = ("stopped", "deadline", "idle", "too_large", "truncated", "upstream", "local_timeout", "plan_switch_uncertain")

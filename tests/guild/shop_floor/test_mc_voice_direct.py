@@ -1527,3 +1527,31 @@ def test_a_spoken_switch_uses_the_menus_own_store_and_asks_no_model(ready, monke
     assert said["ok"] is True and "Grok 4.6, paid per use" in said["spoken"] and chosen == ["api-xai-mid"] and r.turns == []
     call(r, sid, call_id="call-2", words="He said switch to Grok four point six and I was surprised")
     assert chosen == ["api-xai-mid"] and len(r.turns) == 1
+
+
+def test_the_walk_switches_the_model_after_his_yes_through_the_menus_own_store(ready, monkeypatch, tmp_path):
+    """Production's calls are the walk: the whole route, from his transcript to the stored choice (issue 1076)."""
+    from core.model_routes import CATALOGUE_VAR
+    from core.partner_settings import PartnerSettings
+    from minimoi_portal.guild_ui.mc.voice_walk import open_session
+    r, chosen = ready, []
+    monkeypatch.setenv(CATALOGUE_VAR, str(Path(__file__).resolve().parents[3] / "scripts/operations/production_route_catalogue.json"))
+    settings = PartnerSettings(tmp_path / "settings", "mc")
+    monkeypatch.setattr(api, "_route_agent", lambda services=None: "mc")
+    monkeypatch.setattr(api, "_partner_settings", lambda services=None: settings)
+    monkeypatch.setattr(r.convs, "set_route", lambda *a: chosen.append((a[0], a[3])), raising=False)
+    session, url = "5a" * 16, "/guild-next/api/v1/mc/voice/walk/utterance"
+    open_session(session, "robert")
+    from minimoi_portal.guild_ui import mc_voice
+    monkeypatch.setattr(mc_voice, "check_write", lambda base: None)      # the view itself: this rig mounts the direct path only
+    monkeypatch.setitem(r.app.extensions, None, r.config)
+
+    def says(text, conversation=CID):
+        with r.app.test_request_context(url, method="POST", headers=r.headers,
+                                                       json={"session": session, "text": text, "hold": None, "conversation": conversation}):
+            return mc_voice.walk_utterance().get_json()
+    assert says("Switch to Grok four point six.")["say"].endswith("Shall I do that?") and chosen == []
+    said = says("Yes.")
+    assert said["speak"] is True and "Grok 4.6, paid per use" in said["say"] and chosen == [(CID, "api-xai-mid")]
+    assert not says("Yes.").get("say") and len(chosen) == 1 and r.turns == []
+    assert not says("Switch to Grok four point six.", conversation="").get("say")      # no conversation: nothing to switch
