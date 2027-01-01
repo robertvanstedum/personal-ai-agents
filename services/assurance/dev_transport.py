@@ -39,6 +39,7 @@ class Transport:
             body=auth.json() if auth.headers.get('content-type','').startswith('application/json') else {}
             if auth.status_code!=200 or body.get('uat') is not True or body.get('tier')!='assurance':
                 raise RuntimeError('production sign-in refused '+str(auth.status_code))
+        self.run=uid()
         self.csrf={}
         self.csrf[MC]=self.call(MC,'/session')['csrf_token']
         tag=Meta()
@@ -48,7 +49,6 @@ class Transport:
         self.device=str(uuid.uuid4())
         self.ids={}
         self.seen={}
-        self.run=uid()
     def call(self,service,path,data=None,html=False):
         headers={} if data is None else {'X-CSRF-Token':self.csrf[service],'X-Record-Mode':'on_record'}
         join='&' if '?' in path else '?'

@@ -4,10 +4,16 @@
 # and does not give the worker an owner login.
 services:
   assurance:
+    profiles: [assurance]
     container_name: minimoi-assurance
     image: 332704997792.dkr.ecr.us-east-1.amazonaws.com/minimoi/assurance:${MINIMOI_IMAGE_TAG:?set MINIMOI_IMAGE_TAG}
     pull_policy: never
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; raise SystemExit(0 if os.path.exists('/run/sa-mc/owner.sock') and os.path.exists('/run/sa-cos/owner.sock') else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
     environment:
       MINIMOI_ENV: prod
       MINIMOI_ROLE: production

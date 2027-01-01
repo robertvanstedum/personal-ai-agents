@@ -4,6 +4,7 @@
 set -euo pipefail
 
 IMAGE_TAG="${1:?immutable image tag required}"
+export MINIMOI_IMAGE_TAG="$IMAGE_TAG"
 shift
 if [[ "$#" -eq 0 ]]; then
   echo "No services supplied; refusing an ambiguous deployment."
@@ -177,7 +178,13 @@ fi
 # and both partner command sockets away. Absent, the default install stays unchanged.
 ASSURANCE_LAYER=/opt/minimoi/docker-compose.assurance.prod.yml
 if [[ -f "$ASSURANCE_LAYER" ]]; then
-  COMPOSE+=(-f "$ASSURANCE_LAYER")
+  if "${COMPOSE[@]}" --project-directory /opt/minimoi -f "$ASSURANCE_LAYER" --profile assurance config -q; then
+    COMPOSE+=(-f "$ASSURANCE_LAYER")
+  else
+    echo "assurance worker left off: overlay does not render" >&2
+    docker stop minimoi-assurance >/dev/null 2>&1 || true
+    ASSURANCE_LAYER=""
+  fi
 fi
 
 # MINIMOI_PARTNERSHIP_CARD_REF for this release; an exported value beats .env. EXACT=1: this release recreates the portal, so
@@ -485,13 +492,14 @@ fi
 if [[ -f "$ASSURANCE_LAYER" ]]; then
   if [[ "${ASSURANCE_READY:-0}" != 1 ]]; then
     assurance_leave_off "assurance worker was not built for this release"
-  elif ! "${COMPOSE[@]}" up -d --no-deps assurance; then
+  elif ! "${COMPOSE[@]}" --profile assurance up -d --no-deps assurance; then
     assurance_leave_off "assurance worker did not start"
   else
-    running_image="$(docker inspect --format '{{.Config.Image}}' minimoi-assurance || true)"
-    running_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$running_image" || true)"
-    expected_revision="$(tr -d '[:space:]' < "${MINIMOI_ROOT:-/opt/minimoi}/assurance-build/${MINIMOI_RELEASE_COMMIT:-$(cat "${MINIMOI_ROOT:-/opt/minimoi}/assurance-build/current" 2>/dev/null || true)}/assurance-source.commit" 2>/dev/null || true)"
-    if [[ "$running_image" != "${REGISTRY}/assurance:${IMAGE_TAG}" || "$running_revision" != "$expected_revision" ]]; then
+    built_id="$(docker image inspect --format '{{.Id}}' "${REGISTRY}/assurance:${IMAGE_TAG}" || true)"
+    running_id="$(docker inspect --format '{{.Image}}' minimoi-assurance || true)"
+    running="$(docker inspect --format '{{.State.Running}}' minimoi-assurance || true)"
+    health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' minimoi-assurance || true)"
+    if [[ "$running" != true || -z "$built_id" || "$running_id" != "$built_id" || "$health" == unhealthy ]]; then
       assurance_leave_off "assurance worker is not on this release image"
     fi
   fi

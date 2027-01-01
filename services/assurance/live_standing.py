@@ -116,7 +116,7 @@ def validate_live_judgment(raw, current_reply, dimensions):
     if not isinstance(raw, dict):
         raise JudgeRejected("bad_judge", "judge must return a JSON object")
     verdict = raw.get("verdict")
-    if verdict not in LIVE_VERDICTS:
+    if not isinstance(verdict, str) or verdict not in LIVE_VERDICTS:
         raise JudgeRejected("bad_verdict", "verdict must be pass, fail or pending_review")
     quote = raw.get("quote")
     if not isinstance(quote, str) or len(quote.strip()) < 8 or quote not in current_reply:

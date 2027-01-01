@@ -23,9 +23,16 @@ def test_scoped_release_loads_overlay_builds_matching_revision_and_retains_worke
     assert "container_name: minimoi-assurance" in (ROOT / "docker-compose.assurance.prod.yml").read_text()
     assert "org.opencontainers.image.revision" in SCOPED
     assert '"${COMPOSE[@]}" up -d --no-deps --remove-orphans "${SERVICES[@]}"' in SCOPED
-    assert '"${COMPOSE[@]}" up -d --no-deps assurance' in SCOPED
+    assert '"${COMPOSE[@]}" --profile assurance up -d --no-deps assurance' in SCOPED
+    assert "profiles: [assurance]" in (ROOT / "docker-compose.assurance.prod.yml").read_text()
     assert SCOPED.index('"${COMPOSE[@]}" up -d --no-deps --remove-orphans') < SCOPED.index(
-        '"${COMPOSE[@]}" up -d --no-deps assurance'
+        '"${COMPOSE[@]}" --profile assurance up -d --no-deps assurance'
+    )
+    deploy = (ROOT / "scripts/deploy.sh").read_text()
+    assert '"${COMPOSE[@]}" up -d --remove-orphans' in deploy
+    assert '"${COMPOSE[@]}" --profile assurance up -d --no-deps assurance' in deploy
+    assert deploy.index('"${COMPOSE[@]}" up -d --remove-orphans') < deploy.index(
+        '"${COMPOSE[@]}" --profile assurance up -d --no-deps assurance'
     )
 
 
@@ -75,10 +82,10 @@ def test_overlay_blocks_retain_worker_on_unrelated_release_and_rollback(tmp_path
     layer = tmp_path / "docker-compose.assurance.prod.yml"
     layer.write_text("services: {}\n")
     calls = tmp_path / "calls"
-    include = _block("# Service Assurance's production layer").replace(
+    include = _block("# Service Assurance's production layer", "\n# MINIMOI_PARTNERSHIP").replace(
         "/opt/minimoi/docker-compose.assurance.prod.yml", str(layer)
     )
-    retain = _block("# Service Assurance worker stays with the overlay")
+    retain = _block("# Service Assurance worker stays with the overlay", "\n# The production Vault Ask")
     commit = "b" * 40
     build = tmp_path / "assurance-build" / commit
     build.mkdir(parents=True)
@@ -95,8 +102,10 @@ assurance_leave_off() {{ echo "assurance worker left off: $1" >&2; }}
 compose() {{ printf 'compose %s\\n' "$*" >> "{calls}"; }}
 docker() {{
   printf 'docker %s\\n' "$*" >> "{calls}"
-  if [[ "$1" == inspect ]]; then echo "registry.example/minimoi/assurance:$IMAGE_TAG"; fi
-  if [[ "$1" == image ]]; then echo "{'b' * 40}"; fi
+  if [[ "$1" == inspect && "$*" == *".Image"* ]]; then echo "sha256:built"; fi
+  if [[ "$1" == inspect && "$*" == *"State.Running"* ]]; then echo "true"; fi
+  if [[ "$1" == inspect && "$*" == *"Health"* ]]; then echo "healthy"; fi
+  if [[ "$1" == image ]]; then echo "sha256:built"; fi
 }}
 SERVICES=(german)
 {include}
@@ -109,7 +118,7 @@ IMAGE_TAG="oldtag"
     recorded = (tmp_path / "calls.compose").read_text()
     assert str(layer) in recorded
     logged = calls.read_text()
-    assert "up -d --no-deps assurance" in logged
+    assert "--profile assurance up -d --no-deps assurance" in logged
 
 
 def _bundle(folder, commit, extra=None, omit=()):
@@ -192,7 +201,7 @@ def test_clean_revision_directory_drops_a_removed_file_and_can_return_to_a(tmp_p
 
 def test_absent_overlay_leaves_compose_unchanged(tmp_path):
     missing = tmp_path / "missing-assurance.yml"
-    include = _block("# Service Assurance's production layer").replace(
+    include = _block("# Service Assurance's production layer", "\n# MINIMOI_PARTNERSHIP").replace(
         "/opt/minimoi/docker-compose.assurance.prod.yml", str(missing)
     )
     script = f"""
@@ -200,7 +209,7 @@ set -euo pipefail
 COMPOSE=(compose -f prod.yml)
 {include}
 printf '%s\\n' "${{COMPOSE[@]}}"
-{_block("# Service Assurance worker stays with the overlay")}
+{_block("# Service Assurance worker stays with the overlay", chr(10) + "# The production Vault Ask")}
 echo RETAINED
 """
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
@@ -210,7 +219,7 @@ echo RETAINED
 
 
 def test_worker_start_failure_does_not_fail_an_unrelated_release(tmp_path):
-    retain = _block("# Service Assurance worker stays with the overlay")
+    retain = _block("# Service Assurance worker stays with the overlay", "\n# The production Vault Ask")
     layer = tmp_path / "docker-compose.assurance.prod.yml"
     layer.write_text("services: {}\n")
     script = f"""
@@ -231,5 +240,35 @@ echo RELEASE_CONTINUED
 """
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+    assert "RELEASE_CONTINUED" in result.stdout
+    assert "assurance worker left off" in result.stderr
+
+
+def test_full_release_starts_the_worker_only_after_the_rest(tmp_path):
+    deploy = (ROOT / "scripts/deploy.sh").read_text()
+    start = deploy.index('echo "=== Restarting containers ==="')
+    block = deploy[start:deploy.index('echo "=== Pruning old images ==="')]
+    layer = tmp_path / "docker-compose.assurance.prod.yml"
+    layer.write_text("services: {}\n")
+    script = f"""
+set -euo pipefail
+ASSURANCE_LAYER="{layer}"
+ASSURANCE_READY=0
+ECR="registry.example/minimoi"
+MINIMOI_IMAGE_TAG="newtag"
+COMPOSE=(compose)
+compose() {{
+  if [[ "$*" == *"assurance"* ]]; then echo STARTED_WORKER; return 1; fi
+  echo STARTED_REST
+  return 0
+}}
+docker() {{ return 0; }}
+{block}
+echo RELEASE_CONTINUED
+"""
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "STARTED_REST" in result.stdout
+    assert "STARTED_WORKER" not in result.stdout
     assert "RELEASE_CONTINUED" in result.stdout
     assert "assurance worker left off" in result.stderr

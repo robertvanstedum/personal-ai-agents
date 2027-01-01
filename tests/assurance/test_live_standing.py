@@ -211,6 +211,15 @@ class LiveStandingTests(unittest.TestCase):
         self.assertTrue(all(item.get("invalid") for item in report["result"]["judgment"]["assessments"]))
         self.assertNotEqual(report["result"]["overall"], "fail")
 
+        def list_verdict(_payload):
+            return {"verdict": []}
+
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        report = execute_live(tmp.name, FakeLive(tmp.name), judge=list_verdict)
+        self.assertEqual(report["result"]["judgment"]["status"], "unassessed")
+        self.assertTrue(all(item.get("invalid") for item in report["result"]["judgment"]["assessments"]))
+        self.assertNotEqual(report["result"]["overall"], "fail")
+
         def invented_fail(payload):
             body = self._valid_judgment(payload, verdict="fail")
             body["quote"] = "this quote is not in the reply at all"

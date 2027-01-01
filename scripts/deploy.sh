@@ -85,8 +85,15 @@ fi
 # Service Assurance's production layer: same rule. On the host only once switched on; dropping it would take the worker
 # and the partner command sockets away. The worker image is built here because the overlay never pulls it.
 ASSURANCE_LAYER=/opt/minimoi/docker-compose.assurance.prod.yml
+ASSURANCE_READY=0
 if [[ -f "$ASSURANCE_LAYER" ]]; then
-  COMPOSE+=(-f "$ASSURANCE_LAYER")
+  if "${COMPOSE[@]}" --project-directory /opt/minimoi -f "$ASSURANCE_LAYER" --profile assurance config -q; then
+    COMPOSE+=(-f "$ASSURANCE_LAYER")
+  else
+    echo "assurance worker left off: overlay does not render" >&2
+    docker stop minimoi-assurance >/dev/null 2>&1 || true
+    ASSURANCE_LAYER=""
+  fi
 fi
 
 # MINIMOI_PARTNERSHIP_CARD_REF for this release; an exported value beats .env. EXACT=1: this release recreates the portal, so
@@ -148,7 +155,7 @@ aws ecr get-login-password --region ${REGION} | \
 echo "=== Pulling image set: ${MINIMOI_IMAGE_TAG} ==="
 "${COMPOSE[@]}" pull
 
-if [[ -f "$ASSURANCE_LAYER" ]]; then
+if [[ -n "$ASSURANCE_LAYER" && -f "$ASSURANCE_LAYER" ]]; then
   echo "=== Building assurance worker image: ${MINIMOI_IMAGE_TAG} ==="
   ASSURANCE_COMMIT="${MINIMOI_RELEASE_COMMIT:-}"
   [[ -n "$ASSURANCE_COMMIT" || ! -f /opt/minimoi/assurance-build/current ]] || ASSURANCE_COMMIT="$(tr -d '[:space:]' < /opt/minimoi/assurance-build/current)"
@@ -168,12 +175,32 @@ if [[ -f "$ASSURANCE_LAYER" ]]; then
     if [[ "$built_revision" != "$ASSURANCE_COMMIT" ]]; then
       echo "assurance worker left off: image revision does not match ${ASSURANCE_COMMIT}" >&2
       docker stop minimoi-assurance >/dev/null 2>&1 || true
+    else
+      ASSURANCE_READY=1
     fi
   fi
 fi
 
 echo "=== Restarting containers ==="
 "${COMPOSE[@]}" up -d --remove-orphans
+if [[ -n "${ASSURANCE_LAYER:-}" && -f "$ASSURANCE_LAYER" ]]; then
+  if [[ "${ASSURANCE_READY:-0}" != 1 ]]; then
+    echo "assurance worker left off: assurance worker was not built for this release" >&2
+    docker stop minimoi-assurance >/dev/null 2>&1 || true
+  elif ! "${COMPOSE[@]}" --profile assurance up -d --no-deps assurance; then
+    echo "assurance worker left off: assurance worker did not start" >&2
+    docker stop minimoi-assurance >/dev/null 2>&1 || true
+  else
+    built_id="$(docker image inspect --format '{{.Id}}' "${ECR}/minimoi/assurance:${MINIMOI_IMAGE_TAG}" || true)"
+    running_id="$(docker inspect --format '{{.Image}}' minimoi-assurance || true)"
+    running="$(docker inspect --format '{{.State.Running}}' minimoi-assurance || true)"
+    health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' minimoi-assurance || true)"
+    if [[ "$running" != true || -z "$built_id" || "$running_id" != "$built_id" || "$health" == unhealthy ]]; then
+      echo "assurance worker left off: running image or health does not match this release" >&2
+      docker stop minimoi-assurance >/dev/null 2>&1 || true
+    fi
+  fi
+fi
 
 echo "=== Pruning old images ==="
 docker image prune -f
