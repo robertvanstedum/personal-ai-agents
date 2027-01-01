@@ -43,6 +43,7 @@ MAX_CHARS = 5200                       # the whole view: background beside the m
 KEPT = 1100                            # of that, kept for the last two parts, so long talk never pushes them out
 BRIEF = 170                            # characters of one entry in the view; a search shows more
 ENOUGH_S = 5                           # after this no further part is read: the meeting is waiting, and the carrier gives up at 10 s
+ABOUT_MS = 2500                        # a busy host passed a live conversation's 600 ms in three of eight turns; a meeting can wait
 LATEST = 80                            # only the newest are looked through: the word check over every file took seconds
 FILES_S = 7                            # the planning files' part of a search, counted from when the record has answered
 PAGE = 8000                            # characters of one entry per opening
@@ -98,7 +99,7 @@ def _changed(record, source, n):
 
 def _about(record, words, now):
     """Entries the message shares words with, chosen as for the partners and then held to what a builder may see."""
-    numbers = [r["no"] for r in where.mentioned(record, "mc", words, now)]
+    numbers = [r["no"] for r in where.mentioned(record, "mc", words, now, limit_ms=ABOUT_MS)]
     return _ask(record, f"SELECT {FIELDS}, left(o.body, {BRIEF}) AS excerpt FROM guild.occurrences o WHERE o.no = ANY(%(nos)s) AND {VISIBLE} "
                 f"ORDER BY {AT} DESC", nos=numbers) if numbers else []
 

@@ -67,15 +67,15 @@ def words_in(owner_words) -> list[str]:
     return sorted(found, key=lambda w: (-len(w), w))[:WORDS]
 
 
-def mentioned(record, reader, owner_words, now) -> list[dict]:
+def mentioned(record, reader, owner_words, now, limit_ms=600) -> list[dict]:
     """The few recent entries this partner may see that the owner's words are about, newest first. Quoting one is not
-    handing it over: it stays among what was not read."""
+    handing it over: it stays among what was not read. The limit is a live conversation's; a caller that can wait gives its own."""
     words = words_in(owner_words)
     if len(words) < 2:
         return []
 
     def q(cur):
-        cur.execute("SET LOCAL statement_timeout = '600ms'")
+        cur.execute(f"SET LOCAL statement_timeout = '{int(limit_ms)}ms'")
         cur.execute(MENTIONS, {"reader": reader, "words": words, "now": now})
         return record._with_writer(cur, cur.fetchall())
     return record._run(q, serves=True)

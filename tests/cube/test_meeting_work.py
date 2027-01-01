@@ -77,6 +77,19 @@ class Known(PostgresFixture, unittest.TestCase):
             self.assertNotIn(f"o-{no})", text)
             self.assertIn("no entry", meeting.entry(self.record, no, now=NOW))
 
+    def test_a_busy_host_does_not_cost_the_meeting_what_the_message_is_about(self):
+        """Staging, 1 January 2027: under load the search passed the 600 ms of a live conversation in three of eight turns."""
+        from core.cube import where
+        kept = self.put("codex", "zebra crossing in the build", hours=100)
+        for i in range(6):
+            self.put("codex", f"other work {i}")
+        slow = where.MENTIONS.replace("WITH seen", "WITH slow AS MATERIALIZED (SELECT pg_sleep(0.9)), seen", 1).replace(
+            "FROM guild.occurrences WHERE source IN", "FROM guild.occurrences CROSS JOIN slow WHERE source IN", 1)
+        with mock.patch.object(where, "MENTIONS", slow):
+            with self.assertRaises(Exception):
+                where.mentioned(self.record, "mc", "zebra crossing build", NOW)
+            self.assertIn(f"o-{kept}", meeting.view(self.record, "codex", "zebra crossing build", NOW))
+
     def test_search_takes_every_word_pages_and_is_honest_about_nothing(self):
         for i in range(8):
             self.put("codex", f"swap number {i} of the portal", hours=i + 1)
