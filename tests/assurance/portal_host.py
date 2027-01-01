@@ -1,4 +1,4 @@
-"""Disposable MiniMoi portal host for the isolated application proof.
+"""Disposable MiniMoi portal host for the isolated SA-001 application proof.
 
 Loads the real portal application, its request handlers, persistence and
 sync route on temporary stores. A scripted relay stands in for Master
@@ -13,7 +13,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from .errors import IsolationError, RejectedInput
+from services.assurance.errors import IsolationError, RejectedInput
 
 _REPO = Path(__file__).resolve().parents[2]
 _SHOP = _REPO / "tests" / "guild" / "shop_floor"
