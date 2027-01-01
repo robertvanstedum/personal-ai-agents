@@ -84,13 +84,13 @@ class _Store:
         for t in self.tasks.values():
             if t["parent_ref"]:
                 self.children.setdefault(t["parent_ref"], []).append(t)
-        self.corrections = correction_events(svc.journal, readable)
+        self.corrections = correction_events(svc.journal, readable, svc.journal.peek)
         self.by_id = {e["source_event_id"]: e for e in self.corrections}
 
     def _all(self, kind):
         folder, out = self.svc.journal.root / DIRS[kind], {}
         for p in sorted(folder.glob("*.json")) if folder.is_dir() else []:
-            rec = self.svc.journal.read(f"{DIRS[kind]}/{p.name}")
+            rec = self.svc.journal.peek(f"{DIRS[kind]}/{p.name}")
             if rec and rec["data_scope"] in self.readable:
                 out[p.stem] = rec
         return out
@@ -98,7 +98,7 @@ class _Store:
     def source_words(self, reading):
         out = []
         for sid in (reading or {}).get("source_event_ids", []):
-            ev = self.svc.journal.read(f"{DIRS['source_event']}/{sid}.json")
+            ev = self.svc.journal.peek(f"{DIRS['source_event']}/{sid}.json")
             if ev and ev["data_scope"] in self.readable:
                 out.append(ev["content"])
         return " ".join(out)

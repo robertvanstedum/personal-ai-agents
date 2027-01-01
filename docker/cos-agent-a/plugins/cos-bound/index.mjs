@@ -399,8 +399,8 @@ export function servedHook({agents, url, token, instance = INSTANCE, fetchImpl =
 }
 
 /** agent_end: send the run's final assistant step to the listener, so CoS keeps her answer and not the narration between
- *  tool steps ("I'll check that first.") that the stream runs together with it. Registered only where the host grants this
- *  plugin conversation access. Only a last step that ended the run ("stop") with no tool call counts; anything else sends
+ *  tool steps ("I'll check that first.") that the stream runs together with it, and keeps the answer when the runtime ends
+ *  its stream in an error after it (issue 1066). On every host; openclaw.json grants this plugin the access. Only a last step that ended the run ("stop") with no tool call counts; anything else sends
  *  nothing and the streamed text stands. Fire and forget. */
 export function finalText(messages) {
   const last = Array.isArray(messages) ? [...messages].reverse().find(m => m && m.role === 'assistant') : null;
@@ -452,10 +452,10 @@ export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
     }});
     api.on('model_call_started', proof.modelStarted);
     api.on('agent_end', proof.ended);
-    api.on('agent_end', answerHook({agents, url, token}));     // same conversation-access grant as the proof
     api.on('before_tool_call', (event, ctx) => proof.beforeTool(event, ctx) || toolsHook(event, ctx));
   } else api.on('before_tool_call', reviewFirst(toolsHook, refused));
   api.on('model_call_ended', servedHook({agents, url, token}));
+  api.on('agent_end', answerHook({agents, url, token}));
   announcer({url, token}).start();          // before any turn's first call (review M3)
   api.registerTool(factory, {names: ['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault',
     ...(config.outputEnabled === true ? [OUTPUT_SPEC.name] : []), ...(config.tutorEnabled === true ? [TUTOR_SPEC.name] : []),

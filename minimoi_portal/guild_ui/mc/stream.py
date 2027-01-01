@@ -106,8 +106,10 @@ def _step(obj: dict):
 @dataclass(frozen=True)
 class Answer:
     """The run's final step alone, from OpenClaw's record (relay ``{"t":"answer"}``), sent before the finish only when the
-    streamed text also carried narration between tool steps. The portal keeps it only if the stream ends with it."""
+    streamed text also carried narration between tool steps. The portal keeps it only if the stream ends with it, or when
+    ``whole`` says that the stream broke and this recorded text is the finished answer (issue 1066)."""
     text: str
+    whole: bool = False
 
 
 @dataclass(frozen=True)
@@ -200,7 +202,7 @@ def parse_relay_line(line: str):
     if kind == "step":
         return _step(obj)
     if kind == "answer" and isinstance(obj.get("text"), str) and obj["text"].strip():
-        return Answer(obj["text"])
+        return Answer(obj["text"], obj.get("whole") is True)
     if kind == "finish" and isinstance(obj.get("reason"), str):
         return Finish(obj["reason"][:32])
     if kind == "terminal":

@@ -57,6 +57,7 @@ class Service:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread = None
+        self.checks = []                       # called at the start of each round; what fails there stops nothing else
 
     # ---- the sweep ----------------------------------------------------------------------------------------------
     def _collect(self) -> src.Snapshot:
@@ -102,6 +103,11 @@ class Service:
         return snap
 
     def sweep(self) -> dict:
+        for check in self.checks:
+            try:
+                check()
+            except Exception as exc:
+                _log.warning("action notices: a check failed (%s)", type(exc).__name__)
         now = self.clock()
         seq = int(self.store.read().get("seq", 0))     # the change mark BEFORE the sources are read (independent B1)
         snap = self._collect()

@@ -131,6 +131,10 @@ says what the code now does, where it lives, and how it was checked. Section 5's
 - **Rule, three layers.**
   1. The relay keeps the answer for this exact error, and only when the runtime's record of that run ended normally and
      the stream had already delivered the text. Every other stream failure fails as before.
+     *Changed on 31 December (issue 1066).* The record alone decides: a finished answer on record is kept also when the stream
+     showed other words. For Chief of Staff the record is the plugin's report, which ran only where depth proof was on, so
+     production had none and lost a reply that day. It now runs on every host. For that, `openclaw.json` lets `cos-bound`, and
+     no other plugin, read a run's text. If nothing finished is on record, the owner reads that the answer broke off.
   2. The save receipt tells the partner to name the file only: no path, no `file://` link, no `MEDIA:` line. A link to a
      saved file's host path is shown as "name (under Files in this chat)".
   3. If a reply still breaks after a verified save, the failure message says the file was saved and where to find it.

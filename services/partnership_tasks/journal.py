@@ -102,6 +102,7 @@ class Journal:
         self._index: dict[str, tuple[str, dict]] = {}
         self._pending: dict[str, dict] = {}
         self._intents: dict[str, dict] = {}
+        self._seen: dict[str, tuple] = {}        # path -> (file's stamp, its journalled digest, the checked record), for peek
         self._docs: dict[str, str] = {}          # path -> digest of its last journalled record (Q06 document check)
         self._damaged: str | None = None
         self._verified = False
@@ -198,6 +199,22 @@ class Journal:
         if have != self._docs.get(rel):
             self._damaged = f"{rel} does not match the journal"
             raise JournalDamaged(self._damaged)
+        return doc
+
+    def peek(self, rel: str) -> dict | None:
+        """``read`` for answers that look through the whole store, inside ``view`` only. A file is read and checked again only
+        when it is not the very file checked before (inode, size, both times) or the journal wrote a newer record for it.
+        The record is shared between calls: never change it, and never decide a write from it."""
+        try:
+            st = os.stat(self.root / rel)
+        except FileNotFoundError:
+            return self.read(rel)
+        stamp, want = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns), self._docs.get(rel)
+        known = self._seen.get(rel)
+        if known is not None and known[:2] == (stamp, want):
+            return known[2]
+        doc = self.read(rel)
+        self._seen[rel] = (stamp, want, doc)
         return doc
 
     def entries_unlocked(self) -> list[dict]:

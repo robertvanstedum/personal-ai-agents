@@ -403,10 +403,18 @@ def test_a_whole_recorded_answer_survives_openclaws_append_only_error(relay, tmp
     assert line["outcome"] == "done" and line["recovered"] is True and "append-only" in line["failure"]["message"]
 
 
-@pytest.mark.parametrize("case", ["no_record", "other_run", "ended_on_a_tool", "differs", "another_error", "no_text"])
+def test_the_recorded_answer_is_kept_when_the_stream_showed_something_else(relay, tmp_path):
+    """Issue 1066. The stream broke, the record of this run ended normally with other words: the record is the answer."""
+    events, line = _broken(relay, tmp_path, APPEND_ONLY, "I'll save it. The finished ans", ["I'll save it.", "The finished answer."])
+    assert [e for e in events if e["t"] in ("answer", "finish", "error")] == [
+        {"t": "answer", "text": "The finished answer.", "whole": True}, {"t": "finish", "reason": "stop"}]
+    assert line["outcome"] == "done" and line["recovered"] is True
+
+
+@pytest.mark.parametrize("case", ["no_record", "other_run", "ended_on_a_tool", "another_error", "no_text"])
 def test_the_append_only_error_stands_when_the_record_does_not_prove_the_answer(relay, tmp_path, case):
     record = {"other_run": {"run": OTHER_RUN}, "ended_on_a_tool": {"last_stop": "toolUse"}}.get(case, {})
-    steps = None if case == "no_record" else ["I'll save it.", "Other words." if case == "differs" else FILE_REPLY]
+    steps = None if case == "no_record" else ["I'll save it.", FILE_REPLY]
     error = {"type": "api_error", "message": "internal error"} if case == "another_error" else APPEND_ONLY
     events, line = _broken(relay, tmp_path, error, "" if case == "no_text" else FILE_REPLY, steps, **record)
     assert [e for e in events if e["t"] in ("finish", "error")] == [{"t": "error", "class": "upstream"}]

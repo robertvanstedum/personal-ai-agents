@@ -31,7 +31,7 @@ def collect(backend, req, *, on_run, record_usage=None, clock=time.monotonic) ->
     if record_usage is None:
         from .stream_usage import record_run as record_usage
     started, parts, finish, usage, failure, run_seen, served, switched = clock(), [], None, None, None, False, None, None
-    answer_only = None
+    answer_only, answer_whole = None, False
     tally = StepTally()                                   # Lane G: kept so a room turn can say which step was refused
     try:
         for event in events:
@@ -53,7 +53,7 @@ def collect(backend, req, *, on_run, record_usage=None, clock=time.monotonic) ->
             elif isinstance(event, Delta):
                 parts.append(event.text)
             elif isinstance(event, Answer):
-                answer_only = event.text
+                answer_only, answer_whole = event.text, event.whole
             elif isinstance(event, Finish):
                 finish = finish or event.reason
             elif isinstance(event, Usage):
@@ -71,7 +71,7 @@ def collect(backend, req, *, on_run, record_usage=None, clock=time.monotonic) ->
         _log.exception("mc turn %s: the internal stream failed", req.correlation_id)
         failure = failure or Failure("upstream")
     duration_ms = int((clock() - started) * 1000)
-    text = answer_text("".join(parts), answer_only)
+    text = answer_text("".join(parts), answer_only, whole=answer_whole)
     trace = {"finish_reason": finish or "none", "internal_stream": True, **({"served": served} if served else {}),
              **({"route": switched} if switched else {}), **({"steps": tally.record()} if len(tally) else {})}
     if failure is None and not (finish in STREAM_ANSWER_FINISH_REASONS and text.strip()
