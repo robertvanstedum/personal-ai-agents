@@ -66,10 +66,10 @@ Rules:
 The order is worked out from the catalogue (`lower_routes` in `core/model_routes/__init__.py`), so a host needs no new setting:
 what the menu offers is what can stand in. The menu's line under each model names the whole order.
 
-## For the owner to decide
+## The owner's decisions
 
-1. **Grok after C still goes to Claude,** because production's catalogue declares it. Both are paid per use and the answer says
-   so. To keep Grok to Grok, remove the `failover` lines of the `api-xai-*` routes in the host's catalogue; no release needed.
+1. **Grok after C still goes to Claude** (decided on 1 January 2027). Production's catalogue declares it, both are paid per use and
+   the answer says so.
 2. **Persona text, not applied.** Today both partners would say they cannot change their model when a request is phrased in a
    way the platform does not recognise. Proposed for Master Craftsman's conversation contract, his workspace rules in
    `docker/mc-agent/workspace/AGENTS.md` (after "Do not change your model") and Chief of Staff's `COS_AGENTS.md`:
