@@ -1,0 +1,31 @@
+name: Isolated MC session timing
+on:
+  push:
+    branches: [codex/mc-startup-comparison]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare pinned runtime after two quiet periods
+        run: |
+          base=$(awk '/^FROM /{print $2;exit}' docker/mc-agent-container/Dockerfile)
+          docker pull "$base"
+          probe() {
+            docker run --rm --network none --entrypoint sh -v "$PWD/mc-startup-compare.mjs:/probe.mjs:ro" -v "$PWD/docker/cos-agent-a/keep-helpers-warm.mjs:/prepare.mjs:ro" "$base" -ec "$1 node /probe.mjs /app/openclaw.mjs" 2>&1 | sed -u "s/^/$2 /"
+          }
+          set -o pipefail
+          probe '' baseline &
+          first=$!
+          sleep 8
+          probe 'node /prepare.mjs /app/dist &&' candidate &
+          second=$!
+          rc=0
+          wait "$first" || rc=1
+          wait "$second" || rc=1
+          exit "$rc"
