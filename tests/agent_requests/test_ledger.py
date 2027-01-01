@@ -321,3 +321,4 @@ def test_the_helper_accepts_with_a_time_from_now(root):
     said = ar.load(root, rid)["events"][-1]["text"]
     assert said.startswith("Accepted this request; result by 20") and said.endswith("Z.\nOn it.")
     assert subprocess.run([sys.executable, CLI, "--root", root, "accept", rid, "--as", "claude-code", "--by", "soon"], capture_output=True).returncode == 1
+    assert subprocess.run([sys.executable, CLI, "--root", root, "accept", rid, "--as", "claude-code", "--bye", "+4h"], capture_output=True).returncode == 2

@@ -247,6 +247,8 @@ def main(argv=None) -> int:
     args, extra = p.parse_known_args(argv)     # a free-text report may follow the options, so it arrives as the leftover words
     if args.cmd in ("progress", "result", "needs-you") and extra:
         args.text = " ".join([args.text, *extra]).strip()
+    elif args.cmd == "accept" and extra and not any(e.startswith("--") for e in extra):      # a mistyped --by must not become words
+        args.text = " ".join([args.text, *extra]).strip()
     elif extra:
         p.error("unrecognized arguments: " + " ".join(extra))
     root = _root(args)
