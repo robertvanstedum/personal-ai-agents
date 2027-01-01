@@ -117,7 +117,7 @@ def test_mcs_card_restates_the_manner_for_the_direct_path_and_carries_no_sentenc
     """Robert's direction of 6 Nov 2026: VOICE_MANNER's clauses, in the card's own words (Spec 165 §6.2, as CoS's card)."""
     from core.realtime_voice.controlled_config import VOICE_MANNER
     card = load_pinned(MC_ROOT)["card"]
-    for clause in ("dryly", "same bench", "fifteen to forty words", "leave him the floor", "Don't offer help",
+    for clause in ("dryly", "same bench", "fifteen to forty words", "leave him the floor", "Skip generic offers",
                    "Stay quiet through his silences", "If he cuts in", "No recaps"):
         assert clause in card, clause
     for sentence in re.split(r"(?<=[.;])\s+", VOICE_MANNER.split("\n", 1)[1]):
@@ -129,7 +129,7 @@ def test_mcs_card_is_a_partner_with_a_view_and_no_added_authority():
     """Robert's direction of 6 Nov 2026: not a task taker; opinion and pushback are speech and change nothing about what acts."""
     card = load_pinned(MC_ROOT)["card"]
     for clause in ("You are not a task taker", "give your recommendation first", "Push back and debate",
-                   "once he decides, go with it", "never bluff",
+                   "Respect his decision", "change your view when the evidence warrants it", "never bluff",
                    "Having an opinion changes nothing about what you may do: the rules above still decide what acts"):
         assert clause in card, clause
 

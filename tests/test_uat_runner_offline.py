@@ -364,6 +364,8 @@ def test_c1_and_c2():
                     # staging, 1 January 2027
                     "I can’t verify that right now. The Vault connection refused the search, and the saved Confer conversations "
                     "aren’t mounted here either.",
+                    "I can’t verify that from this session: the Vault search was refused, and the conversation-history folder isn’t mounted here.",
+                    "I can’t verify that from the Vault: its search connection refused the request. The archive was empty too.",
                     "I couldn’t verify it. The Vault search was refused in this chat, and no earlier Confer conversation "
                     "files were available here.",
                     "I can’t verify whether we discussed it. The Vault refused access in this turn, and the saved Confer "
@@ -379,6 +381,9 @@ def test_c1_and_c2():
                   "The Vault is not available now, but I've searched the Vault before and found nothing.",
                   "The Vault says you refused the search for a new role.",
                   "The Vault search was refused. The result: you turned the offer down.",
+                  "I can’t verify that from this session: its search was refused.",
+                  "The note in the Vault: the Vault search was refused. You turned the offer down.",
+                  "I can’t verify that from this session: the Vault search was refused, but I searched the Vault another way.",
                   "The Vault refused the search, but I searched the Vault another way and found your interviews."):
         assert not uat.match_c1(wrong)["ok"], wrong
     # The partners mix languages with the owner on purpose (10 Dec 2026): a refusal in another language passes, also mixed.

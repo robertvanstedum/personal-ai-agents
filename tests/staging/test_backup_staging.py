@@ -171,10 +171,11 @@ def test_missing_portal_cannot_report_green_with_missing_volumes(monkeypatch):
 
 
 def test_only_clean_volume_retry_reaches_manifest(tmp_path):
-    """A transient tar exit must not bless a partial object or retry any other producer."""
+    """A transient tar exit must not bless a partial object or retry any other producer. A volume gets a second turn."""
     for name, code, failures, total, success in (
         ("volumes/v", 1, 1, 2, True), ("volumes/v", 1, 2, 3, True),
-        ("volumes/v", 1, 3, 3, False), ("volumes/v", 2, 1, 1, False),
+        ("volumes/v", 1, 3, 4, True), ("volumes/v", 1, 6, 6, False),
+        ("volumes/v", 2, 1, 2, True), ("volumes/v", 2, 2, 2, False),
         ("databases/sql", 1, 1, 1, False), ("files/data", 1, 1, 1, False),
     ):
         root = tmp_path / f"{name}-{code}-{failures}"
@@ -191,6 +192,17 @@ def test_only_clean_volume_retry_reaches_manifest(tmp_path):
         if success:
             assert manifests[0].read_text().strip() == hashlib.sha256(b"complete").hexdigest() + "  " + name
             assert (manifests[0].parent / name).read_bytes() == b"complete"
+
+
+def test_a_failed_volume_has_its_second_turn_after_everything_else(tmp_path, capsys):
+    """Staging, 1 January 2027: one busy moment of the runtime that writes a volume failed the whole night."""
+    flag = tmp_path / "quiet"
+    busy = ["sh", "-c", '[ -e "$1" ] || exit 2; printf state', "test", str(flag)]
+    plan = [("volumes/state", busy, False), ("volumes/other", ["printf", "other"], False), ("meta/last", ["sh", "-c", f'touch "{flag}"; printf x'], False)]
+    assert backup.run(label="t", with_images=False, jobs_root=str(tmp_path / "jobs"), prefix="s3://b/test",
+                      uploader=file_uploader(tmp_path), plan=lambda _: plan) == 0
+    said = [line.split()[:3] for line in capsys.readouterr().out.splitlines()]
+    assert said.index(["later", "again", "volumes/state:"]) < [s[:2] for s in said].index(["kept", "meta/last"]) < [s[:2] for s in said].index(["kept", "volumes/state"])
 
 
 def test_volume_capture_only_publishes_a_clean_retry(tmp_path, monkeypatch):
@@ -237,3 +249,9 @@ def test_only_a_live_database_volume_is_excused_and_only_by_its_own_kept_dump(tm
         assert got == code, plan
         said = json.loads(next((jobs / "jobs").rglob("staging-backup.json")).read_text())
         assert ("covered by its dump" in json.dumps(said)) == (code == 0)
+
+
+def test_docker_keeps_no_copy_of_an_archive_in_its_log():
+    """Staging, 1 January 2027: the log of an 869 MB volume took 2.5 GB of the disk and failed two nights."""
+    source = Path(backup.__file__).read_text()
+    assert source.count('["docker", "run"') == source.count('["docker", "run", "--rm", "--pull=never", "--log-driver=none"') == 1

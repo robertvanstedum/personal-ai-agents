@@ -4,7 +4,8 @@ What protects the shared record, the partners and the actions taken in the owner
 that attacks it, and what it does not cover. INIT-2026-0038, Pillar 2, Phase 1. Written 31 December 2026.
 
 Status: built and tested on throwaway databases. What runs on staging, and which switches are on, is in the handoff of the
-day. Nothing here is on in production.
+day. Production switches everything on with the release of 1 January 2027 (`docker-compose.prod.yml`), except writer keys;
+the stop file and the witness follow as soon as their files are made there.
 
 ## The rules underneath
 
