@@ -1,8 +1,8 @@
 """Voice and Model (#661; specs/model-selector-2026-12-30.md): the owner picks a Voice, and the default Model is that
-provider's one route. For one conversation he may choose another model from the menu; the Voice then stays as it is.
+provider's one route. For one conversation he may choose another model from the menu, or by asking for it (ask.py); the Voice then stays as it is.
 
 The Voice list is OpenAI and Grok. The default is the chosen Voice's model, plan first where a plan exists, with the
-catalogue's declared one-step API failover behind it.
+provider's lower models and then the catalogue's declared failover behind it.
 
 The Voice is stored per owner (core.partner_settings) and the default route is derived from it here, unless the owner made
 a model his default for this partner (stored beside the Voice; ``partner_default``). A chosen model is
@@ -10,26 +10,13 @@ stored on its conversation, marked ``chosen``; nothing unmarked is ever read as 
 """
 from __future__ import annotations
 
-import re
-
-from . import (AVAILABLE, BILLING_WORDS, RouteRefused, check_selectable, conversation_role, next_route, route_of,
-               selection_of)
+from . import (AVAILABLE, BILLING_WORDS, RouteRefused, check_selectable, conversation_role, family,  # noqa: F401 (family: used by callers)
+               lower_routes, next_route, plain_label, route_of, selection_of)
 
 VOICE_ROUTES = {"openai": "plan-openai-strong", "xai": "api-xai-strong"}
 VOICE_LABELS = {"openai": "OpenAI", "xai": "Grok"}
 DEFAULT_ORDER = ("openai", "xai")                  # plans first: OpenAI's plan route when this host offers it
 PARTNER_WORDS = {"mc": "MC", "cos": "CoS"}
-_FAMILY = re.compile(r"(?:plan|api|minimoi)-(openai|anthropic|xai)-")
-
-
-def family(route: dict | None) -> str | None:
-    """The model family a route serves: openai, anthropic or xai; None for a gateway role (its chain decides)."""
-    if not route:
-        return None
-    if route.get("provider") in ("openai", "anthropic"):
-        return route["provider"]
-    match = _FAMILY.match(str(route.get("model") or "")) or _FAMILY.match(str(route.get("route_id") or ""))
-    return match.group(1) if match else None
 
 
 def route_id_for(catalogue: dict, agent: str, voice: str) -> str | None:
@@ -65,7 +52,7 @@ def effective_voice(catalogue: dict, agent: str, saved: str | None) -> str | Non
 
 def model_label(route: dict) -> str:
     """The route's name without its billing suffix, which the menu shows apart."""
-    return re.sub(r"\s*\((?:API|pay per use)\)\s*$", "", route["label"])
+    return plain_label(route)
 
 
 def model_view(route: dict | None) -> dict | None:
@@ -187,19 +174,18 @@ def _option(catalogue: dict, agent: str, route: dict, **more) -> dict:
     offered = (route.get("offered") or {}).get(agent)
     available = offered == AVAILABLE
     target = route_of(catalogue, route.get("failover"))
-    behind = None
-    if target is not None:
-        behind = {k: model_view(target)[k] for k in ("label", "billing_label")}
+    chain = [{k: model_view(r)[k] for k in ("label", "billing_label")}
+             for r in [*lower_routes(catalogue, route, agent), *([target] if target else [])]]
     words = []
     if not available:
         words.append(f"Not available: {offered or 'no longer offered here'}.")
     words.append("Billing: Plan." if route["billing_mode"] == "subscription"
                  else f"Billing: {shown['billing_label']}, rate not recorded.")      # no price is held anywhere; none is implied
-    if behind:
-        words.append(f"If unavailable, falls back to {behind['label']} ({behind['billing_label']}).")
+    if chain:
+        words.append("If unavailable, falls back to " + ", then ".join(f"{c['label']} ({c['billing_label']})" for c in chain) + ".")
     return {"id": route["route_id"], "label": shown["label"], "billing_label": shown["billing_label"], "text": shown["text"],
             "available": available, "reason": None if available else offered or "no longer offered here",
-            "failover": behind, "detail": " ".join(words), "selected": False, "is_default": False,
+            "failover": chain[0] if chain else None, "detail": " ".join(words), "selected": False, "is_default": False,
             "as_default": f"For all {PARTNER_WORDS.get(agent, agent)} chats without their own model: {_use_words(route)}.", **more}
 
 

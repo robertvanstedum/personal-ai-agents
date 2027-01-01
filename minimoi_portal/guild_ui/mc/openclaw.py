@@ -37,10 +37,10 @@ the non-streaming path's. Both portal paths outlast the relay's 300 s budget,
 including silence while OpenClaw works through tools. Timeout remains uncertain;
 no turn is automatically retried, with one exception.
 
-Plan failover (Robert, 6 Nov 2026; docs/runbooks/model_routes_plan.md): a plan route that declares an API target moves to it,
-once, within the turn, when the relay reports a declared plan-unavailable signal and that no tool began. Doubt about tools
-stops the turn and says so. Any other error is reported as ever. The same session and request go to the target, the next turn
-tries the plan again, and the conversation's choice is not touched.
+Fallback (specs/partner-model-switch-and-fallback-2027-01-01.md; core.model_routes.switched_route gives the order): a turn
+moves to the next model behind its route, within the turn, when the relay reports a declared unavailable signal and that no
+tool began. Doubt about tools stops the turn and says so. Any other error is reported as ever. The same session and request
+go to each target, the next turn tries the first model again, and the conversation's choice is not touched.
 """
 from __future__ import annotations
 
@@ -375,7 +375,7 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
         if cancel is not None and cancel.is_set():
             yield Failure("stopped", "cancelled")
             return
-        deep = {**depth["continuation_route"], "failover": None}
+        deep = {**depth["continuation_route"], "lower": [], "failover": None}
         first_usage = next((e for e in tail if isinstance(e, Usage)), None)
         deep["attempts"] = req.route["attempts"]
         deep["attempts"].append({"route_id": deep["route_id"], "run_id": None, "outcome": "dispatch_started",
@@ -408,45 +408,52 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
         yield Usage(total("prompt_tokens"), total("completion_tokens"))
 
     def _stream_with_failover(self, req, payload: bytes, cancel):
-        """One attempt, and at most one more. Nothing here can start a third: the moved route has no failover."""
-        route, plan_run, down = req.route or {}, None, None
-        for event in self._stream(payload, self._headers(req), cancel, req.in_flight_wait_s):
-            if isinstance(event, RunStarted):
-                plan_run = event.run_id
-            if isinstance(event, Failure) and event.plan_signal:
-                down = event
+        """One attempt, then one for each model behind the route, in order, while each in turn proves that it did nothing.
+        ``switched_route`` uses every step once, so this ends. Text or a possible tool ends it at once."""
+        route, last_run, moved = req.route or {}, None, False
+        while True:
+            answered, served, tail, down, unused = False, None, [], None, False
+            for event in self._stream(payload, self._headers(req, route), cancel, req.in_flight_wait_s):
+                if isinstance(event, RunStarted):
+                    yield RunStarted(event.run_id, replaces=last_run or event.run_id) if moved else event
+                    last_run = event.run_id
+                elif isinstance(event, Failure):
+                    refused = (event.http_status is not None and event.http_status not in (502, 504)      # those came after a call
+                               and event.cls not in ("stopped", "not_ready", "one_turn_in_flight"))
+                    unused = not answered and (refused or ((event.plan_signal or event.cap) and event.tools == "none"))
+                    down = event
+                    break
+                elif moved and isinstance(event, (Finish, Usage, Served)):    # held: the sentence below goes in before the finish
+                    served = event.fields if isinstance(event, Served) else served
+                    tail.append(event)
+                else:
+                    answered = answered or isinstance(event, Delta)
+                    yield event
+            if down is None:
                 break
-            yield event
-        if down is None:
-            return
-        target = route.get("failover")
-        if not target:
-            yield Failure(down.cls, down.turn_status, down.http_status)     # no switch declared: reported as ever
-            return
-        if down.tools != "none":
-            yield Failure("plan_switch_uncertain", "error", down.http_status)
-            return
-        moved = switched_route(route, down.plan_signal)
-        yield Switched(moved)
-        answered, served, tail = False, None, []
-        for event in self._stream(payload, self._headers(req, moved), cancel, req.in_flight_wait_s):
-            if isinstance(event, RunStarted):
-                yield RunStarted(event.run_id, replaces=plan_run or event.run_id)
-            elif isinstance(event, Failure):
-                refused = (event.http_status is not None and event.http_status not in (502, 504)      # those came after a call
-                           and event.cls not in ("stopped", "not_ready", "one_turn_in_flight"))
-                unused = not answered and (refused or ((event.plan_signal or event.cap) and event.tools == "none"))
-                yield Failure("plan_and_api_unavailable", "unavailable", event.http_status) if unused else event
+            if answered or (not moved and not down.plan_signal):
+                yield down                            # part of an answer is already on the page, or no signal: reported as ever
                 return
-            elif isinstance(event, (Finish, Usage, Served)):    # held: the sentence below goes in before the finish
-                served = event.fields if isinstance(event, Served) else served
-                tail.append(event)
-            else:
-                answered = answered or isinstance(event, Delta)
-                yield event
-        if answered and any(isinstance(event, Finish) for event in tail):
-            words = switch_words(moved, served)
-            if req.route_notice is None or req.route_notice(moved, words):
+            # Besides a signal, only the relay's own refusal of the route lets the turn go on: it came before any run, and one
+            # misconfigured lower model must not cost the turn the models behind it. A cap is the key's, so it ends the turn.
+            passed_over = moved and unused and down.cls == "route_refused"
+            step = switched_route(route, down.plan_signal or route.get("switch_signal")) if down.plan_signal or passed_over else None
+            if not moved and step is None:
+                yield Failure(down.cls, down.turn_status, down.http_status)     # nothing stands behind it: reported as ever
+                return
+            if down.plan_signal and down.tools != "none":
+                step = None
+                if not moved:
+                    yield Failure("plan_switch_uncertain", "error", down.http_status)
+                    return
+            if step is None:
+                yield Failure("plan_and_api_unavailable", "unavailable", down.http_status) if unused else down
+                return
+            route, moved = step, True
+            yield Switched(route)
+        if moved and answered and any(isinstance(event, Finish) for event in tail):
+            words = switch_words(route, served)
+            if req.route_notice is None or req.route_notice(route, words):
                 yield Delta("\n\n" + words)
         yield from tail
 
@@ -541,29 +548,35 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
         return getattr(response, "status_code", 0) == 200
 
     def _turn(self, req, cancel=None) -> TurnResult:
-        """The buffered path's one attempt, and at most one more (the same rules as the stream's)."""
+        """The buffered path: one attempt, then one for each model behind the route (the same rules as the stream's)."""
         route = req.route or {}
-        result = self._attempt(req, cancel, route)
-        signal = (result.trace or {}).get("plan_signal")
-        target = route.get("failover")
-        if not signal or not target:
+        result, moved = self._attempt(req, cancel, route), False
+        while True:
+            trace = result.trace or {}
+            signal = trace.get("plan_signal")
+            # Refused before any run, by a model that is itself a fallback: passed over, as on the stream.
+            refused = moved and not signal and result.failure_class == "route_refused"
+            step = switched_route(route, signal or route.get("switch_signal")) if signal or refused else None
+            if step is None:
+                break
+            if signal and trace.get("plan_tools") != "none":
+                return TurnResult("error", self.kind, failure_class="plan_switch_uncertain", trace=trace,
+                                  message="The model is unavailable and a tool may have started; nothing was sent again")
+            route, moved = step, True
+            result = self._attempt(req, cancel, route)
+        if not moved:
             return result
-        if result.trace.get("plan_tools") != "none":
-            return TurnResult("error", self.kind, failure_class="plan_switch_uncertain", trace=result.trace,
-                              message="The plan is unavailable and a tool may have started; nothing was sent again")
-        moved = switched_route(route, signal)
-        second = self._attempt(req, cancel, moved)
-        trace = {**(second.trace or {}), "route": moved}
-        if second.status == "answered":
-            words = switch_words(moved, trace.get("served"))
-            show = req.route_notice is None or req.route_notice(moved, words)
-            return TurnResult("answered", self.kind, text=f"{second.text}\n\n{words}" if show else second.text,
-                              usage=second.usage, trace=trace)
-        if second.status in ("unavailable",) or trace.get("plan_signal"):
+        trace = {**(result.trace or {}), "route": route}
+        if result.status == "answered":
+            words = switch_words(route, trace.get("served"))
+            show = req.route_notice is None or req.route_notice(route, words)
+            return TurnResult("answered", self.kind, text=f"{result.text}\n\n{words}" if show else result.text,
+                              usage=result.usage, trace=trace)
+        if result.status in ("unavailable",) or trace.get("plan_signal"):
             return TurnResult("unavailable", self.kind, failure_class="plan_and_api_unavailable", trace=trace,
-                              message="The plan and the API route are both unavailable")
-        return TurnResult(second.status, self.kind, text=second.text, failure_class=second.failure_class,
-                          message=second.message, usage=second.usage, trace=trace)
+                              message="The model and every model behind it are unavailable")
+        return TurnResult(result.status, self.kind, text=result.text, failure_class=result.failure_class,
+                          message=result.message, usage=result.usage, trace=trace)
 
     def _attempt(self, req, cancel, route) -> TurnResult:
         if not self.connected:

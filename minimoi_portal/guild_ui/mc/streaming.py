@@ -76,8 +76,8 @@ MESSAGES = {
     "truncated": "No answer was saved: the reply ended before it was complete. Your message is kept. It may have been billed.",
     "upstream": "No answer was saved: Master Craftsman's run failed part way. Your message is kept. It may already have done some of the work and may have been billed.",
     "no_run_status": "Master Craftsman's answer carried no reply, so it was not kept.",
-    "plan_switch_uncertain": "No answer was saved: the plan became unavailable and a tool may already have started, so this turn did not switch to the API and nothing was sent again. Your message is kept. Check what happened before you ask again.",
-    "plan_and_api_unavailable": "No answer: the plan is unavailable, and the API route is too (no capped key, its cap reached, or it refused the turn). Your message is kept.",
+    "plan_switch_uncertain": "No answer was saved: the model became unavailable and a tool may already have started, so this turn did not move to another model and nothing was sent again. Your message is kept. Check what happened before you ask again.",
+    "plan_and_api_unavailable": "No answer: this model is unavailable, and so is every model behind it (a limit or a spending cap reached, or the turn refused). Your message is kept. You can choose another model in the ••• menu.",
     "not_kept": "Master Craftsman answered, but the answer could not be kept, so it is not shown. Treat it as unknown.",
 }
 PARTIAL_CLASSES = ("stopped", "deadline", "idle", "too_large", "truncated", "upstream", "local_timeout", "plan_switch_uncertain")

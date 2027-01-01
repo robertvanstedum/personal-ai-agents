@@ -178,7 +178,7 @@ class Served:
 
 @dataclass(frozen=True)
 class Switched:
-    """This turn moved from its plan route to the declared API route. Consumed by the route recorder, which keeps the receipt
+    """This turn moved to the next model behind its route. Consumed by the route recorder, which keeps the receipt
     against the route actually sent; the words for the owner arrive as text."""
     route: dict
 

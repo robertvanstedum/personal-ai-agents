@@ -109,6 +109,33 @@ def choose(history, conversation_id: str, route_id: str | None, revision: int) -
     return stored
 
 
+def by_asking(history, conversation_id: str, text: str, owner) -> dict | None:
+    """Switch CoS's model by asking (core.model_routes.ask): this chat's, the owner's default for CoS, or both, with the
+    menu's own check and writes. None for any other message and where routes are off. The caller has established that the
+    words are the owner's own whole message, with no file, and that the chat is his to write to."""
+    from core.model_routes import ask
+    from core.partner_settings import DefaultModelConflict
+    if not enabled() or not owner or ask.parse(text) is None:
+        return None
+    try:
+        catalogue = load_catalogue()
+        wanted = ask.recognised(text, catalogue, AGENT)
+        if wanted is None:
+            return None
+        store = settings(history)
+        setting, chosen = store.get(owner), selection(history, conversation_id)
+        return ask.carry_out(
+            wanted, catalogue, AGENT, setting=setting, selection=chosen,
+            set_conversation=lambda route_id: choose(history, conversation_id, route_id, int(chosen.get("revision") or 0)),
+            set_default=lambda route_id: store.set_model(owner, route_id, int(setting.get("model_revision") or 0)))
+    except (ModelRevisionConflict, DefaultModelConflict):
+        return ask.not_done("conflict")
+    except (OSError, ValueError):
+        import logging
+        logging.getLogger("cos_routes").exception("cos model by asking: could not be saved")
+        return ask.not_done("unavailable")
+
+
 def last_turn(history, conversation_id: str | None) -> dict | None:
     if not conversation_id:
         return None

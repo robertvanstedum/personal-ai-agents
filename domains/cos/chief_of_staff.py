@@ -2330,6 +2330,13 @@ def _ui_turn_inner(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                 payload = dict(reply=reply, turn_id=_receipt_turn_id(kept["turn_id"]),
                                conversation_id=kept["conversation_id"])
                 return _with_history(kept, payload, channel, owner_text, attachment_names)
+            if kept and not immediate and not joined and not attachments and body.get("context_ref") is None:
+                # Only the owner's own signed request: not MC's lane, not Telegram, and not words joined from several lines.
+                asked = (model_route.by_asking(_history, kept["conversation_id"], owner_text, body.get("_owner"))
+                         if (binding or {}).get("origin") == "owner" else None)
+                if asked is not None:
+                    payload = dict(asked, turn_id=_receipt_turn_id(kept["turn_id"]), conversation_id=kept["conversation_id"])
+                    return _with_history(kept, payload, channel, owner_text, attachment_names)
             if kept and not immediate and not joined and os.getenv("MINIMOI_COS_FLOW") == "1":
                 from domains.cos import work_files
                 payload = work_files.handle(_history, _cos_files, kept, channel, binding, body)
@@ -2461,6 +2468,17 @@ def _ui_turn_inner(body: dict, binding: dict | None = None) -> tuple[dict, int]:
         return {"reply": f"CoS error: {e}"}, 500
 
 
+def _platform_voice_answer(kept: dict, text: str, said: dict):
+    """The platform's own answer to a spoken request, in the shape of a turn's result. No model was asked."""
+    from domains.cos.confer_service import ConferTurnResult
+    payload = {"reply": said["reply"]}
+    status = _history_answer(kept, payload, "html_voice", text, [])
+    return ConferTurnResult(
+        turn_id=_receipt_turn_id(kept["turn_id"]), conversation_id=kept["conversation_id"], channel="html_voice", user_text=text,
+        reply=payload["reply"], backend_label="MiniMoi", model_label="", created_at=datetime.now(timezone.utc).isoformat(),
+        operation=said["operation"], output_stopped=status.get("failure_code") == "owner_stop")
+
+
 def _voice_owner_turn(text: str, *, conversation: str, request_id: str, on_dispatch, binding: dict):
     # ``conversation`` is the voice session's: "owner" (her default chat, created on first use, as a typed turn does)
     # or a chat id.
@@ -2476,6 +2494,10 @@ def _voice_owner_turn(text: str, *, conversation: str, request_id: str, on_dispa
     model_token = route_token = routed = route_state = None
     staged = None
     try:
+        asked = (model_route.by_asking(_history, kept["conversation_id"], text, binding.get("principal"))
+                 if kept and binding.get("origin") == "owner" else None)
+        if asked is not None:
+            return _platform_voice_answer(kept, text, asked)
         # Her voice runs this on its own thread, with no request: the signed binding names the owner.
         routed = model_route.for_turn(_history, kept["conversation_id"], text,
                                       owner=binding.get("principal")) if kept else None
@@ -2724,6 +2746,9 @@ def _line_kind(text: str) -> str:
     from domains.cos import mc_send, work_files
     from core import assurance_commands as assurance
     if assurance.active() and assurance.parse(text):
+        return "command"
+    from core.model_routes import ask
+    if ask.claims(text, "cos"):
         return "command"
     return "command" if work_files._command(text) is not None or mc_send.explicit_agent_task(text) else "conversation"
 
