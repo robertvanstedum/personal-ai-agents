@@ -243,7 +243,7 @@ def test_german_tutor_analysis_without_a_key_saves_nothing(german, monkeypatch):
 def test_german_tutor_analysis_tolerates_plain_string_errors_from_the_model(german, monkeypatch):
     review = {
         "overall_summary": "Gut",
-        "errors": ["Artikel: der/die", {"explanation": "Verbstellung"}, 7],
+        "errors": ["Artikel: der/die", {"explanation": "Verbstellung", "source": "learner"}, 7],
         "strengths": "not a list",
         "next_focus": "Dativ",
     }
@@ -262,7 +262,8 @@ def test_german_tutor_analysis_tolerates_plain_string_errors_from_the_model(germ
     assert payload["feedback"]["strengths"] == []
     memory = json.loads((german.tmp / "persona_memory.json").read_text())
     notes = memory["7_tutor"]["active_memory"]["errors_noted"]
-    assert notes == ["Artikel: der/die", "Verbstellung"]
+    assert notes == ["Verbstellung"]            # the others do not say whose words they are: kept, never the learner's error
+    assert payload["feedback"]["unconfirmed"] == ["Artikel: der/die", 7]
 
 
 def test_portuguese_save_failure_keeps_the_review_and_is_not_a_provider_error(portuguese, monkeypatch):

@@ -95,14 +95,16 @@ def normalise(parsed: dict, language: str = "") -> dict:
     """The reviewer's parsed answer in the stored shape. A review that declines keeps its words and nothing else.
 
     The re-review of 30 December showed two things instructions alone did not stop, so fixed code does: a form the review
-    lists as misheard was still corrected as an error, and a German correction still read "habe ... geblieben"."""
+    lists as misheard was still corrected as an error, and a German correction still read "habe ... geblieben". On 1 January
+    an item without "source" still got through (sheets S03 and S09), against the prompt's own words: now only an item marked
+    "learner" is an error, and the others are kept in "unconfirmed"."""
     summary = parsed.get("overall_summary", "")
     if parsed.get("reviewable") is False:
         reason = parsed.get("not_reviewable_reason")
         out = not_reviewed(reason if isinstance(reason, str) and reason.strip() else "The reviewer could not review this transcript.")
         out["overall_summary"] = summary if isinstance(summary, str) and summary.strip() else out["overall_summary"]
         return out
-    errors, noise, flags = [], [str(n) for n in _list(parsed.get("recognition_noise")) if n], []
+    errors, noise, flags, unconfirmed = [], [str(n) for n in _list(parsed.get("recognition_noise")) if n], [], []
     listed = [n.casefold() for n in noise if len(n) >= 4]
     for item in _list(parsed.get("errors")):
         if isinstance(item, dict):
@@ -123,11 +125,23 @@ def normalise(parsed: dict, language: str = "") -> dict:
             if any(n in original.casefold() and n not in correction.casefold() and n in explanation.casefold() for n in listed):
                 flags.append("recognition_noise_moved")
                 continue
+            if not source.startswith("learner"):
+                unconfirmed.append(item)                        # no clear decision who made it: never counted against the learner
+                continue
             if language == "de" and _HABEN_WITH_SEIN_VERB.search(correction):
                 flags.append("correction_rejected")             # a correction that keeps a clear error teaches the error
                 continue
+        else:
+            if item:
+                unconfirmed.append(item)                        # a bare line carries no decision either
+            continue
         errors.append(item)
     noise = list(dict.fromkeys(noise))                          # a form listed and also moved is named once
+    if unconfirmed:                                             # kept with the session and said to the learner, never dropped in silence
+        flags.append("source_missing")
+        note = ("%d possible correction%s left out: the review did not say whether you said it or it was misheard."
+                % (len(unconfirmed), " was" if len(unconfirmed) == 1 else "s were"))
+        summary = f"{summary.strip()} {note}".strip() if isinstance(summary, str) else note
     flags = sorted(set(flags))
     focus = parsed.get("next_focus", "")
     focus = focus if isinstance(focus, str) else ""
@@ -135,7 +149,7 @@ def normalise(parsed: dict, language: str = "") -> dict:
         flags.append("next_focus_generic")                      # kept for the learner to read; not for carrying forward
     return {"overall_summary": summary, "errors": errors, "strengths": _list(parsed.get("strengths")), "next_focus": focus,
             "topics": _list(parsed.get("topics")), "vocabulary": _list(parsed.get("vocabulary")),
-            "recognition_noise": noise, "reviewable": True, "not_reviewable_reason": "", "review_flags": flags}
+            "recognition_noise": noise, "unconfirmed": unconfirmed, "reviewable": True, "not_reviewable_reason": "", "review_flags": flags}
 
 
 def status(feedback) -> str:

@@ -25,7 +25,7 @@ def test_a_review_that_declines_keeps_its_words_and_nothing_to_carry_forward():
 def test_what_the_review_itself_calls_misheard_is_not_a_learner_error():
     out = lr.normalise({"overall_summary": "ok", "errors": [
         {"original": "Kirsche", "correction": "Kirche", "explanation": "Likely misheard by speech recognition."},
-        {"original": "ein Semmel", "correction": "eine Semmel", "explanation": "Semmel is feminine."},
+        {"original": "ein Semmel", "correction": "eine Semmel", "explanation": "Semmel is feminine.", "source": "learner"},
         {"original": "Guten Tag", "correction": "guten tag", "explanation": "same"}], "next_focus": ""})
     assert [e["original"] for e in out["errors"]] == ["ein Semmel"] and out["recognition_noise"] == ["Kirsche"]
     assert "recognition_noise_moved" in out["review_flags"]
@@ -102,7 +102,7 @@ def test_a_german_session_file_says_itself_that_it_was_not_reviewed(tmp_path, mo
 def test_a_form_the_review_lists_as_noise_is_not_also_corrected_as_an_error():
     out = lr.normalise({"overall_summary": "ok", "recognition_noise": ["Fußgängersonn", "Scott"], "errors": [
         {"original": "Es gibt ein Fußgängersonn.", "correction": "Es gibt eine Fußgängerzone.", "explanation": "The term 'Fußgängersonn' is incorrect."},
-        {"original": "Scott, äh, ich bitte ein Mineralwasser", "correction": "Ich bitte um ein Mineralwasser", "explanation": "bitten takes um."}]}, "de")
+        {"original": "Scott, äh, ich bitte ein Mineralwasser", "correction": "Ich bitte um ein Mineralwasser", "explanation": "bitten takes um.", "source": "learner"}]}, "de")
     assert [e["correction"] for e in out["errors"]] == ["Ich bitte um ein Mineralwasser"]     # a real error beside a misheard word stays
     assert out["review_flags"] == ["recognition_noise_moved"]
 
@@ -112,7 +112,7 @@ def test_a_form_the_review_lists_as_noise_is_not_also_corrected_as_an_error():
                                               ("Wir hatten Glück, und dann sind wir gegangen.", True),
                                               ("Ich habe das Auto gefahren.", True)])
 def test_a_german_correction_that_keeps_haben_with_a_sein_verb_is_rejected(correction, kept):
-    review = {"overall_summary": "ok", "errors": [{"original": "Ich habe in einem Hotel gebleibt.", "correction": correction, "explanation": "participle"}]}
+    review = {"overall_summary": "ok", "errors": [{"original": "Ich habe in einem Hotel gebleibt.", "correction": correction, "explanation": "participle", "source": "learner"}]}
     assert bool(lr.normalise(review, "de")["errors"]) is kept
     assert bool(lr.normalise(review)["errors"]) is True                                         # the check is German's alone
 
@@ -136,3 +136,16 @@ def test_an_item_the_reviewer_marks_as_recognition_is_not_a_learner_error():
 def test_the_prompt_asks_for_a_decision_on_every_item():
     from core import language_review as lr
     assert 'For EVERY item you put in "errors", add\nthe field "source"' in lr.RULES
+
+
+@pytest.mark.parametrize("language", ["de", ""])
+@pytest.mark.parametrize("source", [None, "", "unclear", 3])
+def test_an_item_without_a_clear_source_is_kept_apart_and_said_to_the_learner(language, source):
+    item = {"original": "made up one", "correction": "made up two", "explanation": "wrong word", "source": source}
+    if source is None:
+        del item["source"]
+    sure = {"original": "eine Buch", "correction": "ein Buch", "explanation": "gender", "source": "Learner"}
+    got = lr.normalise({"overall_summary": "Good.", "errors": [item, "a bare line", sure]}, language)
+    assert got["errors"] == [sure] and got["unconfirmed"] == [item, "a bare line"] and "source_missing" in got["review_flags"]
+    assert got["overall_summary"].startswith("Good. 2 possible corrections were left out")
+    assert lr.normalise({"overall_summary": "Good.", "errors": [sure]}, language)["overall_summary"] == "Good."
