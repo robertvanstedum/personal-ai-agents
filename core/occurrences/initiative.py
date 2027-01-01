@@ -327,7 +327,10 @@ def _resume(record, reader, *, scope=None):
                 ORDER BY no DESC LIMIT 1
             ) newest ON newest.no=v.no
             LEFT JOIN retired ON v.source='note' AND retired.id=v.source_id
-            WHERE v.happened_at BETWEEN now()-interval '6 hours' AND now() AND retired.id IS NULL
+            WHERE v.happened_at <= now() AND retired.id IS NULL
+              AND (v.happened_at >= now()-interval '6 hours'
+                   OR (%(named)s AND v.source='handoff' AND v.happened_at >= now()-interval '7 days'
+                       AND upper(v.source_id) ~ %(key)s))
               AND v.source IN ('handoff','note','exchange','file') AND %(reader)s=ANY(v.readers)
         ), keyed AS (
             SELECT r.*, hit[1] AS subject FROM recent r
@@ -337,12 +340,13 @@ def _resume(record, reader, *, scope=None):
             FROM keyed WHERE (SELECT count(DISTINCT subject) FROM keyed WHERE source<>'file')=1
               AND subject IN (SELECT subject FROM keyed WHERE source='handoff')
         )
-        SELECT v.source,v.subject,v.no,o.author,v.happened_at,o.whole,left(o.body,1201) AS words,v.source_id
+        SELECT v.source,v.subject,v.no,o.author,v.happened_at,o.whole,left(o.body,1201) AS words,v.source_id,
+               v.happened_at < now()-interval '6 hours' AS historical
         FROM ranked v JOIN guild.occurrences o USING(no)
         WHERE v.place=1 AND %(reader)s=ANY(o.readers)
           AND (SELECT count(*) FROM ranked WHERE source='handoff' AND place=1)=1
           AND (SELECT count(*) FROM ranked q WHERE q.source=v.source AND q.place=1)=1
-        ORDER BY v.happened_at DESC,v.no DESC""", {"reader":reader, "key":scope or _ANY})
+        ORDER BY v.happened_at DESC,v.no DESC""", {"reader":reader, "key":scope or _ANY, "named":bool(scope)})
         return cur.fetchall()
     rows = record._run(query, serves=True)
     if not any(r["source"] == "handoff" for r in rows):
@@ -357,6 +361,8 @@ def _resume(record, reader, *, scope=None):
             name = said(row["source_id"], 200)[0]
             lines.append(f"Index o-{row['no']} only. File contents not read. “{name}”")
         else:
+            if row.get("historical"):
+                lines.append("This handoff is historical. Verify what changed before treating it as current.")
             lines.append(_quote(row, row["source"], 1100 if row["source"]=="handoff" else 500))
     return "\n".join(lines + ["[End of possible continuation. Recency alone cannot settle a conflict.]"])
 

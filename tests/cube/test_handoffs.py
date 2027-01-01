@@ -220,6 +220,35 @@ class Found(PostgresFixture, unittest.TestCase):
             self.assertIn("Ask which subject", uncertain)
             self.assertNotIn("Pilot Thursday", uncertain)
 
+    def test_named_resume_after_a_weekend_is_historical_and_never_guesses(self):
+        import os
+        from unittest.mock import patch
+        from core.occurrences import initiative
+
+        def put(path, words, age):
+            self.record.ingest("handoff", path, words, "handoff entry", happened_at=NOW-age, body=words)
+
+        put(PATH, "Replace the pilot", timedelta(days=4))
+        put(PATH, "Keep the pilot small", timedelta(days=3))
+        put(PATH.replace("0099", "0022"), "Other pilot", timedelta(hours=10))
+        put(PATH.replace("0099", "0011"), "Old pilot", timedelta(days=8))
+        with patch.dict(os.environ, MINIMOI_ENV="prod", MINIMOI_ROLE="production", MINIMOI_P2_RECALL="1"), \
+                patch.object(initiative.occurrences, "enabled", return_value=True), \
+                patch.object(initiative.occurrences, "record", return_value=self.record):
+            q = "Resume INIT-2026-0099."
+            for role in ("mc", "cos"):
+                answer = initiative.briefing(role, q)
+                self.assertIn("Keep the pilot small", answer)
+                self.assertIn("historical", answer)
+                self.assertNotIn("Replace the pilot", answer)
+                self.assertNotIn("Other pilot", answer)
+                self.assertNotIn("Keep the pilot small", initiative.briefing(role, "Where did we leave off?"))
+                self.assertFalse(initiative.briefing(role, "Resume INIT-2026-0011"))
+            self.record.readers_of("handoff", ["cos"])
+            self.assertFalse(initiative.briefing("mc", q))
+            put(PATH.replace("A.md", "B.md"), "Tied pilot", timedelta(days=3))
+            self.assertFalse(initiative.briefing("cos", q))
+
     def test_explicit_resume_with_no_owner_note_uses_only_the_named_handoff(self):
         import os
         from unittest.mock import patch
