@@ -2,6 +2,7 @@
 
 Every file here is fabricated. No network: the store is a small in-memory stand-in.
 """
+import threading
 import hashlib
 import json
 import sqlite3
@@ -29,7 +30,8 @@ NAMESAKE = "initiatives/INIT-2026-0098-pier/OVERNIGHT_WORK_SPEC_v1.2.md"
 class Store:
     """A stand-in for the working store: files by path, a cursor that counts changes, and switches for faults."""
 
-    def __init__(self):
+    def __init__(self, folder=FOLDER):
+        self.folder, self.root = folder, "/" + folder.root + "/"
         self.files, self.log, self.n = {}, [], 0
         self.shared = self.partial = self.corrupt = self.expire = self.offline = False
         self.fetched = []
@@ -37,9 +39,9 @@ class Store:
     def put(self, relative, text):
         self.n += 1
         data = text if isinstance(text, bytes) else text.encode()
-        ident = next((f["id"] for f in self.files.values() if f["path_display"] == ROOT + relative), "id:f%d" % self.n)
-        entry = {".tag": "file", "id": ident, "rev": "r%04d" % self.n, "path_display": ROOT + relative,
-                 "path_lower": (ROOT + relative).lower(), "size": len(data), "content_hash": content_hash(data),
+        ident = next((f["id"] for f in self.files.values() if f["path_display"] == self.root + relative), "id:f%d" % self.n)
+        entry = {".tag": "file", "id": ident, "rev": "r%04d" % self.n, "path_display": self.root + relative,
+                 "path_lower": (self.root + relative).lower(), "size": len(data), "content_hash": content_hash(data),
                  "server_modified": "2026-12-26T10:%02d:00Z" % (self.n % 60), "client_modified": "2026-12-26T09:00:00Z"}
         self.files[entry["path_lower"]] = dict(entry, data=data)
         self.log.append(entry)
@@ -58,7 +60,7 @@ class Store:
     def enroll(self, folder):
         if self.offline:
             raise OSError("unreachable")
-        if self.shared or folder != FOLDER:
+        if self.shared or folder != self.folder:
             raise PermissionError
 
     def pages(self, folder, cursor):
@@ -82,6 +84,27 @@ class Store:
         f = next(f for f in self.files.values() if f["rev"] == rev)
         data = f["data"] + (b"x" if self.corrupt else b"")
         return {"id": f["id"], "rev": rev}, data
+
+
+PROF = Folder("dbid:aa", "MiniMoi Working Files", "id:prof", "MiniMoi/minimoi-private/professional", "Professional")
+CV = "career/ACTIVE/resume.md"
+
+
+class Both:
+    """One transport for the two folders, as the worker uses it."""
+
+    def __init__(self, *stores):
+        self.stores, self.last = stores, None
+
+    def enroll(self, folder):
+        self.last = next(s for s in self.stores if s.folder == folder)
+        self.last.enroll(folder)
+
+    def pages(self, folder, cursor):
+        return self.last.pages(folder, cursor)
+
+    def fetch(self, rev):
+        return self.last.fetch(rev)
 
 
 @pytest.fixture
@@ -624,11 +647,17 @@ def test_worker_prints_counts_and_a_reason_never_a_name(world, tmp_path, capsys)
     s, root, now = world
     env = {"MINIMOI_DROPBOX": "1", "MINIMOI_DROPBOX_REGISTRY": str(registry(tmp_path)),
            host_working.ROOT_ENV: str(root)}
-    assert working_sync.main(env, transport=s) == 0
+    both = Both(s, Store(PROF))
+    both.stores[1].put(CV, "made-up resume\n")
+    assert working_sync.main(env, transport=both) == 0
+    both.stores[1].offline = True                                 # the second copy fails: the first is still read, and it shows
+    assert working_sync.main(env, transport=both) == 1
     s.offline = True
-    assert working_sync.main(env, transport=s) == 1
-    assert working_sync.main({}, transport=s) == 2
+    assert working_sync.main(env, transport=both) == 1
+    assert working_sync.main({}, transport=both) == 2
     out = capsys.readouterr().out
+    assert "professional: ok files=1 copied=1" in out and "professional: failed reason=refresh-failed" in out
+    assert "career" not in out and "resume" not in out
     assert "ok files=3 copied=3" in out and "reason=refresh-failed" in out and "reason=not-configured" in out
     assert "OVERNIGHT" not in out and "INIT-" not in out and "harbor" not in out
 
@@ -653,3 +682,205 @@ def test_newest_means_when_the_owner_wrote_it_not_when_the_copy_arrived():
     new = {"modified": "2026-12-25T19:51:31Z", "client_modified": "2026-12-24T08:00:00Z"}
     assert working_view._written(old) < working_view._written(new)
     assert working_view._written({"modified": "2026-12-25T19:51:31Z"}) == "2026-12-25T19:51:31Z"
+
+
+# ---- the professional folder beside Planning (issue 1072) ----------------------------------------------------
+
+@pytest.fixture
+def two(world, tmp_path):
+    run(world)
+    s = Store(PROF)
+    s.put(CV, "Made-up resume. Ran a lighthouse.\n")
+    s.put("career/notes.md", "overnight thoughts on the lighthouse role\n")
+    s.publish(1500.0, 2)
+    own = world[1] / "professional"
+    own.mkdir()
+    assert sync(s, PROF, own, owner="fixture", clock=lambda: world[2][0])["ok"]
+    return s, own, host_working.working(env_for(world, tmp_path), clock=lambda: world[2][0])
+
+
+def test_one_search_covers_both_folders_and_says_which(two, store, calls):
+    _, _, w = two
+    headers = prepare(store)
+    found = cos(store, headers, {"find": "overnight"}, w, calls)
+    assert {h["workspace"] for h in found["hits"]} == {"Planning", "Professional"}
+    assert "Planning workspace" in found["scope"] and "Professional workspace" in found["scope"]
+    assert found["freshness"]["professional"]["published"] == "1970-01-01T00:25:00Z"
+    hit, = [h for h in cos(store, dict(headers, tool_call_id="c2"), {"find": "resume lighthouse"}, w, calls)["hits"]]
+    assert hit["path"] == "Professional/" + CV and hit["folder"] == "Professional/career/ACTIVE"
+    for n, wanted in enumerate((hit["reference"], hit["path"], CV)):
+        doc = cos(store, dict(headers, tool_call_id="d%d" % n), {"open": wanted}, w, calls)
+        assert "lighthouse" in doc["text"] and doc["workspace"] == "Professional" and doc["path"] == hit["path"]
+
+
+def test_a_path_in_both_folders_opens_the_one_it_names(two, world):
+    s, own, w = two
+    s.put(DRAFT, "the professional one\n")
+    sync(s, PROF, own, owner="fixture", clock=lambda: world[2][0])
+    assert "professional one" in w.open("Professional/" + DRAFT, 0, "yes")["text"]
+    assert "10 minutes" in w.open(DRAFT, 0, "yes")["text"]
+
+
+def test_a_search_of_one_folder_keeps_the_other_s_text_at_hand(two, monkeypatch):
+    _, _, w = two
+    monkeypatch.setattr(host_working, "_PROFESSIONAL_TEXT", working_view._SearchText())
+    w.find("lighthouse", "yes")
+    w.view._blob = w.professional._blob = Mock(side_effect=AssertionError("read again"))
+    assert w.find("lighthouse", "yes")["total"] == 2
+
+
+def test_neither_folder_crowds_the_other_out(two, world):
+    s, own, w = two
+    for n in range(30):
+        world[0].put("initiatives/INIT-2026-0099-harbor/kelp%02d.md" % n, "x\n")
+        s.put("career/kelp%02d.md" % n, "x\n")
+    run(world)
+    sync(s, PROF, own, owner="fixture", clock=lambda: world[2][0])
+    found = w.find("kelp", "yes")
+    names = [h["workspace"] for h in found["hits"]]
+    assert names.count("Planning") == names.count("Professional") == 10 and found["truncated"]
+
+
+def test_without_the_professional_grant_nothing_of_it_is_named(two, tmp_path, store, calls):
+    _, _, w = two
+    path = registry(tmp_path)
+    data = json.loads(path.read_text())
+    data["workspaces"][1]["grants"]["CoS"] = ["create"]
+    path.write_text(json.dumps(data))
+    headers = prepare(store)
+    found = cos(store, headers, {"find": "lighthouse"}, w, calls)
+    assert found["hits"] == [] and "rofessional" not in json.dumps(found)
+    with pytest.raises(NotCurrent):
+        cos(store, dict(headers, tool_call_id="c2"), {"open": "Professional/" + CV}, w, calls)
+
+
+def test_a_professional_grant_withdrawn_during_the_read_stops_delivery(two, tmp_path, store, calls):
+    _, _, w = two
+    real = w.professional.find
+
+    def find_then_withdraw(query):
+        out = real(query)
+        path = registry(tmp_path)
+        data = json.loads(path.read_text())
+        data["workspaces"][1]["grants"]["CoS"] = ["create"]
+        path.write_text(json.dumps(data))
+        return out
+
+    w.professional.find = find_then_withdraw
+    with pytest.raises(PermissionError):
+        cos(store, prepare(store), {"find": "lighthouse"}, w, calls)
+
+
+def test_a_missing_professional_copy_is_could_not_check(world, tmp_path, store, calls):
+    run(world)
+    w = host_working.working(env_for(world, tmp_path))
+    headers = prepare(store)
+    found = cos(store, headers, {"find": "overnight"}, w, calls)
+    assert found["hits"] and "could not check the owner's professional folder" in found["scope"]
+    with pytest.raises(Unavailable):
+        cos(store, dict(headers, tool_call_id="c2"), {"open": "Professional/" + CV}, w, calls)
+    assert DRAFT == cos(store, dict(headers, tool_call_id="c3"), {"open": DRAFT}, w, calls)["path"]
+
+
+def test_a_professional_copy_behind_a_link_is_not_read(two, world, tmp_path):
+    _, own, _ = two
+    own.rename(tmp_path / "elsewhere")
+    own.symlink_to(tmp_path / "elsewhere")
+    assert host_working.working(env_for(world, tmp_path)).extra("CoS", "fixture") == "no"
+
+
+def test_a_first_copy_that_takes_longer_goes_on_where_it_stopped(tmp_path):
+    s = Store(PROF)
+    for n in range(16):
+        s.put("career/%d.md" % n, "text %d\n" % n)
+    own = tmp_path / "own"
+    own.mkdir()
+    assert sync(s, PROF, own, owner="fixture", seconds=-1) == {"ok": False, "reason": "catching-up"} and s.fetched == []
+    real, left = s.fetch, [12]
+
+    def slow(rev):
+        left[0] -= 1
+        if left[0] < 0:
+            raise OSError("cut")
+        return real(rev)
+    s.fetch = slow                                                # twelve files arrive, then the line drops
+    assert sync(s, PROF, own, owner="fixture", seconds=60)["reason"] == "refresh-failed" and load_index(own) is None
+    s.fetch = real
+    s.fetched.clear()
+    out = sync(s, PROF, own, owner="fixture", seconds=60)
+    assert out["ok"] and out["files"] == 16 and len(s.fetched) == 6 and not (own / "fetched.json").exists()
+
+
+# ---- a search and an open that end in time --------------------------------------------------------------------
+
+def _settled(text):
+    for _ in range(200):
+        if text._busy.acquire(blocking=False):
+            text._busy.release()
+            return
+        time.sleep(0.02)
+    raise AssertionError("reading ahead did not end")
+
+
+def test_a_search_out_of_time_says_so_and_the_next_one_is_complete(world, monkeypatch):
+    run(world)
+    kept = working_view._SearchText()
+    monkeypatch.setattr(working_view, "_SEARCHED", kept)
+    first = view(world).find("autonomous work", seconds=-1)
+    assert first["hits"] == [] and first["unread"] > 0 and "NOT FINISHED" in first["scope"]
+    assert view(world).find("overnight work spec", seconds=-1)["hits"]                        # names never wait
+    _settled(kept)
+    monkeypatch.setattr(WorkingView, "_blob", lambda self, row: pytest.fail("read again"))
+    second = view(world).find("autonomous work")
+    assert [h["path"] for h in second["hits"]] == [DRAFT] and second["unread"] == 0 and "NOT FINISHED" not in second["scope"]
+
+
+def test_a_service_reads_both_folders_ahead_at_its_start(world, monkeypatch):
+    from core.shared_files import host_working
+    seen = []
+    monkeypatch.setattr(host_working, "working", lambda env: host_working.Working(
+        type("V", (), {"read_ahead": lambda self: seen.append("planning")})(), "/none", None,
+        type("V", (), {"read_ahead": lambda self: (_ for _ in ()).throw(Unavailable())})()))
+    host_working.read_ahead({host_working.FLAG: "1"}, delay=0).join(5)
+    assert seen == ["planning"] and host_working.read_ahead({}) is None
+
+
+def test_a_long_document_is_said_to_be_still_reading_then_opens_without_reading_it_twice(world, monkeypatch):
+    s, root, now = world
+    s.put("initiatives/INIT-2026-0099-harbor/manual.pdf", "made-up manual")
+    run(world)
+    go, calls = threading.Event(), []
+
+    def slow(suffix, data):
+        calls.append(suffix)
+        go.wait(5)
+        return "chapter one " * 2000
+    monkeypatch.setattr(working_view, "document_text", slow)
+    monkeypatch.setattr(working_view, "_DOCUMENTS_READ", working_view._ReadDocuments())
+    monkeypatch.setattr(working_view, "DOCUMENT_SECONDS", 0.05)
+    wanted = "initiatives/INIT-2026-0099-harbor/manual.pdf"
+    early = view(world).open(wanted)
+    assert early["still_reading"] and early["text"] == "" and "NOT READ YET" in early["note"]
+    go.set()
+    monkeypatch.setattr(working_view, "DOCUMENT_SECONDS", 5)
+    whole = view(world).open(wanted)
+    assert whole["more"] and "still_reading" not in whole and "NOT READ YET" not in whole["note"]
+    assert view(world).open(wanted, offset=12000)["text"] and calls == [".pdf"]
+
+
+def test_read_documents_keep_within_their_limit_and_never_keep_a_failure(monkeypatch):
+    kept, calls = working_view._ReadDocuments(limit=10), []
+
+    def text(suffix, data):
+        calls.append(data)
+        if data == b"bad":
+            raise working_view.Unreadable("made up")
+        return data.decode()
+    monkeypatch.setattr(working_view, "document_text", text)
+    for name in (b"sixsix", b"fivef", b"elevenchars"):
+        assert kept.get(".pdf", name.decode(), name, None) == name.decode()
+    assert list(kept._kept) == ["fivef"]
+    for _ in range(2):
+        with pytest.raises(working_view.Unreadable):
+            kept.get(".pdf", "bad", b"bad", None)
+    assert calls.count(b"bad") == 2

@@ -82,7 +82,8 @@ def _working(working, actor, binding, chat, resolve, private_owner, admit, hold,
 
     Guarantees the same turn checks as the sealed lookup below: one claim per call, the owner's own private chat,
     a live binding before the read and again while the turn is held for delivery. It adds the grant: this partner
-    must hold read on the served workspace when the call starts and still hold it at delivery.
+    must hold read on Planning when the call starts and still hold it at delivery. The professional folder is added
+    only for a partner who holds read on it too, and what it gave is withheld when that changed before delivery.
     Refuses (PermissionError) any other caller, and (ValueError) any argument shape but find, or open with offset.
     Unlike the sealed lookup it runs on production too, where the host's own switch is the permission to exist.
     """
@@ -93,12 +94,13 @@ def _working(working, actor, binding, chat, resolve, private_owner, admit, hold,
             or not chat.strip() or type(limit) is not int or limit < 1 or not permitted(binding)):
         raise PermissionError
     keys = set(arguments)
+    extra = working.extra(actor, binding.principal)
     if keys == {'find'}:
         def run():
-            return working.view.find(arguments['find'])
+            return working.find(arguments['find'], extra)
     elif 'open' in keys and keys <= {'open', 'offset'}:
         def run():
-            return working.view.open(arguments['open'], arguments.get('offset', 0))
+            return working.open(arguments['open'], arguments.get('offset', 0), extra)
     else:
         raise ValueError
     if resolve() != binding:
@@ -107,7 +109,8 @@ def _working(working, actor, binding, chat, resolve, private_owner, admit, hold,
     admit()
     result = run()
     with hold():
-        if resolve() != binding or not permitted(binding):
+        if (resolve() != binding or not permitted(binding)
+                or extra == "yes" and working.extra(actor, binding.principal) != "yes"):
             raise PermissionError
         # The normal permission recheck above also covers the citation hints. Search listings stay unchanged.
         if binding.environment == "dev" and "open" in arguments:

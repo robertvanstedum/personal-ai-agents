@@ -1429,6 +1429,8 @@ def _start_tool_listener():
                                     connect_tutor=_tutor_tool, curator_save=_curator_save(), business_mail=_business_mail()),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
+    from core.shared_files.host_working import read_ahead
+    read_ahead()                        # so the first search after a restart is complete
     print(f"   CoS tool listener: port {port} ✅")
     return server
 

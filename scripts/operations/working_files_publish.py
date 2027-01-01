@@ -19,6 +19,16 @@ give "upload" in place of "destination" and the publisher sends the files to the
     "upload": {"consent": "/abs/0600 consent file that may write", "app_key_file": "/abs/0600 file",
                "path": "/MiniMoi/planning-studio"}
 
+A second source (the owner's professional folder, 1 January 2027) has its own manifest in manifest.d/<name>.json beside
+the first. Each is published on its own, with its own status-<name>.json: one that fails never stops the other. The
+folder "." means the whole source, new folders included. A git checkout inside it is left out unless listed by name:
+    {"source": "/abs/professional folder", "folders": [".", "career/a-checkout"], "include": ["*.md", "*.pdf"], ...}
+
+"names_ok": ["..."] lets through papers whose name only holds a word such as "token": exact names the owner's agent has looked
+at, never a pattern, and only Word, PDF, Markdown and text files or a folder. Key files stay out whatever it says.
+"marker": false is for a folder that is a link in the first source and really lies elsewhere: a third manifest names the
+real place and the same store path, and leaves the first one's publish time and file count alone.
+
 Output is counts only: no file name is printed or logged. Standard library only, so the system Python runs it.
 """
 from __future__ import annotations
@@ -44,6 +54,8 @@ HOME = Path(os.environ.get("MINIMOI_WF_HOME") or Path.home() / "minimoi-runtime"
 NEVER_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv", ".worktrees", ".claude"})
 NEVER = ("*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", "*.env", "*secret*", "*token*", "*credential*",
          "*password*", "~$*", "*.tmp", "*.swp", "*.part", "*.pyc", "*.sqlite", "*.sqlite3", "*.db")
+WORDS = ("*secret*", "*token*", "*credential*", "*password*")       # the part of NEVER that "names_ok" may answer
+PAPERS = (".md", ".docx", ".pdf", ".txt")
 
 
 class Refused(Exception):
@@ -66,6 +78,13 @@ def load_manifest(path: Path) -> dict:
     # "include": optional name patterns such as "*.md". When given, only matching file names are published
     # (the owner's "documents only" choice, 25 December); the never-publish rules still apply on top.
     include = data.get("include", [])
+    names_ok = data.get("names_ok", [])
+    if (not isinstance(names_ok, list) or not all(isinstance(n, str) and n and not set(n) & set("*?[]/") for n in names_ok)
+            or any(Path(n).suffix and Path(n).suffix.lower() not in PAPERS for n in names_ok)):
+        raise Refused("manifest invalid: names_ok takes exact names of papers")
+    marker = data.get("marker", True)
+    if not isinstance(marker, bool) or (not marker and upload is None):
+        raise Refused("manifest invalid: marker false needs an upload")
     if not isinstance(include, list) or not all(isinstance(i, str) and i for i in include):
         raise Refused("manifest invalid")
     if (not source.is_absolute() or not dest.is_absolute() or not isinstance(folders, list) or not folders
@@ -87,6 +106,9 @@ def load_manifest(path: Path) -> dict:
         # Checked part by part before anything is resolved, so the no-links rule covers the approved folder
         # itself and every folder above it, not only what lies inside it.
         parts = Path(folder).parts
+        if folder == ".":                             # the whole source: the owner's choice, written out
+            roots.append(source)
+            continue
         if Path(folder).is_absolute() or not parts or any(part in ("..", ".") for part in parts):
             raise Refused("an approved folder is missing or lies outside the source")
         root = source
@@ -98,7 +120,7 @@ def load_manifest(path: Path) -> dict:
             raise Refused("an approved folder is missing or lies outside the source")
         roots.append(root)
     return {"source": source, "destination": dest, "roots": roots, "exclude": tuple(exclude),
-            "include": tuple(i.lower() for i in include), "upload": upload}
+            "include": tuple(i.lower() for i in include), "upload": upload, "marker": marker, "names_ok": frozenset(names_ok)}
 
 
 def _upload_settings(value) -> dict:
@@ -112,9 +134,11 @@ def _upload_settings(value) -> dict:
     return {"consent": consent, "app_key_file": key, "path": path}
 
 
-def skipped(name: str, exclude) -> bool:
-    lower = name.lower()
-    return (name.startswith(".") or any(fnmatch.fnmatch(lower, p) for p in NEVER)
+def skipped(name: str, exclude, names_ok=frozenset()) -> bool:
+    lower, never = name.lower(), NEVER
+    if name in names_ok:
+        never = tuple(p for p in NEVER if p not in WORDS)
+    return (name.startswith(".") or any(fnmatch.fnmatch(lower, p) for p in never)
             or any(fnmatch.fnmatch(name, p) for p in exclude) or any(ord(c) < 32 for c in name) or "\\" in name)
 
 
@@ -138,7 +162,7 @@ def walk(manifest):
             for d in sorted(dirs):
                 full = Path(here) / d
                 try:                        # a folder left out by name is never looked into
-                    apart = (d in NEVER_DIRS or skipped(d, manifest["exclude"]) or full.is_symlink()
+                    apart = (d in NEVER_DIRS or skipped(d, manifest["exclude"], manifest["names_ok"]) or full.is_symlink()
                              or (full / ".git").exists())
                 except OSError as exc:      # before Python 3.12 a folder that may not be entered raises here
                     raise Refused("a folder could not be read; nothing was changed") from exc
@@ -149,7 +173,7 @@ def walk(manifest):
             dirs[:] = keep
             for name in sorted(names):
                 full = Path(here) / name
-                if skipped(name, manifest["exclude"]) or full.is_symlink() or not full.is_file():
+                if skipped(name, manifest["exclude"], manifest["names_ok"]) or full.is_symlink() or not full.is_file():
                     left_out += 1
                     continue
                 wanted = manifest.get("include") or ()
@@ -518,7 +542,15 @@ class Store:
             self.ready()
         headers = dict(headers, Authorization="Bearer " + self.token)
         for attempt in (1, 2, 3):
-            status, answer, wait = self.send(url, headers, body)
+            try:
+                status, answer, wait = self.send(url, headers, body)
+            except StoreError as exc:
+                # A line that drops for a moment must not end a long first upload. Every call here may be sent twice:
+                # a listing, or a file written whole over the same path.
+                if exc.why != "unreachable" or attempt == 3 or url.endswith("files/delete_v2"):
+                    raise
+                self.sleep(5 * attempt)
+                continue
             if status == 429 and attempt < 3:                      # the store asks for a pause
                 try:
                     pause = float(wait or 2)
@@ -602,29 +634,58 @@ class Store:
 
 
 def _approved(manifest):
-    """The approved folders as lower-case store paths ending in "/", so "harbor" never covers "harbor-2"."""
-    return tuple(root.relative_to(manifest["source"]).as_posix().lower() + "/" for root in manifest["roots"])
+    """The approved folders as lower-case store paths ending in "/", so "harbor" never covers "harbor-2". The whole
+    source is "", which covers everything under this manifest's own store path."""
+    return tuple("" if root == manifest["source"] else root.relative_to(manifest["source"]).as_posix().lower() + "/"
+                 for root in manifest["roots"])
 
 
-def publish_upload(manifest, *, prune=False, dry_run=False, clock=time.time, store=None) -> dict:
+def known_ids(src: Path, seen, now_ns: int) -> tuple:
+    """(sha256, the store's hash, stamp), read from the file unless it is certainly the one read last time.
+
+    The same rule as source_id(). A whole folder of Word and PDF files is too much to read again every minute.
+    """
+    st = src.stat()
+    stamp = [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+    if (isinstance(seen, dict) and seen.get("stamp") == stamp and isinstance(seen.get("at"), int)
+            and isinstance(seen.get("sha"), str) and isinstance(seen.get("store"), str)
+            and seen["at"] - max(st.st_mtime_ns, st.st_ctime_ns) > 2_000_000_000):
+        return seen["sha"], seen["store"], stamp
+    sha, store = both_ids(src)
+    return sha, store, stamp
+
+
+def publish_upload(manifest, *, prune=False, dry_run=False, clock=time.time, store=None, home=None) -> dict:
     """The same guarantees as publish(), over the store's API.
 
     The whole source is scanned and every file's content identified first, the two private files are checked, then
     the store is listed; if any of that fails nothing is changed. A file is uploaded only when the store's content
-    hash differs from the source's, so no record on the workstation is needed. Removal only with prune, and only
+    hash differs from the source's. The workstation's record only saves reading an untouched file again. Removal only with prune, and only
     of files inside an approved folder: what the store holds elsewhere under the same path is never compared and
     never removed. The marker goes last and signals a complete run, and the run reports success only when the
     store has confirmed the marker's content; files uploaded before a later failure stay.
     """
     files, left_out = walk(manifest)
-    plan = {}
+    home = HOME if home is None else home
+    record, now_ns, plan, fresh = read_ledger(home), int(time.time() * 1e9), {}, {}
     for rel, src in files.items():
         try:
-            sha, block_hash = both_ids(src)
-            info = src.stat()
+            sha, block_hash, stamp = known_ids(src, record.get(rel), now_ns)
         except OSError as exc:
             raise Refused("a file could not be read; nothing was changed") from exc
-        plan[rel] = (src, sha, block_hash, info.st_size, info.st_mtime)
+        plan[rel] = (src, sha, block_hash, stamp[0], stamp[1] / 1e9)
+        fresh[rel] = {"sha": sha, "store": block_hash, "stamp": stamp, "at": now_ns}
+    if not dry_run:
+        # An unchanged entry keeps its first time, so a quiet minute writes nothing.
+        fresh = {rel: (record[rel] if isinstance(record.get(rel), dict)
+                       and {**record[rel], "at": now_ns} == row
+                       and record[rel]["at"] - max(row["stamp"][1:3]) > 2_000_000_000 else row)
+                 for rel, row in fresh.items()}
+        if fresh != record:
+            try:
+                write_ledger(home, fresh)
+            except OSError:
+                pass
     ours = {rel.lower() for rel in plan}
     if len(ours) != len(plan):
         raise Refused("two files differ only by upper and lower case; the store cannot hold both")
@@ -633,7 +694,7 @@ def publish_upload(manifest, *, prune=False, dry_run=False, clock=time.time, sto
     there = store.listing()
     inside = _approved(manifest)
     extra = [shown for low, (shown, _hash) in there.items()
-             if low not in ours and low.startswith(inside) and not shown.rsplit("/", 1)[-1].startswith(".")]
+             if low not in ours and low != MARKER.lower() and low.startswith(inside) and not shown.rsplit("/", 1)[-1].startswith(".")]
     copied = 0
     for rel, (src, sha, block_hash, size, mtime) in plan.items():
         if there.get(rel.lower(), (None, None))[1] == block_hash:
@@ -655,7 +716,7 @@ def publish_upload(manifest, *, prune=False, dry_run=False, clock=time.time, sto
             removed += 1
     listing = "\n".join("%s\0%d\0%s" % (rel, plan[rel][3], plan[rel][1]) for rel in sorted(plan))
     marker = {"published": clock(), "files": len(files), "digest": hashlib.sha256(listing.encode()).hexdigest()}
-    if not dry_run:
+    if not dry_run and manifest["marker"]:
         store.put(MARKER, (json.dumps(marker) + "\n").encode(), clock(), step="upload the marker")
     return {"files": len(files), "copied": copied, "left_out": left_out,
             "no_longer_in_source": len(extra) - removed, "removed": removed, "dry_run": dry_run,
@@ -669,12 +730,25 @@ def main(argv=None) -> int:
     parser.add_argument("--prune", action="store_true",
                         help="the owner's choice: remove store files whose source file is gone")
     args = parser.parse_args(argv)
-    status = HOME / "status.json"
+    allow_store_folders()
+    first, code = Path(args.manifest), 0
+    if first != HOME / "manifest.json":               # one manifest named by hand: that one only
+        named = first.parent == HOME / "manifest.d"
+        return _one(first, args, *((HOME / first.stem, "-" + first.stem) if named else (HOME, "")))
+    code = _one(first, args, HOME, "")
+    for more in sorted((HOME / "manifest.d").glob("*.json")):
+        code = _one(more, args, HOME / more.stem, "-" + more.stem) or code
+    return code
+
+
+def _one(path: Path, args, home: Path, label: str) -> int:
+    """Publish one manifest and leave its own status. ``home`` keeps its record of what was read."""
+    status = HOME / ("status%s.json" % label)
     started = time.time()
     try:
-        allow_store_folders()
-        manifest = load_manifest(Path(args.manifest))
-        out = (publish_upload if manifest["upload"] else publish)(manifest, prune=args.prune, dry_run=args.dry_run)
+        manifest = load_manifest(path)
+        out = (publish_upload if manifest["upload"] else publish)(manifest, prune=args.prune, dry_run=args.dry_run,
+                                                                 home=home)
         record = dict(out, ok=True, reason=None)
     except Refused as exc:
         record = {"ok": False, "reason": str(exc)}
@@ -690,12 +764,12 @@ def main(argv=None) -> int:
     if not args.dry_run:
         try:
             HOME.mkdir(parents=True, exist_ok=True)
-            tmp = status.with_name(".status.json.tmp")
+            tmp = status.with_name("." + status.name + ".tmp")
             tmp.write_text(json.dumps(record) + "\n")
             os.replace(tmp, status)
         except OSError:
             pass
-    print("working-files-publish: " + " ".join("%s=%s" % (k, record[k]) for k in sorted(record)
+    print("working-files-publish%s: " % label + " ".join("%s=%s" % (k, record[k]) for k in sorted(record)
                                                if k not in ("job", "started", "finished")))
     return 0 if record["ok"] else 1
 

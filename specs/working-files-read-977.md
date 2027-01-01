@@ -97,7 +97,7 @@ its build, identity, time and Codex as the independent reviewer. A local pass is
 - **Current versions only.** The copy keeps the newest revision of each file. Retained history, the receipts journal
   and the independent backup are untouched and still required before the store becomes the original.
 - **Copies, one way.** The workstation holds the originals. Nothing flows back.
-- **Planning workspace only.** The professional workspace is registered but not copied or served.
+- **Planning workspace only,** until 1 January 2027: section 22 adds the professional folder.
 - **Read only.** No create, revise or new artifacts.
 - **No Files panel.** Chat only.
 - **Filed copies are not searched by this tool.** The partners read them with the planning read they already have;
@@ -382,3 +382,39 @@ without a change of layers.
 
 Not checked: rendering on the production host; the production host role's right to read the consent parameter; the
 name Chief of Staff's turns carry for the owner on production. Not reviewed by Codex when written.
+
+## 22. The professional folder, and all of Planning Studio (1 January 2027, issue 1072)
+
+**Intent.** Chief of Staff helps the owner with a career and could read only an old, partial copy of it, without PDFs.
+The owner decided on 1 January 2027 that the whole professional folder goes through this channel, kept current by
+itself, and that Planning Studio is published whole instead of two of its folders. It worked when Chief of Staff in
+production opens a PDF from the professional folder and finds a Planning file outside those two folders.
+
+- **Publisher.** A second source has its own manifest in `manifest.d/`, its own status and its own record. `"."` means the
+  whole source, so a new folder needs no change. A git checkout inside is published only when it is listed by name.
+  `"marker": false` is for a part that is a link in the first source and lies elsewhere. A file that is certainly
+  unchanged is not read again, because reading hundreds of Word and PDF files every minute is too much.
+- **Worker.** One pass reads Planning, then the professional folder into `professional/` in the same copy. Each has its
+  own index and status; one that fails leaves the other alone. The first professional copy is fetched over several
+  passes of about 25 seconds and reports `catching-up` until it is whole, so Planning is still read every minute.
+- **Reader.** `find` covers both, keeps room for each, and names the workspace of each hit. A professional path begins with
+  `Professional/`, so it cannot be taken for a Planning path. `open` takes the reference or that path. Documents open
+  as text and are found by name only.
+- **Reading documents** (`core/shared_files/document_text.py`). Found on staging with the real folder: 274 of 502 Word and PDF files did not
+  open, because the reader used the gate for files that are saved, which refuses any web link. Reading now has its own
+  text extraction: it follows nothing, runs nothing and returns only text, with Word tables, slides with their notes, and
+  spreadsheets. The gate for saving is unchanged. A scanned PDF opens with a sentence that no text could be read.
+- **Answers in time.** The tool waits 30 s. The first search after a restart reads every text file: 21 s and more on the busy
+  staging host with both whole folders, and the tool gave up. Now each folder's text search stops after about 8 s, names are
+  always complete, and the answer says how many files were not searched yet. Both folders are read ahead when Chief of
+  Staff's service starts, and after any unfinished search. A long document that is not read within 18 s is said to be
+  still reading; its text then stays at hand (16 million characters at most), so its next parts come at once.
+- **Who may read.** The register decides for each workspace and each partner, on every call and again at delivery. Without
+  the grant nothing of the professional folder is named. The lookup answers only in the owner's own private chat.
+  Meetings and the record of builder work read `view` directly, which stays Planning alone.
+- **Not built.** Saving into the professional folder. Text search inside Word and PDF. Removal: a file removed or renamed on
+  the workstation stays in the store until the owner prunes it, so an old name can still be found.
+- **Left out on purpose.** The never-publish names still hold. A paper whose name only holds a word such as "token" is published
+  when its exact name is in `names_ok`, which takes papers and folders, no pattern and no key file. Large files (over 25 MB), pictures, code, slides' pictures and checkouts that are not listed are left out.
+
+Tests: `tests/shared_files/test_working_files.py` (last part), `tests/test_working_files_publish_upload.py` (last four).
