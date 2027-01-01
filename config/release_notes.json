@@ -10,18 +10,17 @@
       ]
     },
     {
-      "id": "minimoi-1-3",
-      "summary": "MiniMoi 1.3 is in production since 25 December 2026: both partners on OpenClaw, a plan model first with paid routes behind it, model routes the owner picks, usage records, and CoS handing work to MC.",
+      "id": "agent-cube",
+      "summary": "The Agent Cube is on since 1 January 2027: MC and CoS share one record of the work and see where it stands, what is owed and what changed. It starts empty that day. The owner gets one warning per problem. Both partners have new roles.",
       "services": [
         "portal",
         "cos-scheduler",
-        "cos-agent-a",
-        "model-gateway"
+        "cos-agent-a"
       ]
     },
     {
-      "id": "partners-on-plan-model",
-      "summary": "Both partners answer on the plan model GPT-6 Sol by default: the owner's chats, and turns that carry no route (jobs, Telegram, meetings). The spoken voice is apart from the chat model and stays the Voice he picked.",
+      "id": "chat-models",
+      "summary": "Chats follow the owner's Voice: Grok is Grok 4.7, paid per use; OpenAI is GPT-6 Astra on the plan. The menu offers three models each from OpenAI, Claude and Grok. Turns with no route stay on GPT-6 Sol on the plan.",
       "services": [
         "cos-agent-a",
         "portal"
@@ -47,11 +46,12 @@
       ]
     },
     {
-      "id": "working-files-off",
-      "summary": "Working files for the partners are in the code and switched off in production.",
+      "id": "working-files",
+      "summary": "Both partners read the owner's Planning files and his whole professional folder, Word, PDF, slides and spreadsheets included, as last copied from his Mac. They can also find earlier handoffs and pick up the work.",
       "services": [
         "portal",
-        "cos-scheduler"
+        "cos-scheduler",
+        "cos-agent-a"
       ]
     },
     {
@@ -64,8 +64,8 @@
       ]
     },
     {
-      "id": "minimoi-1-4-1-5-off",
-      "summary": "MiniMoi 1.4 and 1.5: the partners work with the German and Portuguese tutors and can add a word, and both can save a link to Curator. The owner can take each save back. In the code, off until he switches them on.",
+      "id": "partner-tutors-curator",
+      "summary": "The partners work with the German and Portuguese tutors and can add a word, and both can save a link to Curator. The owner can take each save back.",
       "services": [
         "curator",
         "portal",

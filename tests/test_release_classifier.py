@@ -235,6 +235,8 @@ BACKEND_IMPORT_EXPECTED = {
     # MC's live-status reading checks staging's delivery record with core.jobs.health (issue 952). It is loaded by the
     # portal only, which any core/jobs change rebuilds.
     "core/mc_tools/readings.py": ("core.jobs.health",),
+    # P2-01. Both serving images rebuild on jobs changes. Only the read-only delivery parser is needed.
+    "core/partner_work/delivery.py": ("core.jobs.health.read_delivery",),
     # The cube (INIT-2026-0038): job reports become events, and the outside signal's address. Both run in the portal image
     # only (the portal and the supervisor), which any core/jobs change rebuilds.
     "core/occurrences/producers.py": ("core.jobs.health",),
@@ -427,6 +429,18 @@ def test_the_ownership_guard_ignores_what_is_not_an_import_or_is_allowed(tmp_pat
         target.write_text(source)
     (tmp_path / "domains" / "cos" / "broken.py").write_text("def (:\n")              # unparseable files are skipped, not crashed on
     assert _backend_importers(tmp_path) == []
+
+
+def test_handoff_delivery_owns_only_the_reader(tmp_path):
+    """P2-01. The two images must pick up parser changes. No other jobs import is admitted here."""
+    assert set(classify(["core/jobs/health.py"])[1]) >= {"portal", "cos-scheduler"}
+    rel = "core/partner_work/delivery.py"
+    consumer = tmp_path / rel
+    consumer.parent.mkdir(parents=True)
+    consumer.write_text("from core.jobs.health import read_delivery\n")
+    assert _backend_importers(tmp_path) == []
+    consumer.write_text("from core.jobs.health import publish\n")
+    assert _backend_importers(tmp_path) == [rel]
 
 
 def test_no_other_service_imports_the_workshop_backend():
