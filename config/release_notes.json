@@ -48,7 +48,7 @@
     },
     {
       "id": "working-files",
-      "summary": "CoS reads the owner's Planning files and his whole professional folder, Word, PDF, slides and spreadsheets included, as last copied from his Mac. MC reads the filed Planning record. Both can find earlier handoffs and pick up the work.",
+      "summary": "Both partners read the owner's Planning files and his whole professional folder, Word, PDF, slides and spreadsheets included, as last copied from his Mac. They can also find earlier handoffs and pick up the work.",
       "services": [
         "portal",
         "cos-scheduler",
