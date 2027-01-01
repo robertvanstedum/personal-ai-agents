@@ -5,6 +5,7 @@ tool MC has, and (c) that "how are things?" still carries the job health, the da
 """
 import functools
 import json
+import re
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -231,7 +232,8 @@ def test_removed_facts_are_still_reachable_through_mc_tools(turn):
     assert "A long description of the trim" in say("what about #592?", trim=False)
     # Deploy questions: the recorded release is already in the turn, with its time, and nothing sends MC to look it up.
     asked = say("what was the latest deployment into prod?")
-    assert "Production: release e2974e1, version 1.5, “The trim”; on portal; verified 26 Oct 09:57." in asked
+    # The year is said once it is not this one (first seen 1 January 2027).
+    assert re.search(r"Production: release e2974e1, version 1\.5, “The trim”; on portal; verified 26 Oct (2026 )?09:57\.", asked)
     assert "mc-delivery" not in asked and "minimoi_github_get" not in asked and "Last recorded deployment" not in asked
     # The persona's delivery card already reads the delivery record and live GitHub before any cache.
     card = (REPO / "services/mc_operations/personas/mc-chat/releases/0.1.34/skills/mc-delivery/SKILL.md").read_text()
