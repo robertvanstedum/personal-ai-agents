@@ -1169,36 +1169,28 @@
             diveBtn.textContent = '⏳ Analyzing...';
             diveBtn.style.opacity = '0.6';
             
-            // Send to server with hash_id, interest and focus
-            var url = 'http://localhost:8766/deepdive?hash_id=' + hashId + '&interest=' + encodeURIComponent(interest);
-            if (focus) {
-                url += '&focus=' + encodeURIComponent(focus);
-            }
-            
-            fetch(url)
+            // The server finds the article by its ID and reads it; only the ID and the owner's words are sent
+            fetch('/api/research/generate-scan', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ hash_id: hashId, interest: interest, focus: focus })
+            })
                 .then(function(response) { return response.json(); })
-                .then(function(data) {
-                    if (data.success && data.html_path) {
-                        window.open(data.html_path, '_blank');
-                        diveBtn.textContent = '✅ View Again';
-                        diveBtn.style.background = '#27ae60';
-                        diveBtn.disabled = false;
-                        diveBtn.style.opacity = '1';
-                        diveBtn.onclick = function() { window.open(data.html_path, '_blank'); };
-                    } else {
-                        diveBtn.textContent = '✅ Done';
-                        diveBtn.disabled = false;
-                        diveBtn.style.opacity = '1';
-                        showToast(data.message || 'Deep dive complete!', 'success');
-                    }
-                })
-                .catch(function(error) {
-                    console.error('Deep dive error:', error);
-                    diveBtn.textContent = '❌ Failed';
-                    diveBtn.style.background = '#e74c3c';
+                .then(function(data) { return waitForScan(data, hashId, 0); })
+                .then(function(viewUrl) {
+                    window.open(viewUrl, '_blank');
+                    diveBtn.textContent = '✅ View Again';
+                    diveBtn.style.background = '#27ae60';
                     diveBtn.disabled = false;
                     diveBtn.style.opacity = '1';
-                    showToast('Deep dive failed. Is curator_server.py running?', 'error');
+                    diveBtn.onclick = function() { window.open(viewUrl, '_blank'); };
+                })
+                .catch(function(error) {
+                    diveBtn.textContent = '🔖 Deep Dive';
+                    diveBtn.disabled = false;
+                    diveBtn.style.opacity = '1';
+                    diveBtn.title = error.message;      // stays after the notice has gone
+                    showToast(error.message, 'error');
                 });
         };
         
@@ -1208,6 +1200,17 @@
                 document.body.removeChild(overlay);
             }
         };
+    }
+    
+    // Resolves with the address of the finished Scan; rejects with the server's own sentence, a refusal included
+    function waitForScan(data, hashId, attempt) {
+        if (data.view_url) return data.view_url;
+        if (!data.running) throw new Error(data.error || 'The Scan failed.');
+        if (attempt >= 120) throw new Error('The Scan is still running. Check Scans & Dives shortly.');
+        return new Promise(function(resolve) { setTimeout(resolve, 2000); })
+            .then(function() { return fetch('/api/research/generate-scan/status?hash_id=' + encodeURIComponent(hashId)); })
+            .then(function(response) { return response.json(); })
+            .then(function(next) { return waitForScan(next, hashId, attempt + 1); });
     }
     
     function addDeepDiveButton(rank, hashId) {

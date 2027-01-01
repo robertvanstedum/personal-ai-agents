@@ -2,8 +2,9 @@ from datetime import datetime, timedelta, timezone
 import json
 import threading
 import time
+import pytest
 from core import agent_requests as ledger
-from services.rooms_connector.managed_runner import ManagedRunner
+from services.rooms_connector.managed_runner import ManagedRunner, reason_code
 
 
 def turn():
@@ -40,8 +41,38 @@ def test_no_dispatch_after_denied_admission(tmp_path):
 def test_timeout_cancels_late_delivery(tmp_path):
     r=ManagedRunner(tmp_path,'codex',timeout=.02,poll=.01);t=turn()
     result=r.stream([],'unused','c',turn=t,admit=lambda:(True,None))
-    assert result['outcome']=='error'
+    assert (result['outcome'],result['reason'])==('refused','agent_not_connected')      # no connection ever took it: a definite answer
     assert ledger.load(str(tmp_path),r.request_id(t,'codex'))['closed']=='cancelled'
+
+
+@pytest.mark.parametrize('raw,code',[
+    ('signed_out:sign_in_expired','signed_out'),('signed_out','signed_out'),('turn_failed:out_of_credit','out_of_credit'),
+    ('turn_failed:usage_limit','usage_limit'),('turn_failed:error_max_budget_usd','agent_budget_limit'),('usage_unknown','agent_usage_hold'),
+    ('daily_ceiling_reached','agent_usage_hold'),('session_offline_before_result','agent_not_connected'),('restart_failing:4','agent_not_connected'),
+    ('acknowledged_without_result','agent_no_answer'),('turn_failed:/Users/x secret','agent_turn_failed'),('','agent_turn_failed')])
+def test_every_failure_has_a_code_the_page_can_say(raw,code):                         # issue 807
+    assert reason_code(raw)==code
+
+
+def _status(root,**kw):
+    folder=root/'connection'/'codex';folder.mkdir(parents=True,exist_ok=True)
+    (folder/'status.json').write_text(json.dumps({'session_id':'s','updated_at':datetime.now(timezone.utc).isoformat(),'state':'idle','error':'','attention':'',**kw}))
+
+
+def test_a_timeout_says_what_held_the_request_and_never_claims_more_than_is_known(tmp_path,monkeypatch):
+    _status(tmp_path,state='failing',attention='signed_out')
+    r=ManagedRunner(tmp_path,'codex',timeout=.02,poll=.01);t=turn()
+    assert r.stream([],'u','c',turn=t,admit=lambda:(True,None))['reason']=='signed_out'
+    _status(tmp_path,state='failing',attention='signed_out',updated_at='2026-01-01T00:00:00+00:00')      # an old word is not today's reason
+    assert r.stream([],'u','c',turn={**t,'id':'turn-b'},admit=lambda:(True,None))['reason']=='agent_not_connected'
+    monkeypatch.setattr(r,'ready',lambda:True)                                       # live: it may just have been handed over
+    out=r.stream([],'u','c',turn={**t,'id':'turn-c'},admit=lambda:(True,None))
+    assert out['outcome']=='error' and 'reason' not in out
+    monkeypatch.setattr(r,'ready',lambda:False)
+    d={**t,'id':'turn-d'};rid=r.request_id(d,'codex')
+    ledger.create_request(str(tmp_path),request_id=rid,frm='mc',to='codex',action='x',origin='agent')
+    _delivery(str(tmp_path),rid,'accepted')
+    assert r.stream([],'u','c',turn=d,admit=lambda:(True,None))['outcome']=='error'      # handed over: it may have answered
 
 
 def test_stop_cancels_request(tmp_path):

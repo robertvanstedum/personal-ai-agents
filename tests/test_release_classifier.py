@@ -235,6 +235,8 @@ BACKEND_IMPORT_EXPECTED = {
     # MC's live-status reading checks staging's delivery record with core.jobs.health (issue 952). It is loaded by the
     # portal only, which any core/jobs change rebuilds.
     "core/mc_tools/readings.py": ("core.jobs.health",),
+    # A refused host read names its path in the portal's log, scrubbed (issue 1019). Loaded by the portal only.
+    "core/mc_tools/host_files.py": ("utils.credential_scrub",),
     "core/meeting_care.py": ("utils.credential_scrub",),   # read by the portal and cos-scheduler, which that file rebuilds
     "core/morning/record.py": ("utils.credential_scrub",),   # in the portal image, which any utils change rebuilds
     # Pure Board text policy moved from the portal; all classified Guild consumers ship utils.
@@ -279,6 +281,8 @@ BACKEND_IMPORT_EXPECTED = {
     "services/helper_seats/types.py": ("core.jobs",),
     # MC's voice status digest (#542), in the portal, which a core/jobs change rebuilds.
     "core/realtime_voice/status_digest.py": ("core.jobs.health", "core.jobs.registry"),
+    # The current-state block: read in the portal, shown by the portal and cos-scheduler; a core/jobs change rebuilds both.
+    "core/current_state/__init__.py": ("core.jobs.health", "core.jobs.registry"),
     "scripts/memory/daily_watch.py": ("core.jobs",),
     "scripts/memory/index_job.py": ("core.jobs",),
     # MC learning (Codex's MC runtime work, 24 Oct): portal-owned, reached through mc_tools_wiring and the MC tools

@@ -1406,6 +1406,7 @@
       },
       "expected_every_s": 300,
       "missed_after_s": 900,
+      "failed_after_s": 900,
       "stuck_after_s": 600,
       "grace_s": 300,
       "status_file": "planning-writer.json",
@@ -1413,7 +1414,8 @@
       "runbook": "scripts/jobs/planning_health.py",
       "healthy": "private writer reachable; no failed or unresolved filing; committed receipts match remote blobs",
       "defined_in": [
-        "scripts/jobs/planning_health.py"
+        "scripts/jobs/planning_health.py",
+        "scripts/jobs/install_host_watchdog.sh::MiniMoi planning repository health, every 5 minutes"
       ],
       "active_from": "2026-11-29T03:00:00Z"
     },
@@ -1428,6 +1430,7 @@
       },
       "expected_every_s": 300,
       "missed_after_s": 900,
+      "failed_after_s": 900,
       "stuck_after_s": 600,
       "grace_s": 300,
       "status_file": "planning-reconcile.json",
@@ -1435,7 +1438,8 @@
       "runbook": "scripts/jobs/planning_health.py",
       "healthy": "private writer reachable; no failed or unresolved filing; committed receipts match remote blobs",
       "defined_in": [
-        "scripts/jobs/planning_health.py"
+        "scripts/jobs/planning_health.py",
+        "scripts/jobs/install_host_watchdog.sh::MiniMoi planning repository health, every 5 minutes"
       ],
       "active_from": "2026-11-29T03:00:00Z"
     },
@@ -1450,6 +1454,7 @@
       },
       "expected_every_s": 300,
       "missed_after_s": 900,
+      "failed_after_s": 900,
       "stuck_after_s": 600,
       "grace_s": 300,
       "status_file": "planning-writer-dev.json",
@@ -1457,7 +1462,8 @@
       "runbook": "scripts/jobs/planning_health.py",
       "healthy": "private writer reachable; no failed or unresolved filing; committed receipts match remote blobs",
       "defined_in": [
-        "scripts/jobs/planning_health.py"
+        "scripts/jobs/planning_health.py",
+        "scripts/jobs/install_host_watchdog.sh::MiniMoi planning repository health, every 5 minutes"
       ],
       "active_from": "2026-11-29T03:00:00Z"
     },
@@ -1472,6 +1478,7 @@
       },
       "expected_every_s": 300,
       "missed_after_s": 900,
+      "failed_after_s": 900,
       "stuck_after_s": 600,
       "grace_s": 300,
       "status_file": "planning-reconcile-dev.json",
@@ -1479,7 +1486,8 @@
       "runbook": "scripts/jobs/planning_health.py",
       "healthy": "private writer reachable; no failed or unresolved filing; committed receipts match remote blobs",
       "defined_in": [
-        "scripts/jobs/planning_health.py"
+        "scripts/jobs/planning_health.py",
+        "scripts/jobs/install_host_watchdog.sh::MiniMoi planning repository health, every 5 minutes"
       ],
       "active_from": "2026-11-29T03:00:00Z"
     },

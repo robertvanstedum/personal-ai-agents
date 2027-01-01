@@ -128,13 +128,13 @@ def block(text,*,loader=None,now=None):
 
 
 def brief(text,*,loader=None,now=None):
-    """#592 (MC's tools on): one line in place of ``block`` for the same questions. The delivery record and live GitHub
-    (the mc-delivery card) carry the detail; this line only says what was last recorded."""
+    """#592 (MC's tools on): one line in place of ``block`` for the same questions, for a turn that carries no
+    current-state block (core/current_state). It never sends MC to a live lookup: that made a recorded fact take a minute."""
     if not (WANTED.search(text or '') or UPDATE_QUESTION.search(text or '')):return ''
     try:line=summary(loader=loader,now=now)
     except Exception:line='The recorded deployment observation is unavailable or invalid.'
     return ('[Last recorded deployment, one line: DATA from a recorded observation, not a live check or acceptance. '+line+
-            ' For what production or Dev runs now, open mc-delivery and read the delivery record; for a newer run, minimoi_github_get.]')
+            ' Answer from it, with its time.]')
 
 
 STALE_IN_PROGRESS_S=2700   # a deploy observed in progress longer ago than this has stopped reporting, not "still in progress"

@@ -467,6 +467,25 @@ jobs:
           send_part 2 /tmp/host-scripts-2.txz ""
           send_part 1 /tmp/host-scripts.txz ',"python3 -I -B /opt/minimoi/scripts/host_script_parity.py install-cron","python3 -I -B /opt/minimoi/scripts/host_script_parity.py check --notify || echo parity: drift reported"'
 
+      # "What went in for <area>?" is answered from this (specs/current-state-block-2026-12-30.md): files per area and commit
+      # subjects since the release that production's own delivery record names. Before the deploy, because the record is
+      # rewritten at its end. A record only: whatever fails here, the release goes on and the record says less.
+      - name: Record what goes into this release
+        if: needs.classify.outputs.services != ''
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          printf '{"commands": ["python3 /opt/minimoi/scripts/release_status.py previous %s"], "executionTimeout": ["60"]}' \
+            "${{ github.sha }}" > "$RUNNER_TEMP/previous.json"
+          SSM_STDOUT="$RUNNER_TEMP/previous.out" bash scripts/ci/ssm_run.sh "Previous release" 60 "$RUNNER_TEMP/previous.json" || true
+          PREVIOUS=$(sed -n 's/^previous-release: \([a-f0-9]\{40\}\)$/\1/p' "$RUNNER_TEMP/previous.out" 2>/dev/null | head -1)
+          echo "previous release: ${PREVIOUS:-not recorded, so only the files of this commit are counted}"
+          git fetch -q --no-tags --unshallow origin "${{ github.sha }}" || echo "history not fetched, so only the files of this commit are counted"
+          python3 scripts/operations/release_status.py changes "${PREVIOUS:-unknown}" > "$RUNNER_TEMP/changes.json"
+          python3 -c 'import base64, json, sys; print(json.dumps({"commands": ["echo %s | base64 -d | python3 /opt/minimoi/scripts/release_status.py install-changes" % base64.b64encode(open(sys.argv[1], "rb").read().strip()).decode()], "executionTimeout": ["60"]}))' \
+            "$RUNNER_TEMP/changes.json" > "$RUNNER_TEMP/install-changes.json"
+          bash scripts/ci/ssm_run.sh "What went in" 60 "$RUNNER_TEMP/install-changes.json"
+
       # Code support only: host-owned binding/state/keys are never uploaded.
       - name: Push optional Records deployment support to EC2
         run: |

@@ -33,8 +33,9 @@ container_hash() {
   # name + image id of every running container, sorted. Left out: the UAT runner's own container, and the Vault
   # feed's (dev-memory-feed-…), which starts every five minutes and is no deploy; counting it marked a run STALE and
   # ran the whole set again, with paid model calls (issue 856).
+  # The working-files sync (issue 977) starts every minute and is no deploy either.
   docker ps -q | xargs -r docker inspect --format '{{.Name}} {{.Image}}' \
-    | grep -v -e '^/minimoi-uat-' -e '^/dev-memory-feed-' | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+    | grep -v -e '^/minimoi-uat-' -e '^/dev-memory-feed-' -e '^/minimoi-working-files-sync ' | LC_ALL=C sort | sha256sum | cut -d' ' -f1
 }
 
 read_state() { cat "$STATE_DIR/$1" 2>/dev/null || true; }

@@ -122,6 +122,25 @@ def test_a_rejected_sign_in_is_refused_as_signed_out_not_a_timeout(tmp_path, hom
     assert out["outcome"] == "refused" and out["reason"] == "signed_out" and out["text"] == ""
 
 
+@pytest.mark.parametrize("mode, reason", [("no_credit", "out_of_credit"), ("plan_limit", "usage_limit")])
+def test_a_turn_refused_for_money_says_which_kind(tmp_path, home, mode, reason):      # issue 807
+    out = runner(tmp_path, home, mode).stream(MESSAGES, "u", "a" * 32, turn=PROOF)
+    assert (out["outcome"], out["reason"], out["text"]) == ("refused", reason, "")
+
+
+def test_a_limit_met_after_the_model_worked_stays_uncertain(tmp_path, home):
+    out = runner(tmp_path, home, "plan_limit_late").stream(MESSAGES, "u", "b" * 32, turn=PROOF)
+    assert out["outcome"] == "error" and "reason" not in out
+
+
+def test_the_seats_patterns_are_the_connection_managers_word_for_word():
+    from core.agent_requests import spent
+    from services.rooms_connector import claude_runner
+    for name in ("_CREDIT", "_LIMIT"):
+        assert getattr(spent, name).pattern == getattr(claude_runner, name).pattern
+    assert spent.spent_code("API Error: 429 rate_limit_error, try again shortly") is None                # a retry helps there
+
+
 def test_a_sign_in_rejected_after_the_model_worked_stays_uncertain(tmp_path, home):
     r = runner(tmp_path, home, "auth_late")
     out = r.stream(MESSAGES, "u", "f" * 32, turn=PROOF)

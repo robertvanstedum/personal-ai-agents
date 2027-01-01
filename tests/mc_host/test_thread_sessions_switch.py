@@ -95,3 +95,76 @@ def test_another_jobs_launch_file_is_refused(mac):
     plist, _, calls = mac
     plist.write_bytes(plistlib.dumps({"Label": LABEL, "ProgramArguments": ["/bin/sh", "/x/other.sh", "run", "--start"]}))
     assert S.main(["on", "--label", LABEL, "--code", str(REPO), "--apply"]) == 2 and calls == []
+
+
+# ── keep-program (issue 949): a desktop update no longer stops the connection ──
+
+@pytest.fixture
+def app(mac, tmp_path):
+    """The connection starts a program inside a desktop application, pinned."""
+    plist, _, calls = mac
+    binary = tmp_path / "Applications/Chat.app/Contents/cli/Tool.app/Contents/MacOS/tool"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"version 1")
+    binary.chmod(0o755)
+    (binary.parents[1] / "Info.plist").write_text("beside it")
+    doc = plistlib.loads(plist.read_bytes())
+    args = doc["ProgramArguments"]
+    args[args.index("--claude-bin") + 1] = str(binary)
+    args[-2:-2] = ["--claude-bin-sha256", S.digest_of(binary)]
+    plist.write_bytes(plistlib.dumps(doc))
+    return plist, binary, calls
+
+
+def named(plist):
+    args = plistlib.loads(plist.read_bytes())["ProgramArguments"]
+    return Path(args[args.index("--claude-bin") + 1]), args[args.index("--claude-bin-sha256") + 1]
+
+
+def test_the_connection_keeps_its_own_program_through_an_update(app):
+    plist, binary, calls = app
+    before = plist.read_bytes()
+    assert S.main(["keep-program", "--label", LABEL]) == 0 and plist.read_bytes() == before and calls == []
+    assert S.main(["keep-program", "--label", LABEL, "--apply"]) == 0 and calls == ["bootout", "bootstrap"]
+    own, pin = named(plist)
+    binary.write_bytes(b"version 2")                                                     # the desktop application updates itself
+    assert own != binary and own.read_bytes() == b"version 1" and S.digest_of(own) == pin and os.access(own, os.X_OK)
+    assert (own.parents[1] / "Info.plist").read_text() == "beside it"
+    assert [p.read_bytes() for p in own.parents[3].glob("*.plist")] == [before]          # the way back
+    assert S.main(["keep-program", "--label", LABEL, "--apply"]) == 2 and len(calls) == 2
+
+
+def test_a_program_that_changed_since_it_was_pinned_needs_a_word(app):
+    plist, binary, calls = app
+    binary.write_bytes(b"version 2")
+    before = plist.read_bytes()
+    assert S.main(["keep-program", "--label", LABEL, "--apply"]) == 2 and plist.read_bytes() == before and calls == []
+    assert S.main(["keep-program", "--label", LABEL, "--accept-changed", "--apply"]) == 0
+    own, pin = named(plist)
+    assert own.read_bytes() == b"version 2" and S.digest_of(own) == pin
+
+
+def test_a_damaged_copy_is_never_used_and_a_failed_start_goes_back(app, monkeypatch):
+    plist, binary, calls = app
+    before = plist.read_bytes()
+    kept = Path(os.path.realpath(Path.home())) / ".minimoi/programs" / f"Tool-{S.digest_of(binary)[:12]}.app"
+    (kept / "Contents/MacOS").mkdir(parents=True)
+    (kept / "Contents/MacOS/tool").write_bytes(b"half")
+    assert S.main(["keep-program", "--label", LABEL, "--apply"]) == 2 and plist.read_bytes() == before and calls == []
+    (kept / "Contents/MacOS/tool").write_bytes(b"version 1")
+    started = []
+    monkeypatch.setattr(S, "start_job", lambda p: started.append(named(p)[0]) or (len(started) == 1 and (_ for _ in ()).throw(S.Stop("no"))))
+    assert S.main(["keep-program", "--label", LABEL, "--apply"]) == 2
+    assert plist.read_bytes() == before and started[0] != binary and started[1] == binary
+
+
+def test_a_newer_program_is_taken_by_name_after_the_first_copy(app):
+    plist, binary, calls = app
+    assert S.main(["keep-program", "--label", LABEL, "--apply"]) == 0
+    first, _ = named(plist)
+    binary.write_bytes(b"version 2")
+    assert S.main(["keep-program", "--label", LABEL, "--program", str(binary), "--apply"]) == 2 and named(plist)[0] == first
+    assert S.main(["keep-program", "--label", LABEL, "--program", str(binary) + "-gone", "--accept-changed", "--apply"]) == 2
+    assert S.main(["keep-program", "--label", LABEL, "--program", str(binary), "--accept-changed", "--apply"]) == 0
+    own, pin = named(plist)
+    assert own.read_bytes() == b"version 2" and S.digest_of(own) == pin and first.read_bytes() == b"version 1"

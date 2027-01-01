@@ -263,7 +263,7 @@
   .founders-cos #mc-page{width:34px;height:34px;justify-content:center;flex:none}
   .founders-cos .phone-tools{display:flex;align-items:center;flex:none}
   .founders-cos .phone-tools .conv-tools{gap:2px}
-  .founders-cos .phone-tools #files-open{height:30px;padding:0 7px;font-size:13px}
+  .founders-cos .phone-tools #files-open{height:44px;min-width:44px;justify-content:center;padding:0 7px;font-size:13px}
   .founders-cos .phone-tools .conv-more>summary{width:32px;height:32px}
   .founders-cos .phone-tools .conv-menu{right:-4px;min-width:0;width:min(300px,calc(100vw - 16px))}
   .founders-cos .phone-tools .conv-menu>button{min-height:44px;white-space:normal}
@@ -446,7 +446,13 @@ body.gu[data-page=floor] .mc-composer [data-mc-send]:hover:not(:disabled){backgr
 body.gu[data-page=floor] .mc-composer>p,body.gu[data-page=floor] .mc-composer>span.visually-hidden{order:5;flex:1 0 100%;margin:0}
 body.gu[data-page=floor] .mc-composer .mc-options>summary{width:34px;height:34px;min-height:34px;border-radius:50%;color:var(--r6-mute);font-size:13px;letter-spacing:1px;white-space:nowrap}
 body.gu[data-page=floor] .mc-composer .mc-options>summary:hover,body.gu[data-page=floor] .mc-composer .mc-options[open]>summary{background:var(--r6-paper-mid)}
-body.gu[data-page=floor] .mc-composer .mc-options-body{position:absolute;left:0;bottom:calc(100% + 8px);z-index:40;min-width:220px;margin:0;padding:8px 10px;background:var(--r6-field);border:1px solid var(--r6-line-strong);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.14)}
+body.gu[data-page=floor] .mc-composer .mc-options-body{position:absolute;left:0;bottom:calc(100% + 8px);z-index:40;box-sizing:border-box;width:min(320px,calc(100vw - 96px));/* the ⋯ sits past the ＋, 71px in: a long option shortens instead of widening it past a phone's edge */margin:0;padding:8px 10px;background:var(--r6-field);border:1px solid var(--r6-line-strong);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.14)}
+/* On a phone the menu hangs from the composer, not from the ⋯: "Send now" stands before the ⋯ and pushed it off the edge. */
+@media (max-width:640px){
+body.gu[data-page=floor] .mc-composer{position:relative}
+body.gu[data-page=floor] .mc-composer .mc-options{position:static}
+body.gu[data-page=floor] .mc-composer .mc-options-body{left:0;right:0;width:auto;max-width:320px}
+}
 body.gu[data-page=floor] .mc-blocker,body.gu[data-page=floor] .mc-queue-bar{margin:0 0 6px;font-size:13.5px}
 
 /* The picture column: the Master and Apprentice, with the bench under them; Files only when there are files. */
@@ -482,7 +488,7 @@ body.gu[data-page=floor] .floor-strip{margin:0;padding:4px 16px;border:0;border-
   body.gu[data-page=floor] .hero-name{display:block;font:600 16px/1.15 var(--r6-serif);color:var(--r6-green);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   body.gu[data-page=floor] .hero-name .fb-title{font:12.5px/1.25 var(--r6-sans);color:var(--r6-mute)}
   body.gu[data-page=floor] .hero-sub{display:none}
-  body.gu[data-page=floor] .mc-floorbar .fb-rail{display:inline-flex;font-size:13px}
+  body.gu[data-page=floor] .mc-floorbar .fb-rail{display:inline-flex;align-items:center;justify-content:center;height:44px;min-height:44px;min-width:44px;font-size:13px}
   body.gu[data-page=floor] .mc-floorbar .fb-rail[data-count="0"]{display:none}
   body.gu[data-page=floor] .fb-cos{display:inline-grid;place-items:center;flex:none;width:36px;height:36px}
   body.gu[data-page=floor] .fb-cos img{width:26px;height:26px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 1px var(--r6-line)}

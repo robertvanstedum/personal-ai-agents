@@ -61,7 +61,7 @@ work_threads.tick(root, send=True)
 assert not Relay(root).pull(), "no listener yet: the question waits on the thread"
 shown = work_threads.view(svc, CID)
 assert shown["waiting"][0]["state"] == "waiting to be collected"
-assert [p["state"] for p in shown["presence"]] == ["not connected, never seen"] * 3
+assert [p["state"] for p in shown["presence"]] == ["not connected, never seen"] * 4      # Grok Build is the fourth since 31 December 2026
 print("PASS 1 an ask goes on the thread with no approval and waits while the agent is not seen")
 
 # 2. The connection is seen: the whole thread goes with the request, once.
@@ -581,6 +581,33 @@ assert BARE in html and "Everything else" in html and f"All · {len(everything)}
 assert work_threads.browse(everything, q="no-such-thing-anywhere")["rows"] == []
 assert [w["ref"] for w in work_threads.browse(everything, q="no-such-thing-anywhere")["waiting"]] == [w["ref"] for w in everything if w["needs_owner"]]
 print("PASS 13 the lead proposes a conclusion, the owner settles and reopens it, and all work is listed")
+
+# Many threads read at once give what find and outcome give one by one, over one connection.
+store, opened = work_threads.client(), []
+plain = T.transaction
+T.transaction = lambda dsn: opened.append(1) or plain(dsn)
+stopped = store.open("owner", work_threads.key("batch"), "conversation", "c-batch-stopped", "Stopped", "Go.", "mc")["work"]
+store.stop(stopped, "owner", work_threads.key("batch stop"))
+ended = store.open("owner", work_threads.key("batch 2"), "conversation", "c-batch-concluded", "Concluded", "Go.", "mc")["work"]
+store.conclude(ended, "owner", work_threads.key("batch end"), None, words="Done.")
+keys = [w["source_key"] for w in store.works("owner", 200) if w["source_kind"] == "conversation"] + ["c-batch-none", "c-'batch\"\\"]
+for actor in ("owner", "codex"):                                        # codex is not on every work: those are None, not a refusal
+    single = {k: (lambda w: store.outcome(w, actor) if w else None)(store.find(actor, "conversation", k)) for k in keys}
+    opened.clear()
+    assert store.outcomes(actor, "conversation", keys + keys[:1]) == single and len(opened) == 1, actor
+    assert single["c-batch-none"] is None and (single["c-batch-stopped"] is None) == (actor == "codex")
+    if actor == "owner":
+        assert {o["state"] for o in single.values() if o} == {"open", "concluded", "stopped"}, single
+        assert any(o["reopened_no"] for o in single.values() if o)
+opened.clear()
+assert store.outcomes("owner", "conversation", []) == {} and not opened
+try:
+    store.outcomes("stranger", "conversation", keys)
+    raise AssertionError("an actor this login may not act for was answered")
+except Refused as exc:
+    assert exc.code == "forbidden"
+T.transaction = plain
+print("PASS 18 many threads are read over one connection with the same outcomes")
 
 asked_on_thread = [r for r in os.listdir(os.path.join(root, "requests")) if work_threads.is_thread_request(root, r)]
 assert asked_on_thread and not work_threads.is_thread_request(root, "r-" + "0" * 24)

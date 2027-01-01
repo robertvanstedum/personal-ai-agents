@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 import core.shared_files.host_lookup as host
-from core.shared_files import host_working, working_sync
+from core.shared_files import host_working, working_sync, working_view
 from core.shared_files.dropbox_adapter import CursorExpired, Folder, Gap
 from core.shared_files.host_lookup import mc
 from core.shared_files.working_replica import KEEP_REPLACED, MARKER, content_hash, load_index, sync
@@ -209,6 +209,57 @@ def test_find_by_name_topic_id_and_text_tells_namesakes_apart(world):
     assert "secret" not in json.dumps(v.find("hidden")) and v.find("hidden")["hits"] == []
 
 
+def test_a_second_search_reads_no_file_again_and_still_follows_changes(world, monkeypatch):
+    s, root, now = world
+    run(world)
+    monkeypatch.setattr(working_view, "_SEARCHED", working_view._SearchText())
+    reads, read = [], WorkingView._blob
+    monkeypatch.setattr(WorkingView, "_blob", lambda self, row: reads.append(row["path"]) or read(self, row))
+    first = view(world).find("autonomous work")
+    assert reads and len(reads) == len(set(reads))
+    reads.clear()
+    assert view(world).find("autonomous work")["hits"] == first["hits"] and reads == []      # a new view, as each call makes
+    s.put(DRAFT, "# v1.3 lighthouse\n")
+    now[0] += 60
+    run(world)
+    assert view(world).find("autonomous work")["hits"] == [] and reads == [DRAFT]             # only what changed is read
+    assert [h["path"] for h in view(world).find("lighthouse")["hits"]] == [DRAFT]
+    s.delete(DRAFT)
+    now[0] += 60
+    run(world)
+    assert view(world).find("lighthouse")["hits"] == []
+    kept = {f["sha256"] for f in load_index(root)["files"]}
+    assert set(working_view._SEARCHED._kept) <= kept                                          # a deleted file's text is let go
+
+
+def test_a_search_answered_by_names_alone_also_lets_a_deleted_file_s_text_go(world, monkeypatch):
+    s, root, now = world
+    run(world)
+    monkeypatch.setattr(working_view, "_SEARCHED", working_view._SearchText())
+    gone = next(f["sha256"] for f in load_index(root)["files"] if f["path"] == DRAFT)
+    view(world).find("autonomous work")
+    assert gone in working_view._SEARCHED._kept
+    s.delete(DRAFT)
+    now[0] += 60
+    run(world)
+    hits = view(world).find("overnight work spec", limit=1)["hits"]                           # one name fills the limit
+    assert [h["path"] for h in hits] == [NAMESAKE] and gone not in working_view._SEARCHED._kept
+
+
+def test_search_text_stays_within_its_limit_and_damaged_bytes_are_never_kept(world, monkeypatch):
+    _, root, _ = world
+    run(world)
+    small = working_view._SearchText(limit=1)
+    monkeypatch.setattr(working_view, "_SEARCHED", small)
+    assert view(world).find("autonomous work")["hits"] and small._kept == {} and small._size == 0
+    monkeypatch.setattr(working_view, "_SEARCHED", working_view._SearchText())
+    row = next(f for f in load_index(root)["files"] if f["path"] == DRAFT)
+    (root / "blobs" / row["sha256"]).write_text("tampered")
+    with pytest.raises(Unavailable):
+        view(world).find("zeppelin")
+    assert row["sha256"] not in working_view._SEARCHED._kept
+
+
 def test_open_returns_the_verified_text_in_pieces(world):
     run(world)
     v = view(world)
@@ -222,6 +273,24 @@ def test_open_returns_the_verified_text_in_pieces(world):
     for bad in ("../index.json", "initiatives", "wf1-" + "0" * 24, "/etc/passwd"):
         with pytest.raises(NotCurrent):
             v.open(bad)
+
+
+@pytest.mark.parametrize("name", ["DESIGN.html", "DESIGN.htm"])
+def test_an_html_page_opens_as_its_text_not_its_pictures(world, name):
+    """Issue 1062: base64 pictures used up the whole reply, so the words of a page were never reached."""
+    path = "initiatives/INIT-2026-0099-harbor/" + name
+    world[0].put(path, '<h1>Pier</h1><img alt="Tide" src="data:image/png;base64,' + "QUJD" * 20_000 + '"><p>'
+                 + "Words. " * 2_500 + "The end.</p>")
+    assert run(world)["ok"]
+    v, text, offset = view(world), "", 0
+    while True:
+        doc = v.open(path, offset=offset)
+        text, offset = text + doc["text"], offset + len(doc["text"])
+        assert doc["extracted_text"] and doc["diagrams_omitted"] == 1 and "text extracted" in doc["note"]
+        if not doc["more"]:
+            break
+    assert text.startswith("# Pier\n\n[diagram omitted: Tide]\n\nWords.") and text.endswith("The end.")
+    assert "base64" not in text and doc["characters"] == len(text)
 
 
 def found(world):

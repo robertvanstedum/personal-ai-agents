@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, copy_current_request_context, g, has_request_context, jsonify, request
 
+from core.pending_actions.classify import asks_agent, not_english_line
 from core.realtime_voice import budget as shared_budget
 from core.realtime_voice.client_diagnostics import MAX_BYTES as CLIENT_DIAGNOSTIC_MAX_BYTES, client_line
 from core.realtime_voice.quiet import quiet_check
@@ -488,7 +489,7 @@ def fast_label(adapter, grammar, text, waiting):
         kind = None
     if kind in ("note", "postit"):
         return kind
-    if explicit_consult(grammar, text):
+    if explicit_consult(grammar, text) or asks_agent(text):
         return "consult"
     if getattr(adapter, "status_lookups", False) and status_question(text):
         return "lookup"                                 # #542 (MC only): read-only, at once, through his work runtime
@@ -1128,6 +1129,14 @@ class DirectVoiceAdapter:
         bootstrap mints the call on it and refuses a page asking for another. Default: none, the page's choice applies."""
         return None
 
+    # The partner's key in core.partner_settings ("mc", "cos"); None: a host whose owner chooses no named voice.
+    voice_partner = None
+
+    def voice_settings(self, user_id):
+        """The owner's core.partner_settings.PartnerSettings for this person, or None where none is kept. The core reads his
+        named voice and delivery from it (partner_voices.with_choice) and keeps there what the last call was started with."""
+        return None
+
     def in_line(self, sid, item):
         """Whether this owner turn is waiting for the person to finish another one (#566 fault 1: MC answers one note at
         a time, and what he says meanwhile waits in line). Its pending answer then says it is next, not "taking longer"."""
@@ -1628,7 +1637,7 @@ class DirectSessions(ConsultLedger):
                 # or a yes or no must be an English command heard with confidence (#776).
                 if label in ("note", "postit", "consult", "yes", "no") and blocks(text, confidence):
                     decision = {"decision": "chat", "heard": "chat", "reason": "not_a_command"}
-                    line = refusal_line(text)
+                    line = not_english_line(text) or refusal_line(text)
                     if line:
                         decision["line"] = line
                     meta["decided"][item] = decision
@@ -2440,8 +2449,9 @@ def keep_playback(adapter, sessions, sid, outcome, handle=None):
 NOT_ACTED_RECORD = "not_acted"
 NOT_ACTED_MAX = 64                  # owner turns a session may name as not acted on
 # Why a turn was not acted on, as the page says it (Gate 1 n2, n3): his speech overtook its reply; its reply was cut short
-# with no speech of his; no reply ever started for it; the voice ended before its reply finished.
-NOT_ACTED_WHY = ("overtaken", "cut_short", "never_started", "closed")
+# with no speech of his; no reply ever started for it; the voice ended before its reply finished (or before he did); it was
+# still waiting for his yes when the voice ended.
+NOT_ACTED_WHY = ("overtaken", "cut_short", "never_started", "closed", "unconfirmed")
 
 
 def keep_not_acted(adapter, sessions, sid, items, why=None, handle=None):
@@ -2843,6 +2853,47 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
             return None
         return voice if voice in ("openai", "xai") else None
 
+    def voice_choice(user_id):
+        """The owner's saved named voice and delivery ({}: none), read once per request, so the refusal of a stale page, the
+        sound and the spoken identity are one choice. None: they could not be read; the call then runs on the card's voice
+        and the page is told so."""
+        if adapter.voice_partner is None:
+            return {}
+        if "direct_voice_choice" not in g:
+            try:
+                store = adapter.voice_settings(user_id)
+                g.direct_voice_choice = store.get(user_id) if store is not None and user_id else {}
+            except Exception:
+                log.exception("%s direct voice: the owner's named voice could not be read", person["domain"])
+                g.direct_voice_choice = None
+        return g.direct_voice_choice
+
+    def spoken_card(user_id):
+        """The pinned card as this owner's calls use it (partner_voices.with_choice). Every reader of a voice name takes it
+        from here. OSError or ValueError when the card is unavailable, as adapter.card()."""
+        card = adapter.card()
+        if adapter.voice_partner is None:
+            return card
+        from core.realtime_voice.partner_voices import PROVIDERS, with_choice
+        choice = voice_choice(user_id)
+        card = with_choice(card, choice, adapter.voice_partner)
+        if choice is None:
+            card["notices"] += [f"{p} voice choice could not be read, using {card['voices'][p]}" for p in PROVIDERS]
+        return card
+
+    def voice_revision(user_id):
+        choice = voice_choice(user_id)
+        return None if choice is None else int(choice.get("voice_revision") or 0)
+
+    def call_started(user_id, minted):
+        """The menu's evidence of the last call. A failure here never touches the call."""
+        try:
+            store = adapter.voice_settings(user_id)
+            if store is not None:
+                store.keep_call(user_id, **minted)
+        except Exception:
+            log.exception("%s direct voice: the last call's evidence was not kept", person["domain"])
+
     def unvoiced(body):
         """A host that takes no provider default (adapter.default_voices False; CoS, D2 (a)): the start's provider, resolved
         exactly as the bootstrap resolves it, refused when the card names no voice for it. None: not refused here (an
@@ -2855,7 +2906,7 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
         try:
             provider = resolve_provider(explicit=explicit, saved_preference=None, is_production=production,
                                         dev_query_override=None if production else request.args.get("provider"))
-            card = adapter.card()
+            card = spoken_card(principal())
         except (ValueError, OSError):
             return None
         if provider in (card.get("named") or ()):
@@ -2869,8 +2920,8 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
                                    entry_id=shared_budget.direct_entry_id(g.direct_voice_session))
 
     def get_persona(name, actions=True):
-        """The bootstrap's allow-list: only this person, with the card the pin names now (a session keeps the card it
-        started with) and the host's composed instructions. v3: never a tool, on any provider (tools() is gone), and the
+        """The bootstrap's allow-list: only this person, with the card the pin names now, under the owner's own voice choice
+        (spoken_card; a session keeps the card it started with), and the host's composed instructions. v3: never a tool, on any provider (tools() is gone), and the
         same rules on every provider but who asks for a confirmation. ``actions`` is the bootstrap's page_responses
         (capabilities.page_responses): whether the page creates every response, which says nothing about tools any more,
         and (review v3 S6) that the page's own asking line is the question there (the adapter's page_asks)."""
@@ -2878,7 +2929,7 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
             return None
         g.direct_voice_actions = False                   # no model action, ever (v3): the ledger records it at issue
         try:
-            card = adapter.card()
+            card = spoken_card(principal())
         except (OSError, ValueError):                      # missing, unreadable or not the manifest's: voice unavailable
             log.exception("%s direct voice: card unavailable", person["domain"])
             return None
@@ -2891,6 +2942,7 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
             handle = handle if refused is None else None
         return {"name": person["name"], "prompt_txt": card["card"], "scenes": {}, "voices": card["voices"],
                 "notices": card["notices"],
+                **({"delivery": card["delivery"]} if card.get("delivery") else {}),
                 # D19 (a): a bilingual card is transcribed in the language spoken (the bootstrap sends no single language)
                 **({"transcription": card["transcription"]} if card.get("transcription") else {}),
                 # A4-2: MiniMoi's names and command words for the transcriber, where the provider takes a hint (OpenAI)
@@ -2937,7 +2989,9 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
 
     boot = create_bootstrap_blueprint(domain=person["domain"], locale=locale, get_persona=get_persona,
                                       is_production=adapter.is_production, consult_ledger=sessions, owner=adapter.owner,
-                                      admit=admit, page_responses=page_responses, saved_provider=saved_voice)
+                                      admit=admit, page_responses=page_responses, saved_provider=saved_voice,
+                                      **({"voice_revision": voice_revision, "on_started": call_started}
+                                         if adapter.voice_partner else {}))
     boot.before_request(bootstrap_guard)
     boot.register_error_handler(SessionRefused, lambda _exc: refusal(
         "unavailable", "Voice unavailable: the voice session could not be recorded in this conversation.", 503))
@@ -3231,7 +3285,7 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
 
         def hear(words, waiting, pending):
             label = fast_label(adapter, grammar, words, waiting)
-            if label == "consult":
+            if label == "consult" and not asks_agent(words):
                 # "Ask MC whether …": the grammar heard a request; only the understanding call can say it is a lookup.
                 # Anything else it says (or no key, or a failure: chat) keeps it a request, which asks for his yes.
                 return "lookup" if understand(words, waiting, pending) == "lookup" else "consult"
@@ -3296,9 +3350,15 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
                 log.exception("%s direct voice: sessions not listed", person["domain"])
                 attention = False
             admitted, refused = admission()
+            own = {}
+            if not adapter.default_voices:                 # a voice the owner chose himself is a voice (partner_voices)
+                try:
+                    own = {"unvoiced": unvoiced_for(spoken_card(who))}
+                except (OSError, ValueError):
+                    pass                                   # the pinned answer in ``metadata`` stands
             # Admitted and refused (Spec 165 §6.6, §11.1 S2; Gate 2 Q S2): the page says these words and offers no other
             # mode. Not admitted (S1, S3): no words, and the page is as today.
-            return jsonify({**metadata, "direct_voice": admitted and refused is None, "direct_records": attention,
+            return jsonify({**metadata, **own, "direct_voice": admitted and refused is None, "direct_records": attention,
                             **({"direct_refused": refused} if admitted and refused is not None else {})})
 
         @bp.route("/api/realtime-voice/sessions", methods=["GET"])
@@ -3507,9 +3567,11 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
         adapter.mount(bp, name)
         app.register_blueprint(bp, url_prefix=url_prefix, name=name)
     offered = [p.public_dict() for p in providers_for_mode(AGENT_CONVERSATION_MODE, locale)]   # a static table, not a key
-    if not adapter.default_voices:                     # what a start on each offered provider would be refused with (D2)
-        unvoiced_now = {p["provider"]: NO_VOICE.format(label=p["label"], name=person["name"])
-                        for p in offered if p["provider"] not in (pinned.get("named") or ())}
+
+    def unvoiced_for(card):
+        """What a start on each offered provider would be refused with (D2): the providers this card names no voice for."""
+        return {p["provider"]: NO_VOICE.format(label=p["label"], name=person["name"])
+                for p in offered if p["provider"] not in (card.get("named") or ())}
     metadata = {"path": "direct", "providers": offered,
                 "default_provider": resolve_provider(explicit=None, saved_preference=None, is_production=True),
                 "bootstrap_url": url_prefix + "/api/realtime-voice/bootstrap",
@@ -3533,7 +3595,7 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
                 "page_responses": {p["provider"]: capabilities_page_responses(p["provider"]) for p in offered},
                 "words": dict(adapter.words)}
     if not adapter.default_voices:
-        metadata["unvoiced"] = unvoiced_now
+        metadata["unvoiced"] = unvoiced_for(pinned)        # the card alone: no owner is known when a host is installed
     if listing:
         metadata.update(capabilities_url=url_prefix + "/api/realtime-voice/capabilities",
                         sessions_url=url_prefix + "/api/realtime-voice/sessions",

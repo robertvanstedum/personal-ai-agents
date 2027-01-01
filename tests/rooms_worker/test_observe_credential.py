@@ -191,3 +191,11 @@ def test_approving_where_no_installer_can_finish_changes_nothing(env, tmp_path):
     assert live() == before                                         # nothing revoked
     assert [a['can_install'] for a in agents.inventory('robert', can_install=False) if a['agent'] == 'cos'] == [False]
     assert agents.change('robert', 'cos', False, can_install=False)['state'] == 'off'      # switching off still works
+
+
+def test_a_room_has_its_generation_from_the_moment_it_is_made(env):
+    """Records' release preflight refuses a database with a room that has no generation; a room nobody had used yet held up
+    a production release (30 Dec 2026). The room here was made and never used."""
+    with env.store.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM rooms").fetchone()[0] >= 1
+        assert db.execute("SELECT COUNT(*) FROM rooms WHERE id NOT IN (SELECT room FROM room_generations)").fetchone()[0] == 0

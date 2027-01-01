@@ -13,6 +13,7 @@ its last run failed, it has been ``running`` longer than ``stuck_after_s``, or i
   the jobs root. The same condition on the same run is not repeated; a different one is a new message. When the job
   is no longer red, one ``recovered`` message goes out and the entry is cleared. If a message cannot be sent it is not
   recorded, so the next run tries again.
+* A job with ``failed_after_s`` (one that runs every few minutes) is told once per incident, not once per failed run.
 * A run the job's own wrapper already reported (``alert: sent`` on a failed run) is recorded without a second message.
 * Only jobs whose ``host`` is this host (MINIMOI_JOBS_HOST, default ``mac``) are judged, and the watchdog never judges
   itself (the Guild Operate tile does that, from its own status file).
@@ -130,6 +131,10 @@ def check(jobs_root, jobs, state: dict, sender, now, roots=None, alerts=True) ->
             if delivered_prior and {k: prior.get(k) for k in mark} == mark:
                 prior["since"] = watermark
                 continue                                                        # already told
+            if (delivered_prior and job.failed_after_s and prior.get("key") == verdict.key
+                    and {prior.get("condition"), verdict.code} == {"failed", "missed"}):
+                prior.update(condition=verdict.code, since=watermark)           # one incident: no good run since that one,
+                continue                                                        # seen between two runs or during one
             told_at = (prior or {}).get("told")                                 # evidence of what was delivered
             if delivered_prior and _not_after(evidence, told_at):
                 prior["since"] = watermark                                      # a replayed older record, any condition

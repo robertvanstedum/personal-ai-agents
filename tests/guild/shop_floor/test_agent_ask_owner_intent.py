@@ -183,3 +183,38 @@ class BareAnswerTests(unittest.TestCase):
   self.assertEqual(ask.answered_ask('Claude Code',self.notes('Contact Claude and send the attached file.'),['claude-code'])[1],ask.OWNER_FILES_REFUSED)
 
 if __name__=='__main__':unittest.main()
+
+
+# ── German and Portuguese instructions (Pillar 1 backlog B3, 30 Dec): the owner mixes languages by design ──
+import pytest as _pytest
+
+
+@_pytest.mark.parametrize("text, to", [
+    ("Frag Codex, ob der Build fertig ist", ["codex"]),
+    ("Bitte frag Claude Code nach dem Stand", ["claude-code"]),
+    ("Sag Grok, dass die Tests laufen", ["grok"]),
+    ("Frag mal Codex, wie weit er ist", ["codex"]),
+    ("Schreib an Codex: der Zweig ist bereit", ["codex"]),
+    ("Pergunta ao Codex se o build terminou", ["codex"]),
+    ("Por favor pergunta ao Claude Code como está", ["claude-code"]),
+    ("Diz ao Grok que os testes passaram", ["grok"]),
+    ("Manda para o Codex: o ramo está pronto", ["codex"]),
+])
+def test_an_instruction_in_german_or_portuguese_is_the_same_instruction(text, to):
+    proposal, refusal = ask.owner_ask_proposal(text, {"to": to, "title": "t", "files": None}, ())
+    assert refusal is None and proposal["to"] == to
+
+
+@_pytest.mark.parametrize("text", [
+    "Frag nicht Codex",
+    "Frag Codex nicht",
+    "Wenn es fertig ist, frag Codex",
+    "Não pergunta ao Codex",
+    "Se terminar, pergunta ao Codex",
+    "Ich habe Codex gefragt",
+    "Codex hat gesagt, es ist fertig",
+    "Eu perguntei ao Codex ontem",
+])
+def test_a_negated_conditional_or_reported_one_in_either_language_sends_nothing(text):
+    proposal, refusal = ask.owner_ask_proposal(text, {"to": ["codex"], "title": "t", "files": None}, ())
+    assert proposal is None and refusal

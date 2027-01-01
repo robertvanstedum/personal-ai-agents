@@ -56,6 +56,20 @@ def test_the_reply_waits_for_the_report_only_on_a_host_that_records_run_ends(mon
     backend._binder = Ended()
     assert backend._run_answer(RUN.format(1)) is None                                 # the run ended with no answer report
 
+    later = iter([(None, False, False), ("Late.", False, True)])                      # the first report ever on this host
+    backend._binder = type("First", (), {"run_report": lambda self, run: next(later)})()
+    assert backend._run_answer(RUN.format(1), must=True) == "Late."
+
+
+def test_a_host_without_end_receipts_still_waits_once_answers_are_reported(rig):
+    """Production records no end receipts (issue 1066)."""
+    client, bindings, _ = rig
+    live(bindings)
+    assert bindings.run_report(RUN.format(2)) == (None, False, False)
+    client.post("/internal/cos/v1/answer", json={"text": "The answer."}, headers=sealed())
+    assert bindings.run_report(RUN.format(1)) == ("The answer.", False, True)
+    assert bindings.run_report(RUN.format(2)) == (None, False, True)
+
 
 # OpenClaw 2026.12.16 can end a whole answer with its own append-only error (a reply ending in a file:// link line). The
 # twin of the relay's rule for MC (tests/test_mc_relay_v2_routes.py).
@@ -80,12 +94,20 @@ def test_a_whole_recorded_answer_survives_openclaws_append_only_error(tmp_path):
     assert reply == FILE_REPLY and c["completion_evidence"]["state"] == "complete"
 
 
+def test_the_recorded_answer_is_kept_when_the_stream_showed_something_else(tmp_path, caplog):
+    """Issue 1066: on 31 December a reply of 65 seconds was lost."""
+    reply, c = _turn(tmp_path, " The finished answer.\n", text="I'll look.|The finished ans")
+    assert reply == "The finished answer." and c["completion_evidence"]["state"] == "complete"
+    assert "not the same as streamed" in caplog.text and "finished ans" not in caplog.text
+
+
 def test_an_unproven_answer_or_another_error_still_fails_and_the_log_says_why(tmp_path, caplog):
     import pytest
     from domains.cos.backends.openclaw_backend import AgentRuntimeError
-    for n, (report, error) in enumerate(((None, APPEND_ONLY), ("Other words.", APPEND_ONLY),
+    for n, (report, error) in enumerate(((None, APPEND_ONLY), ("  ", APPEND_ONLY),
                                          (FILE_REPLY, {"error": {"type": "api_error", "message": "internal error " + "k" * 40}}))):
-        with pytest.raises(AgentRuntimeError):
+        with pytest.raises(AgentRuntimeError) as failed:
             _turn(tmp_path / str(n), report, error)
+        assert ("Your message is kept in this chat" in str(failed.value)) is (error is APPEND_ONLY)
     assert "append-only response stream" in caplog.text and "internal error [masked]" in caplog.text
     assert "note.md" not in caplog.text                       # never the reply's words

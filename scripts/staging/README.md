@@ -1240,3 +1240,18 @@ options such as `--cap-drop ALL`; old container kept as `NAME-prev`; rollback on
 test takes its cases from (`operators/<release>/applied.json`) and the delivery record Master Craftsman reads
 (`record_delivery.py`). Switches go in `PORTAL_SET` and `SCHEDULER_SET`; secrets never do. A promotion done any other
 way leaves no record, and the automatic test then runs an older release's cases.
+
+## Freeing the disk: old source copies
+
+Each deploy leaves a folder under `operators/` with its logs, its before-state and often a full checkout of the source
+(about 390 MB each). `operators_prune.sh` removes the old checkouts and keeps everything else. On the staging host as root:
+
+```sh
+STAGING_ROOT=/opt/minimoi-staging bash operators_prune.sh            # lists what would go, removes nothing
+STAGING_ROOT=/opt/minimoi-staging bash operators_prune.sh --apply
+```
+
+It needs `lib.sh` beside it. It keeps folders changed in the last 2 days (`--older-than-days N`), folders a container or a
+release file uses, and any you name with `--keep`. It does not look at systemd units or open shells: name those folders
+yourself. `SOURCE_REMOVED` in each folder records the commit of what was removed, so it can be fetched again. Read the
+listing first: it counts uncommitted changes, which are lost.

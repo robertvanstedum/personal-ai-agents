@@ -6,7 +6,8 @@
 HEALTH is a URL on the host that must answer 200, or ``healthcheck`` (wait for the container's own health check, for a
 service with no port on the host), or ``running`` (a worker with neither: it must stay up).
 
-The new container gets the old one's settings, mounts, ports, restart policy and compose labels, and the networks
+The new container gets the old one's settings, mounts, ports, restart policy, compose labels and a start command that was
+set on the container and not in its image, and the networks
 ``inspect_clone.policy`` says it must have (which may be more than the old one had). ``--set`` changes or adds a
 setting; use it for switches, never for a secret, because a command line can be read by others on the host.
 
@@ -127,10 +128,8 @@ def hardening_flags(host: dict, harden: dict | None = None) -> list[str]:
 
 
 def not_carried(inspect: dict) -> list[str]:
-    """Names of the settings of the old container that the new one will not have. An entrypoint is always named: inspect
-    does not say whether it came from the image (then it is there again) or from a compose file (then it is lost)."""
-    names = [key for key in NOT_CARRIED if inspect["HostConfig"].get(key)]
-    return names + (["Entrypoint (unless the image sets it)"] if inspect["Config"].get("Entrypoint") else [])
+    """Names of the settings of the old container that the new one will not have. A start command is carried (``own_start``)."""
+    return [key for key in NOT_CARRIED if inspect["HostConfig"].get(key)]
 
 
 def read_only_mounts(pairs: list[str], inspect: dict, exists=os.path.exists) -> list[str]:
@@ -183,7 +182,7 @@ def own_mounts(pairs: list[str], name: str, inspect: dict, others: list[dict], s
 
 
 def run_command(name: str, inspect: dict, image: str, env_file: str,
-                harden: dict | None = None, extra: list[str] | None = None) -> tuple[list[str], list[list[str]]]:
+                harden: dict | None = None, extra: list[str] | None = None, started_by: list[str] | None = None) -> tuple[list[str], list[list[str]]]:
     """(the ``docker run`` command, the ``docker network connect`` commands to run after it). No Docker call."""
     cfg, host = inspect["Config"], inspect["HostConfig"]
     pol = policy(name, inspect)
@@ -221,8 +220,10 @@ def run_command(name: str, inspect: dict, image: str, env_file: str,
     for key, value in (cfg.get("Labels") or {}).items():
         if key.startswith("com.docker.compose"):
             cmd += ["--label", f"{key}={value}"]
+    if started_by:
+        cmd += ["--entrypoint", started_by[0]]
     cmd.append(image)
-    cmd += list(cfg.get("Cmd") or [])
+    cmd += list(started_by or [])[1:] + list(cfg.get("Cmd") or [])
     connects = []
     old_nets = (inspect.get("NetworkSettings") or {}).get("Networks") or {}
     for net in pol["extra_networks"]:
@@ -251,6 +252,13 @@ def health_flags(check: dict) -> list[str]:
     return flags
 
 
+def own_start(inspect: dict, old_image: dict) -> list[str] | None:
+    """The start command set on the container itself (a compose ``entrypoint``), or None when it is its image's. Master
+    Craftsman's relay runs from the agent's image this way; without it the swap of 31 December 2026 started the agent."""
+    mine = list(inspect["Config"].get("Entrypoint") or [])
+    return mine if mine and mine != list((old_image.get("Config") or {}).get("Entrypoint") or []) else None
+
+
 def env_lines(inspect: dict, updates: dict) -> list[str]:
     """The old container's settings with ``updates`` applied. A setting the image itself defines must be named in
     ``updates`` to change: the old container's value otherwise wins over the new image's (the build commit did)."""
@@ -260,9 +268,11 @@ def env_lines(inspect: dict, updates: dict) -> list[str]:
 
 def check_wait_s(check: dict, least: int) -> int:
     """How long to wait for a container's own health check. Docker runs the first one an interval after the start, so
-    a wait shorter than that always reads as a failed swap. Docker counts in nanoseconds; no interval means its 30 s."""
-    first = (check.get("Interval") or 30_000_000_000) + (check.get("StartPeriod") or 0) + (check.get("Timeout") or 0)
-    return max(least, first // 1_000_000_000 + HEALTH_MARGIN_S)
+    a wait shorter than that always reads as a failed swap. A service that was still starting at the first one gets a
+    second: on a busy host Chief of Staff's agent needed over three minutes (31 December 2026). Docker counts in
+    nanoseconds; no interval means its 30 s."""
+    second = 2 * ((check.get("Interval") or 30_000_000_000) + (check.get("Timeout") or 0)) + (check.get("StartPeriod") or 0)
+    return max(least, second // 1_000_000_000 + HEALTH_MARGIN_S)
 
 
 def healthy(url: str, tries: int = 40, name: str = "") -> bool:
@@ -300,13 +310,15 @@ def clone(name: str, image: str, health_url: str, updates: dict, harden: dict | 
                                                                *({"Destination": e.split(":")[1]} for e in extra[1::2])]}, others)
     image_id = subprocess.check_output(["docker", "image", "inspect", image, "--format", "{{.Id}}"], text=True).strip()
     run_command(name, inspect, image_id, "", harden, extra)          # a refusal comes here, before a settings file or a stop
+    old_image = json.loads(subprocess.check_output(["docker", "image", "inspect", inspect["Image"]]))[0]
+    start = own_start(inspect, old_image)
     if lost := not_carried(inspect):
         print("not_carried", name, ", ".join(lost))
     env = tempfile.NamedTemporaryFile("w", delete=False, dir="/tmp", prefix="clone-env-", suffix=".env")
     os.chmod(env.name, 0o600)
     env.write("\n".join(env_lines(inspect, updates)) + "\n")
     env.close()
-    cmd, connects = run_command(name, inspect, image_id, env.name, harden, extra)
+    cmd, connects = run_command(name, inspect, image_id, env.name, harden, extra, start)
     prev = name + "-prev"
     subprocess.check_call(["docker", "stop", "-t", "25", name], stdout=subprocess.DEVNULL)
     subprocess.call(["docker", "rm", "-f", prev], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

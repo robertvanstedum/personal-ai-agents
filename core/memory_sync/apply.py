@@ -119,7 +119,7 @@ SEED_TIMEOUT_GRACE_S = 300                      # the seed step's docker timeout
 # under the vault lock, which every index step holds: anything left with these names is an orphan).
 SEED_CONTAINER, INDEX_CONTAINER_PREFIX = "minimoi-vault-seed", "minimoi-vault-index-"
 CONTAINER_REMOVE_TIMEOUT_S = 60
-# Progress that survives an attempt (see the module note). The budget plus one embedding request (160 s) stays well inside the hard limit.
+# Progress that survives an attempt (see the module note). The budget plus one embedding request (120 s) stays well inside the hard limit.
 INDEX_TIMEOUT_S, INDEX_BUDGET_S = 3600, 2700
 PROGRESS_DIR, PROGRESS_NAME = "apply-progress", "vectors.sqlite"
 PROGRESS_ENV, BUDGET_ENV = "MOI_VAULT_SAVED_VECTORS", "MOI_VAULT_INDEX_BUDGET_S"

@@ -60,7 +60,35 @@ def save_message(result: str, item_id, receipt=None, audit=None) -> str:
     return text
 
 
+class ServerTurn:
+    """What the platform established before it sends a waiting message of the owner's with no page open
+    (mc_queue_send.py; specs/in-flight-notes.md, section 17). It stands where a page's request would carry the same
+    facts: who the owner is, the name his kept note was written under, and that the message is on the record. It is
+    not a sign-in: no route accepts it, and a request, where there is one, always wins."""
+
+    def __init__(self, principal, name, record_mode):
+        if not principal or record_mode != "on_record":
+            raise ValueError("a server turn needs its owner, on the record")
+        self.principal, self.name, self.record_mode = principal, name or principal, record_mode
+
+
+def _server_turn():
+    """The ServerTurn this worker is sending, or None: inside any request, and in every other worker."""
+    from flask import has_app_context, has_request_context
+    return g.get("mc_server_turn") if has_app_context() and not has_request_context() else None
+
+
+def _owner_turn_bound() -> bool:
+    """Whether this is the owner's own turn: his request, or his waiting message sent by the server. A platform turn
+    in a worker (mc_wake.py) is neither, and gets no tools."""
+    from flask import has_request_context
+    return has_request_context() or _server_turn() is not None
+
+
 def _principal() -> str:
+    sent = _server_turn()
+    if sent is not None:
+        return sent.principal
     user = cfg()["current_user"]() or {}
     return user.get("username") or "owner"
 
@@ -68,6 +96,9 @@ def _principal() -> str:
 def _author() -> Author:
     """The signed-in owner as a writer. The API never lets a caller write as
     anyone else: Master Craftsman's post-its come through its own tool (B3)."""
+    sent = _server_turn()
+    if sent is not None:
+        return Author(sent.principal, "owner", sent.name)
     user = cfg()["current_user"]() or {}
     username = user.get("username") or "owner"
     return Author(username, "owner", user.get("display_name") or username)
@@ -417,7 +448,7 @@ def _conversation(cid):
     Shop floor thread, as before conversations existed (older clients, the
     old thread); the page always names its conversation."""
     from .conversations import LEGACY_ID, ConversationNotFound, ConversationStoreUnavailable
-    body = request.get_json(silent=True)
+    body = request.get_json(silent=True) if _server_turn() is None else None
     if not cid and isinstance(body, dict) and body.get("chat_scope"):
         return None, json_error("unavailable", "This area conversation is unavailable. Reload to retry.", 503)
     try:
@@ -794,6 +825,55 @@ def _mc_log():
     return logging.getLogger("guild_ui.mc")
 
 
+def _timed_turn(view):
+    """Times one turn from its request's arrival, for one log line (_TurnLaps). Outside the owner guard, so the guard's
+    own time is in it. Timing never changes the answer and never fails a turn."""
+    import functools
+
+    @functools.wraps(view)
+    def timed(*args, **kwargs):
+        try:
+            g.mc_turn_laps = _TurnLaps()
+        except Exception:
+            pass
+        try:
+            return view(*args, **kwargs)
+        finally:
+            laps = _turn_laps()
+            if laps is not None and not laps.handed:      # no stream was started: a refusal, or the platform's own answer
+                _lap("the answer")
+                _say_laps("its answer")
+    return timed
+
+
+def _turn_laps():
+    """This request's _TurnLaps, or None: an operator probe, a worker, or a route that is not timed."""
+    try:
+        from flask import has_app_context
+        return g.get("mc_turn_laps") if has_app_context() else None
+    except Exception:
+        return None
+
+
+def _lap(name):
+    """The step that just ended, by name. Names only, never content."""
+    try:
+        laps = _turn_laps()
+        if laps is not None:
+            laps.mark(name)
+    except Exception:
+        pass
+
+
+def _say_laps(end):
+    try:
+        laps = _turn_laps()
+        if laps is not None:
+            laps.say(end)
+    except Exception:
+        pass
+
+
 def _stream_slot(principal, conv, backend, turn):
     # Only a host-issued typed claim for the canonical chat stream can share.
     # An opaque turn identity prevents an old worker releasing a newer claim.
@@ -868,9 +948,8 @@ def _tool_binder(services, ledger_turn, conv, principal, note_id, outside=None):
     from flask import has_app_context
     # g lives in the app context: a worker's voiced turn (mc_wake.py) has no request, and must not get tools either.
     if has_app_context() and getattr(g, "mc_platform_outcome", None) is not None:
-        from flask import has_request_context
         claim = getattr(ledger_turn, "claim", None)
-        if (not has_request_context() or not claim or getattr(g, "mc_card_reads", None) !=
+        if (not _owner_turn_bound() or not claim or getattr(g, "mc_card_reads", None) !=
                 (claim.ledger_id, claim.generation)):
             return NO_BINDING
     return binder(services, ledger_turn, environ=environ, principal=principal, conversation_id=conv["id"],
@@ -1037,6 +1116,11 @@ def _send_card_reply(found, svc, text):
     if (page != "voice" and len(drafts) == len(recipients)
             and agent_ask.owner_ask_proposal(text, {"to": recipients}, ())[0] is not None):
         return None
+    from .send_cards import completed
+    drafts, missing = completed(drafts, earlier, text)
+    if missing:                                    # a card never stands for content it does not show (issue 756)
+        result = {"reply": missing, "operation": {"type": "send_card", "state": "refused"}}
+        return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
     issued = store.issue(conv["id"], drafts)
     from core.mc_tools import card_reads
     offers = ""
@@ -1056,10 +1140,13 @@ def _platform_command(found):
         if tools and name == "_owner_guest_command":
             continue
         result = globals()[name](found)
+        _lap(name.replace("_owner_", "").replace("_", " "))       # "send card command": each one is its own step
         if result is not None:
             return _recognised(name, found, result)
     from .jobs_api import job_command
-    return _recognised("job_command", found, job_command(found))   # "run this as a job" / "stop": the server decides, no model is asked
+    result = job_command(found)
+    _lap("job command")
+    return _recognised("job_command", found, result)   # "run this as a job" / "stop": the server decides, no model is asked
 
 
 # The owner's platform commands, in the order they are tried. Each has a recogniser of the same name in
@@ -1237,10 +1324,12 @@ def _fresh_kept_owner_conversation(conv, principal, note_id=None):
     Never invent a mode from stored content or a model-provided assertion.
     """
     scope = getattr(g, 'mc_kept_owner_scope', None)
+    sent = _server_turn()
     if (not isinstance(scope, tuple) or len(scope) != 3
             or scope[:2] != (principal, conv['id'])
             or (note_id is not None and scope[2] != note_id)
-            or request.headers.get('X-Record-Mode') != 'on_record'):
+            # Read last: a platform turn in a worker has no request, and is refused above by its missing scope.
+            or (sent.record_mode if sent is not None else request.headers.get('X-Record-Mode')) != 'on_record'):
         return None
     try:
         fresh = _conversations().get(conv['id'], principal)
@@ -1526,12 +1615,11 @@ def _voiced_turn(found, turn, outcome):
     """MC answers in its own voice with the verified outcome as trusted context; buffered, so nothing about an
     effect is streamed before it is complete. If MC does not answer, the platform's note reports the outcome."""
     services, principal, conv, floor, note, note_id, request_id, attachment_ids = found
-    from flask import has_request_context
     from core.mc_tools import card_reads
     g.mc_platform_outcome = outcome
     g.mc_card_reads = None
     try:
-        if has_request_context() and not attachment_ids:
+        if _owner_turn_bound() and not attachment_ids:
             g.mc_card_reads = card_reads.restrict(turn, note, outcome)
         answer, status = run_mc_turn(services, conversations=_conversations(), floor=floor, conv=conv,
                                      principal=principal, note=note, note_id=note_id, request_id=request_id,
@@ -1653,12 +1741,13 @@ def _owner_tool_proposal_command(found):
     """The owner's yes / no for what MC proposed through its tools (core/mc_tools/proposals.py): data-repair tickets,
     delegated research, Meu Português invites. Only while such a proposal waits in this conversation; otherwise the
     model answers. Model output never reaches here: only the owner's own kept note does."""
+    from flask import has_request_context
     from . import feature_environ
     from .mc_tools_wiring import proposal_reader, proposals, runner_away_reader, settings
     environ = feature_environ()
-    cfg = settings(environ)
+    tools = settings(environ)
     services, principal, conv, floor, note, note_id, request_id, attachment_ids = found
-    if cfg is None or principal != cfg["principal"] or attachment_ids or getattr(g, "topic_context", None):
+    if tools is None or principal != tools["principal"] or attachment_ids or getattr(g, "topic_context", None):
         return None
     from core.mc_tools.proposals import parse, spoken_named, unclear_reply
     voice = _voice_named_only()
@@ -1671,7 +1760,8 @@ def _owner_tool_proposal_command(found):
                         start_build=lambda p: _start_proposed_research(found, p, scope="build"),
                         lookup_job=lambda p: _lookup_proposed_job(found, p),
                         job_blocked=_proposed_job_blocked,
-                        runner_away=runner_away_reader(current_app._get_current_object(), request.blueprint),
+                        runner_away=runner_away_reader(current_app._get_current_object(), request.blueprint
+                                                       if has_request_context() else cfg()["blueprint_name"]),
                         delivery=current_app.extensions.get("mc_invite_delivery"), lessons=_lesson_ledger(principal),
                         read_shown=proposal_reader(services, principal))
     try:
@@ -1968,6 +2058,7 @@ def _repeated_answer(services, existing) -> dict:
             "mc_state": shown["state"], "mc_header": shown["header"], "message": MC_WORDS["already"]}
 
 
+@_timed_turn
 @owner_api
 def mc_turn_stream():
     """The streamed Master Craftsman turn (streaming spec v0.2 §3, v0.3):
@@ -1980,12 +2071,17 @@ def mc_turn_stream():
     if refusal is not None:
         return refusal
     if _queue_requested():
+        laps = _turn_laps()
+        if laps is not None:
+            laps.drop()                      # only put in line here: its turn is timed when it is sent
         return _queue_turn(found)
+    _lap("the kept note")
     from .mc.ledger_gate import Refusal
     try:
         turn = _ledger_turn(found)           # None when the turn ledger is off: everything below is unchanged
     except Refusal as refused:
         return jsonify(refused.body), refused.status
+    _lap("turn claim")
     return _stream_turn(found, turn)
 
 
@@ -2071,14 +2167,19 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     except FloorStoreUnavailable as exc:
         return "refused", {"error": "unavailable", "message": MC_WORDS["notes_down"],
                            "reason": "not_configured" if isinstance(exc, FloorStoreNotConfigured) else "unavailable"}, 503
+    _lap("earlier reply")
     if existing is not None:
         return "refused", _repeated_answer(services, existing), 200
     shown = floor_state.mc_view(services, notes_ok=True)
+    _lap("MC readiness")                             # asks the runtime when the last answer is over a minute old
     if not shown["turns"]:
         return "refused", {"error": "mc_unavailable", "mc_state": shown["state"], "reason": shown["reason"],
                            "message": f"{shown['header']}. Your note is kept; nothing was sent to Master Craftsman."}, 503
     from .turn_files import FilesRefused
     turn_id = uuid.uuid4().hex
+    laps = _turn_laps()
+    if laps is not None:
+        laps.turn_id = turn_id
     try:
         files = _turn_files(conversations, conv, principal, attachment_ids)           # validates the WHOLE selection; copies nothing
     except FilesRefused as exc:
@@ -2087,21 +2188,27 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     sent_text = _owner_words(note["text"])      # the owner's own words, as he wrote them (#406); a file-only note has none (#335)
     if note["text"] == ATTACHMENT_ONLY and files is None:
         return "refused", {"error": "invalid", "message": "This message has no text and no file. Nothing was sent."}, 422
+    _lap("files")
     _hear_marks(conv, principal, note, note_id)
+    _lap("career mark")
     agent_state = _agent_state(conv)
+    _lap("what happened since")
     route, route_refusal = _route_snapshot(services, conv, sent_text,  # unaugmented owner words only
                                            attached=_turn_attached(files, ctx), principal=principal)
+    _lap("model route")
     if route_refusal is None:
         carried, route_refusal = _carried_history(services, conv, principal, route, note)
     if route_refusal is not None:
         return "refused", {"error": route_refusal.code, "message": route_refusal.message}, 409
 
+    _lap("carried history")
     outside = set()                                  # what in this turn's text others wrote; filled as it is built
     tools_binding = _tool_binder(services, ledger_turn, conv, principal, note_id, outside)
 
     from .pending_notices import Plan as PendingNotices
     notice_plan = PendingNotices(conversations, conv, principal, floor, reply_key)
     route_notice = _route_notice(conversations, conv, principal, floor, reply_key, route, notice_plan=notice_plan)
+    _lap("tools and notices")
 
     def request_for(built):
         notice_plan.reset()
@@ -2118,8 +2225,11 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
             413 if exc.failure_class == "request_too_large" else 503
 
     cancel = threading.Event()
+    started = time.monotonic()
     try:
-        getattr(services.mc.stream_turn(request_for(files), cancel), "close", lambda: None)()      # the pre-dispatch checks only (the generator has not started)
+        asked = request_for(files)
+        _lap("context")
+        getattr(services.mc.stream_turn(asked, cancel), "close", lambda: None)()      # the pre-dispatch checks only (the generator has not started)
     except StreamRefused as exc:
         return refused_turn(exc)
     slot = _stream_slot(principal, conv, services.mc, ledger_turn)
@@ -2134,7 +2244,9 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     try:
         files = _turn_files(conversations, conv, principal, attachment_ids, turn_id)
         staged_copy = files.staged if files is not None else None
-        events = services.mc.stream_turn(request_for(files), cancel)
+        if files is not None:                     # the staged copies' own names are in the text; without files it is the same text
+            asked = request_for(files)
+        events = services.mc.stream_turn(asked, cancel)
     except FilesRefused as exc:
         _mc_release(slot)
         DISPATCHED.forget(request_id)
@@ -2151,6 +2263,8 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         _mc_release(slot)
         DISPATCHED.forget(request_id)
         raise
+    _mc_log().info("mc turn %s prepared in %.1f s", turn_id, time.monotonic() - started)
+    _lap("checks and file copies")
     events = notice_plan.events(events)
     events = _with_route_receipt(events, route, turn_id, _route_recorder(conversations, conv, principal), note.get("id"))
     if observe is not None:
@@ -2175,7 +2289,12 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         mark()
     mirror_warnings = []
     hook = make_hook(services, conv, principal, note, note_id, attachment_ids, warnings=mirror_warnings)
+
+    def stream_started():                        # in the worker, which has no request: the laps go with it
+        laps.mark("handing over to the stream")
+        laps.say("stream start")
     run = StreamRun(StreamContext(
+        on_start=stream_started if laps is not None else lambda: None,
         turn_id=turn_id, principal=principal, backend=services.mc, events=events, floor=floor, reply_key=reply_key,
         job_hook=hook,
         mirror_warning=next(iter(mirror_warnings), None),
@@ -2196,6 +2315,8 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         on_answered=answered,
         capture=(capturer(turn_id=turn_id, conversation_id=conv.get("id"), note=note, note_id=note_id,
                           user_text=sent_text, backend_kind=getattr(services.mc, "kind", None)) if capture else None)))
+    if laps is not None:
+        laps.handed = True
     return "stream", run, browser_events(run, render=render_markdown.__wrapped__)
 
 
@@ -2426,6 +2547,7 @@ def _held_followers(services, principal, ledger_id, offered):
         return []
 
 
+@_timed_turn
 @owner_api
 def mc_turn_queue_dispatch(ledger_id):
     """Send the owner's next waiting turn. Only the head of the queue, only when nothing is running
@@ -2434,8 +2556,6 @@ def mc_turn_queue_dispatch(ledger_id):
     files or topic items), it is recorded failed, which pauses: nothing later is sent until
     Continue. If it cannot be sent right now (MC or a store unavailable), it stays first in line.
     The same rule holds for every refusal before dispatch further on (ledger_gate.transient)."""
-    from . import feature_environ
-    from .mc import ledger_gate
     if request.content_length is not None and request.content_length > MAX_BODY:
         return _too_large()
     refusal = check_write(cfg()["base_url"])
@@ -2451,12 +2571,27 @@ def mc_turn_queue_dispatch(ledger_id):
             or not isinstance(offered, list) or len(offered) > 4 or any(type(i) is not int or i <= 0 for i in offered)):
         return json_error("invalid", "Dispatch takes {stream: true|false} and up to four held lines to answer "
                                      "with it. Nothing was sent.", 422)
-    principal = _principal()
+    _lap("request checks")
+    return _send_waiting(services, _principal(), ledger_id, offered, stream=body.get("stream", False))
+
+
+def _send_waiting(services, principal, ledger_id, offered, *, stream):
+    """Claim this waiting message and send it: the one way it is sent, for the page's request and for the server
+    (send_waiting_for_owner). The caller has established who the owner is and that he is on the record. The ledger's
+    atomic claim decides alone whether it goes; a refusal before that changes nothing."""
+    from . import feature_environ
+    from .mc import ledger_gate
+    together = _held_followers(services, principal, ledger_id, offered)
+    _lap("held lines")
     try:
         turn = ledger_gate.claim_queued(services, feature_environ(), principal=principal, ledger_id=ledger_id,
-                                        together=_held_followers(services, principal, ledger_id, offered))
+                                        together=together)
     except ledger_gate.Refusal as refused:
         return jsonify(refused.body), refused.status
+    _lap("turn claim")
+    laps = _turn_laps()
+    if laps is not None:
+        laps.waited_since(turn.entry.get("queued_at"))
     try:
         refusal, found = _queued_found(services, principal, turn.entry)
     except BaseException:
@@ -2465,7 +2600,41 @@ def mc_turn_queue_dispatch(ledger_id):
     if refusal is not None:
         turn.finish_not_sent(_json_body(refusal))   # transient: stays first in line; otherwise failed, which pauses
         return refusal
-    return _stream_turn(found, turn) if body.get("stream") else _answer_turn(found, turn)
+    _lap("the kept note")
+    return _stream_turn(found, turn) if stream else _answer_turn(found, turn)
+
+
+def server_send_needs_page(principal) -> bool:
+    """Whether a reply here may act through a line only a page's request can carry out (jobs_api.JobHook: a meeting,
+    or evidence beside an ASK). True when that cannot be told: the server then leaves the message to the page."""
+    try:
+        from .agent_ask import service
+        from .jobs_api import manager
+        return not _tools_own_actions(principal) and (manager() is not None or service() is not None)
+    except Exception:
+        return True
+
+
+def send_waiting_for_owner(services, sent: ServerTurn, ledger_id, offered):
+    """Send the owner's waiting message from a worker, as the turn a page would have started, and stay with it to its
+    end. Needs the mount's worker configuration and an app context; refuses inside a request, where the page's own
+    route belongs. Streams where the page would, so Send now and Stop reach this reply too."""
+    from flask import has_request_context
+    if has_request_context():
+        raise RuntimeError("a request sends through the dispatch route")
+    g.mc_server_turn = sent
+    try:
+        stream = bool(getattr(services, "mc_stream", False) and getattr(services.mc, "supports_streaming", False))
+        response = current_app.make_response(_send_waiting(services, sent.principal, ledger_id, offered, stream=stream))
+        try:
+            if response.is_streamed:
+                for _part in response.response:       # the model is asked only once the stream is read (mc/streaming.py)
+                    pass
+        finally:
+            response.close()
+        return response
+    finally:
+        g.mc_server_turn = None
 
 
 @owner_api
@@ -2691,30 +2860,31 @@ def _turn_attached(files, context) -> bool:
 
 
 def _partner_settings(services=None):
-    """The owner's Voice for MC (core.partner_settings), kept beside the conversations; None where there is no data folder."""
+    """The owner's Voice and default model for MC (core.partner_settings), kept beside the conversations; None where there is no data folder."""
     from core.partner_settings import PartnerSettings, root_for
     store = getattr(services or cfg()["services"], "store", None)
     root = root_for(getattr(store, "folder", None) if store is not None and getattr(store, "path", None) else None)
     return PartnerSettings(root, "mc") if root else None
 
 
-def _owner_voice(services, principal):
-    """The owner's saved Voice for MC, or None (never chosen, or the store cannot be read: the plan-first default)."""
+def _owner_setting(services, principal):
+    """The owner's saved Voice and default model for MC; {} (never chosen, or the store cannot be read) means the standard
+    default."""
     settings = _partner_settings(services)
     if settings is None or not principal:
-        return None
+        return {}
     try:
-        return settings.get(principal)["voice"]
+        return settings.get(principal)
     except OSError:
-        _mc_log().warning("partner settings: MC's voice choice could not be read; the default applies")
-        return None
+        _mc_log().warning("partner settings: MC's voice and model settings could not be read; the standard default applies")
+        return {}
 
 
 def _route_snapshot(services, conv, owner_text="", attached=None, principal=None):
     """(route, refusal). The route is fixed here, at admission, once per turn. (None, None): no routes here. A waiting
     message is admitted when it is sent, so it takes the owner's choice at that moment. ``attached`` unknown
-    (None) keeps a short turn off the light route. The route is the owner's Voice's model (#661: Voice and Model are
-    linked, kept per owner, not per conversation or device)."""
+    (None) keeps a short turn off the light route. The route is the model the owner chose for this conversation, else his
+    own default for MC, else his Voice's model (core.model_routes.picker.owner_conversation; specs/model-selector-2026-12-30.md)."""
     from core.model_routes import RouteRefused, conversation_role, load_catalogue
     from core.model_routes.depth import for_owner_turn
     from core.model_routes.picker import owner_conversation
@@ -2723,7 +2893,8 @@ def _route_snapshot(services, conv, owner_text="", attached=None, principal=None
         return None, None
     try:
         catalogue = load_catalogue()
-        conv = owner_conversation(conv, agent, _owner_voice(services, principal), catalogue)
+        setting = _owner_setting(services, principal)
+        conv = owner_conversation(conv, agent, setting.get("voice"), catalogue, setting.get("model"))
         return for_owner_turn(catalogue, conversation_role(agent), conv, owner_text, attached=attached), None
     except RouteRefused as exc:
         return None, exc
@@ -2782,7 +2953,7 @@ def _carried_history(services, conv, principal, route, note):
     except Exception as exc:
         _mc_log().warning("model routes: history could not be carried (%s: %s)", type(exc).__name__, str(exc)[:60])
         return "", RouteRefused("route_history_unavailable", "The earlier turns of this conversation could not be carried "
-                                                             "to this model. Nothing was sent. Choose another under Options.")
+                                                             "to this model. Nothing was sent. Choose another in the ••• menu, under Model.")
 
 
 def _with_route_receipt(events, route, turn_id, record, through_note_id=None):
@@ -2805,8 +2976,8 @@ def _with_route_receipt(events, route, turn_id, record, through_note_id=None):
 
 @owner_api
 def conversation_route(cid):
-    """Read only: the route this conversation's next turn takes (the owner's Voice's model, #661) and the last turn's
-    receipt, kept apart. Nothing is chosen here any more: the shared menu's partner-settings is the one choice."""
+    """Read only: the route this conversation's next turn takes and the last turn's receipt, kept apart. Nothing is chosen
+    here: the shared menu's partner-settings is the one place a Voice or a model is chosen."""
     from core.model_routes import load_catalogue, view
     from core.model_routes.picker import owner_conversation
     from .conversations import ConversationNotFound, ConversationStoreUnavailable
@@ -2821,47 +2992,164 @@ def conversation_route(cid):
         return json_error("unavailable", CONV_WORDS["unavailable"], 503)
     try:
         catalogue = load_catalogue()
-        effective = owner_conversation(conv, agent, _owner_voice(cfg()["services"], _principal()), catalogue)
+        setting = _owner_setting(cfg()["services"], _principal())
+        effective = owner_conversation(conv, agent, setting.get("voice"), catalogue, setting.get("model"))
         return jsonify({**view(catalogue, agent, effective), "observed_at": now_iso()})
     except (OSError, ValueError):
         _mc_log().exception("model routes: the catalogue could not be read")
         return json_error("unavailable", "The model routes could not be read.", 503)
 
 
-def _menu_last_turn(agent, cid):
-    """The conversation's own last turn receipt, for the Last-answer line; None when unnamed or unreadable."""
+def _menu_selection(agent, cid):
+    """The conversation's stored route selection (choice, revision, last turn receipt); None when unnamed or unreadable, so
+    the menu then shows the default model and offers no choice."""
     if not cid:
         return None
     from core.model_routes import selection_of
     from .conversations import ConversationNotFound, ConversationStoreUnavailable
     try:
-        return selection_of(_conversations().get(cid, _principal()), agent).get("last_turn")
+        return selection_of(_conversations().get(cid, _principal()), agent)
     except (ConversationNotFound, ConversationStoreUnavailable):
         return None
 
 
 @owner_api
 def partner_settings_view():
-    """The shared ⋯ menu's Voice, Model and Last-answer line for MC (core.model_routes.menu): the owner's choice, kept by
-    MiniMoi for every device and every new conversation. ``?conversation=`` names whose last answer to describe."""
-    from core.model_routes.menu import catalogue_or_none, menu_view
+    """The shared ⋯ menu for MC (core.model_routes.menu): the owner's Voice, kept for every device and conversation, his
+    default model for MC, and the model of the conversation ``?conversation=`` names, with its last answer."""
+    from core.model_routes.menu import catalogue_or_none
     settings = _partner_settings()
     if settings is None:
         return json_error("unavailable", "Settings are not available here.", 503)
     try:
         catalogue = catalogue_or_none()
-        agent = _route_agent() or "mc"
-        return jsonify({**menu_view(catalogue, agent, settings.get(_principal()),
-                                    _menu_last_turn(agent, request.args.get("conversation"))), "observed_at": now_iso()})
+        return jsonify({**_menu(catalogue, settings.get(_principal()), request.args.get("conversation")),
+                        "observed_at": now_iso()})
     except (OSError, ValueError):
         _mc_log().exception("partner settings: could not be read")
         return json_error("unavailable", "Settings could not be read.", 503)
 
 
+def _menu(catalogue, setting, cid):
+    from core.model_routes.menu import menu_view
+    agent = _route_agent()                    # None: this backend's turns take no route, so no choice may be offered
+    selection = _menu_selection(agent or "mc", cid)
+    return menu_view(catalogue, agent or "mc", setting, (selection or {}).get("last_turn"),
+                     selection=selection if agent else None, **_menu_voices(setting))
+
+
+def _menu_voices(setting):
+    """What the menu's named voices need: MC's pinned card, and how calls run on this host. {} (no such rows) when the card
+    cannot be read; calls then refuse too. The walk speaks on OpenAI whatever the Voice, so it shows OpenAI's names."""
+    from core.realtime_voice.partner_voices import NOT_USED, WALK
+    from core.realtime_voice.voice_card import load_pinned
+    from .mc_voice_direct import CARD_ROOT, voice_path
+    try:
+        card = load_pinned(CARD_ROOT)
+    except (OSError, ValueError):
+        return {}
+    last_call = _partner_settings().last_call(_principal())
+    if voice_path(os.environ) == "realtime":
+        return {"card": card, "call_provider": "openai", "calls": WALK if setting.get("voice") == "xai" else "", "last_call": last_call}
+    return {"card": card, "calls": "" if cfg().get("mc_direct_voice") else NOT_USED, "last_call": last_call}
+
+
+def _voice_name_choose(settings, body):
+    """The owner's named voice for one provider, his delivery, or both, for MC's next call (core.model_routes.menu.
+    choose_voice_name). Changes no model, no conversation, not the Voice and not the other partner."""
+    from core.model_routes.menu import catalogue_or_none, choose_voice_name
+    from core.partner_settings import VoiceChoiceConflict
+    from core.realtime_voice.partner_voices import VoiceChoiceRefused
+    try:
+        try:
+            saved = choose_voice_name(settings, _principal(), "mc", body)
+        except VoiceChoiceRefused as exc:
+            return json_error(exc.code, exc.message, 409)
+        except VoiceChoiceConflict as exc:
+            return json_error("voice_choice_changed", "The voice name or delivery changed on another device. Showing it now.",
+                              409, revision=exc.revision)
+        except ValueError:
+            return json_error("invalid", "Choose a voice name or a delivery from the list, with the revision the page saw.", 422)
+        return jsonify({"result": "voice_choice_saved", **_menu(catalogue_or_none(), saved, body.get("conversation")),
+                        "observed_at": now_iso()})
+    except (OSError, ValueError):
+        _mc_log().exception("partner settings: the voice name or delivery could not be saved")
+        return json_error("unavailable", "The voice name or delivery could not be saved. Nothing changed.", 503)
+
+
+def _model_choose(settings, body):
+    """The owner's model for one conversation, from its next turn. ``model`` is a route id of the active catalogue, or null
+    for the default. Reads nothing else from the browser but the conversation and the revision the page saw; never
+    changes the Voice, another conversation or the other partner."""
+    from core.model_routes import RouteRefused, load_catalogue
+    from core.model_routes.picker import check_choice
+    from .conversations import ConversationNotFound, ConversationStoreUnavailable, RouteRevisionConflict
+    agent, cid, model, revision = _route_agent(), body.get("conversation"), body["model"], body.get("model_revision")
+    if agent is None:
+        return json_error("not_available", "This conversation has no model routes. Nothing changed.", 404)
+    if not isinstance(revision, int) or isinstance(revision, bool):
+        return json_error("invalid", "A model change needs the revision the page saw.", 422)
+    if not isinstance(cid, str) or not cid:
+        return json_error("invalid", "A model is chosen for one conversation. Name it.", 422)
+    if model is not None and not isinstance(model, str):
+        return json_error("invalid", "Choose a model from the list.", 422)
+    try:
+        catalogue = load_catalogue()
+        check_choice(catalogue, agent, model)
+        _conversations().set_route(cid, _principal(), agent, model, revision)
+        return jsonify({"result": "model_selected", **_menu(catalogue, settings.get(_principal()), cid),
+                        "observed_at": now_iso()})
+    except RouteRefused as exc:
+        return json_error(exc.code, exc.message, 409)
+    except RouteRevisionConflict as exc:
+        return json_error("model_changed", "The model changed on another device. Showing it now.", 409,
+                          revision=exc.revision)
+    except ConversationNotFound:
+        return json_error("not_found", CONV_WORDS["not_found"], 404)
+    except (ConversationStoreUnavailable, OSError, ValueError):
+        _mc_log().exception("partner settings: the model could not be saved")
+        return json_error("unavailable", "The model could not be saved. Nothing changed.", 503)
+
+
+def _default_model_choose(settings, body):
+    """The owner's default model for MC, for every conversation without its own choice. ``default_model`` is a route id of
+    the active catalogue, or null for the standard default. Never changes the Voice, a conversation's own choice or the
+    other partner."""
+    from core.model_routes import RouteRefused, load_catalogue
+    from core.model_routes.menu import choose_default
+    from core.partner_settings import DefaultModelConflict
+    agent, model, revision = _route_agent(), body["default_model"], body.get("default_model_revision")
+    if agent is None:
+        return json_error("not_available", "Master Craftsman has no model routes here. Nothing changed.", 404)
+    if "model" in body:
+        return json_error("invalid", "Change one thing at a time: this conversation's model, or the default.", 422)
+    if not isinstance(revision, int) or isinstance(revision, bool):
+        return json_error("invalid", "A default change needs the revision the page saw.", 422)
+    if model is not None and not isinstance(model, str):
+        return json_error("invalid", "Choose a model from the list.", 422)
+    try:
+        catalogue = load_catalogue()
+        saved = choose_default(settings, _principal(), catalogue, agent, model, revision)
+        return jsonify({"result": "default_model_selected", **_menu(catalogue, saved, body.get("conversation")),
+                        "observed_at": now_iso()})
+    except RouteRefused as exc:
+        return json_error(exc.code, exc.message, 409)
+    except DefaultModelConflict as exc:
+        return json_error("default_model_changed", "The default model changed on another device. Showing it now.", 409,
+                          revision=exc.revision)
+    except (OSError, ValueError):
+        _mc_log().exception("partner settings: the default model could not be saved")
+        return json_error("unavailable", "The default model could not be saved. Nothing changed.", 503)
+
+
 @owner_api
 def partner_settings_choose():
-    """Only ``voice`` and the revision the page saw are read. The model follows the voice; nothing else is stored."""
-    from core.model_routes.menu import VoiceUnavailable, catalogue_or_none, choose, menu_view
+    """One choice per request. ``voice`` with ``revision``: the owner's Voice, for every conversation. ``voice_name`` with
+    ``provider``, ``delivery``, or both, with ``voice_revision``: how MC's calls sound (_voice_name_choose). ``model`` with
+    ``model_revision`` and ``conversation``: that conversation's model (_model_choose).
+    ``default_model`` with ``default_model_revision``: the default for every conversation without its own
+    (_default_model_choose). A body naming a voice is a Voice change; its other fields are ignored."""
+    from core.model_routes.menu import VoiceUnavailable, catalogue_or_none, choose, names_voice_choice
     from core.partner_settings import SettingsConflict
     refusal, body = _write_body()
     if refusal is not None:
@@ -2869,6 +3157,12 @@ def partner_settings_choose():
     settings = _partner_settings()
     if settings is None:
         return json_error("unavailable", "Settings are not available here. Nothing changed.", 503)
+    if names_voice_choice(body):
+        return _voice_name_choose(settings, body)
+    if "default_model" in body and "voice" not in body:
+        return _default_model_choose(settings, body)
+    if "model" in body and "voice" not in body:
+        return _model_choose(settings, body)
     revision = body.get("revision")
     if not isinstance(revision, int) or isinstance(revision, bool):
         return json_error("invalid", "A change needs the revision the page saw.", 422)
@@ -2876,8 +3170,8 @@ def partner_settings_choose():
         catalogue = catalogue_or_none()
         agent = _route_agent() or "mc"
         saved = choose(settings, _principal(), catalogue, agent, body.get("voice"), revision)
-        return jsonify({"result": "voice_selected", **menu_view(catalogue, agent, saved,
-                        _menu_last_turn(agent, body.get("conversation"))), "observed_at": now_iso()})
+        return jsonify({"result": "voice_selected", **_menu(catalogue, saved, body.get("conversation")),
+                        "observed_at": now_iso()})
     except VoiceUnavailable as exc:
         return json_error("voice_unavailable", exc.message, 409)
     except SettingsConflict as exc:
@@ -3133,7 +3427,9 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
             except Exception:
                 answer["board_outcome"] = {"state":"unknown"}
         return answer, 200
+    _lap("earlier reply")
     shown = floor_state.mc_view(services, notes_ok=True)
+    _lap("MC readiness")
     if not shown["turns"]:
         return {"error": "mc_unavailable", "message": f"{shown['header']}. Your note is kept; nothing was sent to Master Craftsman.",
                 "mc_state": shown["state"], "reason": shown["reason"]}, 503
@@ -3179,8 +3475,11 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         if note["text"] == ATTACHMENT_ONLY and files is None:
             DISPATCHED.forget(request_id)
             return {"error": "invalid", "message": "This message has no text and no file. Nothing was sent."}, 422
+        _lap("files, model route and history")
         _hear_marks(conv, principal, note, note_id)
+        _lap("career mark")
         agent_state = _agent_state(conv)
+        _lap("what happened since")
         # Opt-in on the non-streaming shared CoS transport only. Authority is
         # this authenticated kept owner turn; Board/model text grants nothing.
         from .mc import board_outcomes
@@ -3201,6 +3500,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                                      current_voice=host_channel is MANAGED_VOICE_CHANNEL,
                                      direct_voice=host_channel is VOICE_MARKER, notice_plan=notice_plan,
                                      outside=outside)
+        _lap("context")
         context_text += send_now.guidance(ledger_turn, floor, principal) + held_lines.guidance(ledger_turn)
         if board_plan is not None:
             context_text += "\n\n" + board_plan.contract()
@@ -3227,6 +3527,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         tools()
         from dataclasses import replace
         req = replace(req, prepare_depth=getattr(tools, "prepare_depth", None))
+        _lap("tools and notices")
+        _say_laps("the model call")                     # before the reply, so its time is never in the line
         from .mc_tools_wiring import NO_BINDING
         if tools is not NO_BINDING and hasattr(services.mc, "stream_turn"):
             # Tools on: stream internally so the run can be bound, then answer buffered as before (spec §7.1 step 1).
@@ -3429,8 +3731,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
 def _stage_for_mc(conv, ids, principal, turn_id):
     """(staged copies, reason a wanted copy failed) for this turn (mc_files). ({}, None) when staging is not configured, nothing needs a copy or no server turn id
     exists, so a turn without it is exactly what it was. A failure never stops the turn: the text path still works, and the report says what was not offered.
-    Master Craftsman's relay reads the host ledger folder (MINIMOI_MC_FILES_HOST_ROOT); the shared Chief of Staff agent reads one private folder under the portal's
-    shared data mount (MINIMOI_MC_COS_FILES_DIR / _AGENT_DIR)."""
+    Master Craftsman's relay reads the host ledger folder (MINIMOI_MC_FILES_HOST_ROOT); in his own container he reads the folder his meetings use
+    (MINIMOI_MC_AGENT_FILES_*); the shared Chief of Staff agent reads one private folder under the portal's shared data mount (MINIMOI_MC_COS_FILES_DIR / _AGENT_DIR)."""
     if not ids or not conv or not turn_id:
         return {}, None
     from . import feature_environ, mc_files
@@ -3449,11 +3751,17 @@ def _stage_for_mc(conv, ids, principal, turn_id):
             return mc_files.stage(os.path.dirname(portal_dir), os.path.dirname(agent_dir), channel="portal-chat", scope=conv["id"], principal=principal, owner=_owner(),
                                   turn_id=turn_id, chosen=chosen, store=_conversations(), media=_media(), folder=mc_files.COS_FOLDER, copy_owner=mc_files.cos_owner(environ)), None
         host = mc_files.host_root(environ)
-        if host is None:
+        agent = None if host is not None else mc_files.agent_dirs(environ)       # the same order as his meetings (mc_rooms_bridge.meeting_files)
+        if host is None and agent is None:
             return {}, None
         chosen = mc_files.picks(conv, ids)
         if not chosen:
             return {}, None
+        if agent is not None:
+            portal_dir, mc_dir, copy_owner = agent
+            return mc_files.stage(os.path.dirname(portal_dir), os.path.dirname(mc_dir), channel="portal-chat", scope=conv["id"], principal=principal, owner=_owner(),
+                                  turn_id=turn_id, chosen=chosen, store=_conversations(), media=_media(), folder=mc_files.AGENT_FOLDER,
+                                  seen_as=os.path.basename(mc_dir), copy_owner=copy_owner), None
         folder = getattr(services.store, "folder", None)
         if not folder:
             return {}, "no copy could be placed just now"
@@ -3504,7 +3812,20 @@ def _with_files(text: str, files) -> str:
 def _agent_state(conv):
     """What the agents have reported on THIS conversation's requests, for the next MC turn (None when there is nothing, or the switch is off)."""
     from .agent_ask import turn_state
+    happening = _what_happened()                     # read while the requests and the tracked work are read
     state = turn_state(conv)
+    _lap("agents' requests")
+    try:
+        happened = happening()
+    except Exception:
+        _mc_log().warning("what happened since MC last read was not added to a message")
+        return state
+    return state if happened is None else _WithHappened(state, happened)
+
+
+def _what_happened():
+    """What the development team did since MC last read, being read from now on; the callable gives the block or None."""
+    from core import side_by_side
     # Central information flow, step 0 (INIT-2026-0038, spec v0.2 section 6): what the development team did since he
     # last read rides with the agents' status and is marked with it. Not in a turn that only voices a platform
     # outcome, and never a reason for a turn to fail.
@@ -3512,15 +3833,15 @@ def _agent_state(conv):
         from flask import has_app_context
         from core import occurrences
         if not occurrences.enabled() or (has_app_context() and getattr(g, "mc_platform_outcome", None) is not None):
-            return state
+            return lambda: None
         from core.mc_notes import mirror
         from core.occurrences.told import turn
         notes = mirror.folder(getattr(getattr(cfg().get("services"), "store", None), "folder", None))
-        happened = turn("mc", notes_root=notes, working_root=os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None)
+        working = os.environ.get("MINIMOI_WORKING_VIEW_ROOT") or None
+        return side_by_side.start(lambda: turn("mc", notes_root=notes, working_root=working))
     except Exception:
         _mc_log().warning("what happened since MC last read was not added to a message")
-        return state
-    return state if happened is None else _WithHappened(state, happened)
+        return lambda: None
 
 
 class _WithHappened:
@@ -3559,6 +3880,78 @@ def _backend_kind():
         return None
 
 
+class _Laps:
+    """How long each step of building a turn's context took, for the log: step names and seconds, never content.
+    Says nothing when the whole took under a second."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock, self._start, self._steps = clock, clock(), []
+        self._last = self._start
+
+    def mark(self, name):
+        now = self._clock()
+        self._steps.append((now - self._last, name))
+        self._last = now
+
+    def say(self):
+        total = self._last - self._start
+        if total >= 1.0:
+            slowest = sorted(self._steps, reverse=True)[:4]
+            _mc_log().info("mc context took %.1f s: %s", total, ", ".join("%s %.1f" % (n, t) for t, n in slowest))
+
+
+class _TurnLaps(_Laps):
+    """One line for a whole turn: from its request's arrival until the stream starts, with the slowest steps, and how long
+    the message had waited in the queue when the request arrived (the page's and the network's share, not the portal's).
+    Step names, seconds and the turn's id. Says nothing when all of it took under a second."""
+
+    def __init__(self, clock=time.monotonic, now=time.time):
+        super().__init__(clock)
+        self._arrived, self._waited, self._said = now(), None, False
+        self.turn_id, self.handed = None, False          # handed: the stream's worker says the line
+
+    def waited_since(self, queued_at):
+        """``queued_at`` is the claimed ledger entry's own; unreadable means the wait is left out."""
+        from datetime import datetime
+        try:
+            self._waited = max(0.0, self._arrived - datetime.fromisoformat(queued_at.replace("Z", "+00:00")).timestamp())
+        except Exception:
+            self._waited = None
+
+    def drop(self):
+        self._said = True
+
+    def say(self, end):
+        if self._said:
+            return
+        self._said = True
+        total = self._last - self._start
+        if total + (self._waited or 0.0) < 1.0:
+            return
+        slowest = [(t, n) for t, n in sorted(self._steps, reverse=True)[:6] if t >= 0.05]
+        _mc_log().info("mc turn%s took %.1f s from request to %s%s: %s", " " + self.turn_id if self.turn_id else "", total, end,
+                       "" if self._waited is None else ", after %.1f s in the queue" % self._waited,
+                       ", ".join("%s %.1f" % (n, t) for t, n in slowest) or "no slow step")
+
+
+class _PageLaps(_Laps):
+    """One line for each opening of MC's page, quick or slow, with its slowest steps. Step names and seconds, never
+    content."""
+
+    def say(self, end=None):
+        slowest = [(t, n) for t, n in sorted(self._steps, reverse=True)[:6] if t >= 0.05]
+        _mc_log().info("mc page opened in %.1f s: %s", self._last - self._start,
+                       ", ".join("%s %.1f" % (n, t) for t, n in slowest) or "no slow step")
+
+
+def _time_page():
+    """From here this request's _lap() marks are the page's steps. Timing never fails a page."""
+    try:
+        g.mc_turn_laps = _PageLaps()
+    except Exception:
+        pass
+
+
 def _with_context(text: str, owner_text: str, conv, principal: str, *, current_voice=False, direct_voice=False, notice_plan=None,
                   outside=None) -> str:
     """Then, as more marked DATA, what a quick question needs in the SAME turn (#298): the GitHub items the owner's words point at, and the true state of this
@@ -3572,8 +3965,17 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     asks_status = context_trim.asks_status(owner_text)
     voiced = current_voice or direct_voice
     extra = [] if rules_in_persona and not voiced else [input_context(current_voice=current_voice, direct_voice=direct_voice)]
+    # What runs where and what is open (core/current_state): the owner's turns with MC, unless switched off. Its counts
+    # come from the waiting view built further down, so it is written last and put first.
+    try:
+        from . import current_state
+        state_on = current_state.attached(principal, _trim_env(), _backend_kind())
+    except Exception:
+        state_on = False
+    waiting_seen = {}
+    laps = _Laps()
     from . import release_context
-    release = release_context.brief(owner_text) if trim else release_context.block(owner_text)
+    release = release_context.block(owner_text) if not trim else "" if state_on else release_context.brief(owner_text)
     if release:
         extra.append(release)
     from core.mc_tools import card_reads, staging_receipt
@@ -3619,6 +4021,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             extra.append(register_context)
     except Exception:
         pass
+    laps.mark("release, handoffs and registers")
     # Off by default; imported only when switched on, and never able to fail the turn.
     try:
         if conv and not trim and feature_environ().get('MINIMOI_MC_GITHUB_AWARENESS') == '1':   # trimmed: minimoi_github_get
@@ -3629,6 +4032,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                 extra.append(awareness)
     except Exception:
         pass
+    laps.mark("GitHub awareness")
     # Job health on every host that reports (FF-19, #537): the owner's turn only, never able to fail it.
     try:
         from . import jobs_health
@@ -3638,6 +4042,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             extra.append(job_health)
     except Exception:
         pass
+    laps.mark("job health")
     # The morning record (INIT-2026-0029 block 7): gathered by plain code, attached when he asks how things are.
     try:
         from . import morning_brief
@@ -3649,6 +4054,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                 outside.add("morning record")
     except Exception:
         pass
+    laps.mark("morning record")
     try:
         from . import supervision
         waiting = supervision.context_block(principal, environ=feature_environ(), notice_plan=notice_plan, owner_text=owner_text,
@@ -3657,6 +4063,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             extra.append(waiting)
     except Exception:
         pass
+    laps.mark("supervision")
     # Action-waiting notices (spec v0.2 §3.7): what is waiting on Robert and whether he was told. Off: nothing.
     try:
         from . import action_waiting, feature_environ as _waiting_env, supervision as _supervision
@@ -3669,14 +4076,17 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             extra.append(block)
     except Exception:
         pass
+    laps.mark("action waiting")
     # #788: one view of everything waiting on Robert, from the records (Chief of Staff answers from the same view).
     try:
         from . import owner_waiting
-        waiting_view = owner_waiting.context_block(principal, feature_environ(), prefix=cfg().get("url_prefix", ""))
+        waiting_view = owner_waiting.context_block(principal, feature_environ(), prefix=cfg().get("url_prefix", ""),
+                                                   seen=waiting_seen)
         if waiting_view:
             extra.append(waiting_view)
     except Exception:
         pass
+    laps.mark("waiting on the owner")
     if notice_plan is not None and notice_plan.offers:
         extra.append(notice_plan.instruction())
     from . import feature_environ as _fe
@@ -3723,6 +4133,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                                                origin=cfg().get("base_url", ""), environ=health_env)
         if health:
             extra.append(health)
+    laps.mark("rules, lessons and health")
     # Recent voice evidence is continuity for ordinary follow-up questions too.
     # It remains bounded DATA, never complete native history or write authority.
     from . import mc_voice_transcripts
@@ -3740,6 +4151,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                     extra.append(block)
         except Exception:
             extra.append('[Retained voice notes unavailable; no complete conversation history verified.]')
+    laps.mark("voice notes")
     if here is not None:
         try:
             from . import said_elsewhere
@@ -3748,18 +4160,21 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                 extra.append(scrub(elsewhere))
         except Exception:
             _mc_log().warning("what was said elsewhere was not added to a message")
+    laps.mark("said elsewhere")
     try:
         block = mc_context.board_block(owner_text, _floor(), scrub=scrub)
         if block:
             extra.append(block)
     except Exception:
         pass
+    laps.mark("board")
     try:
         block = mc_context.github_block(owner_text, scrub=scrub, bodies=not trim)
         if block:
             extra.append(block)
     except Exception:
         pass
+    laps.mark("GitHub items")
     try:
         mgr = cfg().get("jobs")
         if mgr is not None and conv:
@@ -3776,6 +4191,14 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
                 extra.append(block)
     except Exception:
         pass
+    laps.mark("jobs and proposals")
+    if state_on:
+        try:
+            extra.insert(0, current_state.block(feature_environ(), owner_text=owner_text, seen=waiting_seen))
+        except Exception:
+            _mc_log().warning("the current state was not added to a message", exc_info=True)
+    laps.mark("current state")
+    laps.say()
     return "\n\n".join([text, *extra]) if extra else text
 
 

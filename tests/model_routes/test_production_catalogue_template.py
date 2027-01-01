@@ -1,7 +1,7 @@
 """The production route catalogue template is a file to review, not a catalogue that is installed.
 
 MC and CoS default to Grok 4.7 (api-xai-strong) on the capped API key, each Grok tier falling over to Claude's at its
-level (#466). The OpenAI plan routes stay available to choose under Options, each with its own API failover. No failover
+level (#466). The OpenAI plan routes stay available to choose under Model, each with its own API failover. No failover
 ever lands on Grok.
 """
 import json

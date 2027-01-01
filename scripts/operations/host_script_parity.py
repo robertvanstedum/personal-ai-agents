@@ -8,7 +8,8 @@ listed entry, the sha256 it must have at this commit. On the host, as root:
   * ``install --from <extracted bundle>`` puts each shipped file in place by rename (an existing file keeps its owner
     and mode; a new one gets the listed mode, root-owned) and saves the manifest beside this tool.
   * ``check`` compares every listed host file with the manifest. A mismatch or a missing file exits 1, and with
-    ``--notify`` sends one Telegram line (an alert means action is needed).
+    ``--notify`` sends one Telegram line (an alert means action is needed). It also reads the units in ``UNITS``: one that
+    runs a copy other than the shipped script counts as a mismatch (issue 1061: a stale operator's copy went unseen).
   * ``install-cron`` adds the daily check to root's crontab once (marker ``# minimoi-host-script-parity``), and installs
     the scheduled-jobs watchdog and daily health check (/etc/cron.d/minimoi-jobs-health, FF-19 #537) when the deploy has
     shipped their tools, so every deploy keeps them in place; and MC's read-only planning copy every 5 minutes
@@ -51,6 +52,11 @@ VAULT_MC_INDEX = "/opt/minimoi/scripts/vault_mc_index.sh"
 VAULT_MC_INDEX_EXITS = {0: "installed", 3: "not_set_up", 4: "refused"}
 MC_REPO_REFRESH = "/opt/minimoi/scripts/mc_repo_refresh.sh"
 MC_REPO_REFRESH_EXITS = {0: "installed", 3: "not_set_up"}
+
+
+# systemd units an operator installs once, and the shipped script each must run. A host without the unit is fine.
+UNITS = {"/etc/systemd/system/minimoi-team-repository-health.service":
+         "/opt/minimoi/jobs-tools/scripts/jobs/planning_health.py"}
 
 
 def sha256_file(path: Path) -> str:
@@ -148,7 +154,19 @@ def install(src: Path, manifest_out: Path, part: int | None = None) -> dict:
     return {"installed": installed, "commit": manifest["commit"]}
 
 
-def check(manifest_path: Path) -> dict:
+def unit_runs(unit: Path, script: str) -> bool:
+    """True when the unit's effective ExecStart (its drop-ins read last, as systemd does) runs ``script``."""
+    texts = [unit.read_text(errors="replace")]
+    texts += [p.read_text(errors="replace") for p in sorted(Path(f"{unit}.d").glob("*.conf"))]
+    commands = []
+    for line in "\n".join(texts).splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and key.strip() == "ExecStart":
+            commands = commands + [value.split()] if value.strip() else []        # an empty one clears the earlier ones
+    return bool(commands) and all(script in words for words in commands)
+
+
+def check(manifest_path: Path, units: dict | None = None) -> dict:
     manifest = json.loads(manifest_path.read_text())
     mismatched, missing = [], []
     for host, f in sorted(manifest["files"].items()):
@@ -157,6 +175,9 @@ def check(manifest_path: Path) -> dict:
             missing.append(host)
         elif sha256_file(p) != f["sha256"]:
             mismatched.append(host)
+    for unit, script in (UNITS if units is None else units).items():
+        if Path(unit).is_file() and not unit_runs(Path(unit), script):
+            mismatched.append(unit)
     return {"ok": not (mismatched or missing), "commit": manifest.get("commit"), "checked": len(manifest["files"]),
             "mismatched": mismatched, "missing": missing}
 

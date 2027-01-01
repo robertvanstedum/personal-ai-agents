@@ -99,6 +99,9 @@
       },
       "cos-bound": {
         "enabled": true,
+        "hooks": {
+          "allowConversationAccess": true
+        },
         "config": {
           "enabled": true,
           "endpoint": "http://cos-scheduler:8771/internal/cos/v1",
@@ -214,6 +217,7 @@
             "cos_github_issues",
             "cos_tutor",
             "cos_curator",
+            "cos_business_mail",
             "cos_shared_lookup",
             "cos_output",
             "skill_workshop"

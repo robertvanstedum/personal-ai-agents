@@ -31,7 +31,7 @@ test('expiry and capacity preserve identities and pending calls',()=>{
 });
 test('canonical JSON tolerates reordered keys but rejects mutations, invalid and oversized values',()=>{
  const f=setup(),a={z:[2,{b:true,a:null}],a:1};f.stage(a);assert.deepEqual(f.sealer.open({a:1,z:[2,{a:null,b:true}]},ctx),{run:RUN,args:a});
- for(const bad of [null,[],{a:undefined},{a:NaN},{a:'x'.repeat(65537)}])assert.equal(setup().stage(bad).block,true);
+ for(const bad of [null,[],{a:undefined},{a:NaN},{a:'x'.repeat(128*1024)}])assert.equal(setup().stage(bad).block,true);
  const g=setup(),original={nested:{x:1}};g.stage(original);original.nested.x=2;assert.equal(g.sealer.open(original,ctx),null);
  const h=setup(),mutable={nested:{x:1}},clean=h.stage(mutable).params;mutable.nested.x=2;assert.deepEqual(h.sealer.open(clean,ctx),{run:RUN,args:{nested:{x:1}}});
 });

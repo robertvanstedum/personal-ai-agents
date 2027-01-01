@@ -7,6 +7,7 @@ No network, no model call.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -187,6 +188,126 @@ def test_a_streamed_turn_acks_streams_renders_and_keeps_the_final_text(streaming
     assert len(usage) == 1 and usage[0]["emitter"] == "runtime-stream" and usage[0]["actor"] == "mc"
     assert usage[0]["route"] == "openclaw/mc-agent" and usage[0]["output_tokens"] == 7 and usage[0]["input_tokens"] == 50
     assert usage[0]["cost_usd"] is None and usage[0]["cost_source"] == "none" and usage[0]["status"] == "ok"
+
+
+def test_a_turn_without_files_builds_its_context_once(streaming, monkeypatch, caplog):
+    from minimoi_portal.guild_ui import api
+    built, build = [], api._with_context
+    monkeypatch.setattr(api, "_with_context", lambda *a, **k: built.append(1) or build(*a, **k))
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    note = _keep(client, token, "What is in build?")
+    with caplog.at_level("INFO"):
+        assert _events(_stream(client, token, note["request_id"]))[-1]["status"] == "answered"
+    assert len(built) == 1                         # it was built for the checks, then all over again for the send
+    said = [r.getMessage() for r in caplog.records if " prepared in " in r.getMessage()]
+    assert len(said) == 1 and "What is in build" not in said[0]
+
+
+def test_a_slow_context_names_its_slowest_steps_and_a_quick_one_says_nothing(caplog):
+    from minimoi_portal.guild_ui import api
+    ticks = iter([0.0, 0.2, 6.2, 6.3])
+    laps = api._Laps(clock=lambda: next(ticks))
+    for name in ("board", "supervision", "voice notes"):
+        laps.mark(name)
+    with caplog.at_level("INFO"):
+        laps.say()
+        assert "mc context took 6.3 s: supervision 6.0, board 0.2" in caplog.text
+        caplog.clear()
+        ticks = iter([0.0, 0.4])
+        quick = api._Laps(clock=lambda: next(ticks))
+        quick.mark("board")
+        quick.say()
+    assert not caplog.records
+
+
+def _slow_turn(monkeypatch, name="_agent_state", seconds=1.1):
+    """One real step of the turn takes ``seconds``."""
+    from minimoi_portal.guild_ui import api
+    real = getattr(api, name)
+    monkeypatch.setattr(api, name, lambda *a, **k: (time.sleep(seconds), real(*a, **k))[1])
+
+
+def _took(caplog):
+    return [r.getMessage() for r in caplog.records if " from request to " in r.getMessage()]
+
+
+def test_a_slow_turn_says_once_where_its_time_went_and_never_what_was_written(streaming, monkeypatch, caplog):
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    note = _keep(client, token, "What is in build?")
+    _slow_turn(monkeypatch)
+    with caplog.at_level("INFO"):
+        events = _events(_stream(client, token, note["request_id"]))
+    assert events[-1]["status"] == "answered"
+    [line] = _took(caplog)
+    assert re.fullmatch(r"mc turn [0-9a-f]{32} took 1\.\d s from request to stream start: agents' requests 1\.\d.*", line), line
+    assert events[0]["turn_id"] in line and "in build" not in line and "in the queue" not in line
+
+
+def test_each_platform_command_is_its_own_step(streaming, monkeypatch, caplog):
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    note = _keep(client, token, "What is in build?")
+    _slow_turn(monkeypatch, "_owner_send_card_command")
+    with caplog.at_level("INFO"):
+        _events(_stream(client, token, note["request_id"]))
+    [line] = _took(caplog)
+    assert "stream start: send card command 1." in line
+
+
+def test_a_quick_turn_says_nothing_about_its_time(streaming, caplog):
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    _events(_stream(client, token, _keep(client, token, "hello")["request_id"]))          # imports and caches are warm
+    _wait_idle()
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        assert _events(_stream(client, token, _keep(client, token, "again")["request_id"],
+                               request_id="req-" + "b" * 20))[-1]["status"] == "answered"
+    assert _took(caplog) == []
+
+
+def test_timing_that_breaks_never_breaks_the_turn(streaming, monkeypatch, caplog):
+    from minimoi_portal.guild_ui import api
+
+    def broken(*a, **k):
+        raise RuntimeError("clock")
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    for name in ("mark", "say", "__init__"):
+        with monkeypatch.context() as m:
+            m.setattr(api._TurnLaps, name, broken)
+            done = _events(_stream(client, token, _keep(client, token, "hello " + name)["request_id"],
+                                   request_id="req-timing-" + name.strip("_") + "0" * 10))[-1]
+            assert done["status"] == "answered", name
+            _wait_idle()
+
+
+def test_a_turn_line_gives_the_wait_in_the_queue_apart_from_the_portals_own_time(caplog):
+    from minimoi_portal.guild_ui import api
+
+    def laps(ticks, waited="2026-12-31T08:43:15.800000+00:00"):
+        ticks = iter(ticks)
+        out = api._TurnLaps(clock=lambda: next(ticks), now=lambda: 1798706599.8)      # 08:43:19.8 UTC
+        out.waited_since(waited)
+        return out
+    with caplog.at_level("INFO"):
+        one = laps([0.0, 0.2, 6.2, 6.21])
+        one.turn_id = "t1"
+        for name in ("turn claim", "send card command", "job command"):
+            one.mark(name)
+        one.say("stream start")
+        one.say("stream start")                                          # said once
+        only_waited = laps([0.0, 0.01])
+        only_waited.mark("turn claim")
+        only_waited.say("stream start")
+        unknown = laps([0.0, 0.1], waited=None)
+        unknown.mark("turn claim")
+        unknown.say("stream start")
+    assert _took(caplog) == [
+        "mc turn t1 took 6.2 s from request to stream start, after 4.0 s in the queue: send card command 6.0, turn claim 0.2",
+        "mc turn took 0.0 s from request to stream start, after 4.0 s in the queue: no slow step"]
 
 
 def test_ack_is_sent_before_anything_is_dispatched(streaming):
@@ -1057,6 +1178,19 @@ def test_a_tool_using_turn_shows_its_narration_live_and_keeps_only_the_answer(st
     assert not [e for e in events if e["t"] == "answer"]                            # the line itself never reaches the browser
     done = events[-1]
     assert done["status"] == "answered" and done["reply_note"]["text"] == "Item **12** is in build."
+
+
+def test_the_finished_answer_of_record_is_kept_when_the_stream_broke_with_other_words(streaming):
+    """Issue 1066: the relay marks it ``whole``. Without the mark, text the page did not see is never kept."""
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    for mark, kept in (({"whole": True}, "The finished answer."), ({}, "The finished ans")):
+        note = _keep(client, token, f"What is in build? {len(mark)}")
+        streaming.extra["runtime"].script = [nd({"t": "delta", "text": "The finished ans"}),
+                                             nd({"t": "answer", "text": "The finished answer.", **mark}), nd({"t": "finish", "reason": "stop"})]
+        done = _events(_stream(client, token, note["request_id"], request_id="req-" + str(len(mark)) * 20))[-1]
+        assert done["status"] == "answered" and done["reply_note"]["text"] == kept
+        _wait_idle()
 
 
 def test_a_streamed_reply_that_asks_for_a_yes_with_no_card_is_kept_with_the_platform_line(streaming, monkeypatch):

@@ -136,6 +136,10 @@ class History:
         self._thread_lock = threading.Lock()
         self._needs_recovery = True
         self._interruption_pass_done = False
+        # Called with the owner, outside the lock, when a line of his begins to wait or may go again. It must not block
+        # or raise (queue_send.py sets an event here). None: nobody listens.
+        self.on_waiting: Callable[[object], None] | None = None
+        self._standing: dict[str, tuple] = {}     # waiting_heads: chat -> (its turns file as last read, what it said)
 
     # ---- conversations -----------------------------------------------------------------------------------------
 
@@ -372,6 +376,10 @@ class History:
             if outcome == "done":
                 doc["items"] = [i for i in doc["items"] if i["request_id"] != request_id]
                 doc["done"].append(request_id)
+                # A second sender that found it started while it was still running paused the chat on it as unknown
+                # (command_begin). Now it is known: that pause goes, and only that one.
+                if doc["paused"].get(conversation_id, {}).get("held") and doc["paused"][conversation_id]["lines"] == [request_id]:
+                    del doc["paused"][conversation_id]
             elif item is not None:
                 if outcome == "failed":
                     item.pop("started", None)
@@ -618,9 +626,11 @@ class History:
         return counts
 
     # ---- waiting messages -----------------------------------------------------------------------------------------
-    # Robert may keep typing while CoS works. A message sent then waits here, saved, until his open page sends it
-    # through the ordinary send path (with its own signed owner request) once the current turn is done. Nothing here
-    # ever starts a turn: closing the page leaves the messages waiting, never sends them without him.
+    # The owner may keep typing while CoS works. A message sent then waits here, saved, until it goes through the ordinary
+    # send path once the current turn is done: from his open page, or from the server when no page sends it
+    # (queue_send.py, off unless COS_QUEUE_SEND is on). Nothing here ever starts a turn, and ``begin`` and
+    # ``command_begin`` alone decide who sends a line: they check and take it under this store's lock, which every
+    # thread and process that opens the folder shares.
 
     def queue(self, owner: object, conversation_id: str | None = None) -> list[dict]:
         """The held lines as stored, without the lock (begin's own checks call this under it). ``held`` is the view
@@ -650,14 +660,16 @@ class History:
             return {"items": [i for i in doc["items"] if i["conversation_id"] == conversation_id], "pause": pause}
 
     def queue_add(self, owner: object, *, conversation_id: str, request_id: str, text: str,
-                  attachments: list | None = None, plain: bool = False, first: bool = False) -> tuple[str, list[dict]]:
+                  attachments: list | None = None, plain: bool = False, first: bool = False,
+                  uat: bool = False) -> tuple[str, list[dict]]:
         """("queued" | "replayed", this chat's waiting messages). Refuses with HistoryRefused, writing nothing.
 
         ``plain`` is the caller's ruling, made now, that this line is ordinary conversation with no command of the
         platform's in it. It is final: only lines held as plain are ever answered together with others, and their
         joined words are never read for commands again. ``first`` holds the line ahead of this chat's other held
         lines (a command sent with Send now); it stays behind lines already held first, and one more than
-        QUEUE_MAX may wait so that a full queue never refuses it."""
+        QUEUE_MAX may wait so that a full queue never refuses it. ``uat``: a staging test session held it (the portal's
+        signed claim); it is kept with the line, because that session ends (queue_send.py)."""
         text = str(text or "").strip()
         files = [{"file_id": str(a.get("file_id")), "name": str(a.get("name") or "file")[:200]}
                  for a in (attachments or []) if isinstance(a, dict) and a.get("file_id")][:10]
@@ -695,12 +707,60 @@ class History:
                 raise HistoryRefused("queue_full")
             item = {"request_id": request_id, "conversation_id": conversation_id, "text": text,
                     "attachments": files, "queued_at": _now(), "plain": plain is True}
+            if uat is True:
+                item["uat"] = True                             # absent on every ordinary line
             items.append(item)
             if first:
                 self._move_first(items, item)
             self._write_queue_locked(owner, doc)
             self._pause_locked(owner, doc, conversation_id, turns)
-            return "queued", [i for i in items if i["conversation_id"] == conversation_id]
+            here = [i for i in items if i["conversation_id"] == conversation_id]
+        self._waits(owner)
+        return "queued", here
+
+    def _waits(self, owner: object) -> None:
+        if self.on_waiting is not None:
+            self.on_waiting(owner)
+
+    def waiting_heads(self, owner: object) -> list[dict]:
+        """The first held line of each of this owner's chats: {"item", "rest" (the lines behind it, in order), "can"}.
+
+        ``can`` is "ready" (nothing here stands in its way), "busy" (a turn in the chat has no outcome yet), "paused"
+        (after a failure, until the owner resolves it), "started" (a command somebody began and nobody settled) or
+        "unreadable" (the chat's turns could not be read). A hint only, by the rules ``begin`` applies: it takes
+        nothing, writes nothing and never sets a pause. Raises OSError when the queue itself cannot be read.
+        With nothing held it reads one small file; a chat's turns are read again only when their file changed."""
+        with self._locked():
+            doc = self._queue_doc_locked(owner)
+            chats: dict[str, list] = {}
+            for item in doc["items"]:
+                chats.setdefault(item["conversation_id"], []).append(item)
+            self._standing = {cid: seen for cid, seen in self._standing.items() if cid in chats}
+            heads = []
+            for cid, items in chats.items():
+                try:
+                    busy, last = self._standing_locked(cid)
+                    can = ("paused" if cid in doc["paused"] or self._unresolved(doc, cid, last)
+                           else "started" if items[0].get("started") else "busy" if busy else "ready")
+                except (OSError, ValueError, KeyError, TypeError):
+                    can = "unreadable"
+                heads.append({"item": items[0], "rest": items[1:], "can": can})
+            return heads
+
+    def _standing_locked(self, cid: str) -> tuple[bool, dict | None]:
+        """(a turn in this chat has no outcome yet, its latest turn), from the turns file, read only when it changed."""
+        try:
+            stat = self._turns_path(cid).stat()
+            mark = (stat.st_mtime_ns, stat.st_size)
+        except FileNotFoundError:
+            mark = None
+        seen = self._standing.get(cid)
+        if seen is None or seen[0] != mark:
+            turns = _fold(fsio.read_stream(self._turns_path(cid)))
+            last = max(turns.values(), key=lambda t: t["seq"], default=None)
+            seen = self._standing[cid] = (mark, any(t["status"] == "pending" for t in turns.values()),
+                                          last and {k: last.get(k) for k in ("turn_id", "status", "failure_code")})
+        return seen[1], seen[2]
 
     def queue_first(self, owner: object, request_id: str) -> list[dict] | None:
         """Hold this line ahead of its chat's other held lines. None when it is no longer held."""
@@ -760,13 +820,14 @@ class History:
             self._write_queue_locked(owner, doc)
             return dict(doc["paused"][conversation_id])
 
-    def resume(self, owner: object, conversation_id: str, action: str) -> dict:
+    def resume(self, owner: object, conversation_id: str, action: str, *, uat: bool = False) -> dict:
         """The owner resolves a pause. ``action``:
         - "retry": the failed lines go again, first. Refused ``unknown_outcome`` unless the failure is confirmed:
           a line whose delivery is unknown is never sent again by the platform.
         - "drop": the failed lines are dropped and the rest go. For a failed turn already recorded, the record
           stays as it is.
         - "send_rest": the pause is lifted and the rest go; the failed turn stays recorded as failed.
+        ``uat`` marks lines held again by "retry" as ``queue_add`` does.
         Returns {"result": "resumed" | "not_paused", ...}. Refuses with HistoryRefused, changing nothing."""
         if action not in ("retry", "drop", "send_rest"):
             raise HistoryRefused("invalid_request")
@@ -790,6 +851,8 @@ class History:
                           "attachments": [{"file_id": f, "name": n} for f, n in zip(line.get("file_ids") or [], line["attachments"])],
                           "queued_at": _now(), "plain": len(turn["lines"]) > 1, "first": True, "retry_of": line["request_id"]}
                          for line in (turn or {}).get("lines") or []]
+                for line in again if uat is True else []:
+                    line["uat"] = True
                 if not again or any(len(l.get("file_ids") or []) != len(l["attachments"]) for l in turn["lines"]):
                     raise HistoryRefused("retry_unavailable")
                 at = next((n for n, i in enumerate(doc["items"]) if i["conversation_id"] == conversation_id), len(doc["items"]))
@@ -798,8 +861,9 @@ class History:
                 doc["released"][conversation_id] = pause["turn_id"]
             del doc["paused"][conversation_id]
             self._write_queue_locked(owner, doc)
-            return {"result": "resumed", "action": action,
-                    "items": [i for i in doc["items"] if i["conversation_id"] == conversation_id]}
+            here = [i for i in doc["items"] if i["conversation_id"] == conversation_id]
+        self._waits(owner)
+        return {"result": "resumed", "action": action, "items": here}
 
     def _pause_locked(self, owner: object, doc: dict, cid: str, turns: dict) -> dict | None:
         """This chat's pause, setting it when its latest turn failed with lines still held and the owner has not
@@ -808,13 +872,17 @@ class History:
         if pause is not None:
             return dict(pause)
         last = max(turns.values(), key=lambda t: t["seq"], default=None)
-        if (last is None or last["status"] != "failed" or last.get("failure_code") == "owner_stop"
-                or doc["released"].get(cid) == last["turn_id"]
-                or not any(i["conversation_id"] == cid for i in doc["items"])):
+        if not self._unresolved(doc, cid, last) or not any(i["conversation_id"] == cid for i in doc["items"]):
             return None
         doc["paused"][cid] = _pause_for(last, self._clock())
         self._write_queue_locked(owner, doc)
         return dict(doc["paused"][cid])
+
+    @staticmethod
+    def _unresolved(doc: dict, cid: str, last: dict | None) -> bool:
+        """The chat's latest turn failed, not by his own Stop, and he has not resolved it."""
+        return (last is not None and last["status"] == "failed" and last.get("failure_code") != "owner_stop"
+                and doc["released"].get(cid) != last["turn_id"])
 
     def _pause_behind_locked(self, turn: dict) -> None:
         """A turn has just failed: pause every owner's held lines in its chat. Never raises: the failure is

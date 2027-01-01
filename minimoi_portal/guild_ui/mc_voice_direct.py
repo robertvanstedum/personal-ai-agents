@@ -313,6 +313,7 @@ def _call_just_started(floor) -> bool:
 
 class _MasterCraftsman(DirectVoiceAdapter):
     person = PERSON
+    voice_partner = "mc"
     note_max = NOTE_MAX
     receipts = reveal.RECEIPTS
     store = _FloorStore()
@@ -340,11 +341,15 @@ class _MasterCraftsman(DirectVoiceAdapter):
         voice_calls_of(self.config.get("services")).record(path="direct", provider=provider, device=device, session=sid)
 
     def saved_voice(self, user_id):
-        """The owner's Voice for MC, kept by MiniMoi (#659): the call is minted on it, so its consults (MC turns on the
-        owner's Voice's model, api._route_snapshot) run on the same provider."""
+        """The owner's Voice for MC, kept by MiniMoi (#659): the call is minted on it. Its consults are MC turns of
+        the conversation (api._route_snapshot), on the same provider unless he chose another model for it."""
         from core.model_routes.menu import bound_voice
+        return bound_voice(self.voice_settings(user_id), user_id, "mc")
+
+    def voice_settings(self, user_id):
+        """The one settings store for MC (api._partner_settings), the menu's own."""
         from .api import _partner_settings
-        return bound_voice(_partner_settings(self.config.get("services")), user_id, "mc")
+        return _partner_settings(self.config.get("services"))
 
     def owner(self):
         user = self.config["current_user"]() or {}
@@ -422,15 +427,15 @@ class _MasterCraftsman(DirectVoiceAdapter):
 
     def _status(self):
         """Job health, what production last deployed, and what waits on Robert, each from the builder MC's typed turn
-        uses (jobs_health, release_context, action_waiting), bounded and fail-safe (core.realtime_voice.status_digest)."""
+        uses (jobs_health, current_state, action_waiting), bounded and fail-safe (core.realtime_voice.status_digest)."""
         from core.realtime_voice import status_digest
-        from . import action_waiting, feature_environ, jobs_health, morning_brief, release_context
+        from . import action_waiting, current_state, feature_environ, jobs_health, morning_brief
         who = (self.owner() or ("",))[0]
         env = feature_environ()
         live = status_digest.safe(lambda: status_digest.compose([
             ("Job runner", lambda: _runner_silent_summary(who, env)),     # first: nothing below may cut it off
             ("Jobs", lambda: jobs_health.voice_summary(who, environ=env)),
-            ("Deploys", release_context.summary),
+            ("Deploys", lambda: current_state.deploys_line(env)),
             # #788: with the one waiting view on, it replaces the notices-only line (it holds those notices too).
             ("Waiting on Robert", lambda: _owner_waiting_summary(who, env) or action_waiting.voice_summary(who))]))
         # The morning record (INIT-2026-0029 block 7) goes in whole or not at all: it never pushes a live part out of

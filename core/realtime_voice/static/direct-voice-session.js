@@ -198,6 +198,7 @@ const POST_EVENTS = 20, POST_BYTES = 60000;   // the server takes 20 events and 
 const CLOSE_BYTES = 64 * 1024 - 1024;     // the leaving page's one close envelope (End with its events and report), whole
 const TEXT_BYTES = 16000;
 
+const PROVIDER_STOPPED = 'The voice provider reported a problem.';
 // §3: what the bootstrap's refusal means, in the words the contract gives. `detail` is the body's `error` (a code, or words).
 const START_WORDS = {
   not_allowed: "Voice unavailable: this needs the owner's sign-in.",
@@ -206,6 +207,7 @@ const START_WORDS = {
   invalid: 'Voice unavailable: open a conversation first.',
   not_found: 'Voice unavailable: that conversation is not available.',
   unavailable: 'Voice unavailable here right now.',
+  voice_changed: 'Your voice setting changed in another tab. The menu has been refreshed; start again.',
 };
 // The words that name the person ({name, short}, from direct_voice.person). The host's own "turns are off" refusal is
 // <short>_turns_off (MC: mc_turns_off); without a person there is none.
@@ -449,6 +451,11 @@ export function createCapture({ send, clock = Date.now, onAnswer = () => {}, war
       const text = it && it.completed && typeof it.text === 'string' ? it.text.trim() : '';
       return text || null;
     },
+    // His turns up to the boundary that have words: [{i, completed}].
+    owners() {
+      return items.flatMap((it, i) => (it && it.speaker === 'user' && it.text.trim() && (boundary === null || i <= boundary)
+        ? [{ i, completed: it.completed }] : []));
+    },
     // The owner turn that completed last: {item: its capture id ("t" + its place), text: its words}, both from capture's own
     // record of that item, or null before he has said anything (review F2).
     owner() {
@@ -520,7 +527,7 @@ export function directVoice(d) {
   const every = d.setInterval || ((fn, ms) => setInterval(fn, ms));
   const stopEvery = d.clearInterval || ((t) => clearInterval(t));
   let c = null, sid = null, cid = null, provider = null, capture = null;
-  let connected = false, finalized = false, failed = false, proposing = false, keepalive = false;
+  let connected = false, finalized = false, failed = false, providerStopped = false, proposing = false, keepalive = false;
   // A time question needs no lookup, however long the call has run: each minute the call is given the time, as data.
   const tellClock = () => {
     const now = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'long', hour: 'numeric', minute: '2-digit' }).format(new Date(clock()));
@@ -541,7 +548,11 @@ export function directVoice(d) {
   // marks them "Not acted on: say it again if you still want it". Each with why (Gate 1 n2, n3): overtaken (by his speech),
   // cut_short (the reply ended incomplete or failed, with no speech of his), never_started (no reply came for it) or closed
   // (the voice ended before its reply finished). The first reason the controller gives for an item stands.
+  // unconfirmed: a request still waiting for his yes when the voice ended.
   const notActed = new Map(), consulted = new Set();
+  const answered = new Set(), understood = new Set();   // capture ids whose decision came back, and those the server really heard
+  const savedFor = new Set();                           // capture ids already saved for his approval: nothing was lost
+  let unconfirmed = null;
   const WHY = { superseded: 'overtaken', never_started: 'never_started', closed: 'closed' };
   const done = new Promise((resolve) => { closed = resolve; });     // settles once End is sent and the thread is reloaded
   done.then(() => { settled = true; });
@@ -567,12 +578,21 @@ export function directVoice(d) {
   // ({id: why}).
   function unacted() {
     const out = [], why = {};
+    // The owner, 30 Dec 2026: always report it, even when nothing can be done any more. A request still waiting for his yes:
+    if (unconfirmed && !consulted.has(unconfirmed)) { out.push(unconfirmed); why[unconfirmed] = 'unconfirmed'; }
     for (const [item, reason] of notActed) {
       const at = typeof c?.placeOf === 'function' ? c.placeOf(item) : null;
       const id = Number.isInteger(at) ? `t${at}` : null;
-      // Robert, 7 Nov 2026: plain conversation is never "not acted on"; only a request that did not run (or a reply End cut off).
-      if (reason !== 'closed' && !kinds.has(id)) continue;
-      if (id && !consulted.has(id) && capture?.said(at) && !out.includes(id)) { out.push(id); if (reason) why[id] = reason; }
+      // The owner, 7 Nov 2026: plain conversation is never "not acted on"; only a request that did not run (or a reply End
+      // cut off). 30 Dec 2026: a turn cut off before the app knew what it was is named too, since it may be a request.
+      if (reason !== 'closed' && !kinds.has(id) && understood.has(id)) continue;
+      if (id && !consulted.has(id) && !savedFor.has(id) && capture?.said(at) && !out.includes(id)) { out.push(id); if (reason) why[id] = reason; }
+    }
+    // And words the end cut off: a sentence he had not finished, or one whose decision had not come back.
+    for (const { i, completed } of capture?.owners?.() || []) {
+      const id = `t${i}`;
+      if (out.includes(id) || consulted.has(id) || kinds.has(id) || (completed && (!direct.utterance_url || answered.has(id)))) continue;
+      out.push(id); why[id] = 'closed';
     }
     return { ids: out, why };
   }
@@ -821,6 +841,8 @@ export function directVoice(d) {
     let r = await postJson(at(direct.utterance_url), body, { timeoutMs: UTTERANCE_POST_MS });
     if (r.status === 0 || r.status >= 500) r = await postJson(at(direct.utterance_url), body, { timeoutMs: UTTERANCE_POST_MS });
     const x = r.status === 200 && DECIDED.includes(r.body.decision) ? { ...r.body } : { decision: 'chat', lost: true };
+    answered.add(`t${i}`);
+    if (!x.lost) understood.add(`t${i}`);
     answerCommit(i, x);
     return x;
   }
@@ -1056,6 +1078,7 @@ export function directVoice(d) {
       // Review N2: a new request or the end replacing an action that waited says that action was not done.
       clearWaiting(x.replaced && waiting && waiting.action_id === x.replaced && waiting.kind !== 'end' ? NOT_DONE_SCREEN : null);
       waiting = { action_id: x.action_id, kind: x.kind, item: x.owner_item_id, sha: x.text_sha256, timer: null };
+      if (x.saved) savedFor.add(x.owner_item_id);
       kinds.set(x.owner_item_id, x.kind);
     }
     if (x.kind === 'end') propose(true); else showWaiting();
@@ -1311,6 +1334,7 @@ export function directVoice(d) {
     if (finalized) return ending;
     finalized = true; connected = false;
     become('ended');
+    if (waiting && ['note', 'postit', 'consult'].includes(waiting.kind) && !savedFor.has(waiting.item) && !sent.has(waiting.action_id)) unconfirmed = waiting.item;
     stopTimers(); propose(false); ui.live(false);
     if (keepalive) {
       sendFinal(result?.turns);
@@ -1342,7 +1366,8 @@ export function directVoice(d) {
         if (!(r.status === 200 && r.body.ok) && !failed) endedWords = [END_UNCONFIRMED, true];
         await within(Promise.resolve().then(() => d.reveal?.()), REVEAL_WAIT_MS);
       }
-      const fallback = failed || !id ? null : incomplete ? words.incomplete(missing) : words.ended;
+      const kept = failed || !id ? null : incomplete ? words.incomplete(missing) : words.ended;
+      const fallback = kept && providerStopped ? `${PROVIDER_STOPPED} ${kept}` : kept;
       const [line, error] = endedWords || [fallback, incomplete && fallback !== null];
       ui.ended(line, { error });
     })();
@@ -1393,7 +1418,11 @@ export function directVoice(d) {
     Promise.resolve(postJson(at(direct.client_url), { ...diag, ua }, { timeoutMs: CONTROL_POST_MS })).catch(() => {});
   }
 
-  async function start(chosen) {
+  // ``seen``: the revision of the owner's voice name and delivery the menu on this page shows (the shared menu's
+  // data-voice-revision). The server refuses a start from a page that shows an older choice.
+  async function start(chosen, seen = null) {
+    const revision = /^\d+$/.test(String(seen ?? '')) ? Number(seen) : null;
+    let noticed = '';
     cid = page.conversation?.id || null;
     provider = chosen || direct.default_provider;
     if (!cid) { failed = true; ui.ended(words.noConversation, { error: true }); return false; }
@@ -1438,7 +1467,13 @@ export function directVoice(d) {
         // Whether the page makes every response (the bootstrap's page_responses: OpenAI), as the capabilities say it.
         owned = direct.page_responses && typeof direct.page_responses === 'object' ? direct.page_responses[chosen] === true
           : chosen === 'openai';
-        ui.notice(noticeWords(info?.voice_notices, chosen));
+        noticed = noticeWords(info?.voice_notices, chosen);
+        ui.notice(noticed);
+      },
+      // The voice the server minted this call with, not what the menu shows.
+      onCredential: (info) => {
+        if (finalized || typeof info?.voice !== 'string' || !info.voice) return;
+        ui.notice([`Speaking as ${info.voice.slice(0, 1).toUpperCase()}${info.voice.slice(1)}.`, noticed].filter(Boolean).join(' '));
       },
       onStateChange: (state) => {
         if (state === 'active' && finalized) { c.endSession('user_ended'); return; }
@@ -1452,7 +1487,6 @@ export function directVoice(d) {
           beat = every(() => capture.heartbeat(), Math.max(5, Number(direct.heartbeat_seconds) || 20) * 1000);
           minute = every(tellClock, 60000);
         }
-        if (state === 'reconnecting' && !finalized) c.endSession('disconnect');     // no silent reconnect: end visibly
       },
       onInputState: (phase) => {
         if (phase === 'speech_started') {
@@ -1471,9 +1505,15 @@ export function directVoice(d) {
       },
       onWarning: () => { if (!finalized) ui.say('Voice will stop in about two minutes.', { loud: true }); },
       onStop: () => { endedWords = ['Voice stopped: the session reached its time limit.', false]; },
+      onProviderError: () => { providerStopped = true; },      // the controller ends the call next; the ended line says why
       onFatalError: (info) => {
         if (finalized) return;                     // a start already ended (Gate 2 Q S3): its late failure says nothing
         failed = true;
+        // A stale page: the saved Voice, its name or its delivery is another than this menu shows. The shared menu (partner-menu.js, MC's and
+        // Chief of Staff's) hears this and reads the saved choice again, so the next start uses it.
+        if (info?.reason === 'bootstrap_rejected' && info.detail === 'voice_changed' && typeof document !== 'undefined') {
+          document.dispatchEvent?.(new CustomEvent('partner:settings-stale'));
+        }
         ui.say(startRefusal(info, direct.person, direct.words), { loud: true, error: true });
         if (info?.reason === 'bootstrap_rejected' || info?.reason === 'bootstrap_network_error') finalize({ turns: [] });
       },
@@ -1492,7 +1532,8 @@ export function directVoice(d) {
       },
       onFinalize: (result) => finalize(result),
     });
-    await c.startSession({ provider, persona: direct.persona, scene: '', conversation_id: cid });
+    await c.startSession({ provider, persona: direct.persona, scene: '', conversation_id: cid,
+      ...(revision === null ? {} : { voice_revision: revision }) });
     return true;
   }
 

@@ -50,6 +50,15 @@ def test_a_domain_release_names_only_its_services():
     assert "2 of 9 services restart: german, system-bot" in me.render(reading(effect))
 
 
+def test_a_release_that_leaves_the_release_notes_as_they_were_says_so():
+    """Issue 1019: the partners said version 1.2 was in production long after 1.3, because nothing asked for the notes."""
+    line = "**Release notes not changed**"
+    assert line in me.render(reading(me.merge_effect(["minimoi_portal/app.py"])))
+    assert line not in me.render(reading(me.merge_effect(["minimoi_portal/app.py", me.RELEASE_NOTES])))
+    assert line not in me.render(reading(me.merge_effect(["README.md"])))
+    assert (ROOT / me.RELEASE_NOTES).is_file()
+
+
 def test_host_tools_and_guildhall_releases_restart_no_main_service():
     host = me.merge_effect(["scripts/jobs/watchdog.py"])
     assert (host["release_class"], host["services"]) == ("host", [])

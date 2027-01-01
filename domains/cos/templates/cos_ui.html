@@ -774,7 +774,8 @@ async function deliver(text, files, requestId, rest = [], held = false) {
 // so a reload or another device shows it, and it shows in the thread at once as his message. The running reply is not
 // stopped. When it ends, this page sends the held lines through the ordinary send path with its own signed request:
 // plain lines together as one turn, a line the platform acts on (a note, a reminder, a command) alone.
-// Nothing sends while no page is open: the lines simply wait. A line is never an approval.
+// With no page open the server sends them when COS_QUEUE_SEND is on (domains/cos/queue_send.py); otherwise they wait.
+// This page goes first: the server waits 8 seconds for it. A line is never an approval.
 const queueBox = document.getElementById('cos-queue');
 let queued = [];
 let queueRevision = 0;
@@ -1104,6 +1105,23 @@ async function drainQueue() {
     }
   }
 }
+// A line shown here may have been sent elsewhere: by the server while this page was in the background, or by another page.
+// A command leaves no turn behind, so nothing else would tell. Only reads, and repaints only when something changed.
+async function refreshHeld() {
+  const cid = window.cosHistory?.conversationId;
+  if (!queued.length || draining || queueUnavailable || window.cosTurnRunning || !window.cosHistory?.ready) return;
+  const revision = queueRevision;
+  try {
+    const response = await fetch('/ui/queue?conversation_id=' + encodeURIComponent(cid), { cache: 'no-store' });
+    const d = await response.json();
+    if (!response.ok || !validQueue(d?.items, cid) || revision !== queueRevision || draining ||
+        window.cosHistory.conversationId !== cid) return;
+    if (JSON.stringify([d.items, d.pause || null]) === JSON.stringify([queued, queuePause])) return;
+    queued = d.items;
+    queuePause = d.pause || null;
+    renderQueue();
+  } catch (_) { /* what is shown stays; the next look tries again */ }
+}
 const resumeQueue = () => { if (window.cosHistory?.ready) loadQueue().then(drainQueue); };
 document.addEventListener('cos:conversation', () => {
   queueRevision++;
@@ -1123,7 +1141,7 @@ async function loadCosFiles() {
   const note = text => { list.textContent = ''; const li = document.createElement('li'); li.className = 'muted'; li.textContent = text; list.appendChild(li); };
   try {
     const cid = window.cosHistory?.conversationId || '';
-    const d = await fetch(UI_BASE + 'files?conversation_id=' + encodeURIComponent(cid)).then(r => r.json());
+    const d = await fetch(UI_BASE + 'files?conversation_id=' + encodeURIComponent(cid)).then(r => { if (!r.ok) throw new Error('files list'); return r.json(); });
     if (cid !== (window.cosHistory?.conversationId || '')) return;
     delete list.dataset.failed;
     if (!d.available) return note('Not available here yet.');
@@ -1144,6 +1162,8 @@ async function loadCosFiles() {
     note('Could not load the list.');
   }
 }
+// The held lines' own look while this page is open (refreshHeld, above). It reads only while a line is shown.
+setInterval(() => { if (!document.hidden) refreshHeld(); }, 5000);
 document.getElementById('cos-files').addEventListener('toggle', e => { if (e.target.open) loadCosFiles(); });
 
 
@@ -1275,7 +1295,7 @@ if (INITIAL_TAB !== 'confer' && INITIAL_TAB !== 'records') loadTab(INITIAL_TAB);
 </script>
 <script type="module">
 import { ConferVoiceController } from "../static/realtime-voice/realtime-confer-controller.js?v=20261015-token1";
-import { RealtimeVoiceController } from "../static/realtime-voice/realtime-voice-controller.js?v=20261205-quiet2";
+import { RealtimeVoiceController } from "../static/realtime-voice/realtime-voice-controller.js?v=20261230-lesson1";
 import { bindConferDictation, conferVoiceAvailability } from "../static/realtime-voice/confer-input-controls.js?v=20261015-dictation1";
 const button=document.getElementById('btn-voice');
 const status=document.getElementById('voice-status');
@@ -1414,7 +1434,7 @@ void refreshLegacyAvailability();
 // (her routes not installed, or admission off): Confer is exactly as it was. Not while a voice session of today's modes
 // runs: the path changes once it has ended.
 const DIRECT_CAPABILITIES='../api/realtime-voice/direct/api/realtime-voice/capabilities';
-const DIRECT_KEY='20261207-lines1';   // 7 Dec: a finished call's live lines leave the chat once its block is shown. 5 Dec (#799): the quiet check ignores noise and cannot be held off for good; the adapter watches the line, microphone and audio, and the page logs them. 4 Dec: the controller keeps the screen on and reports a lost connection (25 Nov: the shared menu's Voice, #661)
+const DIRECT_KEY='20261230-voices1';   // 30 Dec: the call says which voice speaks and sends the choice this page shows. 30 Dec: a stale Voice choice is read again, and a provider error ends the call and says so. 7 Dec: a finished call's live lines leave the chat once its block is shown. 5 Dec (#799): the quiet check ignores noise and cannot be held off for good; the adapter watches the line, microphone and audio, and the page logs them. 4 Dec: the controller keeps the screen on and reports a lost connection (25 Nov: the shared menu's Voice, #661)
 // Not while a session of today's modes runs, nor while an earlier one's end is unconfirmed (its restart block, Gate 2 Q N10).
 // Admitted and refused (Q S2): the button says why, and no other mode is offered.
 function adoptDirect(){
@@ -1474,7 +1494,7 @@ void readDirect();
 </script>
 <script src="/static/cos-history-ui.js?v={{ founders_ui_version }}-priority1"></script>
 <script type="module">
-// The shared ⋯ menu (#661), as MC's: the owner's Voice, kept by MiniMoi for every device and chat; the Model follows it.
+// The shared ⋯ menu (#661), as MC's: the owner's Voice, for every device and chat, and this chat's Model. null names the first chat.
 import { initPartnerMenu } from '/founders-ui/partner-menu.js?v={{ founders_ui_version }}';
 const base = location.pathname.replace(/\/ui(?:\/[^/]*)?\/?$/, '') + '/ui/history/partner-settings';
 async function request(method, url, body) {

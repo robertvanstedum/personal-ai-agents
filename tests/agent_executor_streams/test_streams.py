@@ -2,10 +2,12 @@ import base64
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from types import SimpleNamespace
@@ -53,6 +55,17 @@ class FakeAttach:
         a,b=socket.socketpair();a.setblocking(False);b.settimeout(2);self.peers[cid]=b;return a,b''
 
 @pytest.fixture
+def tmp_path():
+    """A short private directory in place of pytest's own, for this file only.
+
+    A Unix socket path may be about 104 bytes on macOS and 108 on Linux, and pytest's directory on a Mac is longer
+    than that before the socket's name is added. Resolved, because the custodian opens every path component without
+    following links and /tmp is a link on a Mac. Created 0700 and removed after the test, as pytest's is."""
+    path=Path(os.path.realpath(tempfile.mkdtemp(prefix='aes-',dir='/tmp')))
+    try:yield path
+    finally:shutil.rmtree(path,ignore_errors=True)
+
+@pytest.fixture
 def service(tmp_path,monkeypatch):
     root=tmp_path/'physical';root.mkdir(mode=0o700)
     auth=FakeAuthority(tmp_path);attach=FakeAttach();journal=Journal(str(root),'boot')
@@ -75,6 +88,18 @@ def service(tmp_path,monkeypatch):
 
 def call(svc,method,cid=TOOLS,**args):
     return svc.dispatch(method,cid,svc.authority.pin(cid,0),args,time.monotonic()+2)
+
+def wait_status(svc,want,cid=TOOLS):
+    """Poll status until one that was answered satisfies `want`, inside wait_for's own bound.
+
+    The custodian refuses a status call that cannot take the session's lock within 0.1 s (RUNTIME_CONTRACT.md: lock
+    loss denies health), and the worker holds that lock while it writes the journal durably. A poll that lands on a
+    slow write is therefore refused. A refusal is no answer yet and is never taken for the state waited for, so the
+    wait still fails unless the custodian itself reports that state in time."""
+    def answered():
+        try:return want(call(svc,'status',cid))
+        except wire.Unavailable:return False
+    wait_for(answered)
 
 def prepared_pair(svc):
     call(svc,'prepare');call(svc,'submit_brief',CLI,brief='synthetic brief');call(svc,'prepare',CLI)
@@ -136,7 +161,7 @@ def test_symlink_spool_refused(service,tmp_path):
 
 def test_full_two_mebibyte_capture_and_separate_tools_stderr(service):
     prepared_pair(service);peer=service.attach.peers[CLI];out=b'x'*(wire.OUTPUT-3);peer.sendall(frame(1,out)+frame(2,b'err'));peer.shutdown(socket.SHUT_WR)
-    wait_for(lambda:call(service,'status',CLI)['complete'])
+    wait_status(service,lambda s:s['complete'],CLI)
     result=call(service,'snapshot',CLI,limit=wire.OUTPUT)
     assert base64.b64decode(result['stdout_b64'])==out and base64.b64decode(result['stderr_b64'])==b'err'
     assert len(wire.encode(dict(v=1,ok=True,result=result)))<wire.RESPONSE
@@ -158,10 +183,10 @@ def test_a_worker_silent_for_half_an_hour_keeps_its_output(service,monkeypatch):
         client.settimeout(2);client.connect(path);wait_for(lambda:service.sessions[TOOLS].bridge is not None)
         for minutes in (1,10,30):
             clock.ahead=60*minutes;time.sleep(.1)
-            for cid in (CLI,TOOLS):wait_for(lambda:call(service,'status',cid)['healthy'])
+            for cid in (CLI,TOOLS):wait_status(service,lambda s:s['healthy'],cid)
             data=b'{"jsonrpc":"2.0","id":1}\n';client.sendall(data);assert service.attach.peers[TOOLS].recv(4096)==data
         peer=service.attach.peers[CLI];peer.sendall(frame(1,b'answer'));peer.shutdown(socket.SHUT_WR)
-        wait_for(lambda:call(service,'status',CLI)['complete'])
+        wait_status(service,lambda s:s['complete'],CLI)
         assert base64.b64decode(call(service,'snapshot',CLI,limit=wire.OUTPUT)['stdout_b64'])==b'answer'
     clock.ahead=custody.LIFETIME_S;wait_for(lambda:not service.sessions[TOOLS].thread.is_alive())
     assert not call(service,'status')['complete']
@@ -169,17 +194,17 @@ def test_a_worker_silent_for_half_an_hour_keeps_its_output(service,monkeypatch):
 def test_overflow_permanently_invalidates_capture(service):
     service.authority.row['intent']['output_limit_bytes']=4;prepared_pair(service)
     service.attach.peers[CLI].sendall(frame(1,b'12345'))
-    wait_for(lambda:not call(service,'status',CLI)['healthy'])
+    wait_status(service,lambda s:not s['healthy'],CLI)
     assert not call(service,'status',CLI)['complete']
 
 def test_detach_eof_without_actual_exit_never_complete(service):
     call(service,'prepare');service.authority.exited_ok=False;service.attach.peers[TOOLS].shutdown(socket.SHUT_WR)
-    wait_for(lambda:not call(service,'status')['healthy']);assert not call(service,'status')['complete']
+    wait_status(service,lambda s:not s['healthy']);assert not call(service,'status')['complete']
 
 def test_close_halfcloses_original_and_retains_stderr_drain(service):
     call(service,'prepare');call(service,'close_input');peer=service.attach.peers[TOOLS]
     assert peer.recv(1)==b'';peer.sendall(frame(2,b'after-eof'));peer.shutdown(socket.SHUT_WR)
-    wait_for(lambda:call(service,'status')['complete']);assert service.sessions[TOOLS].stderr==b'after-eof'
+    wait_status(service,lambda s:s['complete']);assert service.sessions[TOOLS].stderr==b'after-eof'
     call(service,'close_input');assert service.attach.calls==[TOOLS]
 
 def test_bridge_frames_halfclose_and_no_reconnect(service):
@@ -191,14 +216,14 @@ def test_bridge_frames_halfclose_and_no_reconnect(service):
         assert client.recv(4096)==response
         client.shutdown(socket.SHUT_WR);assert service.attach.peers[TOOLS].recv(1)==b''
         service.attach.peers[TOOLS].shutdown(socket.SHUT_WR);assert client.recv(1)==b''
-    wait_for(lambda:call(service,'status')['complete'])
+    wait_status(service,lambda s:s['complete'])
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as again:
         with pytest.raises(OSError):again.connect(path)
 
 def test_wrong_bridge_identity_fails_pair(service):
     prepared_pair(service);service.authority.peer_ok=False
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:client.connect(service.authority.resolved[CLI].relay_directory+'/bridge.sock')
-    wait_for(lambda:not call(service,'status',CLI)['healthy'])
+    wait_status(service,lambda s:not s['healthy'],CLI)
 
 def test_stop_after_bridge_accept_blocks_later_request(service):
     prepared_pair(service)
@@ -206,7 +231,7 @@ def test_stop_after_bridge_accept_blocks_later_request(service):
         client.connect(service.authority.resolved[CLI].relay_directory+'/bridge.sock')
         wait_for(lambda:service.sessions[TOOLS].bridge is not None);service.authority.stopped=True
         client.sendall(b'{"jsonrpc":"2.0","id":2}\n')
-        wait_for(lambda:not call(service,'status')['healthy'])
+        wait_status(service,lambda s:not s['healthy'])
         assert service.attach.peers[TOOLS].recv(4096)==b''
 
 def test_journal_exclusive_restart_unknown_no_reconnect(service):
@@ -292,7 +317,7 @@ def test_controller_exit_then_original_capture_completes(tmp_path):
         code="from tests.agent_executor_streams.test_streams import rpc_call;import sys;assert rpc_call(sys.argv[1],'prepare')['ok']"
         subprocess.run([sys.executable,'-c',code,str(path)],cwd=root,env=env,check=True,timeout=4,capture_output=True)
         (tmp_path/'finish').touch()
-        wait_for(lambda:rpc_call(path,'status')['result']['complete'])
+        wait_for(lambda:(rpc_call(path,'status').get('result') or {}).get('complete'))   # a refused poll is no answer yet
         assert server.poll() is None
         assert (tmp_path/'state'/(TOOLS+'.stderr')).read_bytes()==b'captured after controller exit'
     finally:
@@ -350,7 +375,7 @@ def test_disk_failure_never_completes(service,monkeypatch):
     call(service,'prepare')
     monkeypatch.setattr(service.journal,'capture',lambda *args:(_ for _ in ()).throw(OSError('synthetic full disk')))
     service.attach.peers[TOOLS].shutdown(socket.SHUT_WR)
-    wait_for(lambda:not call(service,'status')['healthy']);assert not call(service,'status')['complete']
+    wait_status(service,lambda s:not s['healthy']);assert not call(service,'status')['complete']
 
 def test_spool_lost_write_ack_never_rewrites(service,monkeypatch):
     from services.agent_executor_streams import service as module
@@ -385,7 +410,7 @@ def test_lost_prepare_response_status_only_no_second_attach(service,tmp_path,mon
     try:
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
             client.connect(str(path));wire.send(client,dict(v=1,method='prepare',container_id=TOOLS,plan_digest=service.authority.pin(TOOLS,0),budget_ms=1000,args={}),wire.REQUEST,time.monotonic()+1)
-        wait_for(lambda:TOOLS in service.sessions and service.sessions[TOOLS].status()['prepared'])
+        wait_for(lambda:TOOLS in service.sessions);wait_status(service,lambda s:s['prepared'])
         assert rpc_call(path,'status')['result']['healthy']
         assert rpc_call(path,'prepare')['ok'] is False
         assert service.attach.calls==[TOOLS]
@@ -396,7 +421,7 @@ def test_tools_protocol_and_stderr_caps_fail_closed(service,channel,payload):
     call(service,'prepare')
     try:service.attach.peers[TOOLS].sendall(frame(channel,payload))
     except (BrokenPipeError,ConnectionResetError):pass
-    wait_for(lambda:not call(service,'status')['healthy'])
+    wait_status(service,lambda s:not s['healthy'])
     assert not call(service,'status')['complete']
 
 def test_fixed_operator_config_missing_unknown_and_writable_denied(tmp_path):

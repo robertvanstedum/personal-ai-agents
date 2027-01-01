@@ -12,6 +12,7 @@ import json
 import mimetypes
 import os
 import secrets
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -655,8 +656,8 @@ def curator_proxy(path):
     if not can_access_workspace(user, "curator"):
         return render_template("access_denied.html", user=user), 403
     if user["tier"] == "guest":
-        # Allow briefing page, library, static assets, deep dive, and scan
-        if path.startswith(("briefing", "curator_library", "interests/", "static/", "deepdive")):
+        # Allow briefing page, library, static assets and saved scans
+        if path.startswith(("briefing", "curator_library", "interests/", "static/")):
             return _proxy.proxy_to(_cfg.CURATOR_BACKEND, path, "/app/curator", user=user)
         return redirect(url_for("curator_root"))
     return _proxy.proxy_to(_cfg.CURATOR_BACKEND, path, "/app/curator", user=user)
@@ -684,15 +685,9 @@ def research_passthrough(path=""):
     sub = ("research/" + path) if path else "research"
     return _proxy.proxy_to(_cfg.CURATOR_BACKEND, sub, "/app/curator", user=user)
 
-# /deepdive and /api/* — JS builds these as variable URLs so the proxy
+# /feedback and /api/* — JS builds these as variable URLs so the proxy
 # regex can't rewrite them; forward them straight to the Curator backend.
 # proxy_to() already appends request.query_string automatically.
-@app.route("/deepdive", methods=["GET"])
-@_require_login
-def deepdive_passthrough():
-    user = _current_user()
-    return _proxy.proxy_to(_cfg.CURATOR_BACKEND, "deepdive", "/app/curator", user=user)
-
 @app.route("/feedback", methods=["GET", "POST"])
 @_require_login
 def feedback_passthrough():
@@ -1009,46 +1004,6 @@ def guest_briefing():
     """Redirect legacy /guest/briefing URL to the unified curator briefing."""
     return redirect(url_for("curator_root"))
 
-def _guest_briefing_legacy():
-    """Kept for reference — was the old guest-only briefing page."""
-    user = _current_user()
-    if user.get("auth_id"):
-        return render_template("access_denied.html", user=user), 403
-
-    latest_file = REPO_DIR / "data" / "curator" / "curator_latest.json"
-    articles = []
-    briefing_date = None
-
-    if latest_file.exists():
-        try:
-            data = json.loads(latest_file.read_text())
-            raw = data if isinstance(data, list) else data.get("articles", [])
-            for a in raw[:20]:
-                articles.append({
-                    "hash_id":  a.get("hash_id", ""),
-                    "rank":     a.get("rank", ""),
-                    "title":    a.get("title", ""),
-                    "url":      a.get("url", a.get("link", "")),
-                    "source":   a.get("source", ""),
-                    "category": a.get("category", ""),
-                    "summary":  a.get("summary", ""),
-                })
-            briefing_date = data.get("date") if isinstance(data, dict) else None
-        except Exception:
-            pass
-
-    # Load this guest's existing feedback so buttons show correct state
-    user_feedback = _gdata.get_user_feedback(user["username"])
-
-    return render_template(
-        "guest_briefing.html",
-        user=user,
-        articles=articles,
-        briefing_date=briefing_date,
-        user_feedback=user_feedback,
-    )
-
-
 # ── Guest interaction API ─────────────────────────────────────────────────────
 
 @app.route("/guest/feedback", methods=["POST"])
@@ -1085,50 +1040,6 @@ def guest_comment():
 
     comment = _gdata.add_comment(user["username"], user["display_name"], hash_id, text)
     return jsonify({"success": True, "comment": comment})
-
-
-@app.route("/guest/deep-dive", methods=["POST"])
-@_require_login
-def guest_deep_dive():
-    """
-    Trigger a fresh deep dive for an article.
-    Calls the Curator backend's /deepdive endpoint.
-    Takes ~30-60s — the browser waits (threaded Flask handles concurrent requests).
-    Returns {success, html_path} on completion.
-    """
-    user = _current_user()
-    if user.get("auth_id"):
-        return jsonify({"error": "Forbidden"}), 403
-    body = request.get_json(silent=True) or {}
-    hash_id = body.get("hash_id", "").strip()
-    title   = body.get("title", "").strip()
-    summary = body.get("summary", "").strip()
-
-    if not hash_id:
-        return jsonify({"success": False, "message": "Missing article ID"}), 400
-
-    # Build interest string from article metadata
-    interest = f"Deep dive on: {title}"
-    if summary:
-        interest += f". Context: {summary[:300]}"
-
-    try:
-        resp = _requests.get(
-            f"{_cfg.CURATOR_BACKEND}/deepdive",
-            params={"hash_id": hash_id, "interest": interest},
-            timeout=90,
-        )
-        result = resp.json()
-        if result.get("success") and result.get("html_path"):
-            return jsonify({"success": True, "html_path": result["html_path"]})
-        return jsonify({
-            "success": False,
-            "message": result.get("message", "Deep dive did not complete"),
-        })
-    except _requests.exceptions.Timeout:
-        return jsonify({"success": False, "message": "Timed out — try again"}), 504
-    except Exception as e:
-        return jsonify({"success": False, "message": str(e)}), 500
 
 
 # ── Admin: guest management (owner only) ──────────────────────────────────────
@@ -3357,6 +3268,8 @@ def health():
 def main():
     port = _cfg.PORT
     debug = os.environ.get("FLASK_DEBUG", "false").lower() == "true"
+    from minimoi_portal import mail_watch as _mail_watch
+    _mail_watch.attach(app, _notices.current(), _cfg.COS_BACKEND)      # tells the owner when a partner's mailbox is not read
     _notices.start()                 # the one sweep thread; nothing when the notices service is off
     _push.start()                    # the phone push thread (#787); nothing when MINIMOI_PUSH is off
     from minimoi_portal.guild_ui import escalations as _escalations

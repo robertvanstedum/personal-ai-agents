@@ -30,7 +30,7 @@ try {
       globalThis.fetch=async(url,options)=>{
         requests.push([url,options]); assert.equal(url,'/synthetic/legacy/bootstrap');
         assert.deepEqual(JSON.parse(options.body),{provider,persona:'synthetic',scene:'synthetic',learner_name:'Test'});
-        return {ok:true,json:async()=>({provider,model:'synthetic-model',warning_minutes:20,max_minutes:30,session_config:{synthetic:true}})};
+        return {ok:true,json:async()=>({provider,served_model:'synthetic-model',warning_minutes:20,max_minutes:30,session_config:{synthetic:true}})};
       };
       const controller=new Controller({bootstrapUrl:'/synthetic/legacy/bootstrap',onStateChange:s=>states.push(s),onFatalError:f=>fatals.push(f),onFinalize:f=>finals.push(f)});
       await controller.startSession({provider,persona:'synthetic',scene:'synthetic',learner_name:'Test'});

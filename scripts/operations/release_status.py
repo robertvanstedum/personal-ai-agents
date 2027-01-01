@@ -15,6 +15,9 @@ import hashlib
 import sys
 
 ROOT=Path('/opt/minimoi/release-status')
+DELIVERED=Path('/opt/minimoi/docs/delivery/PRODUCTION.json')
+CHANGES='minimoi.release-changes/1'
+CHANGES_BYTES=8000   # with delivery.json's other fields this stays under the 16,384 bytes its readers accept
 SERVICES=('portal','curator','german','portuguese','system-bot','cos-bot','cos-scheduler','cos-agent-a','model-gateway')
 REGISTRY='332704997792.dkr.ecr.us-east-1.amazonaws.com/minimoi'
 FORMAT='{"name":{{json .Name}},"image":{{json .Config.Image}},"image_id":{{json .Image}},"running":{{json .State.Running}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}}}'
@@ -99,6 +102,44 @@ def produce_manifest(root=None,run=subprocess.run):
     result=release_manifest(notes,git('rev-parse','HEAD'),git('show','-s','--format=%s','HEAD')[:160],paths,changed_paths_status=status)
     result['source_notes_sha256']=hashlib.sha256(raw).hexdigest();return result
 
+def previous_release(root,commit,delivered=DELIVERED):
+    """The commit of the verified release that ``commit`` replaces, from the delivery record, or None when no record says.
+    A second deploy of one commit is measured from the release before it, not from itself."""
+    doc=prior(root,'delivery.json')or prior(delivered.parent,delivered.name)or{}
+    found=doc.get('commit')
+    if found==commit:found=((doc.get('went_in')or{}).get('changes')or{}).get('previous_commit')
+    return found if type(found)is str and re.fullmatch(r'[a-f0-9]{40}',found)else None
+
+def release_changes(root,previous,area_of,run=subprocess.run):
+    """What ``HEAD`` brings since the release ``previous``: files per area, and the subjects of its commits.
+    Runs in CI's full checkout. Without a previous release that HEAD descends from, it counts the files since the commit
+    before HEAD and names no subject: a guessed range would put another release's work into this one."""
+    def git(*args):return run(['git','-c','core.quotepath=off',*args],cwd=root,capture_output=True,text=True,timeout=60)
+    head=git('rev-parse','HEAD').stdout.strip();need(re.fullmatch(r'[a-f0-9]{40}',head))
+    known=bool(previous and re.fullmatch(r'[a-f0-9]{40}',previous)and previous!=head
+               and git('rev-parse','--is-shallow-repository').stdout.strip()=='false'
+               and git('merge-base','--is-ancestor',previous,'HEAD').returncode==0)
+    diff=git('diff','--name-only',previous if known else'HEAD^1','HEAD','--');need(diff.returncode==0)
+    paths=diff.stdout.splitlines();areas={}
+    for path in paths:areas[area_of(path)]=areas.get(area_of(path),0)+1
+    commits=[]
+    if known:
+        log=git('log','--no-merges','--name-only','--format=%x1e%s%x1f',f'{previous}..HEAD');need(log.returncode==0)
+        for row in log.stdout.split('\x1e')[1:]:
+            subject,_,files=row.partition('\x1f')
+            text=' '.join(re.sub(r'[\x00-\x1f\x7f]',' ',subject).split())
+            commits.append({'text':text if len(text)<=120 else text[:119]+'…','areas':sorted({area_of(p)for p in files.splitlines()if p})})
+    # The newest of each area first, so that a large release never hides a small area; then the newest of all.
+    seen={};first=[]
+    for c in commits:
+        if any(seen.get(a,0)<3 for a in c['areas']):first.append(c)
+        for a in c['areas']:seen[a]=seen.get(a,0)+1
+    kept=first+[c for c in commits if c not in first]
+    result={'format':CHANGES,'source_commit':head,'previous_commit':previous if known else None,
+            'files':len(paths),'areas':areas,'subjects_total':len(commits),'subjects':kept[:40]}
+    while len(json.dumps(result).encode())>CHANGES_BYTES and result['subjects']:result['subjects'].pop()
+    need(len(json.dumps(result).encode())<=CHANGES_BYTES);return result
+
 def directory(root):
     for p in (root.parent,*root.parent.parents):
         s=p.lstat();need(stat.S_ISDIR(s.st_mode)and not s.st_mode&0o002)
@@ -130,9 +171,18 @@ def prior(root,name='status.json'):
     finally:os.close(fd)
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('phase',choices=['begin','finish','manifest','install-manifest']);p.add_argument('tag',nargs='?');p.add_argument('services',nargs='*');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('phase',choices=['begin','finish','manifest','install-manifest','previous','changes','install-changes']);p.add_argument('tag',nargs='?');p.add_argument('services',nargs='*');a=p.parse_args()
     if a.phase=='manifest':print(json.dumps(produce_manifest(),sort_keys=True));return
+    if a.phase=='changes':     # CI only: the host has no checkout, and so not the table of areas either
+        repo=Path(__file__).resolve().parents[2];sys.path.insert(0,str(repo))
+        from core.current_state.went_in import path_area
+        print(json.dumps(release_changes(repo,a.tag,path_area),sort_keys=True));return
     need(os.geteuid()==0);directory(ROOT)
+    if a.phase=='previous':print('previous-release: '+(previous_release(ROOT,a.tag)or'unknown'));return
+    if a.phase=='install-changes':
+        raw=sys.stdin.buffer.read(CHANGES_BYTES+1);need(len(raw)<=CHANGES_BYTES);doc=json.loads(raw)
+        need(doc.get('format')==CHANGES and re.fullmatch(r'[a-f0-9]{40}',doc.get('source_commit','')))
+        publish(ROOT,doc,'went_in.json');return
     if a.phase=='install-manifest':
         raw=sys.stdin.buffer.read(4097);need(len(raw)<=4096);doc=json.loads(raw)
         need(doc.get('format')=='minimoi.released-source-manifest/1'and re.fullmatch(r'[a-f0-9]{40}',doc.get('source_commit','')))

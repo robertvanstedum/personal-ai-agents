@@ -448,13 +448,14 @@ def test_both_session_starts_clear_first_and_ignore_a_stale_finalize(template, h
     # Typed/spoken AI session: cleared right after the persona check.
     after_alert = source.split(start_alert, 1)[1][:200]
     assert "if (!beginNewSession()) return;" in after_alert
-    # Realtime voice session: cleared before a controller is created.
+    # Realtime voice lesson: cleared before it is created, and never when it is a comparison, which adds nothing.
     assert f"{hook} = beginNewSession;" in source
     realtime = source.split("startBtn?.addEventListener('click'", 1)[1]
-    assert realtime.index(f"!{hook}()") < realtime.index("new RealtimeVoiceController(")
-    # A late finalize from an earlier controller cannot reach the new view.
-    assert "onFinalize: (result) => { if (controller === thisController) return finalizeAndSave(result); }" in realtime
-    assert "onFinalize: finalizeAndSave," not in source
+    assert realtime.index(f"!{hook}()") < realtime.index("new RealtimeLesson(")
+    assert f"if (!comparison && {hook} && !{hook}()) return;" in realtime
+    # A late result from an earlier lesson cannot reach the new view.
+    assert "onFinish: (result) => { if (lesson === thisLesson) return finalizeAndSave(result, personaName, scene); }" in realtime
+    assert "onFinish: finalizeAndSave," not in source
 
 
 # ── 29 Dec 2026 (issue 1034): Meu Português guests and the ownerless history rows ──

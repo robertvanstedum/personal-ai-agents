@@ -52,15 +52,64 @@ def parse_bibliography(md_path: Path) -> list:
     return items
 
 
+# How a Scan says in words what it read. Scans of 29 December 2026 have only this sentence and no fields.
+READ_WORDS = {'article': "the article's own text", 'post': "the post's own text, from the briefing store"}
+_OLD_READ = _re.compile(rf"^> Read for this scan: {READ_WORDS['article']} \(([\d,]+) characters\)", _re.MULTILINE)
+_READ_FIELDS = (('read', 'Read'), ('characters', 'Read characters'), ('truncated', 'Read truncated'),
+                ('from', 'Read from'), ('at', 'Read at'), ('sha256', 'Read sha256'), ('store', 'Resolved from'))
+
+
+def read_fields(reading, store: str) -> str:
+    """The lines a Scan's head carries about its reading (an article_reader.Reading). read_record reads them back."""
+    values = {'read': reading.kind, 'characters': str(reading.characters),
+              'truncated': 'yes' if reading.truncated else 'no', 'from': reading.url, 'at': reading.read_at,
+              'sha256': reading.sha256, 'store': store}
+    return ''.join(f'**{label}:** {values[key]}  \n' for key, label in _READ_FIELDS)
+
+
+def read_record(text: str) -> dict | None:
+    """What a saved Scan read, or None when it was written without a reading. None also for a head whose fields are
+    incomplete: a claim of reading without its proof is not a record."""
+    head = text.partition('\n## ')[0]         # below the head stands text typed by people
+    found = {}
+    for key, label in _READ_FIELDS:
+        m = _re.search(rf'^\*\*{label}:\*\* (.+)$', head, _re.MULTILINE)
+        if m:
+            found[key] = m.group(1).strip()
+    if found.get('read') in READ_WORDS and found.get('characters', '').isdigit() \
+            and _re.fullmatch(r'[0-9a-f]{64}', found.get('sha256', '')):
+        return {**found, 'characters': int(found['characters']), 'truncated': found.get('truncated') == 'yes'}
+    old = _OLD_READ.search(text.partition('\n## Scan Analysis\n')[2])
+    return {'read': 'article', 'characters': int(old.group(1).replace(',', ''))} if old else None
+
+
+def scan_id(md_path: Path) -> str:
+    return md_path.stem.split('-')[0]
+
+
+def current_scans(scans_dir: Path, only: str = '') -> list[Path]:
+    """One file for each article: the Scan that read it, the latest reading first, else the unread one it has.
+    An unread Scan stays on disk beside the read one and is simply no longer the current one. `only` is one article ID."""
+    best: dict = {}
+    for path in sorted(scans_dir.glob(f'{only}-*.md' if only else '*.md')):
+        record = read_record(path.read_text())
+        rank = (record is not None, (record or {}).get('at', ''))
+        if scan_id(path) not in best or rank > best[scan_id(path)][0]:
+            best[scan_id(path)] = (rank, path)
+    return [path for _, path in best.values()]
+
+
 def parse_scan(md_path: Path) -> dict:
-    """Parse a deep dive .md file into structured data for Flask rendering."""
+    """Parse a deep dive .md file into structured data for Flask rendering. `read` is present only when the Scan
+    recorded a reading."""
     text  = md_path.read_text()
     lines = text.split('\n')
 
     title = lines[0].replace('# ', '').strip() if lines else 'Untitled'
 
+    record = read_record(text)
     metadata: dict = {}
-    for line in lines[1:20]:
+    for line in lines[1:20 + (len(_READ_FIELDS) if record else 0)]:
         for key, marker in [
             ('source',   '**Source:**'),
             ('url',      '**URL:**'),
@@ -102,6 +151,7 @@ def parse_scan(md_path: Path) -> dict:
     cost_m = _re.search(r'(\d+) input \+ (\d+) output tokens.*?\$(\d+\.\d+)', text)
 
     return {
+        **({'read': record} if record else {}),
         'title':        title,
         'metadata':     metadata,
         'analysis_html': _dd_md_to_html(analysis_raw),
@@ -112,8 +162,6 @@ def parse_scan(md_path: Path) -> dict:
     }
 
 
-# What generate_scan writes at the head of an analysis when it had the article's own text.
-_READ_ARTICLE = "Read for this scan: the article's own text"
 _SCAN_HEADING = 'What the Scan Established'
 
 
@@ -133,11 +181,12 @@ def _analysis_text(analysis_html: str) -> str:
 def scan_material(session_text: str, header: dict) -> dict | None:
     """What a Scan gave to its synthetic session, or None for a real research session.
 
-    `read` is 'article' only when the Scan had the article's own text. A session written before these fields
-    existed returns empty strings for what it does not hold; callers must not guess them."""
+    `read` is 'article' or 'post' only when the Scan recorded a reading; anything else means it did not read. A session
+    written before these fields existed returns empty strings for what it does not hold; callers must not guess them."""
     if header.get('scan_synthetic') != 'true':
         return None
     m = _re.search(rf'\n## {_SCAN_HEADING}\n(.*?)(?=\n---\n|\n## |\Z)', session_text, _re.DOTALL)
+    made = _re.search(r'^\*Generated from scan ([0-9a-f]{5}) on ', session_text, _re.MULTILINE)
     return {
         'title':     header.get('article_title', ''),
         'source':    header.get('article_source', ''),
@@ -146,6 +195,7 @@ def scan_material(session_text: str, header: dict) -> dict | None:
         'scanned':   header.get('scanned_on', ''),
         'read':      header.get('scan_read', ''),
         'analysis':  m.group(1).strip() if m else '',
+        'scan_id':   made.group(1) if made else '',
     }
 
 
@@ -159,7 +209,7 @@ def build_session(dd: dict, hash_id: str, topic: str) -> str:
     today = _date.today().isoformat()
     metadata = dd.get('metadata') or {}
     analysis = _analysis_text(dd.get('analysis_html', ''))
-    read = 'article' if _READ_ARTICLE in analysis else 'summary'
+    read = (dd.get('read') or {}).get('read', 'summary')
 
     # Extract findings from numbered scan analysis sections (### 1. Title + paragraph)
     # Section title + the whole of its first block, so that no finding is a fragment.
@@ -219,7 +269,7 @@ session: {topic}-001
 topic: {topic}
 cost: ${dd.get('cost') or '0.0000'}
 duration: 1min
-sources_reviewed: {1 if read == 'article' else 0}
+sources_reviewed: {1 if read in READ_WORDS else 0}
 reading_suggested: {len(bib)}
 scan_synthetic: true
 article_title: {dd['title']}

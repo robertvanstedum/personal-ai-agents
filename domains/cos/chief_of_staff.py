@@ -12,6 +12,7 @@ Telegram polling is handled by telegram_cos_bot.py (minimoi_cos_bot).
 DISABLE_TELEGRAM_POLL=1 must be set when cos-scheduler runs alongside cos-bot.
 """
 
+import contextvars
 import json
 from contextlib import ExitStack
 import hmac
@@ -25,6 +26,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from itertools import takewhile
 from pathlib import Path
 
 import requests
@@ -862,6 +864,12 @@ def _catch_up_for(binding: dict):
     return _with_happened(_catch_up().turn())
 
 
+def _current_state_for(owner_text: str) -> str:
+    """What runs where, from the background copy: nothing here waits for another service."""
+    from domains.cos.owner_waiting_client import state_block
+    return state_block(portal=_waiting_copy, owner_text=owner_text)
+
+
 def _with_happened(told, *, keep=True):
     """Central information flow, step 0 (INIT-2026-0038, spec v0.2 section 6): what the development team did since
     Chief of Staff last read goes in front of the catch-up, and moves her place only once she has answered. Reading
@@ -1043,6 +1051,7 @@ def _process_confer_turn(
         recent_chat=_recent_chat,
         said_elsewhere=_said_elsewhere,
         mc_send=_mc_send() if channel == "html_text" else None,
+        current_state=_current_state_for,
     )
     return service.handle(ConferTurnRequest(
         text=text,
@@ -1271,6 +1280,12 @@ def _curator_save():
     return from_environ(os.environ, history=_history)
 
 
+def _business_mail():
+    """cos_business_mail: the owner's business mailbox, read only. None unless this host names it (specs/business-mail.md)."""
+    from domains.cos.business_mail import from_environ
+    return from_environ(os.environ, history=_history)
+
+
 def _vault_tool():
     """cos_vault (#841): the Vault on demand, when its URL and token are set. The token stays in cos-scheduler."""
     return vault_context.from_environ(os.environ, evidence=_vault_evidence, history=_history)
@@ -1345,6 +1360,16 @@ def _tutor_tool(listener):
     return connected.access
 
 
+_mail_reader = None
+
+
+def _start_mail_in():
+    """The reader of the mailbox the owner forwards to (specs/partner-mail.md). None unless COS_MAILBOX is set."""
+    from domains.cos import mail_in
+    global _mail_reader
+    _mail_reader = mail_in.start(os.environ, _history, lambda: _cos_files, os.getenv("COS_MAIL_DIR") or "")
+
+
 def _start_tool_listener():
     """F2 step 2: the bound tool listener on its own port (COS_TOOL_LISTENER_PORT), published on the agent network
     only. Needs the binding store, the CoS store writer and COS_TOOL_LISTENER_TOKEN_SHA256. Otherwise not started,
@@ -1367,7 +1392,7 @@ def _start_tool_listener():
                                     vault=_vault_tool(), own_action=action_changed or _catch_up().own_action,
                                     action_log=action_log,
                                     restarted=_warm_up.restarted, meeting_open=_meeting_open(),
-                                    connect_tutor=_tutor_tool, curator_save=_curator_save()),
+                                    connect_tutor=_tutor_tool, curator_save=_curator_save(), business_mail=_business_mail()),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
     print(f"   CoS tool listener: port {port} ✅")
@@ -1903,6 +1928,12 @@ def realtime_voice_static(filename):
     return send_from_directory(_REALTIME_VOICE_STATIC_DIR, filename)
 
 
+@app.route("/internal/cos/v1/mail-status")
+def mail_status():
+    """For the portal, which tells the owner when her mailbox stops answering. No address and no word of any mail."""
+    return jsonify(_mail_reader.status() if _mail_reader is not None else {"on": False})
+
+
 @app.route("/internal/cos/v1/mc-reply", methods=["POST"])
 def mc_reply():
     """MC's answer to what Robert sent through CoS. Signed by the portal as service:mc for exactly this path, never accepted
@@ -2134,7 +2165,7 @@ def _command_first(body: dict, owner_text: str, attachments: list, held_item: di
             names = _cos_files.names(attachments) if attachments and _cos_files is not None else []
             _, items = _history.queue_add(owner, conversation_id=cid, request_id=rid, text=owner_text, first=True,
                                           attachments=[{"file_id": f, "name": n} for f, n in zip(attachments, names)],
-                                          plain=False)
+                                          plain=False, uat=body.get("_uat") is True)
     except cos_history.HistoryRefused as e:
         return {"reply": f"Not held: {e.code.replace('_', ' ')}. Your draft is preserved.", "history": {"refused": e.code}}, 409
     return {"reply": "This command will run first when the reply ends.", "command_first": True, "items": items}, 200
@@ -2479,18 +2510,128 @@ def _start_ui_turn(body: dict, binding: dict | None = None) -> str:
             del _ui_turns[k]
         _ui_turns[handle] = {"state": "running", "started_at": now}
 
+    def progress(text):
+        with _ui_turns_lock:
+            _ui_turns[handle]["progress"] = text
+
     def run():
-        from domains.cos.backends import openclaw_backend
-        openclaw_backend.turn_timeout_seconds.set(openclaw_backend.BACKGROUND_TURN_TIMEOUT_SECONDS)
-        def progress(text):
-            with _ui_turns_lock:
-                _ui_turns[handle]["progress"] = text
-        openclaw_backend.turn_progress.set(progress)
-        payload, code = _ui_turn(body, binding)
+        payload, code = _background_turn(body, binding, progress)
         with _ui_turns_lock:
             _ui_turns[handle] = {"state": "done", "status": code, "payload": payload, "done_at": time.time()}
     threading.Thread(target=run, name=f"cos-ui-turn-{handle[:8]}", daemon=True).start()
     return handle
+
+
+def _background_turn(body: dict, binding: dict | None, progress) -> tuple[dict, int]:
+    """One turn nobody's request waits for: the page's background send and the server's own (_send_held_for_owner). It may
+    take longer, and tells ``progress`` what it is doing. The caller runs it on a thread or context of its own."""
+    from domains.cos.backends import openclaw_backend
+    openclaw_backend.turn_timeout_seconds.set(openclaw_backend.BACKGROUND_TURN_TIMEOUT_SECONDS)
+    openclaw_backend.turn_progress.set(progress)
+    return _ui_turn(body, binding)
+
+
+def _take_send(body: dict, *, owner, binding: dict | None, uat: bool = False) -> dict:
+    """A send with who sent it put in, for the page's route and the server's own send alike.
+
+    ``owner``, ``binding`` and ``uat`` are what the caller established: the route from this request's signed assertion,
+    the server from the platform's own records (_send_held_for_owner). Whatever the body claimed about them is removed.
+    His line in a chat ends the time in which a bare yes would approve an action waiting there."""
+    for claimed in ("_user_id", "_owner", "_held", "_uat"):
+        body.pop(claimed, None)
+    if _history is not None:
+        body["_owner"] = owner
+    if (body.get("channel") or "html_text") == "html_voice":
+        body["_user_id"] = owner
+    if uat:
+        body["_uat"] = True
+    cid = str(body.get("conversation_id") or "")
+    if cid and (binding or {}).get("origin") == "owner":
+        try:
+            from core.pending_actions.roots import cos_store
+            pending = cos_store()
+            if pending is not None:
+                pending.mark_owner_line(cid)
+        except Exception:
+            pass
+    return body
+
+
+def _held_line_waits(item: dict) -> str | None:
+    """Why the server may not send this held line of the owner's (queue_send.py), or None. Each is something his page's
+    send would carry or meet and the server cannot establish from the platform's own records; the line then stays held."""
+    from domains.cos.owner_assertion import owner_writes_open
+    if _history is None or _backend is None:
+        return "not_running"
+    if not owner_writes_open():
+        return "signed_writes_closed"
+    try:
+        chat = _history.conversation(item["conversation_id"])
+    except OSError:
+        return "chat_unreadable"
+    if not isinstance(chat, dict) or chat.get("read_only"):
+        return "chat_unavailable"
+    if chat.get("private") is not False:
+        return "chat_not_on_record"
+    if (chat.get("uat") or item.get("uat")) and not _uat_session_could_send(item):
+        return "uat_session_over"
+    files = [f["file_id"] for f in item["attachments"]]
+    if files:
+        try:
+            if _cos_files is None:
+                return "files_unavailable"
+            _cos_files.names(files)
+            _cos_files.compose_turn(item["text"], files)
+        except Exception:
+            return "files_unavailable"
+    healthy = getattr(_backend, "healthy", None)
+    if healthy is not None and not healthy():
+        # The page would find out by failing, with the owner there to see it. Nobody is there now, so it waits instead.
+        return "agent_not_answering"
+    return None
+
+
+_UAT_SESSION_S = 2 * 3600          # minimoi_portal/uat_signin.MAX_AGE_S; that module is not in this image (a test compares)
+
+
+def _uat_session_could_send(item: dict) -> bool:
+    """A staging test session ends, and its page can send nothing after that. The line was held during the session, so
+    within its length of that moment; and only on the staging standby (owner_assertion.verified_uat)."""
+    if (os.getenv("MINIMOI_ENV") or "").strip() != "staging" or (os.getenv("MINIMOI_ROLE") or "").strip() != "standby":
+        return False
+    try:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(item["queued_at"])).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return False
+    return age <= _UAT_SESSION_S
+
+
+def _send_held_for_owner(principal: str, item: dict, together: list) -> tuple[dict, int]:
+    """Send this held line as the owner's own turn, with no page open (queue_send.py; specs/in-flight-notes.md, section 18).
+
+    The same body his page sends and the same path from there on, so the same context, tools and record. The binding is
+    his because the line is: only his signed request puts a line in the queue kept under his id. No sign-in or signature
+    is made, and no route is called. The caller has asked _held_line_waits first. History decides whether this line
+    goes: a refusal comes back as (payload, 409) with nothing sent."""
+    # A line of a test session that has ended is not taken along by an ordinary line either.
+    together = list(takewhile(lambda line: not line.get("uat") or _uat_session_could_send(line), together))
+    body = {"text": item["text"], "channel": "html_text", "conversation_id": item["conversation_id"],
+            "request_id": item["request_id"], "attachments": [f["file_id"] for f in item["attachments"]], "from_queue": True,
+            **({"together": [{"request_id": line["request_id"]} for line in together]} if together else {})}
+    try:
+        owner_request_id = str(uuid.UUID(item["request_id"]))
+    except ValueError:
+        owner_request_id = None
+    binding = {"origin": "owner", "principal": principal, "owner_request_id": owner_request_id}
+    owner = int(principal) if principal.isdigit() else principal       # as resolve_user_id gives it to the page's route
+    body = _take_send(body, owner=owner, binding=binding, uat=item.get("uat") is True)
+    return contextvars.copy_context().run(_background_turn, body, binding, lambda _words: None)
+
+
+def _start_queue_send():
+    """A held line goes when its turn comes, also when no page is open (queue_send.py). Off unless COS_QUEUE_SEND is "1"."""
+    from domains.cos import queue_send
+    return queue_send.start(os.environ, _history, why_not=_held_line_waits, send=_send_held_for_owner)
 
 
 def _is_confer_operation(text: str) -> bool:
@@ -2693,39 +2834,31 @@ def _history_answer(kept: dict, payload: dict, channel: str, owner_text: str, at
 
 @app.route("/ui/send", methods=["POST"])
 def ui_send():
-    body = request.get_json(silent=True) or {}
-    body.pop("_user_id", None)
-    body.pop("_owner", None)
-    if _history is not None:
-        body["_owner"] = resolve_user_id(request)
-    if (body.get("channel") or "html_text") == "html_voice":
-        body["_user_id"] = resolve_user_id(request)
-    body.pop("_held", None)
     # A held line leaves the queue only with the turn that took it (History.begin) or, for a line the platform acts
     # on itself, once that was carried out (_ui_turn). Never here, before anything is known.
-    cid = str(body.get("conversation_id") or "")
-    if cid and (_request_binding() or {}).get("origin") == "owner":
-        try:
-            from core.pending_actions.roots import cos_store
-            pending = cos_store()
-            if pending is not None:
-                pending.mark_owner_line(cid)
-        except Exception:
-            pass
+    binding = _request_binding()
+    body = _take_send(request.get_json(silent=True) or {}, owner=resolve_user_id(request), binding=binding,
+                      uat=_held_by_uat())
     if body.get("send_now") is True and _line_kind(str(body.get("text") or "")) == "command":
         # Held first, with nothing to wait for: answered at once, never as a background turn that looks like an
         # interruption on the page.
-        payload, code = _ui_turn(body, _request_binding())
+        payload, code = _ui_turn(body, binding)
         return jsonify(payload), code
     if body.get("background") is True and (body.get("channel") or "html_text") == "html_text":
-        return jsonify({"turn": _start_ui_turn(body, _request_binding()), "state": "running"}), 202
-    payload, code = _ui_turn(body, _request_binding())
+        return jsonify({"turn": _start_ui_turn(body, binding), "state": "running"}), 202
+    payload, code = _ui_turn(body, binding)
     return jsonify(payload), code
+
+
+def _held_by_uat() -> bool:
+    from domains.cos.owner_assertion import verified_uat
+    return verified_uat()
 
 
 @app.route("/ui/queue", methods=["GET", "POST"])
 def ui_queue():
-    """Messages Robert sent while CoS was busy, waiting for his page to send them in order (see History.queue)."""
+    """Messages the owner sent while CoS was busy, waiting to go in order: from his page, or from the server when no page
+    sends them (see History.queue and queue_send.py)."""
     if _history is None:
         return jsonify({"items": [], "available": False})
     owner = resolve_user_id(request)
@@ -2754,7 +2887,7 @@ def ui_queue():
         outcome, items = _history.queue_add(owner, conversation_id=cid,
                                             request_id=str(body.get("request_id") or ""), text=text,
                                             attachments=body.get("attachments") if isinstance(body.get("attachments"), list) else [],
-                                            plain=_plain_line(text))
+                                            plain=_plain_line(text), uat=_held_by_uat())
         # Spec 770 rule 12 as amended: the line is kept at once and offered to the running reply. No backend takes
         # a line mid-reply yet, so it is held and goes when the reply ends (core/running_reply.py).
         running_reply.offer(_backend, conversation=cid, request_id=str(body.get("request_id") or ""), text=text)
@@ -2776,7 +2909,8 @@ def ui_queue_resume():
         return jsonify({"error": "owner_required"}), 403
     body = request.get_json(silent=True) or {}
     try:
-        out = _history.resume(resolve_user_id(request), str(body.get("conversation_id") or ""), str(body.get("action") or ""))
+        out = _history.resume(resolve_user_id(request), str(body.get("conversation_id") or ""), str(body.get("action") or ""),
+                              uat=_held_by_uat())
     except cos_history.HistoryRefused as e:
         return jsonify({"error": e.code}), 409 if e.code in ("unknown_outcome", "retry_unavailable") else 400
     except OSError:
@@ -2828,8 +2962,27 @@ def ui_upload():
 
 @app.route("/ui/files")
 def ui_files():
+    """The files CoS has handed over in this chat. A refused or unreadable list is an error, never an empty list: the
+    page would show it as "no files" (issue 971). An empty list means the list was read and holds nothing."""
     if _cos_files is None:
         return jsonify({"files": [], "available": False})
+    if _history is not None and (resolve_user_id(request) is None
+                                 or request.headers.get("X-Minimoi-User-Tier") != "owner"):
+        return _files_answer({"error": "The list of files is only for the owner."}, 403)
+    try:
+        return _files_answer({"files": _listed_files(), "available": True})
+    except Exception as exc:
+        log.warning("cos files list unreadable: %s", type(exc).__name__)
+        return _files_answer({"error": "The list of files could not be read."}, 503)
+
+
+def _files_answer(body, code=200):
+    response = jsonify(body)
+    response.headers["Cache-Control"] = "no-store, private"
+    return response, code
+
+
+def _listed_files():
     delivery = getattr(_cos_files, "turn_delivery", None)
     rows = []
     if os.getenv("MINIMOI_COS_FLOW") == "1":
@@ -2842,9 +2995,7 @@ def ui_files():
         rows = rows + turn_files.listing(_cos_files, _history, request, bindings=_bindings)
     else:
         rows = rows + list(_cos_files.listing())
-    response = jsonify(files=rows, available=True)
-    response.headers["Cache-Control"] = "no-store, private"
-    return response
+    return rows
 
 
 @app.route("/ui/files/<path:rel>")
@@ -3097,6 +3248,8 @@ def _start_cos():
 
     _start_tool_listener()
     _start_background_copies()
+    _start_queue_send()          # before the guard below: it is part of chat, and staging runs without periodic work
+    _start_mail_in()             # part of chat too: what the owner forwards by email
 
     # Isolated dev proving uses the real chat route without periodic work.
     from domains.cos.runtime_policy import background_jobs_enabled

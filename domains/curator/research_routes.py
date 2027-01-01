@@ -30,12 +30,15 @@ from domains.curator.research.document_text import (
     render_analysis_html as _dd_md_to_html,
 )
 
+from domains.curator import article_store
 from domains.curator.research.scan_render import render_scan_page as _render_scan_page
 from domains.curator.research.scan_documents import (
     parse_bibliography as _parse_scan_bibliography,
     parse_scan as _parse_scan_md,
     build_session as _build_session_from_scan,
     research_directions as _scan_research_directions,
+    current_scans as _current_scans,
+    read_record as _read_record,
 )
 
 # ── Blueprint ─────────────────────────────────────────────────────────────────
@@ -729,41 +732,46 @@ def _scan_error_excerpt(state: dict) -> str:
     return "Scan generation failed. Please try again."
 
 
+def _job_refusal(state: dict) -> str:
+    """The sentence of a job that ended because it could not read its article, or ''. Scan and Dive jobs print it as
+    JSON on their last line; any other ending is a failure, shown from the log."""
+    try:
+        lines = PATHS.persisted(state.get('log_path', '')).read_text(errors='replace').strip().splitlines()
+        result = json.loads(lines[-1])
+    except (OSError, ValueError, IndexError):
+        return ''
+    return str(result.get('message', '')) if isinstance(result, dict) and result.get('refused') else ''
+
+
 @research_bp.route('/api/research/generate-scan', methods=['POST'])
 def api_research_generate_scan():
-    """Start a non-blocking article-level Scan from submitted article data."""
+    """Start a Scan of one stored article, without waiting for it.
+
+    Body: {hash_id, interest, focus?}. Nothing else in the body is read: the article comes from Curator's own stores.
+    An unknown ID is refused with 404. A Scan that read the article is returned as it is; an older one that did not
+    read it stays on disk and does not stand in the way.
+    """
     global _scan_proc
 
     body = request.get_json() or {}
     hash_id = str(body.get('hash_id', '')).strip().lower()
     interest = str(body.get('interest', '')).strip()
     focus = str(body.get('focus', '')).strip()
-    raw_article = body.get('article') or {}
 
     if not _re.match(r'^[a-f0-9]{5}$', hash_id):
         return jsonify({"ok": False, "error": "invalid article ID"}), 400
     if not interest:
         return jsonify({"ok": False, "error": "interest is required"}), 400
-
-    article = {
-        "hash_id": hash_id,
-        "title": str(raw_article.get('title', '')).strip(),
-        "url": str(raw_article.get('url') or raw_article.get('link') or '').strip(),
-        "source": str(raw_article.get('source', '')).strip(),
-        "category": str(raw_article.get('category', 'other')).strip() or 'other',
-        "published": raw_article.get('published', ''),
-        "summary": raw_article.get('summary', ''),
-    }
-    if not article["title"] or not article["url"]:
-        return jsonify({"ok": False, "error": "article title and URL are required"}), 400
-
-    existing = _find_dd_md(hash_id)
-    if existing:
+    if _read_scan_exists(hash_id):
         return jsonify({
             "ok": True,
             "running": False,
             "view_url": f"/research/scan/{hash_id}",
         })
+    try:
+        article = article_store.resolve(hash_id)
+    except article_store.ArticleNotFound as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
 
     if _scan_state_active():
         state = json.loads(_SCAN_STATE_PATH.read_text())
@@ -776,12 +784,7 @@ def api_research_generate_scan():
     jobs_dir.mkdir(parents=True, exist_ok=True)
     payload_path = jobs_dir / f'{hash_id}.json'
     log_path = jobs_dir / f'{hash_id}.log'
-    payload_path.write_text(json.dumps({
-        "hash_id": hash_id,
-        "article": article,
-        "interest": interest,
-        "focus": focus,
-    }, indent=2))
+    payload_path.write_text(json.dumps({"hash_id": hash_id, "interest": interest, "focus": focus}, indent=2))
 
     script = _REPO_ROOT / 'domains' / 'curator' / 'scan_job.py'
     try:
@@ -797,7 +800,7 @@ def api_research_generate_scan():
 
     state = {
         "hash_id": hash_id,
-        "title": article["title"],
+        "title": article.title,
         "pid": _scan_proc.pid,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "payload_path": str(payload_path),
@@ -809,14 +812,15 @@ def api_research_generate_scan():
 
 @research_bp.route('/api/research/generate-scan/status')
 def api_research_generate_scan_status():
-    """Poll the current article-level Scan job."""
+    """Poll the current article-level Scan job. A Scan refused because the article could not be read answers 200 with
+    `refused` and the sentence to show; the same article can be asked for again at once."""
     global _scan_proc
 
     hash_id = request.args.get('hash_id', '').strip().lower()
     if not _re.match(r'^[a-f0-9]{5}$', hash_id):
         return jsonify({"ok": False, "error": "invalid article ID"}), 400
 
-    if _find_dd_md(hash_id):
+    if _read_scan_exists(hash_id):
         _scan_proc = None
         _SCAN_STATE_PATH.unlink(missing_ok=True)
         return jsonify({
@@ -841,6 +845,9 @@ def api_research_generate_scan_status():
 
     failed = _scan_proc is None or _scan_proc.poll() not in (None, 0)
     _scan_proc = None
+    refusal = _job_refusal(state)
+    if refusal:
+        return jsonify({"ok": False, "running": False, "refused": True, "error": refusal})
     return jsonify({
         "ok": False,
         "running": False,
@@ -1094,6 +1101,9 @@ def api_research_generate_dive_status():
                 print(f"[dd-status] failed to update thread.json: {e}", file=sys.stderr)
 
         _DD_STATE_PATH.unlink(missing_ok=True)
+        refusal = '' if output_exists else _job_refusal(state)
+        if refusal:
+            return jsonify({"running": False, "failed": True, "refused": True, "topic": topic, "error": refusal})
         if not output_exists:
             return jsonify({
                 "running":     False,
@@ -1119,6 +1129,13 @@ def api_research_generate_dive_status():
     })
 
 
+def _undived_thread_of(topic: str, hash_id: str) -> bool:
+    """True when this thread holds only the session made from this Scan and no Dive came of it."""
+    sessions = list((DATA_ROOT / 'threads' / topic / 'sessions').glob('*.md'))
+    return (len(sessions) == 1 and f'*Generated from scan {hash_id} on ' in sessions[0].read_text()
+            and not (STATE_ROOT / 'topics' / topic).exists() and not any(DIVES_DIR.glob(f'{topic}-dive-*.md')))
+
+
 @research_bp.route('/api/research/scan-to-dive', methods=['POST'])
 def api_research_scan_to_dive():
     """
@@ -1127,7 +1144,8 @@ def api_research_scan_to_dive():
     Body: {"hash_id": "03624"}
 
     Creates a 1-session thread from the scan's content, then fires generate_dive.py
-    exactly as /api/research/generate-dive does. No research session and no search is
+    exactly as /api/research/generate-dive does. That job reads the article again and refuses
+    the Dive when it cannot. No research session and no search is
     run: the Dive is written from the Scan, and its page says so. Returns immediately — poll
     /api/research/generate-dive/status for completion.
     """
@@ -1140,7 +1158,7 @@ def api_research_scan_to_dive():
     if not _re.match(r'^[a-f0-9]{5}$', hash_id):
         return jsonify({"ok": False, "error": "invalid hash_id"}), 400
 
-    md_path = _find_dd_md(hash_id)
+    md_path = _find_scan_md(hash_id)
     if not md_path:
         return jsonify({"ok": False, "error": f"scan '{hash_id}' not found"}), 404
 
@@ -1179,14 +1197,15 @@ def api_research_scan_to_dive():
 
     topic  = base_slug
     suffix = 1
-    while topic in existing_topics:
+    while topic in existing_topics and not _undived_thread_of(topic, hash_id):
         topic = f"{base_slug}-{suffix}"
         suffix += 1
 
     motivation = dd['metadata'].get('interest', '') or dd['title']
 
-    # Create thread record
-    cmd_create(topic, motivation or "Explore this article", "")
+    # A retry after a refused or failed Dive goes on in the thread the first try made
+    if topic not in existing_topics:
+        cmd_create(topic, motivation or "Explore this article", "")
 
     # Seed follow-on research in the durable thread record so container
     # replacement cannot erase the generated topic configuration.
@@ -1573,13 +1592,17 @@ def api_research_session_annotate(topic: str, session_id: str):
 # ── Deep Dive helpers ──────────────────────────────────────────────────────────
 
 
-def _find_dd_md(hash_id: str):
-    """Return Path to the .md file for a given hash_id, or None."""
+def _find_scan_md(hash_id: str):
+    """The current Scan of an article: the one that read it when there is one, else an older unread one, else None."""
     # Sanitise: only lowercase hex + length guard
     if not _re.match(r'^[a-f0-9]{5}$', hash_id):
         return None
-    matches = list(SCANS_DIR.glob(f'{hash_id}-*.md'))
-    return matches[0] if matches else None
+    return next(iter(_current_scans(SCANS_DIR, hash_id)), None)
+
+
+def _read_scan_exists(hash_id: str) -> bool:
+    path = _find_scan_md(hash_id)
+    return path is not None and _read_record(path.read_text()) is not None
 
 
 # ── HTML: Deep Dive viewer ─────────────────────────────────────────────────────
@@ -1596,7 +1619,7 @@ def research_scan_view(hash_id: str):
     Renders bibliography with "Add to Research" buttons.
     GET /research/scan/03624
     """
-    md_path = _find_dd_md(hash_id)
+    md_path = _find_scan_md(hash_id)
     if not md_path:
         return f"Scan '{_html_lib.escape(hash_id)}' not found", 404
 
@@ -1609,7 +1632,7 @@ def research_scan_view(hash_id: str):
 @research_bp.route('/api/research/scans')
 def api_research_scans_list():
     """
-    List all Scan .md files.
+    List the current Scan of each article.
     GET /api/research/scans
     Returns: {ok, scans: [{hash_id, title, filename}]}
     """
@@ -1617,7 +1640,7 @@ def api_research_scans_list():
         return jsonify({"ok": True, "scans": []})
 
     results = []
-    for f in sorted(SCANS_DIR.glob('*.md'), reverse=True):
+    for f in sorted(_current_scans(SCANS_DIR), reverse=True):
         parts   = f.stem.split('-', 1)
         hash_id = parts[0] if parts else f.stem
         title   = ''
@@ -1638,7 +1661,7 @@ def api_research_scan_bibliography(hash_id: str):
     GET /api/research/scans/03624/bibliography
     Returns: {ok, hash_id, items: [{raw, title, url, has_url, author, bracket_note}]}
     """
-    md_path = _find_dd_md(hash_id)
+    md_path = _find_scan_md(hash_id)
     if not md_path:
         return jsonify({"ok": False, "error": f"scan '{hash_id}' not found"}), 404
     items = _parse_scan_bibliography(md_path)

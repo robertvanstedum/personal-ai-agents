@@ -240,3 +240,75 @@ Why: on the 1.3 staging candidate, Send now on Master Craftsman did not stop the
 **Chief of Staff** did not have the fault: `send_now.admission` finds the running reply by its chat and stops it without looking at any place in the queue. Nothing was changed there; tests now hold it to the rule.
 
 Tests: `test_mc_send_now.py`, `test_mc_turn_queue_postgres.py`, `test_pair_on_split_postgres.py`, `test_split_admission_postgres.py`, `tests/cos/test_send_now.py`; 0, 1 and 5 lines waiting elsewhere.
+
+## 17. A held message goes also when no page is open (31 December 2026)
+
+Issue 1064, approved by the owner on 31 December 2026. Built by Claude Code, 31 December 2026. Master Craftsman only; Chief of Staff's half is section 18.
+
+Why: a message held for Master Craftsman was sent only by an open page of his. With the page closed it waited until the owner came back.
+
+**What was built.** The portal has a worker (`minimoi_portal/guild_ui/mc_queue_send.py`) that sends the first held message when its turn has come and no page has sent it. The answer is saved in the chat as always.
+
+**An open page goes first.** It shows the answer as it is written. The worker sends a message only after it has itself seen that message able to go, at every look, for 8 seconds. It looks every 4 seconds, so a message leaves 8 to 12 seconds after its turn comes, plus up to 4 seconds to notice. The time is counted by the worker and starts again when the first message changes, was tried and put back, had to wait, or the portal restarted. No page change was needed: a page that loses the race drops its own attempt, shows that a reply is running, and shows the saved answer when it ends.
+
+**Sent once.** The page's route and the worker call the same function (`api._send_waiting`), and the ledger's claim decides who sends. The order, one at a time per chat, the pause until Continue, Cancel until the claim, held lines answered together, and both kinds of refusal are the ledger's and unchanged. After a try that did not send it, the worker waits 15 seconds, then twice as long each time, up to 5 minutes.
+
+**The owner's own turn.** It has the same context, tools and record as from the page; a test compares what Master Craftsman receives both ways. The worker passes what it established (`api.ServerTurn`: who the owner is, the name on his kept note, on the record) where a request would say it. It makes up no sign-in, token or cookie and calls no route.
+
+**What it refuses.** The message stays in line for the page, with one log line of ids and a reason, when:
+
+- the chat or the note is not on the record, or cannot be read;
+- the line is not the owner's own typed message, or the owner this installation names is another;
+- it is in a test chat whose test session would have ended, or where the test sign-in is closed;
+- turns are switched off, or the reply could start work through a line that only a page's request can carry out (jobs or agent requests on, Master Craftsman's tools off).
+
+**A restart.** What waits is found at the first look and sent once. A turn that was running becomes unknown and pauses its chat, as before.
+
+**Cost.** One SELECT on one connection at each look, and no look while nothing waits: the ledger wakes the worker when something begins to wait. When all that waits is paused it looks every 30 seconds.
+
+**The switch.** `MINIMOI_MC_QUEUE_SEND`, off by default, read as `MINIMOI_MC_WAKE` is. Off means no thread and nothing read. It needs the turn ledger and `MINIMOI_MC_TOOLS_PRINCIPAL`. It is in `docker-compose.staging.yml`, off unless the host sets it, and in no production file. No migration and no new right in the database.
+
+**Known limits.**
+
+1. Private is a state of one browser tab and is never sent to the server. A message held on the record and then left while the tab is set to Private is now sent by the server; that tab alone would have held it. Another tab on the record would already have sent it.
+2. Signing out does not hold a message that was put in line while signed in. Cancel does.
+3. An open page shows an answer the server started when it is saved, not word by word.
+4. Each portal process looks after the messages it put in line itself, and after all that wait when it starts.
+5. This covers Master Craftsman only. Chief of Staff's queue is separate code (`domains/cos/history.py`) with a switch of its own: section 18.
+
+Tests: `test_mc_queue_send.py`, and `test_mc_queue_send_postgres.py` for the race between a page and two processes.
+
+## 18. The same for Chief of Staff (31 December 2026)
+
+Issue 1064, second half, approved by the owner on 31 December 2026. Built by Claude Code, 31 December 2026.
+
+**What was built.** The CoS process (`minimoi-cos-scheduler`) has a worker, `domains/cos/queue_send.py`, with the rules of section 17: it sends the first held line of a chat after it has seen it able to go, at every look, for 8 seconds. It looks every 4 seconds. An open page goes first. A page that is open looks every 5 seconds whether a line it shows was sent elsewhere, and takes the row away; it shows a saved answer as it does for another device.
+
+**Sent once.** Her store had what is needed: `History.begin`, and `command_begin` for a note, a reminder or /new, check a line and take it under the store's file lock, which every thread and process that opens the folder shares. Nothing was added there, no migration and no new right. One thing was corrected: a second sender that met a command still being carried out paused the chat as "unknown", and that pause stayed after the command had succeeded. It now goes when the command is recorded as carried out.
+
+**The owner's own turn.** The page's route and the worker share `_take_send` and `_background_turn` in `chief_of_staff.py`. The worker passes the owner, his binding and the test mark explicitly, from the line that only his signed request can hold. It makes up no sign-in, signature or header and calls no route. A test compares what Chief of Staff receives both ways.
+
+**What it refuses.** The line stays held for the page, with one log line of ids and a reason, when:
+
+- the chat is private, read-only, missing or unreadable;
+- the line or its chat belongs to a test session that would have ended (2 hours after the line was held), or this is not the staging standby;
+- an attached file cannot be read;
+- signed owner writes are not set up here, so no page could send either;
+- her agent does not answer. The page would find out by failing, with the owner there to see it.
+
+A held "yes" approves nothing, from the page or from the server: she takes an approval only when it is typed while the action waits (section 4).
+
+**After a try that did not send it** the worker waits 15 seconds, then twice as long each time, up to 5 minutes. **After a restart** the first look finds what waits. A turn or command that was running stays unknown and is not sent again.
+
+**Cost.** One small file at each look; a chat's turns are read only when they changed. No look while nothing is held; every 30 seconds when all of it waits for the owner.
+
+**The switch.** `COS_QUEUE_SEND`, on only when exactly `1`, as her other switches. Off means no thread and nothing read. It needs the history and `COS_OWNER_PRINCIPAL`, which must be the id the portal signs for the owner: a line held under another id is never sent, and is logged once. It is in `docker-compose.staging.yml`, off unless the host sets it, and in no production file.
+
+**Known limits.**
+
+1. A command (a note, a reminder, /new) leaves no message in the chat, from the page or from the server. An open page only sees the row go.
+2. Signing out does not hold a line that was held while signed in. Take back does.
+3. An open page shows an answer the server started when it is saved, not word by word.
+4. A line paused as "may or may not have been carried out" still needs the owner, as before. The server never tries it again.
+
+Tests: `tests/cos/test_queue_send.py`, with her real store, and `tests/cos/cos_queue.test.cjs` for the page.

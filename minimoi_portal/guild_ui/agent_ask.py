@@ -1,6 +1,6 @@
 """Master Craftsman as the front door to the agents (MC front door, slice 1). Behind ``MINIMOI_GUILD_AGENT_REQUESTS`` (off by default and in production).
 
-When Robert asks MC to put something to Claude Code, Codex or Grok, MC's conversation lane PROPOSES it with one first line, ``ASK <claude-code|codex|grok|both|all>: <title>``,
+When Robert asks MC to put something to Claude Code, Codex or Grok, MC's conversation lane PROPOSES it with one first line, ``ASK <claude-code|codex|grok|grok-build|both|all>: <title>``,
 exactly as it proposes a job with ``JOB: <title>``. The portal, not the model, decides: the recipient must be one of the agents (both = Claude Code and Codex; all = those two and Grok), **the task is Robert's own
 kept message** (never anything the model wrote), at most one proposal per turn, and nothing is sent anywhere: the request is written to the file ledger
 (core/agent_requests) where the agent's own session picks it up. The portal never claims delivery. It says what it actually knows: whether a listener for
@@ -27,7 +27,7 @@ from core import owner_referent
 
 from . import career_mark
 from .security import check_write, json_error
-from .stores import CLAUDE_CODE, CODEX, GROK, GUILD_PLATFORM
+from .stores import CLAUDE_CODE, CODEX, GROK, GROK_BUILD, GUILD_PLATFORM
 
 REPORT_NOTE_MAX = 4000                 # existing guild.floor_messages SQL constraint, not the owner's input limit
 
@@ -56,11 +56,11 @@ VAR = "MINIMOI_GUILD_AGENT_REQUESTS"
 TITLE_MAX = 80                         # the routing title shown to the owner is cut to this
 TITLE_ACCEPT_MAX = 300                 # a longer first line from MC is still understood; the title is only a label (the task is the owner's own message)
 LISTENING_S = 90                       # a watcher touches its marker every few seconds; older than this is "not listening"
-NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}
-AUTHORS = {"claude-code": CLAUDE_CODE, "codex": CODEX, "grok": GROK}
+NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok", "grok-build": "Grok Build"}
+AUTHORS = {"claude-code": CLAUDE_CODE, "codex": CODEX, "grok": GROK, "grok-build": GROK_BUILD}
 GROUPS = {"both": ["claude-code", "codex"], "all": ["claude-code", "codex", "grok"], "everyone": ["claude-code", "codex", "grok"],
           "claude": ["claude-code"]}
-_ASK = re.compile(r"^ASK (claude-code|claude|codex|grok|both|all)(?: \+files(:latest)?)?: ([^\x00-\x1f\x7f]{1,%d})$" % TITLE_ACCEPT_MAX)
+_ASK = re.compile(r"^ASK (claude-code|claude|codex|grok-build|grok|both|all)(?: \+files(:latest)?)?: ([^\x00-\x1f\x7f]{1,%d})$" % TITLE_ACCEPT_MAX)
 OFF_WORDS = "Asking the agents is not switched on. Nothing was sent."
 # A report reaches MC whole: the ledger keeps at most 16 KiB of it (ledger.TEXT_MAX), so nothing it holds is cut here.
 # Chain break 6, 9 Dec: a 3,000-character cut hid the reviewer's main warning. The block makes room for one whole report.
@@ -70,8 +70,8 @@ PROGRESS_CHARS = 300
 OPEN_MAX = 5                           # open requests listed (newest first)
 TOLD_MAX = 600                         # event ids remembered per conversation
 REMINDER_ID = "reminder-v3"                 # v3: Grok and "all" (each conversation is taught once more)
-REMINDER = ("[Platform reminder from the portal, not from the owner: when the owner asks you to put something to Claude Code, Codex or Grok, reply with exactly one first line, "
-            "ASK <claude-code|codex|grok|both|all>: <a short title> (both = Claude Code and Codex; all = Claude Code, Codex and Grok), and nothing after it; the portal records the request and says what really happened. When the owner wants the agent "
+REMINDER = ("[Platform reminder from the portal, not from the owner: when the owner asks you to put something to Claude Code, Codex, Grok or Grok Build, reply with exactly one first line, "
+            "ASK <claude-code|codex|grok|grok-build|both|all>: <a short title> (both = Claude Code and Codex; all = Claude Code, Codex and Grok), and nothing after it; the portal records the request and says what really happened. When the owner wants the agent "
             "to see the files or screenshots attached to this message, write ASK <agent> +files: <title>; for the newest file already in this conversation, ASK <agent> +files:latest: <title>. "
             "The portal copies and verifies them; you cannot see image content yourself. You cannot send or deliver anything yourself. A background job is not read-only: it can run commands and read and write files within its allowed area.]")
 PREFACE = ("[Status of the requests put to Claude Code, Codex and Grok in THIS conversation, read from the request ledger at the moment of this message. "
@@ -93,20 +93,20 @@ def _files_mode(line: str):
 # ── #780: Master Craftsman routes agent to agent, and holds what the managed helper cannot do ──
 # Owner decision, 4 Dec (Master Craftsman note n-20261204T161430Z-8d4f6c): "Master Craftsman routes requests between agents.
 # Agents do not pass requests to each other."
-_AGENT_WORDS = (("claude-code", r"claude[\s-]+code"), ("codex", r"codex"), ("grok", r"grok"))
+_AGENT_WORDS = (("claude-code", r"claude[\s-]+code"), ("codex", r"codex"), ("grok-build", r"grok[\s-]+build"), ("grok", r"grok"))
 # An agent named in the possessive ("Get Codex's notes", "Ask Codex's opinion") is only mentioned, never handed on to.
 _NOT_POSSESSIVE = r"(?![\'\u2019]s\b)"
 _HAND_ON = re.compile(
     r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?"
     r"(?P<verb>call|ask|tell|message|ping|contact|reach(?:\s+out\s+to)?|loop\s+in|get|have|check\s+with)\s+"
-    r"(?P<agent>claude[\s-]+code|codex|grok)\b" + _NOT_POSSESSIVE +
+    r"(?P<agent>claude[\s-]+code|codex|grok[\s-]+build|grok)\b" + _NOT_POSSESSIVE +
     r"(?P<gap>[\s,:;\u2013\u2014-]*(?:(?:and|then)\s+)?(?:(?:ask|tell)\s+(?:him|her|them|it)\s+|ask\s+|tell\s+)?"
     r"(?:to\s+)?)",
     re.IGNORECASE)
 # The owner's own address to the recipient, alone: "Ask Claude Code to …", "Tell Claude Code: …".
 _ADDRESS = re.compile(
     r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:ask|tell|message|have|get|call|ping)\s+"
-    r"(?P<agent>claude[\s-]+code|codex|grok)\b" + _NOT_POSSESSIVE + r"[\s,:;\u2013\u2014-]*(?:to\s+)?",
+    r"(?P<agent>claude[\s-]+code|codex|grok[\s-]+build|grok)\b" + _NOT_POSSESSIVE + r"[\s,:;\u2013\u2014-]*(?:to\s+)?",
     re.IGNORECASE)
 _QUESTION = re.compile(r"^(?:about|whether|if|what|why|how|when|where|who|which)\b", re.IGNORECASE)
 # A later step for the recipient itself ("Ask Grok, then fix the test", "Get Codex to agree, then merge"): the request
@@ -275,7 +275,7 @@ def looks_like_ask(text: str | None) -> bool:
 
 
 NOT_UNDERSTOOD = ("**Not sent.** I could not read that request to the agent, so nothing was put to it and nothing was delivered. "
-                  "Please say it again and name Claude Code, Codex, Grok, both or all.")
+                  "Please say it again and name Claude Code, Codex, Grok, Grok Build, both or all.")
 
 
 def holding_prefix(text: str) -> bool:
@@ -284,33 +284,42 @@ def holding_prefix(text: str) -> bool:
 
 
 
-OWNER_INTENT_REFUSED = ("**Not sent.** The proposed recipient does not match a clear instruction in your current message. Nothing was put to any agent. To send it, say who and what in one message, for example: Ask Codex to check the issue reader. You can name Claude Code, Codex, Grok, both or all.")
+OWNER_INTENT_REFUSED = ("**Not sent.** The proposed recipient does not match a clear instruction in your current message. Nothing was put to any agent. To send it, say who and what in one message, for example: Ask Codex to check the issue reader. You can name Claude Code, Codex, Grok, Grok Build, both or all.")
 # "Make a task for Codex" is not an ask, and MC has no way to create a task: tasks come from proposals Robert confirms.
 TASK_REQUEST_REFUSED = ("**Not sent.** MC cannot create a task itself; a task comes from a proposal you confirm. Nothing was put to any agent. What works: say \"Ask Codex: ...\" and it goes now, or confirm a proposed task in your task view and MC delegates its steps.")
 _TASK_REQUEST = re.compile(r"\b(?:make|create|open|start|add|file|set\s+up)\b[^.!?\n]{0,40}\btask\b", re.I)
 OWNER_FILES_REFUSED = ("**Not sent.** I could not match the requested files to your current instruction and attachments. Nothing was put to any agent. Please attach the file to this message or explicitly request the latest file.")
-_OWNER_AGENT = r"(?:claude[ -]code|claude|codex|grok|both|all|everyone)"       # Claude alone is Claude Code (GROUPS): the only Claude on the team
+_OWNER_AGENT = r"(?:claude[ -]code|claude|codex|grok[ -]build|grok|both|all|everyone)"       # Claude alone is Claude Code (GROUPS): the only Claude on the team
 _OWNER_VERB = r"(?:ask|tell|task|contact|message|ping|notify|send|write\s+to|reach(?:\s+out\s+to)?|get\s+in\s+touch\s+with|pull\s+in|bring\s+in|loop\s+in|get(?=\s+(?:claude\s+code|\S+)\s+to\b))"
-_OWNER_DIRECT = re.compile(r"\b" + _OWNER_VERB + r"\s+(?P<agent>" + _OWNER_AGENT + r")\b", re.I)
+# The owner practises German and Portuguese and mixes them into his chat (intended, 10 Dec). An instruction in either is the
+# same instruction: "Frag Codex, ob ...", "Bitte sag Claude Code ...", "Pergunta ao Codex se ...". Imperatives only, with the
+# particle or the article the language puts before the name.
+_OWNER_VERB_OTHER = (r"(?:(?:frag(?:e|en)?|sag(?:e|en)?|bitte)(?:\s+(?:bitte|mal|doch))*"
+                     r"|(?:schreib(?:e|en)?|schick(?:e|en)?)(?:\s+(?:bitte|mal|doch|das|dies|es))*\s+an"
+                     r"|(?:pergunt[ae]r?|diz(?:er)?|pede|pedir|manda(?:r)?|envia(?:r)?|escreve(?:r)?)(?:\s+(?:isso|isto))?\s+(?:ao|à|a|para\s+o|para\s+a|pro))")
+_OWNER_DIRECT = re.compile(r"\b(?:" + _OWNER_VERB + "|" + _OWNER_VERB_OTHER + r")\s+(?P<agent>" + _OWNER_AGENT + r")\b", re.I)
 _OWNER_TO = re.compile(r"\b(?:hand|send|pass|forward|give|assign)\b[^.!?;\n]{0,250}?\bto\s+(?P<agent>" + _OWNER_AGENT + r")\b", re.I)
 # Speaking to the agent directly: "Claude Code, please review PR 870" (chain break 53, 9 Dec: refused as unclear). Only at the
 # start of a clause, or after a colon behind a plain "send it / use the ask route" frame, and only before a request verb.
-_OWNER_VOCATIVE = re.compile(r"(?:^|:)\s*(?P<agent>claude[ -]code|claude|codex|grok)\s*,\s*(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?"
+_OWNER_VOCATIVE = re.compile(r"(?:^|:)\s*(?P<agent>claude[ -]code|claude|codex|grok[ -]build|grok)\s*,\s*(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?"
                              r"(?=(?:review|check|look|read|investigate|analy[sz]e|answer|confirm|explain|test|verify|assess|"
                              r"compare|summari[sz]e|find|fix|build|write|draft|run|take\s+a\s+look|give|tell|say|reply|respond)\b)", re.I)
 _OWNER_VOCATIVE_FRAME = re.compile(r"\s*(?:please\s+)?(?:send|pass|route|put|use|go\s+through|forward)\b[^:]{0,80}:\s*", re.I)
-_OWNER_NEGATIVE = re.compile(r"\b(?:not|never|without|don't|do not|do\s+not)\b", re.I)
-_OWNER_CONDITION = re.compile(r"\b(?:if|when|unless|once|after|before|should|might|maybe|would|could)\b", re.I)
+_OWNER_NEGATIVE = re.compile(r"\b(?:not|never|without|don't|do not|do\s+not|nicht|nie|niemals|kein\w*|ohne|não|nao|nunca|sem)\b", re.I)
+_OWNER_CONDITION = re.compile(r"\b(?:if|when|unless|once|after|before|should|might|maybe|would|could"
+                              r"|wenn|falls|sobald|nachdem|bevor|vielleicht|sollte\w*|könnte\w*|würde\w*"
+                              r"|se|quando|caso|depois|antes|talvez|devia|poderia)\b", re.I)
 _OWNER_FILE = re.compile(r"\b(?:files?|attachments?|diffs?|patch(?:es)?|screenshots?|images?|documents?)\b", re.I)
 # What may stand before the instruction: politeness and "try to". Nothing that makes it a report, a condition or a question about the past.
 # In MC's own chat he may speak to MC by name first: "MC - send this to Claude Code" (28 Dec: refused as unclear). Only the name
 # and a comma, colon or dash, at the very start of the clause; "MC said ..." and "MC, Grok said to ..." stay refused.
 _OWNER_LEAD = re.compile(r"(?:(?:mc|master\s+craftsman)\s*(?:[,:]|(?<=\s)[-\u2013\u2014])\s*)?"
-                         r"(?:(?:please|just|(?:can|could|would|will) you|try (?:to|and)|go ahead and|i (?:want|need) you to|i(?:'|’)?d like you to)\s*)*"
+                         r"(?:(?:please|just|(?:can|could|would|will) you|try (?:to|and)|go ahead and|i (?:want|need) you to|i(?:'|’)?d like you to"
+                         r"|bitte|kannst du|könntest du|por favor|podes|pode)\s*)*"
                          r"(?:for this (?:check|test|task|request),?\s*)?", re.I)
 # "Contact Codex and send a message": a second verb for the same agent, not a second recipient.
 _OWNER_AND_THEN = re.compile(r"\s+and\s+(?:then\s+)?(?:tell|send|say|let|give|pass|explain|report|show|share|ask|have|see|check|get|find|write|mention)\b", re.I)
-_OWNER_ANY_AGENT = re.compile(r"\b(?:claude|codex|grok|both|everyone)\b", re.I)
+_OWNER_ANY_AGENT = re.compile(r"\b(?:claude|codex|grok[ -]build|grok(?![ -]build)|both|everyone)\b", re.I)
 _OWNER_BARE = re.compile(r"\s*(?:please\s+)?(?P<one>" + _OWNER_AGENT + r")(?:\s+and\s+(?P<two>" + _OWNER_AGENT + r"))?(?:[,\s]+please)?\s*[.!]?\s*", re.I)
 _OWNER_VAGUE = r"(?:an?\s+agent|the\s+agents?|one\s+of\s+(?:them|the\s+agents)|them|someone|somebody)"
 _OWNER_PENDING = re.compile(r"\b" + _OWNER_VERB + r"\s+(?:(?P<agent>" + _OWNER_AGENT + r")|" + _OWNER_VAGUE + r")\b", re.I)
@@ -365,7 +374,7 @@ def refused_words(owner_text, refusal):
 # A voice line that names an agent and nothing to say ("Notify Claude Code of a defect."). #689: that went out with no subject.
 _VOICE_ASK_EMPTY = re.compile(
     r"(?i)^\s*(?:please\s+)?(?:notify|tell|ask|message|ping)\s+"
-    r"(?:claude(?:\s+code)?|codex|grok|master\s+craftsman|chief\s+of\s+staff)\b"
+    r"(?:claude(?:\s+code)?|codex|grok(?:[ -]build)?|master\s+craftsman|chief\s+of\s+staff)\b"
     r"(?:\s+of\s+(?:a|an|the)\s+\w+)?"
     r"\s*[.!?]*\s*$"
 )
@@ -424,7 +433,12 @@ def owner_ask_proposal(owner_text, proposal, current_doc_ids):
                     return None, OWNER_INTENT_REFUSED
                 if _OWNER_FILE.search(suffix):
                     return None, OWNER_FILES_REFUSED
-            if re.match(r'\s*[,/&]', suffix) and not re.match(r'\s*,\s*(?:not|never|except|excluding)\b', suffix, re.I):
+            if re.match(r'\s+(?:nicht|nie|niemals)\b', suffix, re.I):       # German negates after the name: "Frag Codex nicht"
+                excluded |= set(recipients(who))
+                continue
+            # German puts a comma before the subordinate clause ("Frag Codex, ob ..."): that comma opens what to ask, not a list.
+            if (re.match(r'\s*[,/&]', suffix) and not re.match(r'\s*,\s*(?:not|never|except|excluding)\b', suffix, re.I)
+                    and not re.match(r'\s*,\s*(?:ob|dass|daß|wie|was|wann|warum|wieso|wo|welche\w*|wer)\b', suffix, re.I)):
                 return None, OWNER_INTENT_REFUSED
             if other and re.match(r'\s*(?:,|and\b|or\b|[&/])', suffix[other.end():], re.I):
                 return None, OWNER_INTENT_REFUSED
@@ -565,23 +579,10 @@ def subject_missing(words, earlier) -> bool:
                    for n in earlier or ())
 
 
-CONTEXT_EXCHANGES = 3      # as a hand-over from CoS to MC: the last three exchanges, whole, newest kept first
-
-
-def carried_context(words, earlier):
-    """Pillar 3 finding F1 (owner's decision, 30 Dec): an ask whose words lean on what was said before ("confirm it",
-    "what do you think about this") takes the subject with it without his having to point. The last exchanges kept on
-    the record of this conversation go beside his words, each labelled with its true author and marked as quoted
-    material. Never: a message he said to keep here, the reply to it, a message that was itself only an order to send
-    something, a platform line. A private question is never on the record, so it cannot be taken. Only the newest item
-    may be cut, visibly; an older one that does not fit stays out whole. None when his words stand alone or nothing is
-    on record: the ask then goes as his words only, and the receipt says so."""
+def _on_record(earlier):
+    """[(note, text)] of his messages and the agents' replies that may travel, oldest first. Never: a message he said to
+    keep here, the reply to it, a message that was itself only an order to send something, a platform line."""
     from core.mc_tools.keep_here import says_keep_here
-    if not isinstance(words, str):
-        return None
-    leans = owner_referent.leans_on(words, to_partner=False)
-    if not (_STANDS_FOR_EARLIER_OTHER.search(words) or (leans and (_STANDS_FOR_EARLIER.search(words) or leans == {"owner"}))):
-        return None
     usable, kept_back = [], False
     for note in earlier or ():
         if not isinstance(note, dict) or note.get("author_kind") not in ("owner", "agent"):
@@ -596,11 +597,80 @@ def carried_context(words, earlier):
         elif kept_back or says_keep_here(text):
             continue
         usable.append((note, text))
+    return usable
+
+
+def _said_by(note) -> str:
+    return ("Robert's message" if note["author_kind"] == "owner" else f"{note.get('author_label') or 'An agent'}'s reply"
+            ) + owner_referent.time_label(note.get("created_at"))
+
+
+def set_missing(phrase) -> str:
+    return (f'Not sent. "{phrase}" points at something said before, and no one earlier message in this conversation clearly holds '
+            "it, so the agent would get a request without its content. Nothing was put to any agent. The content has to be in the "
+            "message itself: write it out, or paste it, right after the agent's name.")
+
+
+_AGENT_NAME = re.compile(r"\b(?:claude|codex|grok)\b", re.I)
+_SPELLED_OUT = re.compile(r"[.:;\n]\s*(?:the\s+)?(?:first(?:ly)?|one)\b|\bnamely\b|\b(?:erstens|primeiro|primeira)\b", re.I)
+SET_TOO_LONG = ("Not sent. The earlier message those words point at is too long to go whole with the request. Nothing was put to any "
+                "agent. The items have to be written out in the message itself, or saved as a file and sent.")
+
+
+def written_out(words, earlier, said=None):
+    """Issue 756: an ask that counts or points at a set ("pass all 3 issues") carries the message that holds that set, whole
+    and quoted. Returns (the text to send, None), or (None, plain refusal) when the record does not make it certain: a
+    hand-off never goes without its content. Words that point at no set come back unchanged. ``said`` is his whole message
+    where ``words`` is only a part of it: what he wrote before naming the agent is then the content.
+
+    Certain means: the last exchange holds a list of that size, or exactly one earlier message does. With no number, the
+    last exchange is what "these" means. What he spelled out in this same message is content too, and then his words go."""
+    reference = owner_referent.set_reference(words)
+    if reference is None:
+        return words, None
+    if _SPELLED_OUT.search(words):
+        return words, None
+    said = said or words
+    agent = _AGENT_NAME.search(said)
+    before = re.split(r"[.!?;:\n]", said[:agent.start()])[:-1] if agent else []
+    told_before = len(" ".join(before).split()) >= 6 or owner_referent.list_sizes(said)
+    if told_before:
+        words = said                               # a card's words start after the agent's name: take what he said before it along
+    phrase, count = reference
+    usable = _on_record(earlier)
+    holds = [item for item in usable if (count in owner_referent.list_sizes(item[1]) if count else owner_referent.list_sizes(item[1]))]
+    last = [item for item in holds if item in usable[-2:]]
+    if not last and not told_before:
+        last = usable[-2:] if count is None else holds if len(holds) == 1 else []
+    if not last and told_before:
+        return words, None
+    if not last:
+        return None, set_missing(phrase)
+    labels = [_said_by(note) for note, _ in last]
+    text = f"{words}\n\n" + "\n\n".join(f"{owner_referent.ATTACH_PREFACE}{label}\n\n{body}" for label, (_, body) in zip(labels, last))
+    return (None, SET_TOO_LONG) if len(text) > ar.ACTION_MAX else (Carried(text, labels), None)
+
+
+CONTEXT_EXCHANGES = 3      # as a hand-over from CoS to MC: the last three exchanges, whole, newest kept first
+
+
+def carried_context(words, earlier):
+    """Pillar 3 finding F1 (owner's decision, 30 Dec): an ask whose words lean on what was said before ("confirm it",
+    "what do you think about this") takes the subject with it without his having to point. The last exchanges kept on
+    the record of this conversation go beside his words, each labelled with its true author and marked as quoted
+    material. Never: a message he said to keep here, the reply to it, a message that was itself only an order to send
+    something, a platform line. A private question is never on the record, so it cannot be taken. Only the newest item
+    may be cut, visibly; an older one that does not fit stays out whole. None when his words stand alone or nothing is
+    on record: the ask then goes as his words only, and the receipt says so."""
+    if not isinstance(words, str):
+        return None
+    leans = owner_referent.leans_on(words, to_partner=False)
+    if not (_STANDS_FOR_EARLIER_OTHER.search(words) or (leans and (_STANDS_FOR_EARLIER.search(words) or leans == {"owner"}))):
+        return None
     room, picked, owners = ar.ACTION_MAX - len(words) - 2, [], 0
-    for note, text in reversed(usable):
+    for note, text in reversed(_on_record(earlier)):
         own = note["author_kind"] == "owner"
-        label = ("Robert's message" if own else f"{note.get('author_label') or 'An agent'}'s reply") + owner_referent.time_label(
-            note.get("created_at"))
+        label = _said_by(note)
         need = len(owner_referent.ATTACH_PREFACE) + len(label) + 2 + len(text)
         if room < 200 or (picked and need > room):
             break
@@ -1185,7 +1255,7 @@ class AskService:
                 used += len(line) + 1
         return "\n".join(out) + extra_reminder + (("\n" + limits[0]) if limits[0] else ""), included + reminder[1] + limits[1]
 
-    ROUTING_WORDS = re.compile(r"\b(claude|codex|grok|both|agents?|them|they|each|everyone|all of them)\b", re.I)
+    ROUTING_WORDS = re.compile(r"\b(claude|codex|grok[ -]build|grok(?![ -]build)|both|agents?|them|they|each|everyone|all of them)\b", re.I)
 
     def may_carry_a_request(self, note_text: str, conversation_id: str) -> bool:
         """True when this turn could plausibly produce an ASK: the owner's own message names or points at the agents, or this conversation already has requests (a follow-up). Such a turn is
@@ -1245,6 +1315,10 @@ def attention_words(reason: str) -> str:
     if kind == "turn_failed":
         if detail == "error_max_budget_usd":
             return "the session reached its own spending cap during this turn (Claude's estimate, not a bill); the platform restarts it between turns, so ask again"
+        if detail == "out_of_credit":
+            return "the session's account is out of credit, so its turn did not run; asking again does not help until credit is added"
+        if detail == "usage_limit":
+            return "the session has reached its plan's usage limit, so its turn did not run; asking again does not help until the limit resets"
         return f"the session's turn did not complete ({detail})"
     if kind == "daily_ceiling_reached":
         return "the session's daily usage limit has been reached; requests wait until the day rolls over or the limit is raised in Operate"
@@ -1330,23 +1404,38 @@ def turn_state(conv) -> TurnState | None:
         svc = service()
         if svc is None or not conv or not ar.valid_conversation(conv.get("id")):
             return None
-        from .api import _tools_own_actions
+        from .api import _lap, _tools_own_actions
+        found = _find_tracked_work()                 # another service's answer: asked now, needed two steps further on
         text, included = svc.status_block(conv["id"], teach=not _tools_own_actions(conv.get("principal")))
+        _lap("this chat's requests")
         try:
             from .handoff_status import line as finished_line
             finished, finished_ids = finished_line(svc.root, conversation_id=conv["id"])
         except Exception:
             finished, finished_ids = "", []          # the turn goes on exactly as before
+        _lap("finished handoffs")
         try:
-            from . import feature_environ
-            from .work_changes import client_from, line as work_line
-            work, work_sigs, work_now = work_line(svc.root, client_from(feature_environ()))
+            from .work_changes import line as work_line
+            work, work_sigs, work_now = work_line(svc.root, *found())
         except Exception:
             work, work_sigs, work_now = "", None, None   # the turn goes on exactly as before
+        _lap("tracked work")
         joined = "\n\n".join(x for x in (text, finished, work) if x)   # after this conversation's status; MC opens its answer with it
         return TurnState(svc, conv["id"], joined, included, finished_ids, work_sigs, work_now) if joined else None
     except Exception:
         return None
+
+
+def _find_tracked_work():
+    """The task service's find view, being read from now on: a callable that gives (client, found) for work_changes.line."""
+    from core import side_by_side
+
+    def read():
+        from . import feature_environ
+        from .work_changes import client_from, find
+        client = client_from(feature_environ())
+        return client, find(client)
+    return side_by_side.start(read)
 
 
 def service():

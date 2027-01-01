@@ -7,6 +7,12 @@
 #   install_host_watchdog.sh dev --from DIR      AWS staging: copies the tools from DIR (a checkout or an extracted bundle
 #                                                at the release commit) to /opt/minimoi-staging/jobs-tools and installs two
 #                                                systemd timers (Dev has no cron).
+#   install_host_watchdog.sh ec2|dev --planning-health
+#                                                only on a host that has the planning writer: the systemd timer
+#                                                minimoi-team-repository-health (every 5 minutes), running the
+#                                                planning_health.py in the tools folder above, so each deploy (ec2) or
+#                                                `dev --from` (Dev) renews it. Run once per host. The unit file it
+#                                                replaces is kept beside it as *.replaced; put that back to undo.
 #   install_host_watchdog.sh ec2|dev --remove    removes the schedule; status files, reports and tools stay.
 #
 # On Dev it also installs the daily staging backup (job staging-backup, scripts/staging/backup_staging.py; Robert,
@@ -23,8 +29,30 @@ systemctl_bin="${SYSTEMCTL:-systemctl}"
 FILES="core/__init__.py core/jobs/__init__.py core/jobs/alert.py core/jobs/deadman.py core/jobs/health.py core/jobs/judge.py
 core/jobs/registry.py core/jobs/schedule.py core/jobs/status.py core/jobs/services.py core/jobs/probes.py
 scripts/jobs/watchdog.py scripts/jobs/daily_health.py scripts/jobs/pull_health.py scripts/jobs/service_probes.py
-scripts/jobs/functional_weekly.py scripts/jobs/host_watchdog.sh config/scheduled_jobs.json config/services.json"
+scripts/jobs/functional_weekly.py scripts/jobs/planning_health.py scripts/jobs/host_watchdog.sh
+scripts/jobs/install_host_watchdog.sh config/scheduled_jobs.json config/services.json"
 DEV_FILES="scripts/staging/backup_staging.py"           # Dev only: production never runs the staging backup
+
+planning_health() {                                      # tools folder, jobs status folder
+  units="$etc/systemd/system"; unit=minimoi-team-repository-health; script="$1/scripts/jobs/planning_health.py"
+  [ -f "$script" ] || { echo "missing $script (ship the tools first)" >&2; exit 1; }
+  mkdir -p "$units"
+  for f in "$unit.service" "$unit.timer"; do
+    if [ -f "$units/$f" ] && [ ! -e "$units/$f.replaced" ]; then cp -p "$units/$f" "$units/$f.replaced"; fi
+  done
+  printf '[Unit]\nDescription=MiniMoi planning repository health (scripts/jobs/install_host_watchdog.sh; edit the repo, not this file)\nAfter=docker.service\n[Service]\nType=oneshot\nUser=root\nEnvironment=MINIMOI_JOBS_HOST=%s MINIMOI_JOBS_ROOT=%s\nExecStart=/usr/bin/python3 -I -B %s\nTimeoutStartSec=540\n' "$host" "$2" "$script" > "$units/$unit.service"
+  printf '[Unit]\nDescription=MiniMoi planning repository health, every 5 minutes\n[Timer]\nOnCalendar=*-*-* *:00/5:00\n[Install]\nWantedBy=timers.target\n' > "$units/$unit.timer"
+  "$systemctl_bin" daemon-reload
+  "$systemctl_bin" enable --now "$unit.timer"
+  echo "installed $unit"
+}
+
+if [ "${1:-}" = --planning-health ]; then
+  case "$host" in
+    ec2) planning_health /opt/minimoi/jobs-tools /opt/minimoi/jobs; exit 0 ;;
+    dev) planning_health /opt/minimoi-staging/jobs-tools /opt/minimoi-staging/data/jobs; exit 0 ;;
+  esac
+fi
 
 case "$host" in
   ec2)
@@ -61,7 +89,7 @@ case "$host" in
       mkdir -p "$tools/$(dirname "$f")"
       cp "$src/$f" "$tools/$f.tmp" && mv "$tools/$f.tmp" "$tools/$f"
     done
-    chmod 755 "$tools/scripts/jobs/host_watchdog.sh"
+    chmod 755 "$tools/scripts/jobs/host_watchdog.sh" "$tools/scripts/jobs/install_host_watchdog.sh"
     w="$tools/scripts/jobs/host_watchdog.sh"
     mkdir -p "$units"
     printf '[Unit]\nDescription=MiniMoi scheduled-jobs watchdog (Dev)\nAfter=docker.service\n[Service]\nType=oneshot\nUser=root\nExecStart=%s dev watch\n' "$w" > "$units/minimoi-jobs-watchdog.service"
@@ -74,5 +102,5 @@ case "$host" in
     "$systemctl_bin" enable --now minimoi-jobs-watchdog.timer minimoi-jobs-daily-health.timer minimoi-staging-backup.timer
     echo "installed the Dev jobs timers"
     ;;
-  *) echo "usage: $0 ec2 | dev --from DIR | ec2|dev --remove" >&2; exit 2 ;;
+  *) echo "usage: $0 ec2 | dev --from DIR | ec2|dev --planning-health | ec2|dev --remove" >&2; exit 2 ;;
 esac

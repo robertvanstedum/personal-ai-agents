@@ -153,6 +153,15 @@ services:
       # Streaming (streaming spec v0.2 §5): on for staging; the code default
       # is off, and /guild-next never mounts in production.
       - MINIMOI_GUILD_MC_STREAM=${MINIMOI_GUILD_MC_STREAM:-on}
+      # The server sends a waiting message when no page is open (specs/in-flight-notes.md, section 17). Staging only;
+      # it also needs the turn ledger.
+      - MINIMOI_MC_QUEUE_SEND=${MINIMOI_MC_QUEUE_SEND:-0}
+      # Email the owner forwards to Master Craftsman (issue 958; core/partner_mail). Off while the mailbox is empty. Needs
+      # the line above. The password is a file, never a value here; the operator mounts it, this container only.
+      - MINIMOI_MC_MAILBOX=${MINIMOI_MC_MAILBOX:-}
+      - MINIMOI_MC_MAIL_PASSWORD_FILE=${MINIMOI_MC_MAIL_PASSWORD_FILE:-}
+      - MINIMOI_MC_MAIL_DIR=${MINIMOI_MC_MAIL_DIR:-}
+      - MINIMOI_OWNER_MAIL_FROM=${MINIMOI_OWNER_MAIL_FROM:-}
       # Dev (issue 770). The default stays the direct path; production keeps the walk (4 Dec 2026).
       # Set MINIMOI_MC_VOICE_PATH=realtime to start the walk for a check.
       - MINIMOI_MC_VOICE_PATH=${MINIMOI_MC_VOICE_PATH:-direct}
@@ -235,6 +244,18 @@ services:
       # Dev only, with Master Craftsman's direct path on the portal. Production's 1.2 layer already admits hers.
       - MINIMOI_COS_VOICE_DIRECT=1
       - MINIMOI_COS_DIRECT_VOICE_PRODUCTION=1
+      # The server sends a held message when no page is open (specs/in-flight-notes.md, section 18). Staging only; it also
+      # needs COS_OWNER_PRINCIPAL.
+      - COS_QUEUE_SEND=${COS_QUEUE_SEND:-0}
+      # Email the owner forwards to Chief of Staff, as for Master Craftsman above. Her password file is hers alone.
+      # Chief of Staff reads the owner's business mailbox (specs/business-mail.md). Off while it is empty. The key is a file
+      # that only this container mounts; her runtime needs the layer docker-compose.partner-business-mail.yml as well.
+      - COS_BUSINESS_MAILBOX=${COS_BUSINESS_MAILBOX:-}
+      - COS_BUSINESS_MAIL_KEY_FILE=${COS_BUSINESS_MAIL_KEY_FILE:-}
+      - COS_MAILBOX=${COS_MAILBOX:-}
+      - COS_MAIL_PASSWORD_FILE=${COS_MAIL_PASSWORD_FILE:-}
+      - COS_MAIL_DIR=${COS_MAIL_DIR:-}
+      - MINIMOI_OWNER_MAIL_FROM=${MINIMOI_OWNER_MAIL_FROM:-}
     volumes:
       - ${MINIMOI_ROOT}/data/usage:/app/data/usage:ro
       - ${MINIMOI_ROOT}/data/usage/cos-scheduler:/app/data/usage/cos-scheduler

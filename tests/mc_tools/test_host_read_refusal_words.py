@@ -34,6 +34,13 @@ class RefusalWordsTests(unittest.TestCase):
         self.assertEqual(r['code'], 'tool_arguments_invalid')
         self.assertNotIn('absolute path', r['message'])
 
+    def test_the_log_names_the_path_on_one_line_and_hides_a_credential(self):
+        """Issue 1019: nobody could tell which path a refused read had asked for."""
+        with self.assertLogs('mc_tools', 'INFO') as log:
+            self.admit({'path': 'docs/NOW.md\nsecond line'})
+        self.assertIn('minimoi_host_read asked for "docs/NOW.md\\nsecond line"', log.output[0])
+        self.assertNotIn('ghp_' + 'a' * 36, host_files._name('/x/ghp_' + 'a' * 36))
+
 
 if __name__ == '__main__':
     unittest.main()

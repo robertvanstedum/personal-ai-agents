@@ -170,3 +170,23 @@ def test_out_of_scope_work_and_unknown_callers_see_nothing(r):
     assert find_work(r.svc, "tok-peer")["work"] == [] and find_work(r.svc, "tok-peer", "TK-syn-0002")["work"] == []
     assert find_work(r.svc, "nobody") is None
     assert r.cos_status(scope="closed", task_id="links")["status"] == 422 and r.cos_status(scope="closed")["status"] == 422
+
+
+def test_a_second_lookup_reads_only_what_changed_and_still_notices_an_edit(tmp_path, monkeypatch):
+    """Every lookup read and checked every record again, about a second on staging (December 2026)."""
+    from services.partnership_tasks import find_work as F, journal as J
+    rig = Rig(tmp_path)
+    for n in range(4):
+        rig.task(n, f"Plan {n}", f"Outcome {n}")
+    first = F.find_work(rig.svc, "tok-mc")
+    reads, real = [], J.fsio.read_doc
+    monkeypatch.setattr(J.fsio, "read_doc", lambda p: reads.append(str(p)) or real(p))
+    assert F.find_work(rig.svc, "tok-mc") == first and reads == []
+    rig.task(9, "Plan 9", "Outcome 9")
+    reads.clear()
+    found = F.find_work(rig.svc, "tok-mc")
+    assert found["total"] == first["total"] + 1 and 0 < len(reads) < 10
+    path = next((rig.svc.journal.root / "tasks").glob("TK-syn-1.json"))
+    path.write_text(path.read_text().replace("Outcome 1", "Outcome X"))
+    with pytest.raises(Exception):                      # changed outside the journal: refused, as before
+        F.find_work(rig.svc, "tok-mc")

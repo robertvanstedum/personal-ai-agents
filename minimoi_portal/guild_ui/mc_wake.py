@@ -203,9 +203,8 @@ def request_items(root: str | None, now: float) -> list[Item]:
     from core import agent_requests as ar
     from .handoff_status import _seen
     told = _seen(root)
-    out = []
-    from .work_threads import chat_held
-    outcomes = {}
+    ended = []
+    from .work_threads import chat_held, read_outcomes
     for doc in ar.sent_by(root, "mc", changed_since=now - WINDOW_S):
         if doc.get("closed") != "result":
             continue
@@ -213,8 +212,11 @@ def request_items(root: str | None, now: float) -> list[Item]:
         at = _when(event.get("at")) if event else None
         if event is None or at is None or now - at > WINDOW_S or event["event_id"] in told:
             continue
-        request = doc["request"]
-        if chat_held(doc["request"], outcomes):
+        ended.append((at, doc["request"], event))
+    outcomes, out = {}, []
+    read_outcomes([request for _, request, _ in ended], outcomes)      # this runs every few seconds: one read for them all
+    for at, request, event in ended:
+        if chat_held(request, outcomes):
             continue
         out.append(Item(key=f"req:{request['request_id']}:{event['event_id']}", kind="request",
                         conversation_id=request.get("conversation_id") or "", at=at,

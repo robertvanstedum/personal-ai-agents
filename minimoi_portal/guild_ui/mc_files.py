@@ -5,8 +5,8 @@ that carries files, the PORTAL copies them with the same ``stage_files`` the age
 private modes, no symlinks) into ``<ledger>/evidence/<id>/`` and tells him the absolute path on the host. That is all this module ever claims: ``staged``. It is never
 a receipt that he opened or saw anything; only his own tool trace could show that.
 
-Off unless ``MINIMOI_MC_FILES_HOST_ROOT`` names, as an absolute path on the HOST, the same ledger folder the portal writes (the portal sees its container path, not the
-host's). Unset or malformed: nothing is staged and the turn is exactly what it was. The root is server configuration only; nothing from a request, a file name or a
+Off unless one place is configured: ``MINIMOI_MC_FILES_HOST_ROOT`` (an absolute path on the HOST, the same ledger folder the portal writes; the portal sees its container
+path, not the host's), or the four ``MINIMOI_MC_AGENT_FILES_*`` for Master Craftsman in his own container. Unset or malformed: nothing is staged and the turn is exactly what it was. The root is server configuration only; nothing from a request, a file name or a
 model reply can change it."""
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ def cos_owner(environ=None) -> tuple[int, int] | None:
 
 
 # Master Craftsman in its own container (AWS staging, production) cannot open the portal's ledger folder: its chat agent reads
-# only inside its workspace. Its copies go to ONE folder under the portal's shared data mount, owned by MC's runtime user, which
+# only inside its workspace. Its copies, for chat and for meetings, go to ONE folder under the portal's shared data mount, owned by MC's runtime user, which
 # MC's container mounts read-only inside that workspace. Named for the portal and for MC separately (two containers, two paths).
 ENV_AGENT_DIR = "MINIMOI_MC_AGENT_FILES_DIR"              # as the PORTAL sees it, e.g. /app/runtime/guild/mc-agent-evidence
 ENV_AGENT_MC_DIR = "MINIMOI_MC_AGENT_FILES_MC_DIR"        # as MC sees it, e.g. /home/node/.openclaw/workspace-mc/mc-evidence
@@ -139,8 +139,9 @@ def picks(conv: dict, ids: list[str]) -> list[tuple[str, str]]:
     return out
 
 
-def stage(ledger_root: str, host: str, *, channel: str, scope: str, principal: str, owner: str, turn_id: str, chosen, store, media, folder: str = FOLDER, copy_owner: tuple[int, int] | None = None) -> Staged:
+def stage(ledger_root: str, host: str, *, channel: str, scope: str, principal: str, owner: str, turn_id: str, chosen, store, media, folder: str = FOLDER, seen_as: str | None = None, copy_owner: tuple[int, int] | None = None) -> Staged:
     """Copy ``chosen`` for this turn. Returns {file id: {"name", "path", "sha256", "bytes"}} with ABSOLUTE host paths built from the verified manifest's own leaf names.
+    ``seen_as`` is the folder's name where the reader sees it, when that mount has another name than the portal's ``folder``.
     Every call first reads the CURRENT originals (access, still present, still the uploaded hash), even when a finished copy already exists, and a reused copy must match
     those bytes: a source deleted, trashed or changed after the first staging is never served from the old copy. Raises EvidenceRefused (nothing is claimed staged then)."""
     out = Staged()
@@ -166,5 +167,5 @@ def stage(ledger_root: str, host: str, *, channel: str, scope: str, principal: s
             raise EvidenceRefused("unavailable", "A copy was not where it should be, so it was not offered.")
         if row["sha256"] != current.get(row["id"]):
             raise EvidenceRefused("changed", "A file changed after it was first copied, so the old copy was not offered.")
-        out[row["id"]] = {"name": row["name"], "path": os.path.join(host, folder, rid, leaf), "sha256": row["sha256"], "bytes": row["bytes"]}
+        out[row["id"]] = {"name": row["name"], "path": os.path.join(host, seen_as or folder, rid, leaf), "sha256": row["sha256"], "bytes": row["bytes"]}
     return out

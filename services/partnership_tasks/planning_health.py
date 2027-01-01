@@ -7,7 +7,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 from .planning_studio import from_config
 
-# Mixed-version callers accept only these three `code` values.
+# Mixed-version callers accept only these three `code` values; one that does not know a stage or reason drops it.
 CODES = frozenset({'checked', 'not_configured', 'check_failed'})
 HEALTH = frozenset({'ok', 'failed'})
 STAGES = frozenset({
@@ -28,6 +28,9 @@ REASONS = frozenset({
     'destination_unverified',
     'repository_unavailable',
     'git_failed',
+    'history_incomplete',
+    'repairing',
+    'repair_failed',
     'head_invalid',
     'metadata_invalid',
     'duplicate_canonical_id',
@@ -57,6 +60,9 @@ EXCEPTION_MAP = {
     'planning_private_destination_unverified': ('repository_verification', 'destination_unverified'),
     'planning_repository_unavailable': ('refresh', 'repository_unavailable'),
     'planning_git_failed': ('refresh', 'git_failed'),
+    'planning_history_incomplete': ('refresh', 'history_incomplete'),
+    'planning_history_repairing': ('refresh', 'repairing'),
+    'planning_history_repair_failed': ('refresh', 'repair_failed'),
     'planning_head_invalid': ('refresh', 'head_invalid'),
     'planning_metadata_invalid': ('catalog', 'metadata_invalid'),
     'planning_duplicate_canonical_id': ('catalog', 'duplicate_canonical_id'),

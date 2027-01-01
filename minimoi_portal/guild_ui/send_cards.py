@@ -10,6 +10,8 @@ import secrets
 import time
 from datetime import datetime, timezone
 
+from core import owner_referent, unchanged_files
+
 from . import agent_ask as ask
 
 _AGENT = r"(?:grok|claude code|claude|codex)"
@@ -108,6 +110,30 @@ def propose(text, earlier=()) -> list[dict] | None:
             if first["routed_from"] is None:
                 first.pop("routed_from")
     return out
+
+
+# What a card says when, apart from passing it on, it holds only a pointer: "and pass this on", "send it over please".
+_ONLY_POINTS = re.compile(
+    r"(?:and\s+|please\s+|to\s+|about\s+|on\s+|(?:pass|send|forward|give|hand|share|relay|show)\s+(?:(?:it|him|them)\s+)?(?:on\s+)?)*"
+    r"(?P<p>" + owner_referent.POINTER + r")(?:\s+(?:on|over|along|too|now|please|as\s+well))*"
+    r"(?:\s+and\s+(?:then\s+)?confirm(?:\s+(?:it|receipt|the\s+receipt))?)?[\s.!?]*", re.I)
+
+
+def completed(cards, earlier, said):
+    """(cards with their content written out, None), or (None, plain refusal). A card whose words only point back ("all 3
+    issues", "the above") takes the earlier message they point at, quoted on the card the owner approves; where the
+    conversation does not make that certain nothing is proposed (issue 756). Nothing here comes from a model."""
+    out = []
+    for card in cards:
+        words, refusal = ask.written_out(card["text"], earlier, said)
+        only = _ONLY_POINTS.fullmatch(card["text"])
+        if refusal is None and only:
+            words = ask.attached_item(card["text"], earlier, None, owner_referent.author_hint(only["p"]) or "")
+            refusal = None if words else ask.set_missing(only["p"])
+        if refusal:
+            return None, refusal
+        out.append({**card, "text": str(words)})
+    return out, None
 
 
 def _propose(text, earlier=()) -> list[dict] | None:
@@ -272,8 +298,7 @@ class Store:
         for name in sorted(os.listdir(self.root)):
             if not name.endswith(".json"):
                 continue
-            with open(os.path.join(self.root, name), "r", encoding="utf-8") as fh:
-                doc = json.load(fh)
+            doc = json.loads(unchanged_files.read(os.path.join(self.root, name)).decode("utf-8"))
             if not isinstance(doc, dict):
                 raise ValueError("send-card file is not an object")
             for card in (doc.get("cards") or {}).values():

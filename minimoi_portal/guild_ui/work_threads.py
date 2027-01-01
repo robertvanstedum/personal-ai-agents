@@ -22,9 +22,9 @@ from core.agent_requests import release
 
 LOG = logging.getLogger("guild_ui.work_threads")
 OWNER, LEAD = "owner", "mc"
-AGENTS = ("codex", "claude-code", "grok")
+AGENTS = ("codex", "claude-code", "grok", "grok-build")
 EXECUTOR = "merger"                     # the program on the owner's Mac that carries out an approved merge
-NAMES = {"owner": "You", "mc": "Master Craftsman", "codex": "Codex", "claude-code": "Claude Code", "grok": "Grok",
+NAMES = {"owner": "You", "mc": "Master Craftsman", "codex": "Codex", "claude-code": "Claude Code", "grok": "Grok", "grok-build": "Grok Build",
          "merger": "Merge runner"}
 SOURCE = "conversation"
 BODY_MAX = 16000
@@ -1279,8 +1279,23 @@ def is_thread_request(root, rid):
     return bool(doc) and (_attachment_name(doc["request"]) or "").startswith("thread-")
 
 
+def read_outcomes(requests, outcomes):
+    """Fill ``outcomes`` for one scan of chat_held with one database read, however many threads the requests are on: each
+    read is a new connection, and one by one they held up every turn by 15 to 28 seconds. Never keep ``outcomes`` for a
+    later scan: a thread can be resumed at any time. When the read fails nothing is filled in, and chat_held reads each
+    conversation by itself, so one that can't be read holds back only its own reports."""
+    cids = {r.get("conversation_id") for r in requests if (_attachment_name(r) or "").startswith("thread-")}
+    cids = sorted(c for c in cids if c and isinstance(c, str) and c not in outcomes)
+    if not cids:
+        return
+    try:
+        outcomes.update(client().outcomes(OWNER, SOURCE, cids))
+    except Exception as exc:
+        LOG.warning("thread outcomes are read one by one (%s)", type(exc).__name__)
+
+
 def chat_held(request, outcomes=None):
-    """Keep native reports private until Resume. Only share outcomes within one scan."""
+    """Keep native reports private until Resume. Only share outcomes within one scan; read_outcomes fills them for many."""
     name = _attachment_name(request)
     if name is None:
         return True
@@ -1292,8 +1307,11 @@ def chat_held(request, outcomes=None):
     if cid not in outcomes:
         try:
             store = client()
-            work = find(cid, store)
-            outcomes[cid] = store.outcome(work, OWNER) if work else None
+            if hasattr(store, "outcomes"):          # one connection instead of two
+                outcomes[cid] = store.outcomes(OWNER, SOURCE, [cid]).get(cid)
+            else:                                   # a coordination package from before outcomes()
+                work = find(cid, store)
+                outcomes[cid] = store.outcome(work, OWNER) if work else None
         except Exception as exc:
             LOG.warning("thread chat delivery deferred (%s)", type(exc).__name__)
             outcomes[cid] = None

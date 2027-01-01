@@ -226,6 +226,19 @@ class Threads:
     def outcome(self, work, actor):
         return self._call("SELECT work_threads.outcome_v1(%s,%s,%s)", (self.installation, str(work), actor))
 
+    def outcomes(self, actor, source_kind, source_keys):
+        """find() and then outcome() for many source keys, over one connection: {key: outcome}, None where find() gives none.
+        One statement is one snapshot, so a work that find_v1 returns is never refused by outcome_v1: one key can't decide
+        for the others. An actor this login may not act for is refused as a whole."""
+        keys = list(dict.fromkeys(source_keys))
+        if not keys:
+            return {}
+        # MATERIALIZED: the work is looked up once per key, not again for each place that names it.
+        return self._call("""WITH found AS MATERIALIZED (
+                SELECT k.key, work_threads.find_v1(%s,%s,%s,k.key) AS work FROM unnest(%s::text[]) AS k(key))
+            SELECT jsonb_object_agg(f.key, CASE WHEN f.work IS NOT NULL THEN work_threads.outcome_v1(%s,f.work,%s) END)
+            FROM found f""", (self.installation, actor, source_kind, keys, self.installation, actor))
+
     def works(self, actor, limit=100):
         return self._call("SELECT work_threads.list_v1(%s,%s,%s)", (self.installation, actor, limit))
 

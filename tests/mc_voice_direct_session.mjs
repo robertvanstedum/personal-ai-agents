@@ -140,6 +140,7 @@ for (const [status, detail, words] of [
   [403, 'csrf', 'Voice unavailable: this page is out of date. Reload it.'],
   [409, 'not_listening', 'Voice is on the record only. Go back on the record to use it.'],
   [422, 'invalid', 'Voice unavailable: open a saved conversation, on the record.'],
+  [409, 'voice_changed', 'Your voice setting changed in another tab. The menu has been refreshed; start again.'],
   [409, 'mc_turns_off', "Voice unavailable: Master Craftsman's turns are off here."],
   [404, 'not_found', 'Voice unavailable: that conversation is not available.'],
   [503, 'unavailable', 'Voice unavailable here right now.'],
@@ -158,7 +159,7 @@ for (const [status, detail, words] of [
   assert.equal(r.calls.length, 0);                                                        // no End, no reveal: nothing was started
   assert.equal(r.reveals.length, 0);
   assert.equal(r.ended.length, 1);
-  assert(words.startsWith('Voice') || words.startsWith('Too many') || words.startsWith('Today'));
+  assert(words.startsWith('Voice') || words.startsWith('Your voice') || words.startsWith('Too many') || words.startsWith('Today'));
   scenarios++;
 }
 // §4 under v3 (adapted from the model bridge: the app acts; the voice only talks). The model has no call to make: the page

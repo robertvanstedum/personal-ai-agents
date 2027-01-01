@@ -148,3 +148,14 @@ def test_another_partners_task_is_never_named(tmp_path):
     assert W.line(root, Client(cos)) == ("", None, None)
     mine = {"work": [{"type": "task", "id": "TK-mc-1", "title": "Snooze", "state": "working", "lead": "mc"}], "older": [], "total": 1}
     assert "TK-mc-1" in W.line(root, Client(mine))[0]
+
+
+def test_the_instruction_has_mc_answer_first_and_keep_finished_work_as_knowledge():
+    # The owner, 30 Dec 2026: the first conversation of the day opened with a finished routine check before the answer.
+    from minimoi_portal.guild_ui import handoff_status as H
+    for tell in (W.TELL, H.TELL):
+        assert tell.startswith("Answer what") and "first" in tell.split(".")[0]
+        assert "Open your answer" not in tell and "after your answer" in tell
+    assert "needs no mention unless the owner asks" in W.TELL
+    assert "minimoi_task_list" in W.TELL and "never the seat name" in W.TELL      # the worker rule is kept
+    assert "then answer what he wrote here" not in H.ELSEWHERE

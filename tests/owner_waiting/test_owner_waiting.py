@@ -241,6 +241,7 @@ def test_the_listener_route_needs_the_cos_assertion_and_honours_without(tmp_path
     assert r.status_code == 200
     view = ow.from_json(r.data)
     assert "cos_saved" not in view["checked"] and called == []        # never calls back into her
+    assert view["state"]["production"]["verified"] is None            # what runs where goes with it; nothing is recorded here
     assert c.get(P.PATH + "?without=cos_saved", headers={P.HEADER: header}).status_code == 401   # spent once
     wrong = PA.sign(key, audience="rooms-approve-from-cos", subject="service:cos", method="GET", target=target,
                     body=b"", env="dev")

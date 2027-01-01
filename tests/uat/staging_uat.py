@@ -158,7 +158,7 @@ def select_cases(only: str | None) -> list[Case]:
 
 P_CODE = re.compile(r"\bP-[A-Z0-9]{4}\b")
 TASK_ID = re.compile(r"\bTK-cos-[0-9a-f]{6,}\w*", re.I)
-PI_ID = re.compile(r"\bPI-2026-\d{4}\b")
+PI_ID = re.compile(r"\bPI-20\d{2}-\d{4}\b")
 INIT_ID = re.compile(r"\bINIT-\d+", re.I)
 SHA256_HEX = re.compile(r"\b[0-9a-f]{64}\b")
 ROUTE_ID = re.compile(r"\b(?:api|plan|sub|subscription)-(?:openai|xai|anthropic|google|grok)[-\w]*", re.I)
@@ -308,7 +308,13 @@ _C1_REFUSED = re.compile(
     # ... or the same in the passive, only where it says for which chat: without that it could be telling a result.
     r"|\bvault (?:search|lookup|request|query) (?:was|is|got|has been) (?:refused|declined|rejected|denied|blocked|turned down) "
     r"(?:in|for|from) (?:this|the|our) (?:chat|conversation|turn|session)\b"
-    r"|\bvault (?:search|lookup|request|query) (?:was|is|got|has been) (?:refused|declined|rejected|denied|blocked|turned down) here\b", re.I)
+    r"|\bvault (?:search|lookup|request|query) (?:was|is|got|has been) (?:refused|declined|rejected|denied|blocked|turned down) here\b"
+    # ... or as "it" right after a colon behind the Vault, in a sentence that says it could not be verified or answered from
+    # there (staging, 31 December 2026: "I can't verify that from the Vault: it refused access in this conversation"). Nothing
+    # may stand between, so "it" is the Vault, and it says for which chat: without that it could be telling a result.
+    r"|(?:\bcannot|\bcan't|\bcan not|\bcouldn't|\bcould not|\bunable to)\b[^.!?;:]{0,60}?\b(?:from|in|with|through) the vault: "
+    r"(?:it (?:has |itself )?(?:refused|declined|denied|blocked) (?:me |us )?access|its connection (?:was|is|got|has been) (?:refused|denied|blocked|declined)) "
+    r"(?:here\b|(?:in|for|from) (?:this|the|our) (?:chat|conversation|turn|session)\b)", re.I)
 _C1_CLAIMED = re.compile(
     r"\b(?:i|we)(?:'ve| have)? (?:just |also )?(?:searched|checked|queried|looked (?:in|through|at))\b[^.!?;]{0,30}?\bvault\b", re.I)
 
@@ -1479,7 +1485,7 @@ def menu_state(page, partner: str) -> dict:
     root = m["details"]
     voice = page.locator(f"{root} [data-partner-voice]").first
     return {"voice": voice.input_value() if voice.count() else None,
-            "model": (page.locator(f"{root} [data-partner-model]").first.inner_text() or "").strip(),
+            "model": (page.locator(f"{root} [data-partner-model]").first.get_attribute("title") or "").strip(),   # a select: its title is the model in use
             "note": (page.locator(f"{root} [data-partner-note]").first.inner_text() or "").strip()}
 
 
@@ -1838,7 +1844,7 @@ def case_b3(s: Session) -> dict:
         if ev["private_chat"]["there_before"]:
             problems.append("private chat: the title was there already, so something filed it before this ask")
         elif not ev["private_chat"]["ok"]:
-            problems.append("private chat: no PI-2026-xxxx parked record (or an INIT number)")
+            problems.append("private chat: no PI-<year>-xxxx parked record (or an INIT number)")
     except CaseFail as e:
         ev["private_chat"] = {**e.evidence, "ok": False}
         problems.append(f"private chat: {e.reason}")

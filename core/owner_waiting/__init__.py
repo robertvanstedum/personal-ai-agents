@@ -14,7 +14,8 @@ on it) and ``ref`` (an id the owner or a partner can name). Nothing here approve
 The file readers here (saved-for-approval actions, agent requests that need the owner) are shared by both partners'
 hosts; the portal adds the database and service sources (minimoi_portal/guild_ui/owner_waiting.py).
 
-The view also carries ``work``: the delegated jobs and their runner (agent_work.py), shown as a block of its own.
+The view also carries ``work``: the delegated jobs and their runner (agent_work.py), shown as a block of its own. The
+portal's answer to Chief of Staff also carries ``state``: what runs where (core/current_state), for her own block.
 """
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ import os
 import re
 import time
 from datetime import datetime, timezone
+
+from core import unchanged_files
 
 SCHEMA = "owner-waiting/1"
 ITEMS_SHOWN = 12
@@ -98,7 +101,7 @@ def merge(*views) -> dict:
     items.sort(key=lambda i: (i.get("since") is None, i.get("since") or 0))
     out = {"schema": SCHEMA, "observed_at": max((v.get("observed_at") or 0) for v in views) if views else time.time(),
            "items": items, "unreadable": unreadable, "checked": checked}
-    out.update({"work": v["work"] for v in views if v.get("work")})
+    out.update({key: v[key] for key in ("work", "state") for v in views if v.get(key)})
     return out
 
 
@@ -193,6 +196,12 @@ def from_json(raw) -> dict:
     if doc.get("work") is not None:                # delegated jobs and their runner (agent_work.py), the same for both
         from . import agent_work
         out["work"] = agent_work.collect(lambda: agent_work.clean(doc["work"]))    # a bad part never costs the list
+    if doc.get("state") is not None:
+        from core import current_state
+        try:
+            out["state"] = current_state.from_wire(doc["state"])
+        except ValueError:
+            pass                                   # no state: her turn says that it is not loaded
     return out
 
 
@@ -214,8 +223,7 @@ def saved_for_approval(root, *, source, partner, where) -> list:
         if not name.endswith(".json"):
             continue
         try:
-            with open(os.path.join(folder, name), encoding="utf-8") as fh:
-                doc = json.load(fh)
+            doc = json.loads(unchanged_files.read(os.path.join(folder, name)).decode("utf-8"))
         except (OSError, ValueError) as exc:
             raise Unreadable(f"a file could not be read ({type(exc).__name__})") from exc
         actions = doc.get("actions") if isinstance(doc, dict) else None

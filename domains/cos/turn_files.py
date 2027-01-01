@@ -142,6 +142,8 @@ def listing(files, history, req, bindings=None):
         rows = db.execute("""SELECT f.id FROM files f JOIN turns t ON t.id=f.batch
                              WHERE t.state='published' AND t.owner=? AND t.chat=?
                              ORDER BY f.rowid DESC LIMIT 50""", (owner, chat)).fetchall()
+    if rows and history is not None:
+        history.all_turns(chat)       # allowed() reads an unreadable record as "not allowed"; here it must raise, or the list would look empty
     result = []
     for ref, in rows:
         try:

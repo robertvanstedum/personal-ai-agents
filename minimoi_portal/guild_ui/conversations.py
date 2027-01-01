@@ -25,6 +25,8 @@ import os
 import re
 import secrets
 import tempfile
+import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -142,6 +144,31 @@ def clean_title(value) -> str | None:
     return title[:TITLE_MAX] if title else None
 
 
+# Parsed records kept in this process, by folder and file name, so opening a page does not parse thousands of unchanged
+# chats again. A record is used only while its file still has the same signature, and it is never handed out or changed:
+# callers get copies. Each pass puts a whole new dict here, so threads need no lock and a removed file is dropped.
+_KEPT: dict[str, dict] = {}
+_KEPT_FOLDERS_MAX = 8                 # a portal reads one folder; a program that walks through many must not keep them all
+HOUSEKEEPING_EVERY_S = 3600
+_HOUSEKEPT: dict[tuple, float] = {}
+_HOUSEKEPT_LOCK = threading.Lock()
+
+
+def _signature(st) -> tuple:
+    """Changes whenever a chat's file does. Every write here puts a new file in its place (_write: a new inode); ctime also
+    catches a file edited in place by hand, or put back with its old time."""
+    return st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino
+
+
+def _copy(value):
+    """A record's own copy. JSON holds nothing but these; about a third of copy.deepcopy's time."""
+    if type(value) is dict:
+        return {k: _copy(v) for k, v in value.items()}
+    if type(value) is list:
+        return [_copy(v) for v in value]
+    return value
+
+
 class ConversationStore:
     def __init__(self, folder: str | None, *, base_floor: str):
         self.dir = os.path.join(folder, FOLDER) if folder else None
@@ -207,24 +234,41 @@ class ConversationStore:
         return conv
 
     def _all(self) -> list[dict]:
-        """Every readable record. One unreadable file is skipped and counted
-        (self.unreadable), never a reason to hide the rest (#265 review F3)."""
+        """Every readable record, the caller's own to change. A caller that needs only some of them picks from _kept()."""
+        return [_copy(c) for c in self._kept()]
+
+    def _kept(self) -> list[dict]:
+        """Every readable record, READ ONLY: these are the process's own (_KEPT), so whatever leaves this class is a _copy.
+        A file is parsed only when it is new or changed. One unreadable file is skipped and counted (self.unreadable),
+        never a reason to hide the rest (#265 review F3); it is not kept, so the next pass tries it again."""
         self._ensure_dir()
         try:
-            names = [n for n in os.listdir(self.dir) if n.endswith(".json") and not n.startswith(".")]
+            with os.scandir(self.dir) as found:
+                entries = {e.name: e for e in found if e.name.endswith(".json") and not e.name.startswith(".")}
         except OSError as exc:
             raise ConversationStoreUnavailable(type(exc).__name__) from exc
+        before, kept = _KEPT.get(self.dir, {}), {}
         out, bad, damaged = [], 0, 0.0
-        for name in names:
+        for name, entry in entries.items():
             stem = name[:-5]
             cid = LEGACY_ID if re.fullmatch(r"legacy-[0-9a-f]{16}", stem) else stem
             if not ID_RE.fullmatch(cid):
                 continue
             try:
-                conv = self._read(cid, path=os.path.join(self.dir, name))
-            except ConversationStoreUnavailable:
-                conv = None
+                signature = _signature(entry.stat())     # before the read: a change in between is parsed again next time
+            except OSError:
+                signature = None
+            had = before.get(name)
+            if had and had[0] == signature:
+                conv = had[1]
+            else:
+                try:
+                    conv = self._read(cid, path=os.path.join(self.dir, name))
+                except ConversationStoreUnavailable:
+                    conv = None
             if conv:
+                if signature:
+                    kept[name] = (signature, conv)
                 out.append(conv)
             else:
                 bad += 1
@@ -233,6 +277,9 @@ class ConversationStore:
                 except OSError:
                     pass
         self.unreadable, self.damaged_at = bad, damaged
+        if self.dir not in _KEPT and len(_KEPT) >= _KEPT_FOLDERS_MAX:
+            _KEPT.clear()
+        _KEPT[self.dir] = kept
         return out
 
     def _legacy(self, principal: str) -> dict:
@@ -254,9 +301,13 @@ class ConversationStore:
     def list(self, principal: str, *, archived: bool = False, hide_empty: bool = False, keep: str | None = None) -> list[dict]:
         """Newest first, pinned on top; archived ones only in the Archive view. hide_empty leaves out chats with
         nothing in them (is_empty_chat), except ``keep``: the chat the page has open is always listed."""
+        return [_copy(c) for c in self._rows(principal, archived=archived, hide_empty=hide_empty, keep=keep)]
+
+    def _rows(self, principal: str, *, archived: bool = False, hide_empty: bool = False, keep: str | None = None) -> list[dict]:
+        """list()'s rows, still the kept records: read only (_kept)."""
         with self._lock():
             self._migrate(principal)
-            rows = [c for c in self._all() if c.get("principal") == principal and bool(c.get("archived")) == archived
+            rows = [c for c in self._kept() if c.get("principal") == principal and bool(c.get("archived")) == archived
                     and not str(c.get("title") or "").startswith(MEETING_TITLE)   # a meeting's turns stay in Guildhall
                     and not (hide_empty and c.get("id") != keep and is_empty_chat(c))]
         rows.sort(key=lambda c: c.get("updated_at") or "", reverse=True)
@@ -279,8 +330,8 @@ class ConversationStore:
         recently updated one in the list (the migrated thread at first)."""
         if requested:
             return self.get(requested, principal)
-        rows = [c for c in self.list(principal) if not c.get("scope")]
-        return max(rows, key=lambda c: c.get("updated_at") or "") if rows else self.get(LEGACY_ID, principal)
+        rows = [c for c in self._rows(principal) if not c.get("scope")]
+        return _copy(max(rows, key=lambda c: c.get("updated_at") or "")) if rows else self.get(LEGACY_ID, principal)
 
     def current_for_scope(self, principal: str, scope: str) -> dict:
         """Today's area chat. Selection and creation share a lock across tabs.
@@ -293,11 +344,11 @@ class ConversationStore:
         day = local_day()
         with self._lock():
             self._migrate(principal)
-            rows = [c for c in self._all() if c.get("principal") == principal
+            rows = [c for c in self._kept() if c.get("principal") == principal
                     and c.get("scope") == scope and c.get("scope_day") == day
                     and not c.get("archived")]
             if rows:
-                return max(rows, key=lambda c: c.get("updated_at") or "")
+                return _copy(max(rows, key=lambda c: c.get("updated_at") or ""))
             return self._new(principal, key=None, scope=scope, day=day)
 
     def _new(self, principal, *, key, work_item=None, scope=None, day=None, uat=False):
@@ -319,9 +370,9 @@ class ConversationStore:
         """(conversation, repeated): one conversation per idempotency key."""
         with self._lock():
             self._migrate(principal)
-            for conv in self._all():
+            for conv in self._kept():
                 if conv.get("created_key") == key and conv.get("principal") == principal:
-                    return conv, True
+                    return _copy(conv), True
             return self._new(principal, key=key, work_item=work_item, scope=scope,
                              day=local_day() if scope else None, uat=uat), False
 
@@ -356,16 +407,20 @@ class ConversationStore:
                 c["pinned"] = False
         return self._change(cid, principal, fn)
 
-    def set_route(self, cid, principal, agent: str, route_id: str, expected_revision: int) -> dict:
-        """The owner's model route for this conversation and this agent, applied from its next turn. A stale page
-        (its revision is not the stored one) changes nothing: RouteRevisionConflict."""
+    def set_route(self, cid, principal, agent: str, route_id: str | None, expected_revision: int) -> dict:
+        """The owner's model for this conversation and this agent, applied from its next turn; None goes back to the
+        default. ``chosen`` marks a choice made in the model menu: a stored route_id without it is from an older picker
+        and is never used (picker.owner_conversation). A stale page (its revision is not the stored one) changes
+        nothing: RouteRevisionConflict. The caller checks the route against the catalogue first."""
+        from core.model_routes.picker import with_choice
+
         def fn(c):
             routes = c.setdefault("routes", {})
             current = routes.get(agent) or {}
             revision = int(current.get("revision") or 0)
             if expected_revision != revision:
                 raise RouteRevisionConflict(revision)
-            routes[agent] = {**current, "route_id": route_id, "revision": revision + 1, "selected_at": now_iso()}
+            routes[agent] = with_choice(current, route_id, now_iso())
         return self._change(cid, principal, fn)
 
     def record_route_turn(self, cid, principal, agent: str, receipt: dict) -> dict:
@@ -665,6 +720,18 @@ class ConversationStore:
                     pass                               # the marker stays; a retry finds nothing to release and clears it
             return conv, released
 
+    def housekeeping_due(self, principal: str, *, clock=time.monotonic) -> bool:
+        """True at most once an hour in this process for this folder and owner, and then prune_empty should run. An old empty
+        chat that holds notes is kept, and each such chat costs a database read on every run, too much for every page
+        opening. Counted when asked, so a run that fails also waits its hour."""
+        now = clock()
+        with _HOUSEKEPT_LOCK:
+            last = _HOUSEKEPT.get((self.dir, principal))
+            if last is not None and now - last < HOUSEKEEPING_EVERY_S:
+                return False
+            _HOUSEKEPT[(self.dir, principal)] = now
+            return True
+
     def prune_empty(self, principal: str, *, has_notes, keep: str | None = None,
                     older_than_s: int = EMPTY_PRUNE_AFTER_S, now: datetime | None = None) -> list[str]:
         """Delete this owner's empty chats that are older than a day. A chat is removed only when it is empty by its
@@ -675,7 +742,7 @@ class ConversationStore:
         cutoff = (now or datetime.now(timezone.utc)).timestamp() - older_than_s
         removed = []
         with self._lock():
-            for conv in self._all():
+            for conv in self._kept():
                 cid = conv.get("id")
                 if conv.get("principal") != principal or cid == keep or not is_empty_chat(conv):
                     continue
@@ -688,7 +755,7 @@ class ConversationStore:
                 if made.timestamp() > cutoff:
                     continue
                 try:
-                    if has_notes(conv) is not False:
+                    if has_notes(_copy(conv)) is not False:
                         continue
                 except Exception:                     # a notes read that fails is doubt: keep the chat
                     continue

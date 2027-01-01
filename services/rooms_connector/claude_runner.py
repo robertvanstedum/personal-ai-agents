@@ -41,6 +41,16 @@ FLAGS = ["-p", "--output-format", "stream-json", "--verbose", "--tools", "",
 # out a blip and turn a 401 into a clear "signed out" within seconds.
 MAX_RETRIES = "2"
 AUTH_FAILURE = re.compile(r"failed to authenticate|authentication_error|\b401\b|invalid api key|please run /login", re.I)
+# core/agent_requests/spent.py's patterns, word for word: the Codex seat's image holds this file but not core/.
+OUT_OF_CREDIT, USAGE_LIMIT = "out_of_credit", "usage_limit"
+_CREDIT = re.compile(r"credit balance|out of credits?|insufficient[ _](?:credits?|funds?|balance|quota)|payment required|\b402\b", re.I)
+_LIMIT = re.compile(r"usage[ _]?limit|\b(?:session|weekly|daily|monthly|5-hour|opus|sonnet) limit\b|hit your limit|limit reached", re.I)
+
+
+def spent_code(words):
+    """``out_of_credit``, ``usage_limit`` or None, from the text of a turn the CLI reported as failed."""
+    words = words if isinstance(words, str) else ""
+    return OUT_OF_CREDIT if _CREDIT.search(words) else USAGE_LIMIT if _LIMIT.search(words) else None
 
 
 def sha256_file(path):
@@ -297,7 +307,9 @@ class ClaudeRunner:
                     # Definitive only with no sign the model worked; otherwise uncertain.
                     state["failure"] = "signed_out_after_start" if state["generated"] else "signed_out"
                 else:
-                    state["failure"] = "result_error"
+                    # Definitive only before any work, as for the sign-in: after it, the outcome stays unknown.
+                    spent = None if state["generated"] else spent_code(event.get("result"))
+                    state["failure"] = spent or "result_error"
         try:
             try:
                 proc.stdin.write(prompt)
@@ -339,8 +351,8 @@ class ClaudeRunner:
             return {"outcome": "stopped", "text": state["text"] or "", "usage": state["usage"], "detail": "stopped"}
         if killed_for == "timeout":
             return {"outcome": "error", "text": "", "usage": None, "detail": "timeout"}
-        if state["failure"] == "signed_out":
-            return {"outcome": "refused", "text": "", "usage": None, "detail": "signed_out", "reason": "signed_out"}
+        if state["failure"] in ("signed_out", OUT_OF_CREDIT, USAGE_LIMIT):
+            return {"outcome": "refused", "text": "", "usage": None, "detail": state["failure"], "reason": state["failure"]}
         if state["failure"] == "signed_out_after_start":
             return {"outcome": "error", "text": "", "usage": state["usage"], "detail": "signed_out_after_start",
                     "reason": "signed_out_after_start"}
