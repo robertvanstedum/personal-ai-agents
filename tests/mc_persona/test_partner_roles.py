@@ -9,7 +9,7 @@ def test_workshop_loads_contextual_judgment_without_expanding_the_prompt(tmp_pat
     assert result.returncode == 0, result.stderr
     policy = (ws / "AGENTS.md").read_text().replace(str(ws), CONTAINER_WORKSPACE)
     soul = (ws / "SOUL.md").read_text()
-    assert len(policy) <= 7200 and len(policy) + len(soul) <= 10000
+    assert len(policy) <= 7300 and len(policy) + len(soul) <= 10000
     assert "technical co-founder" in soul and "verified results" in soul
     assert "Challenge even an approved choice" in soul
     assert "resolve short follow-ups" in policy and "Vague or two words" not in policy

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "persona": "mc-chat",
+  "version": "0.1.40",
+  "base": "0.1.39",
+  "spec": "specs/partner-model-switch-and-fallback-2027-01-01.md · issue 1076 · wording approved by the owner, 1 January 2027",
+  "status": "candidate",
+  "target": "mc-agent container",
+  "files": {
+    "SOUL.md": "603b035718eb8a3e56040725b1e74d5f21bdba3158db3ea9fd71f85e00e2a822",
+    "AGENTS.md": "9df2c1293985f747791c3ce27019c1c0e7713bbf7812a7f28bdcb2f4e0369ee4",
+    "RUNTIME.openclaw.md": "f071456b1b262cfeb3cbccb26876bca2a59da095e17c06725a11ce50db778716",
+    "CHANGES.md": "8d290c9cbbbebf78f664e8c5ff89d23176aee501fc4f4990a023330c56a1c27a",
+    "voice.json": "5fa876f30d2761115a290271515de402d41fc2e0b9dc14bbad46254dac1515ee",
+    "skills/mc-building/SKILL.md": "19ded4d196203d680d9a725c935c46a2c1df2f7077049f15efccd9404e696885",
+    "skills/mc-corrections/SKILL.md": "c88b8753d8900b9e059e502dda7693a28f4b200ebd9c743f7fbb1aeab9fb7b74",
+    "skills/mc-delivery/SKILL.md": "813d14f39cae7a1379d32c628b5cc243abe554c5bf123034efd9768afb24eecf",
+    "skills/mc-front-door/SKILL.md": "3fedbd299e47dba2fa10c54e756c93ef18a22236d1b3b6b82cba8acb9e9b3584",
+    "skills/mc-guildhall/SKILL.md": "de28774a4f39dbb7957703da5b1c6e73927ec4800c7b1afecf3beda54ccf7cf8",
+    "skills/mc-workshop/SKILL.md": "915e1f8adaa433e64fd52a7ecccd39fde3a5a37e8f7ac96ee2ae8875503f015e"
+  },
+  "handbook": {
+    "version": "0.1.3",
+    "manifest": "services/mc_operations/handbook/manifest.json",
+    "manifest_sha256": "dc2c0713705875af7bb2386638f9063102d715a33076fcffdab15dcc051192c4",
+    "load": "skill"
+  },
+  "projection": "SOUL verbatim; AGENTS + runtime binding + short handbook block; skills/ laid out under the workspace (handbook load: skill)",
+  "projection_budget_chars": 8000,
+  "config_change": false
+}
