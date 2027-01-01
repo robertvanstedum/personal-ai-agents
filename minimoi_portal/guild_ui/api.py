@@ -3866,7 +3866,8 @@ def _with_files(text: str, files) -> str:
 
 def _initiative_state(state, conv, principal, note_id, words, outside):
     # Use only the authenticated kept note, never attachment bytes or a forwarded platform outcome.
-    if os.getenv("MINIMOI_ENV") != "staging":
+    from core.occurrences import recall_host
+    if not recall_host():
         return state
     try:
         if getattr(g, "mc_platform_outcome", None) is not None or not _fresh_kept_owner_conversation(conv, principal, note_id):
