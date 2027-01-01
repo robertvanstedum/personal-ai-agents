@@ -173,3 +173,19 @@ def test_handoff_lookup_limits_the_body_scan_to_handoffs():
     assert "visible AS MATERIALIZED" in sql
     assert "o.source='handoff'" in sql
     assert params == {"reader": "mc", "key": "pattern"}
+
+
+def test_release_question_recovers_handoffs_without_entering_history_only_mode():
+    question = "What must still be fixed on commit 0f267fdf5 before Service Assurance can ship?"
+    assert initiative._release_key(question) == initiative._handoff_key("handoff 0f267fdf5")
+    assert not initiative.historical_scope(question)
+
+
+@pytest.mark.parametrize("question", [
+    "Commit 0f267fdf5", "Explain commit 0f267fdf5?", "Can we ship 0f267fdf5?",
+    "Ship commit 0f267fdf5.", "Ship commit 123456789?", "Ship commit aabbccdde?",
+    "Can we deploy commit 0f267fdf5 or 5cd93ef?", "Can we deploy revision 0f267fdf5 and migration 071?",
+    "Ship commit 0f267fdf5-extra?", "Ship revision 0f267fdf5.json?", "Which release contains commit 0f267fdf5?" + " " * 1000,
+])
+def test_no_incidental_release_match(question):
+    assert initiative._release_key(question) is None
