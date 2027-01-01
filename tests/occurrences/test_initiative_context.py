@@ -189,3 +189,13 @@ def test_release_question_recovers_handoffs_without_entering_history_only_mode()
 ])
 def test_no_incidental_release_match(question):
     assert initiative._release_key(question) is None
+
+
+@pytest.mark.parametrize("question", [
+    "Compare #123 and #456?", "Deployment #123 and #456.", "Release #123?", "Release #123 and #123?",
+    "Release #123 #456 #789?", "Deploy #123 and #456-extra?", "Deploy #123 and #456.9?",
+    "Deploy #123 and #456 with migration 045?", "Deploy #123 and #456 at commit abc123456?",
+    "Deploy #123 and repo#456?", "Deploy #123 and #456?" + " " * 1000,
+])
+def test_no_ambiguous_release_pair(question):
+    assert initiative._release_pair_key(question) is None
