@@ -560,3 +560,15 @@ def test_a_part_that_lies_elsewhere_leaves_the_first_publish_time_alone(desk, tm
                              store=wfp.Store(manifest["upload"], send=desk["fake"].send, sleep=lambda _s: None))
     assert out["copied"] == 1 and BASE + "/initiatives/INIT-2026-0036-pier/PLAN.md" in desk["fake"].files
     assert desk["fake"].files[BASE + "/" + wfp.MARKER] == before and BASE + "/initiatives/INIT-2026-0099-harbor/notes.md" in desk["fake"].files
+
+
+def test_a_paper_named_exactly_may_hold_a_word_but_a_key_file_never_goes(desk):
+    paper = "TOKEN_BILLING_CONCEPT.md"
+    for name in (paper, "TOKEN_OTHER.md"):
+        (desk["approved"] / name).write_text("made up\n")
+    manifest = wfp.load_manifest(desk["write"](names_ok=[paper]))
+    names = {rel.rsplit("/", 1)[-1] for rel in wfp.walk(manifest)[0]}
+    assert paper in names and "TOKEN_OTHER.md" not in names and "api_token.txt" not in names
+    for bad in ("*token*", "a/b.md", "token.json", "deploy.pem", "prod.env", ""):
+        with pytest.raises(wfp.Refused):
+            wfp.load_manifest(desk["write"](names_ok=[bad]))

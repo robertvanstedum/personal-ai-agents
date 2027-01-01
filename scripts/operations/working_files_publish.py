@@ -24,6 +24,8 @@ the first. Each is published on its own, with its own status-<name>.json: one th
 folder "." means the whole source, new folders included. A git checkout inside it is left out unless listed by name:
     {"source": "/abs/professional folder", "folders": [".", "career/a-checkout"], "include": ["*.md", "*.pdf"], ...}
 
+"names_ok": ["..."] lets through papers whose name only holds a word such as "token": exact names the owner's agent has looked
+at, never a pattern, and only Word, PDF, Markdown and text files or a folder. Key files stay out whatever it says.
 "marker": false is for a folder that is a link in the first source and really lies elsewhere: a third manifest names the
 real place and the same store path, and leaves the first one's publish time and file count alone.
 
@@ -52,6 +54,8 @@ HOME = Path(os.environ.get("MINIMOI_WF_HOME") or Path.home() / "minimoi-runtime"
 NEVER_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv", ".worktrees", ".claude"})
 NEVER = ("*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", "*.env", "*secret*", "*token*", "*credential*",
          "*password*", "~$*", "*.tmp", "*.swp", "*.part", "*.pyc", "*.sqlite", "*.sqlite3", "*.db")
+WORDS = ("*secret*", "*token*", "*credential*", "*password*")       # the part of NEVER that "names_ok" may answer
+PAPERS = (".md", ".docx", ".pdf", ".txt")
 
 
 class Refused(Exception):
@@ -74,6 +78,10 @@ def load_manifest(path: Path) -> dict:
     # "include": optional name patterns such as "*.md". When given, only matching file names are published
     # (the owner's "documents only" choice, 25 December); the never-publish rules still apply on top.
     include = data.get("include", [])
+    names_ok = data.get("names_ok", [])
+    if (not isinstance(names_ok, list) or not all(isinstance(n, str) and n and not set(n) & set("*?[]/") for n in names_ok)
+            or any(Path(n).suffix and Path(n).suffix.lower() not in PAPERS for n in names_ok)):
+        raise Refused("manifest invalid: names_ok takes exact names of papers")
     marker = data.get("marker", True)
     if not isinstance(marker, bool) or (not marker and upload is None):
         raise Refused("manifest invalid: marker false needs an upload")
@@ -112,7 +120,7 @@ def load_manifest(path: Path) -> dict:
             raise Refused("an approved folder is missing or lies outside the source")
         roots.append(root)
     return {"source": source, "destination": dest, "roots": roots, "exclude": tuple(exclude),
-            "include": tuple(i.lower() for i in include), "upload": upload, "marker": marker}
+            "include": tuple(i.lower() for i in include), "upload": upload, "marker": marker, "names_ok": frozenset(names_ok)}
 
 
 def _upload_settings(value) -> dict:
@@ -126,9 +134,11 @@ def _upload_settings(value) -> dict:
     return {"consent": consent, "app_key_file": key, "path": path}
 
 
-def skipped(name: str, exclude) -> bool:
-    lower = name.lower()
-    return (name.startswith(".") or any(fnmatch.fnmatch(lower, p) for p in NEVER)
+def skipped(name: str, exclude, names_ok=frozenset()) -> bool:
+    lower, never = name.lower(), NEVER
+    if name in names_ok:
+        never = tuple(p for p in NEVER if p not in WORDS)
+    return (name.startswith(".") or any(fnmatch.fnmatch(lower, p) for p in never)
             or any(fnmatch.fnmatch(name, p) for p in exclude) or any(ord(c) < 32 for c in name) or "\\" in name)
 
 
@@ -152,7 +162,7 @@ def walk(manifest):
             for d in sorted(dirs):
                 full = Path(here) / d
                 try:                        # a folder left out by name is never looked into
-                    apart = (d in NEVER_DIRS or skipped(d, manifest["exclude"]) or full.is_symlink()
+                    apart = (d in NEVER_DIRS or skipped(d, manifest["exclude"], manifest["names_ok"]) or full.is_symlink()
                              or (full / ".git").exists())
                 except OSError as exc:      # before Python 3.12 a folder that may not be entered raises here
                     raise Refused("a folder could not be read; nothing was changed") from exc
@@ -163,7 +173,7 @@ def walk(manifest):
             dirs[:] = keep
             for name in sorted(names):
                 full = Path(here) / name
-                if skipped(name, manifest["exclude"]) or full.is_symlink() or not full.is_file():
+                if skipped(name, manifest["exclude"], manifest["names_ok"]) or full.is_symlink() or not full.is_file():
                     left_out += 1
                     continue
                 wanted = manifest.get("include") or ()

@@ -405,7 +405,7 @@ production opens a PDF from the professional folder and finds a Planning file ou
   Meetings and the record of builder work read `view` directly, which stays Planning alone.
 - **Not built.** Saving into the professional folder. Text search inside Word and PDF. Removal: a file removed or renamed on
   the workstation stays in the store until the owner prunes it, so an old name can still be found.
-- **Left out on purpose.** The never-publish names still hold, so a document with a word such as "token" in its name is
-  not published. Large files (over 25 MB), pictures, code, slides' pictures and checkouts that are not listed are left out.
+- **Left out on purpose.** The never-publish names still hold. A paper whose name only holds a word such as "token" is published
+  when its exact name is in `names_ok`, which takes papers and folders, no pattern and no key file. Large files (over 25 MB), pictures, code, slides' pictures and checkouts that are not listed are left out.
 
 Tests: `tests/shared_files/test_working_files.py` (last part), `tests/test_working_files_publish_upload.py` (last four).
