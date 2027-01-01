@@ -35,13 +35,14 @@
       ]
     },
     {
-      "id": "fixes-27-december",
-      "summary": "\"Send it to MC again\" with nothing waiting says so. German reading refreshes weekly. Dive uses Claude Opus 5.6. A repeated refused request of MC's shows one line, not one each. Tutor data is read-only for CoS's agent.",
+      "id": "fixes-1-january",
+      "summary": "CoS keeps a finished answer when the runtime ends badly. Faster starts and lookups. Model and voice choice in the chat menu. Calls end cleanly. Off until switched on: sending held messages with no page open, email to the partners.",
       "services": [
         "portal",
-        "cos-bot",
         "cos-scheduler",
+        "cos-agent-a",
         "german",
+        "portuguese",
         "curator"
       ]
     },
