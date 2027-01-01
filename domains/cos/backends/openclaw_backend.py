@@ -5,7 +5,7 @@ This adapter only sends one normalized turn to the dedicated OpenClaw Gateway's
 supported Chat Completions endpoint and returns assistant-visible text.
 """
 
-from core.model_routes import plan_signal, routes_enabled, switch_words, switched_route
+from core.model_routes import plain_label, plan_signal, routes_enabled, switch_words, switched_route
 import contextvars
 import hashlib
 import json
@@ -33,7 +33,7 @@ BACKGROUND_TURN_TIMEOUT_SECONDS = 600
 # The model this owner turn was routed to (domains/cos/model_route.py). None: the runtime's default serves, as before.
 turn_model = contextvars.ContextVar("cos_turn_model", default=None)
 _MODEL_REF = re.compile(r"(?:openai|anthropic)/[A-Za-z0-9._-]{1,64}|minimoi-gateway/minimoi-(?:xai|openai|anthropic)-(?:strong|mid|low)|minimoi-gateway/minimoi-xai-strong-(?:deep|light)")
-# This owner turn's route, as {"route": snapshot}; a turn that moves to its declared API route adds {"switched": route}.
+# This owner turn's route, as {"route": snapshot}; a turn that moves to a model behind it adds {"switched": route}.
 # None: no route on this turn, so no failover (Telegram, the MC lane, meetings, a host without routes).
 turn_route = contextvars.ContextVar("cos_turn_route", default=None)
 turn_progress = contextvars.ContextVar("cos_turn_progress", default=None)
@@ -103,11 +103,12 @@ class AgentRequestTooLarge(AgentRuntimeError):
 
 
 class _RuntimeRefused(AgentRuntimeError):
-    """The runtime turned this attempt down. ``saw_text``: some of a reply had already come."""
+    """The runtime turned this attempt down. ``saw_text``: some of a reply had already come. ``before_run``: it refused the
+    request itself (HTTP 400, a model it does not allow), so no run began."""
 
-    def __init__(self, message: str, *, saw_text: bool = False):
+    def __init__(self, message: str, *, saw_text: bool = False, before_run: bool = False):
         super().__init__(message)
-        self.saw_text = saw_text
+        self.saw_text, self.before_run = saw_text, before_run
 
 
 class PlanUnavailable(_RuntimeRefused):
@@ -355,7 +356,8 @@ class OpenClawBackend:
                     "COS Agent A session needs recovery. Send /new to reset it."
                 )
             raise _RuntimeRefused(
-                f"COS Agent A returned an HTTP {response.status_code} error."
+                f"COS Agent A returned an HTTP {response.status_code} error.",
+                before_run=response.status_code == 400,
             )
 
         self.last_used = time.monotonic()
@@ -569,42 +571,51 @@ class OpenClawBackend:
 
     def _fail_over(self, down: PlanUnavailable, *, messages, conversation_id, agent, bound, attached, context,
                    on_switch=lambda moved: None) -> dict:
-        """The plan said it cannot serve. Move to the declared API route once, or say why not. Nothing retries a run that
-        may have acted: every doubt about tools stops the turn. ``on_switch`` opens the second run's attempt record before
-        it is sent, so a second run that fails is on the record too."""
+        """The model said it cannot serve. Move to the models behind it, in core.model_routes.switched_route's order, or say
+        why not. Nothing retries a run that may have acted: every doubt about tools stops the turn. ``on_switch`` opens each
+        run's attempt record before it is sent, so a run that fails is on the record too."""
         state = turn_route.get()
         route = state.get("route") if state else None
-        target = route.get("failover") if route and agent == self._agent_id else None
-        if not target:
+        moved = switched_route(route, down.signal) if route and agent == self._agent_id else None
+        if moved is None:
             raise AgentRuntimeError(f"{down} No API route is declared for it, so nothing else was tried.") from down
-        if (not bound or down.saw_text or context.get("tool_binding") != "bound" or not attached.get("run")
-                or not self._binder.quiet(bound, attached["run"], grace_s=_TOOL_REPORT_GRACE_S)):
-            raise AgentRuntimeError(f"{down} A tool may already have started, so it did not switch to the API and nothing "
-                                    "was sent again. Check what happened before asking again.") from down
-        moved = switched_route(route, down.signal)
-        state["switched"] = moved
-        attempt = on_switch(moved)
 
-        def on_run(run_id):
-            if attempt is not None:
-                attempt["run_id"] = run_id
-            if not self._binder.move(bound, attached["run"], run_id):
-                context["tool_binding"] = "attach_refused"
-            attached["run"] = run_id
-        try:
-            return self._post_turn(messages=messages, conversation_id=conversation_id, agent_id=agent, on_run=on_run,
-                                   model=f"{moved['provider']}/{moved['model']}")
-        except AgentSessionRecoveryRequired:
-            raise
-        except _RuntimeRefused as exc:
-            if not exc.saw_text:
-                raise AgentRuntimeError("COS Agent A's plan and its API route are both unavailable (no capped key, "
-                                        "its cap reached, or it refused the turn).") from exc
-            raise AgentRuntimeError(f"{down} The API route it switched to failed part way, so its outcome is unknown. "
-                                    "Check what happened before asking again.") from exc
-        except AgentRuntimeError as exc:
-            raise AgentRuntimeError(f"{down} The API route it switched to failed: {exc} Its outcome is unknown. "
-                                    "Check what happened before asking again.") from exc
+        def untouched():
+            return (bound and context.get("tool_binding") == "bound" and attached.get("run")
+                    and self._binder.quiet(bound, attached["run"], grace_s=_TOOL_REPORT_GRACE_S))
+        if down.saw_text or not untouched():
+            raise AgentRuntimeError(f"{down} A tool may already have started, so it did not move to another model and nothing "
+                                    "was sent again. Check what happened before asking again.") from down
+        while True:
+            state["switched"] = moved
+            attempt = on_switch(moved)
+
+            def on_run(run_id, attempt=attempt):
+                if attempt is not None:
+                    attempt["run_id"] = run_id
+                if not self._binder.move(bound, attached["run"], run_id):
+                    context["tool_binding"] = "attach_refused"
+                attached["run"] = run_id
+            try:
+                return self._post_turn(messages=messages, conversation_id=conversation_id, agent_id=agent, on_run=on_run,
+                                       model=f"{moved['provider']}/{moved['model']}")
+            except AgentSessionRecoveryRequired:
+                raise
+            except _RuntimeRefused as exc:
+                if exc.saw_text:
+                    raise AgentRuntimeError(f"{down} {plain_label(moved)}, which took over, failed part way, so its outcome is "
+                                            "unknown. Check what happened before asking again.") from exc
+                # The next one is tried on a signal from a run that did nothing, or when this one was refused before any run.
+                # A cap is the key's, and every model behind this one uses the same key, so a cap ends the turn.
+                signal = moved["switch_signal"] if exc.before_run else getattr(exc, "signal", None)
+                step = switched_route(moved, signal) if signal and untouched() else None
+                if step is None:
+                    raise AgentRuntimeError("COS Agent A's model and the models behind it are all unavailable (a limit or a "
+                                            "spending cap reached, or the turn refused).") from exc
+                moved = step
+            except AgentRuntimeError as exc:
+                raise AgentRuntimeError(f"{down} {plain_label(moved)}, which took over, failed: {exc} Its outcome is unknown. "
+                                        "Check what happened before asking again.") from exc
 
     @staticmethod
     def _reply_text(payload: dict) -> str:
@@ -772,7 +783,7 @@ class OpenClawBackend:
                 result = self._post_turn(messages=messages, conversation_id=conversation_id, agent_id=agent,
                                          on_run=on_run)
             except PlanUnavailable as down:
-                # A turn keeps its route's declared failover, as MC's does (#586, #593); the Grok deep route declares none.
+                # A turn keeps the models behind its route, as MC's does (#586, #593); the Grok deep route has none.
                 # Only a turn that could still ask to go deeper stops here.
                 if depth.get("allow_continuation"):
                     raise AgentRuntimeError("The selected reasoning route is unavailable. No automatic retry was made.") from down
@@ -793,7 +804,7 @@ class OpenClawBackend:
                     run_id = attached.get("run")
                     if not run_id or not self._binder.prepare_depth(bound, run_id, nonce):
                         raise AgentRuntimeError("The first attempt could not be confirmed complete without actions. Nothing was sent again.")
-                    deep = {**depth["continuation_route"], "failover": None}
+                    deep = {**depth["continuation_route"], "lower": [], "failover": None}
                     state["deepened"] = deep
                     active_attempt["outcome"] = "depth_requested"
                     active_attempt = {"route_id": deep["route_id"], "run_id": None, "outcome": "started"}

@@ -1134,6 +1134,41 @@ def _send_card_reply(found, svc, text):
     return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
 
 
+def _owner_model_command(found):
+    """Switch MC's model by asking (core.model_routes.ask): this conversation's, the owner's default for MC, or both, with the
+    menu's own check and writes. The platform answers in its own words, never through MC: the model being left may be the one
+    that is down. None for any other message, for one with files or topic items, and on a host without routes."""
+    services, principal, conv, floor, note, note_id, request_id, attachment_ids = found
+    agent = _route_agent(services)
+    if agent is None or attachment_ids or getattr(g, "topic_context", None) or note.get("author_kind") != "owner":
+        return None
+    from core.model_routes import ask, load_catalogue, selection_of
+    from core.partner_settings import DefaultModelConflict
+    from .conversations import ConversationStoreUnavailable, RouteRevisionConflict
+    text = _owner_words(note.get("text") or "")
+    settings = _partner_settings(services)
+    if settings is None or ask.parse(text) is None:
+        return None
+    try:
+        catalogue = load_catalogue()
+        wanted = ask.recognised(text, catalogue, agent)
+        if wanted is None:
+            return None
+        setting = settings.get(principal)
+        selection = selection_of(_conversations().get(conv["id"], principal), agent)
+        result = ask.carry_out(
+            wanted, catalogue, agent, setting=setting, selection=selection,
+            set_conversation=lambda route_id: _conversations().set_route(
+                conv["id"], principal, agent, route_id, int(selection.get("revision") or 0)),
+            set_default=lambda route_id: settings.set_model(principal, route_id, int(setting.get("model_revision") or 0)))
+    except (RouteRevisionConflict, DefaultModelConflict):
+        result = ask.not_done("conflict")
+    except (ConversationStoreUnavailable, OSError, ValueError):
+        _mc_log().exception("model by asking: could not be saved")
+        result = ask.not_done("unavailable")
+    return PlatformOutcome(floor, "model-" + str(note_id) + "-reply", result, "Guild").respond()
+
+
 def _platform_command(found):
     """The owner's deterministic commands, in their existing order; None for an ordinary message. With MC's tools on,
     the guest-rejection phrases are not parsed at all and lessons are adopted only through MC's offer (A15)."""
@@ -1155,7 +1190,7 @@ def _platform_command(found):
 # mc/line_kind.py, which says whether a line has the command's shape without running it (specs/in-flight-notes.md,
 # section 5). A command added here without a recogniser fails a test: it could otherwise be joined with conversation
 # and reach the model instead of the platform.
-PLATFORM_COMMANDS = ("_owner_register_command", "_owner_library_command", "_owner_board_command",
+PLATFORM_COMMANDS = ("_owner_model_command", "_owner_register_command", "_owner_library_command", "_owner_board_command",
                      "_owner_action_command", "_owner_guest_command", "_owner_lesson_command",
                      "_owner_send_card_command", "_owner_tool_proposal_command", "_owner_decision_command",
                      "_owner_waiting_command", "_owner_assurance_command")

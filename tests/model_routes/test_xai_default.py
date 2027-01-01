@@ -1,4 +1,4 @@
-"""All xAI (#466): every role can read a Grok API route, each Grok tier falls over to Claude's at its level, and a switched
+"""All xAI (#466): every role can read a Grok API route, behind Grok's own lower tiers each falls over to Claude's at its level, and a switched
 turn says xAI rather than the plan. The runtimes keep the plan configured but a host can name a Grok tier as their default."""
 import json
 import subprocess
@@ -33,7 +33,7 @@ def test_a_grok_route_may_fail_over_only_to_claudes_api(tmp_path, bad):
 
 
 def test_a_switched_grok_turn_names_xai_not_the_plan():
-    route = snapshot(load_catalogue(TEMPLATE), "mc-conversation")
+    route = {**snapshot(load_catalogue(TEMPLATE), "mc-conversation"), "lower": []}
     words = switch_words(switched_route(route, "rate_limit"), {"provider": "minimoi-gateway", "model": "minimoi-anthropic-strong"})
     assert words.startswith("[xAI hit its rate or usage limit,") and words.endswith("The next turn tries xAI again.]")
     assert "plan" not in words

@@ -166,7 +166,7 @@ def test_mc_phrase_only_quick_turn_still_fails_over(monkeypatch):
 
 def test_mc_light_turn_goes_out_on_the_light_route_with_no_closer_look_line(monkeypatch):
     """#593: a short turn chosen at admission is sent once, as the light route, with nothing added to the prompt; if Grok
-    can't serve it, it moves to Claude like an ordinary turn."""
+    can't serve it, it moves to Grok's next lower model like an ordinary turn."""
     from pathlib import Path
     from core.model_routes import load_catalogue
     from core.model_routes.depth import for_owner_turn
@@ -184,7 +184,7 @@ def test_mc_light_turn_goes_out_on_the_light_route_with_no_closer_look_line(monk
             yield Finish("stop")
     monkeypatch.setattr(backend, "_stream", stream)
     events = list(backend.stream_turn(TurnRequest("conversation", "Good morning!", "note", route=route)))
-    assert [p[0] for p in posts] == ["api-xai-strong-light", "api-anthropic-strong"]
+    assert [p[0] for p in posts] == ["api-xai-strong-light", "api-xai-mid"]
     assert all(m.get("content") != DEEP_ANSWER_INSTRUCTION for m in posts[0][1]["messages"])
     assert not any(isinstance(e, Progress) for e in events)
     assert any(isinstance(e, Switched) for e in events)
