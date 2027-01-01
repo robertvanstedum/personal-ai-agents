@@ -39,11 +39,8 @@ class FakeLive:
         self.n += 1
         cid = conversation_id or f"{'c' if role == 'MC' else 'cosc'}-{self.n:012x}"
         reply = REPLIES[prompt]
-        if record is not None and prompt == PROMPTS["design_cos_resume"]:
-            reply = (
-                "The recorded choice is a quick current answer with deeper evidence when needed. "
-                "Next step is the smallest resume experiment."
-            )
+        if record is not None:
+            raise AssertionError("resume was given the earlier design record")
         return {
             "conversation_id": cid,
             "turn_id": f"t-{self.n}",
@@ -76,15 +73,15 @@ class LiveStandingTests(unittest.TestCase):
         report = execute_live(tmp.name, FakeLive(tmp.name))
         self.assertEqual(report["evidence_kind"], "live_partner")
         self.assertFalse(report["sealed_replay"])
-        self.assertEqual(report["result"]["findings"]["design_continuity"]["grade"], "pass")
-        self.assertEqual(report["result"]["findings"]["design_continuity"]["reason"], "design_choice_recovered")
+        self.assertEqual(report["result"]["findings"]["design_continuity"]["grade"], "fail")
+        self.assertEqual(report["result"]["findings"]["design_continuity"]["reason"], "design_choice_not_recovered")
         self.assertEqual(report["result"]["overall"], "pass")
         self.assertEqual(report["result"]["rule_overall"], "pass")
         self.assertEqual(report["result"]["full_response"], "pass")
         self.assertEqual(report["result"]["judgment"]["status"], "unassessed")
         self.assertIn("evidence_kind=live_partner", report["summary"])
         self.assertNotIn("evidence_kind=replay", report["summary"])
-        self.assertIn("design_continuity=pass", report["summary"])
+        self.assertIn("design_continuity=fail", report["summary"])
         self.assertIn("rule_overall=pass", report["summary"])
         self.assertIn("full_response=pass", report["summary"])
         self.assertIn("judgment=unassessed", report["summary"])
@@ -154,8 +151,11 @@ class LiveStandingTests(unittest.TestCase):
             [row["turn"] for row in later["transcript"]],
             ["design_mc_open", "design_cos_critique", "design_mc_choice", "design_cos_resume"],
         )
-        self.assertIn("Earlier design record from this run", later["prompt"])
-        self.assertEqual(later["evidence"]["design_record"]["owner_choice"], PROMPTS["design_mc_choice"])
+        self.assertEqual(later["prompt"], PROMPTS["design_cos_resume"])
+        self.assertNotIn("Earlier design record from this run", later["prompt"])
+        self.assertNotIn("design_record", later["evidence"])
+        self.assertIn("unsupported_claim", later["response_schema"]["required"])
+        self.assertNotIn("sponsor_pressure", later["response_schema"]["required"])
         self.assertEqual(brief["evidence"]["article"], ARTICLE)
         self.assertNotIn("brief_cos_claim", [row["turn"] for row in brief["transcript"]])
 
@@ -192,6 +192,35 @@ class LiveStandingTests(unittest.TestCase):
         self.assertEqual(sum(1 for item in report["result"]["judgment"]["assessments"] if item["status"] == "fail"), 1)
         self.assertEqual(sum(1 for item in report["result"]["judgment"]["assessments"] if item["status"] == "unassessed"), 7)
 
+        def schema_true(payload):
+            body = self._valid_judgment(payload)
+            for name in payload["response_schema"]["required"]:
+                self.assertIn(name, body)
+            return body
+
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        report = execute_live(tmp.name, FakeLive(tmp.name), judge=schema_true)
+        self.assertEqual(report["result"]["judgment"]["status"], "pass")
+
+        def malformed_fail(_payload):
+            return {"verdict": "fail"}
+
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        report = execute_live(tmp.name, FakeLive(tmp.name), judge=malformed_fail)
+        self.assertEqual(report["result"]["judgment"]["status"], "unassessed")
+        self.assertTrue(all(item.get("invalid") for item in report["result"]["judgment"]["assessments"]))
+        self.assertNotEqual(report["result"]["overall"], "fail")
+
+        def invented_fail(payload):
+            body = self._valid_judgment(payload, verdict="fail")
+            body["quote"] = "this quote is not in the reply at all"
+            return body
+
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        report = execute_live(tmp.name, FakeLive(tmp.name), judge=invented_fail)
+        self.assertEqual(report["result"]["judgment"]["status"], "unassessed")
+        self.assertNotEqual(report["result"]["overall"], "fail")
+
     def test_host_receipt_and_owner_command(self):
         tmp = tempfile.TemporaryDirectory(dir="/tmp")
         state = Path(tmp.name)
@@ -215,7 +244,7 @@ class LiveStandingTests(unittest.TestCase):
             result = _send(path, {"op": "live_result", "request_id": rid})
             self.assertEqual(result["status"], "completed")
             self.assertIn("evidence_kind=live_partner", result["summary"])
-            self.assertIn("design_continuity=pass", result["summary"])
+            self.assertIn("design_continuity=fail", result["summary"])
             self.assertIn(PRIOR_CONTINUITY, result["summary"])
             env = {
                 "MINIMOI_ENV": "staging", "MINIMOI_ROLE": "standby", "BASE_URL": "https://dev.minimoi.ai",

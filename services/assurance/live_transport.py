@@ -28,25 +28,9 @@ class LiveTrial(Transport):
     def ask(self, role, prompt, conversation_id, record=None):
         if role not in ("MC", "CoS") or prompt not in ALLOWED:
             raise ValueError("wrong live step")
-        sent = prompt
         if record is not None:
-            if prompt != PROMPTS["design_cos_resume"] or not isinstance(record, dict):
-                raise ValueError("record only on resume")
-            owner = record.get("owner_choice")
-            reply = record.get("mc_reply")
-            if owner != PROMPTS["design_mc_choice"] or not isinstance(reply, str) or not reply.strip():
-                raise ValueError("record is not the saved design choice")
-            sent = (
-                prompt
-                + "\n\nEarlier design record from this run, conversation "
-                + str(record.get("conversation_id"))
-                + ", turn "
-                + str(record.get("turn_id"))
-                + ":\n"
-                + owner
-                + "\n"
-                + reply
-            )
+            raise ValueError("resume must not be given the earlier design record")
+        sent = prompt
         raw = self._send_verified(role, sent, conversation_id, prompt)
         return self.read(role, raw["conversation_id"], raw["turn_id"])
 
