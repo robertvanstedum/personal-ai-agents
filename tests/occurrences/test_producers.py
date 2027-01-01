@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from psycopg2.extras import RealDictCursor
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests" / "minimoi_actions"))
@@ -116,6 +118,36 @@ class Brought(PostgresFixture, unittest.TestCase):
         self.watchdog("ok", backup_at=iso(5))
         self.assertEqual(producers.backup(self.record, self.dir), 1)
         self.assertEqual(self.record.waiting("mc")["total"], 0)
+
+    def test_an_old_watchdog_report_is_brought_in_and_is_not_heard_from(self):
+        """31 December 2026: the report stood still for 26 hours, and every look at it counted as news from the watchdog."""
+        def look(host):
+            return producers.look(self.record, {"backup": producers.timely(producers.backup, host, self.dir)})["backup"]
+        self.watchdog("ok", minutes_ago=60 * 5)
+        self.assertIsNone(look("prod"))
+        self.assertEqual(len(self.words("backup")), 1)
+        self.assertNotIn("producer:backup", self.record.sources())
+        self.watchdog("ok", minutes_ago=50)
+        self.assertIsNone(look("dev"))                       # another host's fresh report says nothing of this one
+        self.assertEqual(look("prod"), 0)
+        self.assertIn("producer:backup", self.record.sources())
+
+    def test_productions_own_backup_counts_by_the_name_its_watchdog_signs_with(self):
+        """The status asked for ``prod`` and production's watchdog signs ``ec2``: it would never have seen a backup there."""
+        from core.cube import passes, status
+        script = (ROOT / "scripts/jobs/host_watchdog.sh").read_text()
+        jobs = json.loads((ROOT / "config/scheduled_jobs.json").read_text())["jobs"]
+        for role, word in (("production", "production"), ("standby", "staging")):
+            here = passes.host({"MINIMOI_ROLE": role})
+            self.assertEqual(passes.PLACES[here], word)
+            self.assertIn(f"  {here}) tools=", script)
+            self.assertTrue([j for j in jobs if j["host"] == here and "backup" in j["id"]])
+            (self.dir / f"health-{here}.json").write_text(json.dumps({"schema_version": 1, "host": here, "checked_at": iso(5), "items": [
+                {"id": "backup-s3", "name": "Backup", "code": "ok", "light": "green", "evidence_at": iso(60)}]}))
+            producers.look(self.record, {"backup": producers.timely(producers.backup, here, self.dir)})
+            with self.guard.cursor(cursor_factory=RealDictCursor) as cur:
+                self.assertTrue(status._backup(cur, datetime.now(timezone.utc), here)["ok"], here)
+            self.guard.commit()
 
     def test_a_guarded_effect_joins_when_it_settles_and_an_unknown_result_is_said(self):
         threads = Threads()

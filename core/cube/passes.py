@@ -18,11 +18,13 @@ from . import OBLIGATIONS, STATUS, enabled, judgments, obligations, status, warn
 EVERY_S = 300
 LOCK = 731241938
 _log = logging.getLogger("cube.passes")
+PLACES = {"ec2": "production", "dev": "staging"}             # the same hosts, in words the owner reads
 
 
 def host(environ=None) -> str:
+    """This host by the name its own watchdog signs with (scripts/jobs/host_watchdog.sh): production's is ``ec2``."""
     env = os.environ if environ is None else environ
-    return "prod" if env.get("MINIMOI_ROLE") == "production" else "dev"
+    return "ec2" if env.get("MINIMOI_ROLE") == "production" else "dev"
 
 
 def once(record, *, owed=True, well=True, judged=False, where="dev", every_s=EVERY_S):
@@ -71,7 +73,7 @@ def start(environ=None, *, every_s=EVERY_S, wait=time.sleep):
                 record = occurrences.record()
                 made = once(record, owed=owed, well=well, judged=judged, where=host(environ), every_s=every_s)
                 if warned and made and made.get("status"):          # after the pass is stored; only by who made it
-                    warn.after(record, made["status"], where=host(environ), environ=environ)
+                    warn.after(record, made["status"], where=PLACES[host(environ)], environ=environ)
             except Exception as exc:
                 _log.warning("cube: pass failed (%s)", type(exc).__name__)
             wait(every_s / 5)

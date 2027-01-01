@@ -13,7 +13,8 @@ deploys and the watchdogs leave on this host, and the work threads.
     guard     a guarded effect done, failed, held or expired (work threads)
 
 Every producer is read apart: one that cannot be read is logged, is not marked as heard from, and stops no other. Being
-marked says "I looked and could read", so a silent one shows in the status. Off unless MINIMOI_CUBE_PRODUCERS=1.
+marked says "I looked and could read", so a silent one shows in the status. An old watchdog report is brought in and does
+not count as heard from: on 31 December 2026 one stood still for a day, and the status did not say so. Off unless MINIMOI_CUBE_PRODUCERS=1.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ import logging
 import os
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 FLAG = "MINIMOI_CUBE_PRODUCERS"
@@ -30,6 +31,7 @@ RELEASE_DIR = "/app/runtime/release"                       # the portal's read-o
 HEALTH_DIR = "/app/runtime/mc-observations/health"
 EVERY_S = 30
 GUARD_EVERY_S = 60
+REPORT_FRESH = timedelta(hours=3)                          # the watchdog writes every hour
 GUARD_WORKS = 40                                           # the most recent works looked at
 SETTLED = ("done", "failed", "held", "expired")
 AUTHOR = "platform"
@@ -140,6 +142,17 @@ def backup(record, folder=HEALTH_DIR) -> int:
     return added
 
 
+def timely(produce, host, folder=HEALTH_DIR):
+    """``produce``, and then a failure when this host's own watchdog has written nothing for hours."""
+    def made(record):
+        added = produce(record, folder)
+        at = max((_time(r["checked_at"]) for r in _reports(folder) if r["host"] == host and _time(r["checked_at"])), default=None)
+        if at is None or datetime.now(timezone.utc) - at > REPORT_FRESH:
+            raise ValueError("old_health_report")
+        return added
+    return made
+
+
 def guard(record, threads, owner) -> int:
     """Effects behind the work threads' guard that have settled, or whose result is unknown (held). The guard does not
     say when: the time is this record's. What had settled before the first complete look is history, not news."""
@@ -196,7 +209,9 @@ def start(environ=None, *, threads=None, owner="", task_client=None, handoffs=No
             try:
                 record = occurrences.record()
                 if record.producers_ready():
-                    todo = {"release": release, "job": job, "backup": backup}
+                    from core.cube.passes import host
+                    here = host(environ)
+                    todo = {"release": release, "job": timely(job, here), "backup": timely(backup, here)}
                     if threads is not None and turn % max(1, GUARD_EVERY_S // every_s) == 0:
                         todo["guard"] = lambda r: guard(r, threads(), owner)
                     if task_client is not None and turn % max(1, GUARD_EVERY_S // every_s) == 0 and record.effects_ready():
