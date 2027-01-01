@@ -8,7 +8,7 @@ from .returns import _object
 
 # This inventory deliberately excludes credentials, conversation folders and runtime files.
 PINS = {
-    "services/mc_operations/personas/mc-chat/pin.json": "0.1.39",
+    "services/mc_operations/personas/mc-chat/pin.json": "0.1.40",
     "domains/cos/voice/pin.json": "0.1.8",
 }
 FILES = {
@@ -16,9 +16,9 @@ FILES = {
     "core/occurrences/told.py": "briefing identity",
     "scripts/partner_learning/corrections.py": "correction scope",
     "core/minimoi_actions/installation.py": "grant scope",
-    "services/mc_operations/personas/mc-chat/releases/0.1.39/AGENTS.md": "MC policy",
-    "services/mc_operations/personas/mc-chat/releases/0.1.39/SOUL.md": "MC role",
-    "services/mc_operations/personas/mc-chat/releases/0.1.39/voice.json": "MC voice",
+    "services/mc_operations/personas/mc-chat/releases/0.1.40/AGENTS.md": "MC policy",
+    "services/mc_operations/personas/mc-chat/releases/0.1.40/SOUL.md": "MC role",
+    "services/mc_operations/personas/mc-chat/releases/0.1.40/voice.json": "MC voice",
     "docker/cos-agent-a/COS_AGENTS.md": "CoS policy",
     "domains/guild/config/cos_soul.md": "CoS role",
     "domains/cos/voice/releases/0.1.8/voice.json": "CoS voice",

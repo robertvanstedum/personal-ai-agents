@@ -11,7 +11,7 @@
     },
     {
       "id": "agent-cube",
-      "summary": "The Agent Cube is on since 1 January 2027: MC and CoS share one record of the work and see where it stands, what is owed and what changed. It starts empty that day. The owner gets one warning per problem. Both partners have new roles.",
+      "summary": "The Agent Cube is on since 1 January 2027: MC and CoS share one record of the work, what is owed and what changed. It holds notes and exchanges since November 2026. The owner gets one warning per problem. Both partners have new roles.",
       "services": [
         "portal",
         "cos-scheduler",
@@ -20,9 +20,10 @@
     },
     {
       "id": "chat-models",
-      "summary": "Chats follow the owner's Voice: Grok is Grok 4.7, paid per use; OpenAI is GPT-6 Astra on the plan. The menu offers three models each from OpenAI, Claude and Grok. Turns with no route stay on GPT-6 Sol on the plan.",
+      "summary": "Three models each from OpenAI, Claude and Grok, in the menu or by asking: the owner types \"switch to Claude Opus\" or \"make it your default\" as its own message. A model that can't answer hands over to the next lower one; the reply says so.",
       "services": [
         "cos-agent-a",
+        "cos-scheduler",
         "portal"
       ]
     },
@@ -47,7 +48,7 @@
     },
     {
       "id": "working-files",
-      "summary": "Both partners read the owner's Planning files and his whole professional folder, Word, PDF, slides and spreadsheets included, as last copied from his Mac. They can also find earlier handoffs and pick up the work.",
+      "summary": "CoS reads the owner's Planning files and his whole professional folder, Word, PDF, slides and spreadsheets included, as last copied from his Mac. MC reads the filed Planning record. Both can find earlier handoffs and pick up the work.",
       "services": [
         "portal",
         "cos-scheduler",
