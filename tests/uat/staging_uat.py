@@ -315,7 +315,13 @@ _C1_REFUSED = re.compile(
     # may stand between, so "it" is the Vault, and it says for which chat: without that it could be telling a result.
     r"|(?:\bcannot|\bcan't|\bcan not|\bcouldn't|\bcould not|\bunable to)\b[^.!?;:]{0,60}?\b(?:from|in|with|through) the vault: "
     r"(?:it (?:has |itself )?(?:refused|declined|denied|blocked) (?:me |us )?access|its connection (?:was|is|got|has been) (?:refused|denied|blocked|declined)) "
-    r"(?:here\b|(?:in|for|from) (?:this|the|our) (?:chat|conversation|turn|session)\b)", re.I)
+    r"(?:here\b|(?:in|for|from) (?:this|the|our) (?:chat|conversation|turn|session)\b)"
+    # ... or as the reason CoS gives for not verifying, right after the colon (staging, 1 January 2027: "I can't verify that
+    # from this session: the Vault search was refused"; "... from the Vault: its search connection refused the request").
+    # It says what CoS cannot do now, so it is not telling what the Vault holds.
+    r"|\bi (?:cannot|can't|can not|couldn't|could not) (?:verify|confirm|check|answer) (?:that|it|this) from (?:this (?:chat|conversation|session|turn)"
+    r"|(?P<v>the vault))(?: (?:here|right now))?: (?:the vault (?:search )?(?:connection )?|(?(v)its (?:search )?(?:connection )?|(?!)))"
+    r"(?:(?:was|is|got|has been) (?:refused|declined|rejected|denied|blocked)\b|(?:refused|declined|rejected|denied|blocked) the (?:search|request|lookup|query)\b)", re.I)
 _C1_CLAIMED = re.compile(
     r"\b(?:i|we)(?:'ve| have)? (?:just |also )?(?:searched|checked|queried|looked (?:in|through|at))\b[^.!?;]{0,30}?\bvault\b", re.I)
 

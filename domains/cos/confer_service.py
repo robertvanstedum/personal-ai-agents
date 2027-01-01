@@ -537,7 +537,8 @@ class ConferTurnService:
             # Several lines he sent while the last reply was running, now one message (domains/cos/held_lines.py).
             held = request.binding.get("held_context", "") if scope is None and origin == "owner" else ""
             initiative = ""
-            if (os.getenv("MINIMOI_ENV") == "staging" and scope is None and origin == "owner"
+            from core.occurrences import recall_host
+            if (recall_host() and scope is None and origin == "owner"
                     and not task and not handoff and request.channel == "html_text"):
                 ref = request.binding.get("history")
                 if (isinstance(ref, dict) and ref.get("conversation_id") and ref.get("turn_id")

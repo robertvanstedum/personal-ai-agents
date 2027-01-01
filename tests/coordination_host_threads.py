@@ -61,7 +61,7 @@ work_threads.tick(root, send=True)
 assert not Relay(root).pull(), "no listener yet: the question waits on the thread"
 shown = work_threads.view(svc, CID)
 assert shown["waiting"][0]["state"] == "waiting to be collected"
-assert [p["state"] for p in shown["presence"]] == ["not connected, never seen"] * 4      # Grok Build is the fourth since 31 December 2026
+assert [p["state"] for p in shown["presence"]] == ["not connected, never seen"] * 3
 print("PASS 1 an ask goes on the thread with no approval and waits while the agent is not seen")
 
 # 2. The connection is seen: the whole thread goes with the request, once.

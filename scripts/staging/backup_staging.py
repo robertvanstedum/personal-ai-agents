@@ -178,8 +178,9 @@ def pieces(with_images: bool, root: str = ROOT, include_lab_databases: bool = Fa
             [tool] = lines(["docker", "inspect", "--format", "{{.Image}}", "minimoi-portal"])
             if not re.fullmatch(r"sha256:[0-9a-f]{64}", tool):
                 raise RuntimeError("Invalid staging archive image")
+            # No container log: Docker would write the whole archive to the disk a second time, three times as large.
             for volume in volumes:
-                out.append((f"volumes/{volume}.tar.gz", ["docker", "run", "--rm", "--pull=never", "--network", "none",
+                out.append((f"volumes/{volume}.tar.gz", ["docker", "run", "--rm", "--pull=never", "--log-driver=none", "--network", "none",
                                                          "-v", f"{volume}:/v:ro", "--entrypoint", "tar", tool,
                                                          "-czf", "-", "-C", "/v", "."], False))
     except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError):
@@ -212,7 +213,10 @@ def run(*, label: str, with_images: bool, jobs_root: str = JOBS_ROOT, prefix: st
         todo = plan(with_images)
     except Exception as exc:                           # the host could not even be read: say so, keep nothing half-done
         todo, failed = [], [f"plan: {type(exc).__name__}"]
-    for name, producer, compress in todo:
+    # A volume that failed gets one more turn when all else is kept: on 1 January 2027 the runtime that writes it was in full
+    # use just then, and that one piece failed the night.
+    again = set()
+    for name, producer, compress in (work := list(todo)):
         try:
             # INIT-2026-0036 recovery. A live file may change mid-read.
             # An unsuccessful stream can leave an unlisted object. Only the clean digest counts. This does not prove database consistency.
@@ -235,6 +239,11 @@ def run(*, label: str, with_images: bool, jobs_root: str = JOBS_ROOT, prefix: st
                 database = {"database_sha256_32": digest[:32], "database_bytes": str(sizes[-1])}
             print(f"kept {name} {digest[:16]}", flush=True)
         except Exception as exc:
+            if name.startswith("volumes/") and name not in again:
+                again.add(name)
+                work.append((name, producer, compress))
+                print(f"later again {name}: {type(exc).__name__}: {exc}", flush=True)
+                continue
             failed.append(name)
             if isinstance(exc, ArchiveChanged) and name.startswith("volumes/"):
                 changed.add(name)
