@@ -1,0 +1,43 @@
+name: Isolated Assurance rollback
+on:
+  push:
+    branches: [codex/assurance-image-proof]
+permissions:
+  contents: read
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Build two revisions and prove continuity across rollback
+        shell: bash
+        run: |
+          set -euo pipefail
+          a=$(git rev-parse 00a4466d8)
+          b=$(git rev-parse 5803b8b48)
+          test "$(git rev-parse "$b^")" = "$a"
+          for rev in "$a" "$b"; do
+            git archive "$rev" docker/Dockerfile.assurance services/__init__.py services/assurance tests/assurance/fixtures core/__init__.py core/durable_files.py core/assurance_host.py |
+              docker build -t "probe:$rev" --label "org.opencontainers.image.revision=$rev" -f docker/Dockerfile.assurance -
+          done
+          printf fixture > "$RUNNER_TEMP/token"
+          docker volume create probe-records
+          for rev in "$a" "$b" "$a"; do
+            docker run -d --name probe --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --tmpfs /tmp --tmpfs /run/sa-mc --tmpfs /run/sa-cos -v probe-records:/var/lib/assurance \
+              -v "$RUNNER_TEMP/token:/run/assurance_token:ro" -e MINIMOI_ENV=prod -e MINIMOI_ROLE=production \
+              -e MINIMOI_ASSURANCE=1 -e MINIMOI_GATEWAY_KEY_ASSURANCE_JUDGE=fixture -e BASE_URL=https://minimoi.ai "probe:$rev"
+            id=$(docker inspect -f '{{.Image}}' probe)
+            echo "$rev $id"
+            test "$id" = "$(docker image inspect -f '{{.Id}}' "probe:$rev")"
+            docker exec -i probe python -B - < tests/assurance/image_probe.py > current || { docker logs probe; exit 1; }
+            cat current
+            if test -f receipts; then diff -u receipts current; else cp current receipts; fi
+            docker stop -t 20 probe
+            test "$(docker inspect -f '{{.State.ExitCode}}' probe)" = 0
+            docker rm probe
+          done
