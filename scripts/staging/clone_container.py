@@ -128,10 +128,8 @@ def hardening_flags(host: dict, harden: dict | None = None) -> list[str]:
 
 
 def not_carried(inspect: dict) -> list[str]:
-    """Names of the settings of the old container that the new one will not have. An entrypoint is always named: inspect
-    does not say whether it came from the image (then it is there again) or from a compose file (then it is lost)."""
-    names = [key for key in NOT_CARRIED if inspect["HostConfig"].get(key)]
-    return names + (["Entrypoint (unless the image sets it)"] if inspect["Config"].get("Entrypoint") else [])
+    """Names of the settings of the old container that the new one will not have. A start command is carried (``own_start``)."""
+    return [key for key in NOT_CARRIED if inspect["HostConfig"].get(key)]
 
 
 def read_only_mounts(pairs: list[str], inspect: dict, exists=os.path.exists) -> list[str]:

@@ -135,7 +135,7 @@ def test_what_is_not_copied_is_named():
     assert cc.not_carried(old) == []
     old["HostConfig"].update(Privileged=True, NanoCpus=500000000)
     old["Config"]["Entrypoint"] = ["tini"]
-    assert cc.not_carried(old) == ["Privileged", "NanoCpus", "Entrypoint (unless the image sets it)"]
+    assert cc.not_carried(old) == ["Privileged", "NanoCpus"]
 
 
 def _waits(monkeypatch, check, healthy_at):
