@@ -140,8 +140,11 @@ class PolicyTests(Base, unittest.TestCase):
                 mock.patch.object(w, "_connect", return_value=self.connect), \
                 mock.patch.object(w, "build_service", return_value=self.service), \
                 mock.patch.object(w, "PORTAL_EPOCH", EPOCH), \
+                mock.patch("core.shared_files.host_working.read_ahead", side_effect=RuntimeError) as warm, \
                 mock.patch("services.mc_tools.listener.serve", side_effect=listening):
             self.assertEqual(w.attach(app, "bp", SimpleNamespace(mc=None, store=None)), "synthetic-listener")
+            self.assertIsNone(w.attach(app, "bp", SimpleNamespace(mc=None, store=None)))
+            warm.assert_called_once_with(app.extensions["bp"]["feature_environ"])
         self.assertEqual(self.one("SELECT revoked_reason FROM guild.mc_tool_turns WHERE ledger_id=%s", (self.ledger_id,))[0], "policy_changed")
         self.next_turn("first-after-startup")
         self.assertEqual(self.call("minimoi_guest_requests")["status"], "done")
