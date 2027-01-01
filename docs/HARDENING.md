@@ -35,6 +35,15 @@ day. Nothing here is on in production.
 | An agent claims a request was accepted, or promises an impossible date | Only the party that owes it can accept, in one fixed first line; the first acceptance stands, and a date that does not exist is dropped without stopping the check | `tests/cube/test_obligations_and_status.py`, `tests/agent_requests/test_ledger.py` |
 | Withdrawals made at the same moment, or a cut while the witness is written | No number is skipped, and the last good file stays | `tests/cube/test_probes.py` |
 
+## Switching on the stop and the witness
+
+On staging, `scripts/staging/cube_guards.sh prepare` makes both files and a stop command for the host. It can be run again and
+never replaces a file that is there. Then the portal is swapped first and Chief of Staff's scheduler after it, with what
+`cube_guards.sh options NAME` prints. Both read the stop file and cannot write it. Only the portal can write the witness.
+
+- To stop everything: `sudo /opt/minimoi-staging/cube-tools/stop set installation --by owner`. To lift it: the same with `lift`.
+- To see both: `sudo scripts/staging/cube_guards.sh check`.
+
 ## After a restore
 
 1. Do not delete or recreate the witness. That is the one thing that opens a database which should stay closed.
@@ -64,4 +73,7 @@ These are open and known. The first two have a test that fails on the day they a
   still be misled by it, which is why an action needs its own approval and never a text's word.
 - **The task service has a database of its own.** Its approvals and effects are not under this witness.
 - **Writer keys, the witness and the stop file are off until they are set on a host.** Then nothing is asked and nothing changes.
+- **The delegation service runs from its own bundle on the host.** It asks the stop file only once its bundle holds this code
+  and its own setting names the file. `cube_guards.sh` does not do that, so until then a stop does not reach delegated jobs.
+- **A witness with no change in it yet cannot show a loss.** It starts to protect with the first withdrawal it copies.
 - **Outside monitoring is not built.** If the whole host is down, nothing here can say so.
