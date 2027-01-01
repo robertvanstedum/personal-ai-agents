@@ -135,7 +135,7 @@ def test_what_is_not_copied_is_named():
     assert cc.not_carried(old) == []
     old["HostConfig"].update(Privileged=True, NanoCpus=500000000)
     old["Config"]["Entrypoint"] = ["tini"]
-    assert cc.not_carried(old) == ["Privileged", "NanoCpus", "Entrypoint (unless the image sets it)"]
+    assert cc.not_carried(old) == ["Privileged", "NanoCpus"]
 
 
 def _waits(monkeypatch, check, healthy_at):
@@ -147,12 +147,13 @@ def _waits(monkeypatch, check, healthy_at):
     return cc.healthy("healthcheck", name="n"), clock[0]
 
 
-def test_the_wait_covers_the_first_health_check(monkeypatch):
+def test_the_wait_covers_the_first_two_health_checks(monkeypatch):
     """Staging, 24 December 2026: MC's first check ran 180 s after the start and the swap gave up after 160 s."""
     second = 1_000_000_000
     assert _waits(monkeypatch, {"Interval": 180 * second}, 182) == (True, 182)
     ok, waited = _waits(monkeypatch, {"Interval": 180 * second, "StartPeriod": 30 * second}, 10_000)
-    assert not ok and 270 <= waited <= 280
+    assert not ok and 450 <= waited <= 460                              # two checks and a minute, then it gives up
+    assert _waits(monkeypatch, {"Interval": 180 * second, "StartPeriod": 15 * second, "Timeout": 10 * second}, 365)[0]    # CoS's agent
     assert _waits(monkeypatch, {}, 10_000)[1] == 162                    # never shorter than before
 
 
@@ -206,3 +207,17 @@ def test_main_passes_a_folder_of_its_own_on(monkeypatch):
     assert cc.main(["n", "i", "healthcheck", "--mount-own", "/opt/st/log:/action-log", "--set", "A=1"]) == 0
     assert got == [("n", "i", "healthcheck", {"A": "1"}, {}, [], ["/opt/st/log:/action-log"])]
 
+
+def test_a_start_command_set_on_the_container_is_carried_and_the_images_own_is_not():
+    """The relay's swap of 31 December 2026 started the agent: its start command is set by compose, not by its image."""
+    from scripts.staging.clone_container import own_start
+    relay = ["tini", "-g", "--", "node", "/opt/minimoi/mc-agent/relay_v2.mjs"]
+    image = {"Config": {"Entrypoint": ["tini", "-g", "--", "/opt/minimoi/mc-agent/start.sh"]}}
+    assert own_start({"Config": {"Entrypoint": relay}}, image) == relay
+    assert own_start({"Config": {"Entrypoint": list(image["Config"]["Entrypoint"])}}, image) is None
+    assert own_start({"Config": {"Entrypoint": None}}, {"Config": {}}) is None
+    old = _portal()
+    old["Config"]["Cmd"] = ["--port", "1"]
+    cmd, _ = run_command("minimoi-portal", old, "sha256:new", "/tmp/e.env", None, None, relay)
+    at = cmd.index("sha256:new")
+    assert cmd[at - 2:at] == ["--entrypoint", "tini"] and cmd[at + 1:] == [*relay[1:], "--port", "1"]
