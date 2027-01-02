@@ -92,7 +92,6 @@ def test_the_depth_pair_stays_when_the_role_moves_between_its_own_routes(cat, ca
 
 
 @pytest.mark.parametrize("args", [
-    ("--route", "plan-anthropic-strong"),                         # offered only with a reason why not
     ("--route", "api-openai-mid"),                                # a failover target, offered to nobody
     ("--route", "gateway-cos-role"),                              # CoS's, not MC's: all or nothing
     ("--route", "no-such-route"),
@@ -102,6 +101,15 @@ def test_a_refusal_writes_nothing(cat, checker, capsys, args):
     assert run("set", cat, *args) == 2
     assert capsys.readouterr().err.startswith("REFUSED: ")
     assert cat.read_bytes() == TEMPLATE.read_bytes() and os.listdir(cat.parent) == ["catalogue.json"]
+
+
+def test_a_route_offered_only_with_a_reason_why_not_is_refused(cat, checker, capsys):
+    doc = json.loads(cat.read_text())
+    next(r for r in doc["routes"] if r["route_id"] == "plan-anthropic-strong")["offered"]["cos"] = "No sign-in on this host"
+    cat.write_text(json.dumps(doc))
+    held = cat.read_bytes()
+    assert run("set", cat, "--route", "plan-anthropic-strong") == 2
+    assert capsys.readouterr().err.startswith("REFUSED: ") and cat.read_bytes() == held
 
 
 def test_a_second_run_changes_nothing_and_says_so(cat, capsys):

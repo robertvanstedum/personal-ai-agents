@@ -101,10 +101,10 @@ def test_rows_say_billing_failover_and_why_not_and_never_a_price(cat, agent):
     assert rows[GROK]["detail"] == ("Billing: API, rate not recorded. If unavailable, falls back to Grok 4.6 (API), "
                                     "then Grok 4.3 (API), then Claude Opus 5.5 (API).")
     opus = rows["plan-anthropic-strong"]
-    if agent == "mc":
-        assert opus["available"] and opus["detail"] == "Billing: Plan. If unavailable, falls back to Claude Opus 5.5 (API)."
-    else:                                                                # CoS has no sign-in to this plan
-        assert not opus["available"] and opus["reason"] in opus["detail"] and opus["reason"]
+    assert opus["available"] and opus["detail"] == "Billing: Plan. If unavailable, falls back to Claude Opus 5.5 (API)."
+    route_of(cat, "plan-anthropic-strong")["offered"][agent] = "No sign-in on this host"
+    opus = {r["id"]: r for r in model_options(cat, agent, None, {})}["plan-anthropic-strong"]
+    assert not opus["available"] and opus["reason"] in opus["detail"] and opus["reason"]
     assert "$" not in json.dumps(list(rows.values()))
 
 

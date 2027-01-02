@@ -78,3 +78,14 @@ def test_the_image_carries_mcs_claude_version_and_list_and_the_sign_in_has_its_o
     assert layer["volumes"]["cos-claude-home"]["name"] == "minimoi-cos-claude-home"
     mine = yaml.safe_load((ROOT / "docker-compose.mc.prod.yml").read_text())["volumes"]["mc-claude-home"]["name"]
     assert mine != layer["volumes"]["cos-claude-home"]["name"]
+
+
+def test_production_offers_her_claude_and_gives_her_room_for_its_open_processes():
+    """A host without her sign-in falls back to the file in core, so that one stays closed."""
+    def hers(path):
+        routes = json.loads((ROOT / path).read_text())["routes"]
+        return [r["offered"]["cos"] for r in routes if r["route_id"].startswith("plan-anthropic-")]
+    assert hers("scripts/operations/production_route_catalogue.json") == ["available"] * 3
+    assert len(hers("core/model_routes/catalogue.json")) == 3 and "available" not in hers("core/model_routes/catalogue.json")
+    layer = yaml.safe_load((ROOT / "docker-compose.minimoi-1-2-production.yml").read_text())
+    assert layer["services"]["cos-agent-a"]["mem_limit"] == "3072m"
