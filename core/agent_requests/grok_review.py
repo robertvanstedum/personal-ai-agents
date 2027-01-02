@@ -127,9 +127,22 @@ def git_dir(checkout: str) -> str:
 
 def public_commit(repo: str, commit: str) -> None:
     """Refusal unless ``commit`` is a commit of this repository that a ref of the public remote contains. A commit that exists only on this Mac was never
-    published, so it is not "the public code repository" and is not sent to Grok."""
+    published, so it is not "the public code repository" and is not sent to Grok.
+
+    Asked in the cheapest order: is it the tip of a remote branch (a pushed branch head, the usual case), is it in the remote's main line, and only then
+    whether any remote branch contains it. The last walks history from every branch; the connection runs at background priority, where that walk alone
+    took over two minutes on the real repository."""
     _git(repo, ["cat-file", "-e", commit + "^{commit}"])
-    if not _git(repo, ["for-each-ref", "--count=1", "--contains", commit, "--format=%(refname)", "refs/remotes/origin"]).strip():
+    found = lambda args: bool(_git(repo, ["for-each-ref", "--count=1", "--format=%(refname)", *args, "refs/remotes/origin"]).strip())
+    if found(["--points-at", commit]):
+        return
+    for line in ("refs/remotes/origin/HEAD", "refs/remotes/origin/main"):
+        try:
+            _git(repo, ["merge-base", "--is-ancestor", commit, line])
+            return
+        except Refusal:
+            continue                                           # not in that line, or this checkout has no such ref
+    if not found(["--contains", commit]):
         raise Refusal("the commit is not on the public remote (push it first)")
 
 
