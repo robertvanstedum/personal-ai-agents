@@ -95,18 +95,22 @@ class Refusal(Exception):
 
 def _git(repo: str, args: list[str], *, limit: int = 64 * 1024 ** 2, timeout: float = 120) -> bytes:
     """Read-only git on the repository's own data. No work tree is named, so nothing is checked out; locks, hooks, external diff programs and the system and
-    per-user attribute files are off. Raises Refusal when git refuses (a commit that does not exist) or the answer is larger than ``limit``."""
+    per-user attribute files are off. Raises Refusal when git refuses (a commit that does not exist) or the answer is larger than ``limit``. The refusal names
+    the git command and how it failed, never its output: without that a failure on the serving Mac cannot be told from a wrong commit."""
+    step = args[0]
     env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": os.path.expanduser("~"), "GIT_DIR": repo, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0",
            "GIT_ATTR_NOSYSTEM": "1", "LC_ALL": "C"}
     try:
         done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null", *args],
                               capture_output=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        raise Refusal("the repository could not be read") from None
+    except subprocess.TimeoutExpired:
+        raise Refusal(f"the repository could not be read (git {step} took over {int(timeout)} seconds)") from None
+    except OSError as exc:
+        raise Refusal(f"the repository could not be read (git {step}: {type(exc).__name__})") from None
     if done.returncode != 0:
-        raise Refusal("the repository refused the request")
+        raise Refusal(f"the repository refused the request (git {step}, exit {done.returncode})")
     if len(done.stdout) > limit:
-        raise Refusal("the answer from the repository is too large")
+        raise Refusal(f"the answer from the repository is too large (git {step})")
     return done.stdout
 
 
@@ -174,7 +178,7 @@ def export_commit(repo: str, commit: str, into: str, limits: ReviewLimits) -> di
         for blob, path in kept:
             head = proc.stdout.readline().split()
             if len(head) != 3 or head[0].decode() != blob or head[1] != b"blob":
-                raise Refusal("the repository could not be read")
+                raise Refusal(f"the repository could not be read (file {written + 1} of the export did not come back)")
             data = proc.stdout.read(int(head[2]) + 1)[:-1]
             if b"\0" in data[:8192]:
                 skipped["binary"] += 1
@@ -188,8 +192,8 @@ def export_commit(repo: str, commit: str, into: str, limits: ReviewLimits) -> di
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
             written += 1
-    except (OSError, ValueError):
-        raise Refusal("the export could not be written") from None
+    except (OSError, ValueError) as exc:
+        raise Refusal(f"the export could not be written ({type(exc).__name__} after {written} files)") from None
     finally:
         proc.kill()
         proc.wait()
