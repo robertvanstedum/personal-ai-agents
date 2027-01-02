@@ -1328,6 +1328,7 @@ def test_the_test_selector_and_nightly_workflow_redeploy_nothing():
 
 def test_mc_container_files_redeploy_nothing_and_no_service_reads_them():
     assert classify(["docker/mc-agent-container/openclaw.json", "docker/mc-agent-container/start.sh"]) == ("documents", ())
+    assert classify(["docker/mc-agent-container/model-access.cjs"])[1] == ("cos-agent-a",)      # her image copies this one (#962)
     root = Path(__file__).resolve().parent.parent
     readers = [str(p.relative_to(root)) for top in ("minimoi_portal", "core", "domains", "services", "utils")
                for p in (root / top).rglob("*") if p.is_file() and p.suffix in (".py", ".sh", ".js", ".mjs", ".json", ".yml", ".yaml")

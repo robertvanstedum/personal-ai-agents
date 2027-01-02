@@ -92,7 +92,7 @@ def _is_release_only(path: str) -> bool:
         or path in OPS_ONLY_FILES
         or path in WORKSTATION_ONLY_FILES
         or path in MC_HOST_INSTALL_FILES
-        or path.startswith(MC_IMAGE_PREFIXES)
+        or (path.startswith(MC_IMAGE_PREFIXES) and path != CLAUDE_BLOCK_FILE)
         or path.startswith(VAULT_EMBEDDER_IMAGE_PREFIXES)
         or path.startswith(MC_PERSONA_TOOL_PREFIXES)
     )
@@ -169,6 +169,8 @@ MC_HOST_INSTALL_FILES = frozenset({"scripts/mc_host/install_delegation_runner.sh
 # MC's own container: built and deployed only by deploy-mc-agent.yml on an mc-agent-v* tag. The portal image copies the
 # repository, but no service reads these files (tests/test_release_classifier.py guards this).
 MC_IMAGE_PREFIXES = ("docker/mc-agent-container/",)
+# The one file of MC's that CoS's image copies too: its list of Claude's own tools to refuse (#962).
+CLAUDE_BLOCK_FILE = "docker/mc-agent-container/model-access.cjs"
 # The Vault's embedder (#660): its own image (docker/vault-embedder/Dockerfile), built only by vault-embedder-image.yml and run by
 # digest from the host's .env. No mini-moi service is built from these files.
 VAULT_EMBEDDER_IMAGE_PREFIXES = ("docker/vault-embedder/",)
@@ -683,7 +685,7 @@ def classify(paths: list[str],
             services.update(("model-gateway", "portal", "cos-bot", "cos-scheduler"))
         elif path.startswith("services/model_gateway/"):
             services.update(("model-gateway", "cos-bot", "cos-scheduler"))
-        elif path.startswith("docker/cos-agent-a/") or path == "docker/Dockerfile.cos-agent-a":
+        elif path.startswith("docker/cos-agent-a/") or path in ("docker/Dockerfile.cos-agent-a", CLAUDE_BLOCK_FILE):
             services.add("cos-agent-a")
         elif path == "core/photo_store.py":
             services.update(("german", "system-bot", "portuguese"))
