@@ -23,6 +23,9 @@ def cat():
     cat = json.loads(json.dumps(load_catalogue(TEMPLATE)))
     for tier in ("strong", "mid", "low"):
         route_of(cat, f"api-anthropic-{tier}")["offered"] = {"mc": "available", "cos": "available"}
+        plan = route_of(cat, f"plan-anthropic-{tier}")                       # that day's menu had Claude on the API only
+        if plan is not None:
+            plan["offered"] = {"mc": "Not set up", "cos": "Not set up"}
     return cat
 
 
@@ -201,3 +204,14 @@ def test_odd_input_around_a_request_is_read_quickly(cat):
     for text in ("ok, " * 30, "ok " * 40, "a. " * 30 + "switch to opus", "switch to " + "opus " * 22, "now, and " * 13):
         around(text, cat, "mc")
     assert time.monotonic() - started < 1
+
+
+def test_claude_on_the_plan_is_taken_before_its_api_twin_and_the_question_says_so(cat, agent):
+    """Issue 962 puts Claude plan routes beside the API ones, under the same public names."""
+    plan = route_of(cat, "plan-anthropic-strong")
+    plan.update(label="Claude Opus 5.5", offered={agent: "available"})
+    assert _do(cat, agent, "switch to Opus")[1] == [("conversation", "plan-anthropic-strong")]
+    assert _do(cat, agent, "switch to the Opus API")[1] == [("conversation", OPUS)]
+    asked, _ = _answer(cat, agent, OWNERS_WORDS[0])
+    assert asked["reply"].startswith("Switch this conversation to Claude Opus 5.5, on your plan, not paid per use?")
+    assert _answer(cat, agent, "yes", before=(OWNERS_WORDS[0], asked["reply"]))[1] == [("conversation", "plan-anthropic-strong")]
