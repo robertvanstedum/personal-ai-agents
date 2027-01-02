@@ -1196,11 +1196,12 @@ def api_google_callback():
 
 @app.route("/api/google/latest-transcript")
 def api_google_latest_transcript():
-    from googleapiclient.discovery import build
-
+    # The refusal comes before the import: a caller who is not the owner learns nothing about this
+    # installation, not even whether the Google client library is present.
     refused = _owner_required_response()
     if refused:
         return refused
+    from googleapiclient.discovery import build
 
     creds = _get_google_credentials()
     if not creds:
