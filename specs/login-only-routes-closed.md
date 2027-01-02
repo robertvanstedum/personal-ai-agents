@@ -96,4 +96,4 @@ Grok read the change a second time on 2 January 2027, at the head after the firs
 | The Portuguese sends to Telegram had the same hole as the German one | Owner only in the backend, with tests |
 | Owner success and the link account were untested on some German routes | Tests added |
 
-The changes after the second review are covered by the tests and not yet on staging.
+The changes after the second review were put on staging on 2 January 2027 and rechecked: through the portal with made-up guest, link and family accounts, and on the Portuguese backend by tier (guest, family, admin and no tier refused; the owner passes the gate). The owner's own path through the portal is not checked.
