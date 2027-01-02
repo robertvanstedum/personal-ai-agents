@@ -71,6 +71,7 @@ class ReviewLimits:
     file_max_bytes: int = 256 * 1024  # a larger file is left out of the export
     export_max_bytes: int = 150 * 1024 ** 2
     export_max_files: int = 20000
+    git_seconds: int = 600            # each other git step (is it public, merge base, diff, file list); the job's background priority makes git slow
     export_seconds: int = 1200        # the export is stopped after this long (the connection runs at background priority, where it is slow)
     diff_max_bytes: int = 1536 * 1024  # a larger diff is refused whole: a cut diff would not be the named change
     words_max_bytes: int = 14000      # Grok's words in the ledger result; the whole report is kept beside the connection when it is longer
@@ -126,20 +127,20 @@ def git_dir(checkout: str) -> str:
     return os.path.realpath(done.stdout.strip())
 
 
-def public_commit(repo: str, commit: str) -> None:
+def public_commit(repo: str, commit: str, seconds: float = 120) -> None:
     """Refusal unless ``commit`` is a commit of this repository that a ref of the public remote contains. A commit that exists only on this Mac was never
     published, so it is not "the public code repository" and is not sent to Grok.
 
     Asked in the cheapest order: is it the tip of a remote branch (a pushed branch head, the usual case), is it in the remote's main line, and only then
     whether any remote branch contains it. The last walks history from every branch; the connection runs at background priority, where that walk alone
     took over two minutes on the real repository."""
-    _git(repo, ["cat-file", "-e", commit + "^{commit}"])
-    found = lambda args: bool(_git(repo, ["for-each-ref", "--count=1", "--format=%(refname)", *args, "refs/remotes/origin"]).strip())
+    _git(repo, ["cat-file", "-e", commit + "^{commit}"], timeout=seconds)
+    found = lambda args: bool(_git(repo, ["for-each-ref", "--count=1", "--format=%(refname)", *args, "refs/remotes/origin"], timeout=seconds).strip())
     if found(["--points-at", commit]):
         return
     for line in ("refs/remotes/origin/HEAD", "refs/remotes/origin/main"):
         try:
-            _git(repo, ["merge-base", "--is-ancestor", commit, line])
+            _git(repo, ["merge-base", "--is-ancestor", commit, line], timeout=seconds)
             return
         except Refusal:
             continue                                           # not in that line, or this checkout has no such ref
@@ -150,10 +151,10 @@ def public_commit(repo: str, commit: str) -> None:
 def make_diff(repo: str, base: str, commit: str, limits: ReviewLimits) -> tuple[bytes, str]:
     """(the diff's bytes, the merge base it starts from). Every file is diffed as text (``--text``) and no attribute, text conversion or external program of the
     commit is used, so a change cannot mark itself "binary" to stay out of the review. Refusal when it is empty or over the limit."""
-    merge_base = _git(repo, ["merge-base", base, commit]).decode("ascii", "replace").strip()
+    merge_base = _git(repo, ["merge-base", base, commit], timeout=limits.git_seconds).decode("ascii", "replace").strip()
     if not re.fullmatch(r"[0-9a-f]{40}", merge_base):
         raise Refusal("the commit and its base share no history")
-    diff = _git(repo, ["diff", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", merge_base, commit], limit=limits.diff_max_bytes)
+    diff = _git(repo, ["diff", "--text", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", merge_base, commit], limit=limits.diff_max_bytes, timeout=limits.git_seconds)
     if not diff.strip():
         raise Refusal("the commit does not differ from its base")
     return diff, merge_base
@@ -165,7 +166,7 @@ def export_commit(repo: str, commit: str, into: str, limits: ReviewLimits, start
     outside the folder), nor is a file over the size limit or one with a NUL byte in its first 8 KB. Refusal when the export would pass the total limits or
     its time limit: a git process that hangs is killed, so a review can never hold the connection for ever. ``started`` is given that process once."""
     kept, skipped, total = [], {"links": 0, "large": 0, "binary": 0, "other": 0}, 0
-    for row in _git(repo, ["ls-tree", "-r", "-z", "-l", commit]).split(b"\0"):
+    for row in _git(repo, ["ls-tree", "-r", "-z", "-l", commit], timeout=limits.git_seconds).split(b"\0"):
         if not row:
             continue
         meta, _, raw = row.partition(b"\t")
@@ -179,7 +180,7 @@ def export_commit(repo: str, commit: str, into: str, limits: ReviewLimits, start
         elif int(size) > limits.file_max_bytes:
             skipped["large"] += 1
         else:
-            kept.append((blob.decode("ascii"), path))
+            kept.append((blob.decode("ascii"), path, int(size)))
     if len(kept) > limits.export_max_files:
         raise Refusal("the commit has too many files to export")
     if not kept:
@@ -193,14 +194,14 @@ def export_commit(repo: str, commit: str, into: str, limits: ReviewLimits, start
     timer.start()
     written = 0
     try:
-        feeder = threading.Thread(target=lambda: (proc.stdin.write(b"".join(b.encode() + b"\n" for b, _ in kept)), proc.stdin.close()), daemon=True)
+        feeder = threading.Thread(target=lambda: (proc.stdin.write(b"".join(b.encode() + b"\n" for b, _, _ in kept)), proc.stdin.close()), daemon=True)
         feeder.start()                                         # fed from the side: git answers while it is still being asked, and a full pipe would stop both
-        for blob, path in kept:
+        for blob, path, size in kept:
             head = proc.stdout.readline().split()
-            if len(head) != 3 or head[0].decode() != blob or head[1] != b"blob":
+            if len(head) != 3 or head[0].decode() != blob or head[1] != b"blob" or head[2] != str(size).encode():      # the size the file list gave, too
                 raise Refusal(f"the repository could not be read (file {written + 1} of the export did not come back)")
-            data = proc.stdout.read(int(head[2]) + 1)
-            if len(data) != int(head[2]) + 1:                  # git ended in the middle of a file (the time limit killed it): a cut file is never exported as whole
+            data = proc.stdout.read(size + 1)
+            if len(data) != size + 1 or data[-1:] != b"\n":                # git ended in the middle of a file (the time limit killed it): a cut file is never exported as whole
                 raise Refusal(f"the repository could not be read (file {written + 1} of the export was cut short)")
             data = data[:-1]
             if b"\0" in data[:8192]:
@@ -470,8 +471,8 @@ class GrokReviews:
         if shutil.disk_usage(self.scratch).free < lim.free_bytes:
             raise Refusal("this Mac's disk is too full to make the export")
         commit, base = about["commit"], about["base"]
-        public_commit(self.repo, commit)
-        public_commit(self.repo, base)
+        public_commit(self.repo, commit, lim.git_seconds)
+        public_commit(self.repo, base, lim.git_seconds)
         diff, merge_base = make_diff(self.repo, base, commit, lim)
         folder = tempfile.mkdtemp(prefix=request["request_id"] + "-", dir=self.scratch)
         try:

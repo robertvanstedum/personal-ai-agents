@@ -85,6 +85,7 @@ All in `ReviewLimits` in `grok_review.py`. Other values go in a JSON file named 
 | Largest file exported | 256 KB |
 | Largest diff (a larger one is refused whole) | 1.5 MB |
 | Time for the export | 20 minutes |
+| Time for each other git step | 10 minutes |
 | Free disk needed before an export | 1 GB |
 | Grok's words in the ledger result | 14,000 bytes |
 
@@ -123,7 +124,7 @@ These lines are for `docs/HARDENING.md`. That file is protected, so they wait he
 | Another program stands in for Grok | The pinned program's hash is checked before every run | `test_probe_a_changed_program_or_a_signed_out_mac_starts_no_run` | |
 | The standing session gets a review | Turned away or served by the run, never delivered. A request is a review by its hashed field as well as its kind | `test_one_fresh_run…`, `test_a_connection_that_makes_no_review_runs…`, `test_probe_a_review_that_lost_its_kind…` | A connection older than this change hands it over as a plain ask |
 | Another object is put under the named commit | Git's replace refs are off for every read | `test_probe_a_replace_ref_cannot_put_another_object…`, `test_probe_a_replace_ref_on_a_file…` | The checkout is trusted otherwise: a session that can write its git data could change remote refs |
-| The export hangs and holds the connection | The export's git process is killed at its time limit, and a file cut short is never exported as whole | `test_probe_an_export_that_hangs_is_stopped…`, `test_probe_an_export_cut_off_in_the_middle_of_a_file…` | |
+| The export hangs and holds the connection | The export's git process is killed at its time limit, and a file cut short is never exported as whole | `test_probe_an_export_that_hangs_is_stopped…`, `test_probe_an_export_whose_last_file_is_cut_short…` | |
 
 Known gaps, written down as open:
 
@@ -188,11 +189,13 @@ healthy each time.
   export cut off in the middle of a file by the time limit could be reviewed as whole. It also showed the replace-ref
   test did not attack the file-by-file read; a second test now does.
 
+- **Fourth request, on commit `3879a92f2`'s copy:** came back in 11 minutes with its head. It judged the cut-short
+  check complete, and found two things, both changed: the cut-short test did not cut the last file, which is the
+  only case that mattered (the test now does, and each file's size is checked against the file list); and the other
+  git steps still had the two-minute limit that failed the first request (they now have their own, ten minutes).
+
 **Not yet proved**
 
-- **The last fix under a real review.** The Mac runs commit `3879a92f2`, which has the cut-short fix; it was
-  reinstalled once the disk had room and the connection came back healthy. No review has been run on that copy: the
-  fix is proved by its test only.
 - **Speed on the installed route.** A review takes minutes before Grok starts, because the job runs at background
   priority and the Mac was heavily loaded. The job's priority is not this change's to alter.
 - **The installer's `--remove`.** Not run.

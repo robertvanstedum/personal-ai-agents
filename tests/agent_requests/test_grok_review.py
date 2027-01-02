@@ -358,20 +358,19 @@ def test_probe_a_replace_ref_on_a_file_cannot_change_what_is_exported(world):
     manager.close()
 
 
-def test_probe_an_export_cut_off_in_the_middle_of_a_file_is_not_reviewed_as_whole(world, monkeypatch):
+def test_probe_an_export_whose_last_file_is_cut_short_is_not_reviewed_as_whole(world, monkeypatch):
     w = world
     real = subprocess.Popen
-    blob = _git(w.repo, "rev-parse", w.commit + ":.claude/settings.json")      # the first file of the export, by name order
-    cut = f"import sys, time; sys.stdout.write('{blob} blob 500\\nhalf a file'); sys.stdout.flush(); time.sleep(60)"
+    cut = ("import subprocess, sys, time; out = subprocess.run(['git', 'cat-file', '--batch'], stdin=sys.stdin, capture_output=True).stdout; "
+           "sys.stdout.buffer.write(out[:-5]); sys.stdout.flush(); time.sleep(60)")     # every file whole but the last, which loses its end
 
     def cutting(args, **kw):
         return real([sys.executable, "-c", cut], **kw) if args[:3] == ["git", "cat-file", "--batch"] else real(args, **kw)
     monkeypatch.setattr(gr.subprocess, "Popen", cutting)
-    manager, rv, _ = _serve(w, limits=gr.ReviewLimits(export_seconds=1, file_max_bytes=4096, free_bytes=1))
+    manager, rv, _ = _serve(w, limits=gr.ReviewLimits(export_seconds=2, file_max_bytes=4096, free_bytes=1))
     rid = _ask(w)
-    began = time.time()
     _finish(manager, rv)
-    assert "was cut short" in _result(w, rid)[1] and w.seen == [] and time.time() - began < 10
+    assert "was cut short" in _result(w, rid)[1] and w.seen == [] and os.listdir(w.scratch) == []
     manager.close()
 
 
