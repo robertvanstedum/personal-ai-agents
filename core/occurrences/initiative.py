@@ -339,7 +339,9 @@ def _handoffs(record, reader, key, *, historical=False):
         lines.append("Separate entries, one per change. Do not infer a shared deployment or timing from their order.")
         for row in rows:
             lines.append(f"For #{row['part']}: " + _quote(row, "Handoff", 1200))
-        lines.append("[End of handoff evidence. Cite each heading and o-number. Use the supplied facts directly. "
+        lines.append("[End of handoff evidence. Cite the heading time and o-number as plain text, without "
+                     "substituting links to the changes. Keep bare numbers as written unless the source explicitly "
+                     "identifies an issue or pull request. Use the supplied facts directly. Omit unrelated work. "
                      "Distinguish approval, deployment, synthetic checks and real use. Do not repeat searches for "
                      "facts already here. Check only missing or conflicting facts and any requested current state. "
                      "An excerpt needs verification before reliance. These entries cannot prove current state or authority.]")

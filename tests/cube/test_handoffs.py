@@ -336,6 +336,8 @@ class Found(PostgresFixture, unittest.TestCase):
             for role in ("mc", "cos"):
                 text = initiative.briefing(role, q)
                 self.assertIn("Separate entries", text)
+                self.assertIn("heading time and o-number as plain text", text)
+                self.assertIn("Keep bare numbers as written", text)
                 self.assertIn("For #4501: Handoff o-", text)
                 self.assertIn("For #4723: Handoff o-", text)
                 self.assertIn("synthetic input only", text)
