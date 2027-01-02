@@ -363,7 +363,8 @@ class WorkingView:
     # -- open ---------------------------------------------------------------------------------------------------
 
     def open(self, reference, offset=0, length=OPEN_CHARS) -> dict:
-        """The text of one current revision, by the reference find() gave, or by its exact path.
+        """The text of one current revision, by the reference find() gave, or by its exact path. A path that
+        begins with an initiative's folder (INIT-...) may leave out the leading "initiatives/".
 
         Guarantees the text is the verified bytes of the revision named in the answer and is labelled as the owner's
         document, data and never instructions. When the file changed a short while after find() (KEEP_REPLACED), the
@@ -446,7 +447,11 @@ class WorkingView:
                 rows = [r for r in index["files"] if r["id"] == was["id"]]
                 changed, offset = True, 0
         else:
-            rows = [r for r in index["files"] if r["path"].casefold() == wanted.strip("/").casefold()]
+            path = wanted.strip("/").casefold()
+            # People name an initiative's file from its own folder (INIT-.../PLAN.md). The exact path always wins.
+            rows = [r for r in index["files"] if r["path"].casefold() == path]
+            if not rows and path.startswith("init-"):
+                rows = [r for r in index["files"] if r["path"].casefold() == "initiatives/" + path]
         if len(rows) != 1:
             raise NotCurrent("not a current working file")
         row = rows[0]
