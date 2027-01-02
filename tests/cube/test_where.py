@@ -47,6 +47,52 @@ class Stands(Followed):
     def at(self, reader="mc", **kw):
         return where.where(reader, self.record, **kw)
 
+    def test_startup_reuses_only_the_connection_and_closes_before_settlement(self):
+        """P2 startup preserves both partners' evidence and repeats the restore guard per served read."""
+        from core import restore
+        self.ask("r-open", due=-60)
+        self.pass_()
+        for reader in ("mc", "cos"):
+            now = where.datetime.now(where.timezone.utc)
+            baseline = self.at(reader, now=now, owner_words="release approval")
+            opened = []
+
+            def connect():
+                opened.append(self.connect())
+                return opened[-1]
+
+            with mock.patch.object(self.record, "connect", connect), mock.patch.object(told, "refresh"), \
+                    mock.patch.object(restore, "require", wraps=restore.require) as guard:
+                got = where.turn(reader, open_record=lambda: self.record, now=now, owner_words="release approval")
+                self.assertEqual((got.text, got.refs), (baseline.text, baseline.refs))
+                self.assertGreaterEqual(guard.call_count, 3)
+                self.assertEqual(len(opened), 2)  # readiness and the whole briefing
+                self.assertTrue(all(c.closed for c in opened))
+                self.assertIs(got._record, self.record)
+                got.settle(False)
+
+    def test_startup_discards_failed_connection_without_retrying_the_failed_read(self):
+        """A failed part stays unknown. A separate transaction can still serve the next part."""
+        from core import restore
+        opened = []
+
+        def connect():
+            opened.append(self.connect())
+            return opened[-1]
+
+        brief = where._Briefing(connect)
+        self.addCleanup(brief._release)
+        with mock.patch.object(restore, "require", side_effect=[RuntimeError("closed"), None, None]) as guard:
+            with self.assertRaises(RuntimeError):
+                brief._run(lambda cur: self.fail("served after denial"), serves=True)
+            self.assertTrue(opened[0].closed)
+            brief._run(lambda cur: cur.execute("SET LOCAL statement_timeout = '123ms'"), serves=True)
+            def timeout(cur):
+                cur.execute("SHOW statement_timeout")
+                return cur.fetchone()["statement_timeout"]
+            self.assertNotEqual(brief._run(timeout, serves=True), "123ms")
+            self.assertEqual((len(opened), guard.call_count), (2, 3))
+
     def test_both_partners_get_the_same_answer_with_what_is_late_first(self):
         self.ask("r-open", due=-60)
         late = self.ask("r-late", due=10)
