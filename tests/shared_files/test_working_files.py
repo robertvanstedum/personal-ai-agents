@@ -884,3 +884,36 @@ def test_read_documents_keep_within_their_limit_and_never_keep_a_failure(monkeyp
         with pytest.raises(working_view.Unreadable):
             kept.get(".pdf", "bad", b"bad", None)
     assert calls.count(b"bad") == 2
+
+
+def test_lookup_reuses_only_identical_index_text_within_one_view(world, monkeypatch):
+    _, root, _ = world
+    run(world)
+    parse = Mock(wraps=working_view.parse_index)
+    monkeypatch.setattr(working_view, "parse_index", parse)
+    v = view(world)
+    before = v.binding()
+    assert v.open(DRAFT)["path"] == DRAFT
+    assert v.binding() == before and parse.call_count == 1
+    assert view(world).binding() == before and parse.call_count == 2
+    path = root / "index.json"
+    content = path.read_text()
+    # Same timestamp in the document, same size, different workspace binding.
+    replacement = content.replace('"id:plan"', '"id:next"')
+    assert replacement != content and len(replacement) == len(content)
+    path.write_text(replacement)
+    assert v.binding()["folder_id"] == "id:next" and parse.call_count == 3
+    path.write_text("{")
+    with pytest.raises(Unavailable):
+        v.binding()
+    path.unlink()
+    with pytest.raises(Unavailable):
+        v.open(DRAFT)
+
+
+def test_text_rows_cannot_change_the_next_lookup(world):
+    run(world)
+    v = view(world)
+    row, _ = v.texts(lambda r: r["path"] == DRAFT, 1)[0]
+    row["path"] = "elsewhere.md"
+    assert v.open(DRAFT)["path"] == DRAFT
