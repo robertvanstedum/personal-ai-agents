@@ -288,6 +288,18 @@ def _de_is_guest():
     return request.headers.get("X-Minimoi-User-Tier") == "guest"
 
 
+def _owner_required_response():
+    """Refuse unless the portal says the caller is the owner; None when it does.
+
+    For routes that reach the installation's own accounts (Google Drive, the video room) or the owner's
+    tutor notes. A missing tier header is refused as well: the portal sets it on every request it forwards,
+    so its absence means the request did not come through the portal.
+    """
+    if request.headers.get("X-Minimoi-User-Tier") != "owner":
+        return jsonify({"ok": False, "error": "owner required"}), 403
+    return None
+
+
 # ── Tips ──────────────────────────────────────────────────────────────────────
 
 _TIPS_FILE = REPO_ROOT / "config" / "curator" / "tips.json"
@@ -951,6 +963,10 @@ def api_send_to_telegram():
 
     if _de_is_guest():
         return jsonify({"ok": False, "error": "Telegram nicht verfügbar im Gast-Modus."}), 403
+    # The message goes to the owner's chat through the installation's bot, whoever asks, so only the owner may ask.
+    refused = _owner_required_response()
+    if refused:
+        return refused
 
     data = request.json or {}
     persona_name = data.get("persona_name", "")
@@ -1004,6 +1020,9 @@ def api_send_to_telegram():
 def whereby_join():
     """Server-side redirect to Whereby host URL. Keeps the roomKey JWT off the client."""
     from flask import redirect as _redir
+    refused = _owner_required_response()
+    if refused:
+        return refused
     if not WHEREBY_HOST_URL:
         return jsonify({"error": "Kein Raum konfiguriert."}), 404
     return _redir(WHEREBY_HOST_URL)
@@ -1017,6 +1036,9 @@ def api_tutor_brief_suggestion():
     Pulled from the most recent human_session file — next_focus or top error.
     Returns {"suggestion": ""} when no human session exists yet.
     """
+    refused = _owner_required_response()
+    if refused:
+        return refused
     suggestion = get_last_human_session_suggestion()
     return jsonify({"suggestion": suggestion})
 
@@ -1027,6 +1049,9 @@ def api_tutor_brief_generate():
     Accepts optional JSON body: {"session_notes": "..."}.
     Returns token, expires, and brief_text for inline preview.
     """
+    refused = _owner_required_response()
+    if refused:
+        return refused
     import time
 
     token   = secrets.token_urlsafe(16)
@@ -1175,6 +1200,11 @@ def api_google_callback():
 
 @app.route("/api/google/latest-transcript")
 def api_google_latest_transcript():
+    # The refusal comes before the import: a caller who is not the owner learns nothing about this
+    # installation, not even whether the Google client library is present.
+    refused = _owner_required_response()
+    if refused:
+        return refused
     from googleapiclient.discovery import build
 
     creds = _get_google_credentials()

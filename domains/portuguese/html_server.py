@@ -572,6 +572,18 @@ def _request_user_tier() -> str:
     return request.headers.get("X-Minimoi-User-Tier", "guest")
 
 
+def _owner_required_response():
+    """Refuse unless the portal says the caller is the owner; None when it does.
+
+    For routes that send to the owner's Telegram chat through the installation's bot, whoever asks.
+    A missing tier header is refused as well: the portal sets it on every request it forwards, so its
+    absence means the request did not come through the portal. Same rule as the German backend.
+    """
+    if request.headers.get("X-Minimoi-User-Tier") != "owner":
+        return jsonify({"ok": False, "error": "owner required"}), 403
+    return None
+
+
 def _request_user_tier_exact():
     """The tier the portal set, or None when it set none or there is no request."""
     from flask import has_request_context
@@ -1633,6 +1645,9 @@ _ROBERT_CHAT_ID = 8379221702
 @app.route("/api/pt/send-telegram", methods=["POST"])
 def api_pt_send_telegram():
     import requests as _req
+    refused = _owner_required_response()
+    if refused:
+        return refused
     data = request.get_json(force=True)
     feedback = data.get("feedback", {})
     persona  = data.get("persona", "")
@@ -1713,6 +1728,9 @@ def api_pt_drill_result():
 @app.route("/api/pt/send-prompt-telegram", methods=["POST"])
 def api_pt_send_prompt_telegram():
     import requests as _req
+    refused = _owner_required_response()
+    if refused:
+        return refused
     body = request.get_json(force=True)
     prompt = (body.get("prompt") or "").strip()
     if not prompt:
