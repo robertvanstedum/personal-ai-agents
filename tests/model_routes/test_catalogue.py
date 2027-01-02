@@ -28,18 +28,20 @@ def test_no_metered_route_is_offered_to_mc_at_all():
 
 def test_a_role_must_read_an_available_route(tmp_path):
     broken = json.loads(json.dumps(CAT))
-    broken["roles"]["mc-rooms"]["route"] = "plan-anthropic-strong"     # not proved yet
+    broken["roles"]["cos-conversation"]["route"] = "plan-anthropic-strong"     # CoS is not signed in to it
     path = tmp_path / "c.json"
     path.write_text(json.dumps(broken))
     with pytest.raises(ValueError):
         load_catalogue(path)
 
 
-def test_claude_is_listed_with_its_reason_but_cannot_be_chosen_until_proved():
+def test_claudes_plan_is_mcs_to_choose_and_cos_cannot_choose_it():
     shown = {r["route_id"]: r for r in view(CAT, "mc", {})["routes"]}
-    assert not shown["plan-anthropic-strong"]["available"] and shown["plan-anthropic-strong"]["reason"]
+    for tier in ("strong", "mid", "low"):
+        assert shown[f"plan-anthropic-{tier}"]["available"] and shown[f"plan-anthropic-{tier}"]["billing_label"] == "Plan"
+        check_selectable(CAT, "mc", f"plan-anthropic-{tier}")
     with pytest.raises(RouteRefused) as refused:
-        check_selectable(CAT, "mc", "plan-anthropic-strong")
+        check_selectable(CAT, "cos", "plan-anthropic-strong")
     assert refused.value.code == "route_unavailable"
 
 
@@ -135,8 +137,8 @@ def test_the_morning_note_is_not_a_routed_task_because_it_always_runs_on_cos():
 def test_a_cli_runtimes_own_name_for_the_provider_still_matches_its_route():
     route = snapshot(json.loads(json.dumps(CAT)) | {"routes": [{**r, "offered": {**r["offered"], "mc": "available"}} for r in CAT["routes"]]}, "mc-conversation",
                      {"routes": {"mc": {"route_id": "plan-anthropic-strong"}}})
-    assert served_receipt(route, {"provider": "claude-cli", "model": "claude-opus-5"})["served_matches"] is True
-    assert served_receipt(route, {"provider": "claude-cli", "model": "claude-sonnet-4-6"})["served_matches"] is False
+    assert served_receipt(route, {"provider": "claude-cli", "model": "claude-opus-5-5"})["served_matches"] is True
+    assert served_receipt(route, {"provider": "claude-cli", "model": "claude-sonnet-5-5"})["served_matches"] is False
 
 
 def _turn(runtime, through=None, served=True, matches=True):
@@ -176,7 +178,7 @@ def test_the_history_block_is_bounded_scrubbed_and_keeps_the_newest():
 
 def test_claude_keeps_its_own_session_and_openai_shares_its_transcript():
     assert {r["route_id"]: r.get("session_history", "shared") for r in CAT["routes"] if r["runtime"] == "claude-cli"} == {
-        "plan-anthropic-strong": "own", "plan-anthropic-mid": "own"}
+        "plan-anthropic-strong": "own", "plan-anthropic-mid": "own", "plan-anthropic-low": "own"}
     assert all(r.get("session_history", "shared") == "shared" for r in CAT["routes"] if r["runtime"] == "openclaw")
 
 
@@ -189,7 +191,7 @@ def _declared(role="mc-conversation", conv=None):
 
 PLANS = {"plan-openai-strong": ("api-openai-strong", "openai"), "plan-openai-mid": ("api-openai-mid", "openai"),
          "plan-openai-low": ("api-openai-low", "openai"), "plan-anthropic-strong": ("api-anthropic-strong", "anthropic"),
-         "plan-anthropic-mid": ("api-anthropic-mid", "anthropic")}
+         "plan-anthropic-mid": ("api-anthropic-mid", "anthropic"), "plan-anthropic-low": ("api-anthropic-low", "anthropic")}
 
 
 def _with(change):

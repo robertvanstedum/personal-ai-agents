@@ -312,6 +312,12 @@ class OpenClawBackend:
             if not _MODEL_REF.fullmatch(routed):
                 raise AgentRuntimeError("COS Agent A was given an invalid model route.")
             headers["x-openclaw-model"] = routed
+        if agent == self._agent_id:
+            from core.model_routes.ask import turn_model_line
+            state = turn_route.get() or {}
+            line = turn_model_line(state.get("deepened") or state.get("switched") or state.get("route"))
+            if line:                                             # just before his message, which stays last
+                messages = [*messages[:-1], {"role": "system", "content": line}, *messages[-1:]]
         body = {
             "model": f"openclaw/{agent}",
             "user": self._session_user(conversation_id, agent),

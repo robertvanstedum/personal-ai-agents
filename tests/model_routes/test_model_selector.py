@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from core.model_routes import RouteRefused, load_catalogue, role_snapshot_for, snapshot
+from core.model_routes import RouteRefused, load_catalogue, role_snapshot_for, route_of, snapshot
 from core.model_routes.depth import for_owner_turn
 from core.model_routes.last_answer import served_line
 from core.model_routes.menu import choose_default, menu_view
@@ -101,7 +101,10 @@ def test_rows_say_billing_failover_and_why_not_and_never_a_price(cat, agent):
     assert rows[GROK]["detail"] == ("Billing: API, rate not recorded. If unavailable, falls back to Grok 4.6 (API), "
                                     "then Grok 4.3 (API), then Claude Opus 5.5 (API).")
     opus = rows["plan-anthropic-strong"]
-    assert not opus["available"] and opus["reason"] in opus["detail"] and opus["reason"]
+    if agent == "mc":
+        assert opus["available"] and opus["detail"] == "Billing: Plan. If unavailable, falls back to Claude Opus 5.5 (API)."
+    else:                                                                # CoS has no sign-in to this plan
+        assert not opus["available"] and opus["reason"] in opus["detail"] and opus["reason"]
     assert "$" not in json.dumps(list(rows.values()))
 
 
@@ -109,6 +112,7 @@ def test_rows_say_billing_failover_and_why_not_and_never_a_price(cat, agent):
 def test_only_a_listed_and_available_model_can_be_chosen(cat, agent):
     check_choice(cat, agent, GROK)
     check_choice(cat, agent, None)
+    route_of(cat, "plan-anthropic-strong")["offered"][agent] = "Not proved yet"
     for route_id, code in (("plan-anthropic-strong", "route_unavailable"), ("no-such-route", "route_unknown"),
                            ("Grok 4.7", "route_unknown"), ("api-xai-strong-deep", "route_unknown"),
                            ("api-xai-strong-light", "route_unknown"), ("gateway-cos-role", "route_unknown"),

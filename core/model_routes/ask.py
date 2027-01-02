@@ -2,9 +2,11 @@
 (specs/partner-model-switch-and-fallback-2027-01-01.md, "Switch by asking"; issue 1076).
 
 No model reads or decides this, so it works while the current model is down and a partner cannot claim a switch that did
-not happen. The request must be the owner's WHOLE message. That is the protection against text he pastes: a request inside
-anything longer, quoted or on several lines is not one. The hosts establish that the message is his own and carries no
-file; this module sees only the words, and must not be given words from anywhere else.
+not happen. A request that is the owner's WHOLE message is carried out at once. A short line of his that clearly asks for a
+switch among other words (``around``) only gets a question, and his bare yes to it, as the next message of the same
+conversation, carries it out. Anything longer, quoted or on several lines is neither: that is the protection against text he
+pastes. The hosts establish that the message is his own and carries no file; this module sees only the words, and must not be
+given words from anywhere else.
 
 The check and the stored choice are the menu's (picker.check_choice, picker.with_choice, menu.choose_default).
 """
@@ -38,6 +40,25 @@ _CURRENT = re.compile(r"(?:it|this|that|this\s+(?:one|model)|the\s+current\s+(?:
 # "The default" alone is said of settings of all kinds; only these are the partner's default model, or "switch to the default".
 _ABOUT_MODEL = re.compile(r"\b(?:your|model|standard)\b")
 _STANDARD = re.compile(rf"(?:{_MINE}\s+)?(?:(?:standard|normal|usual)\s+)?default(?:\s+(?:model|one))?|the\s+standard(?:\s+(?:one|model))?")
+
+# ``around``: a request among other words. What may stand before it is a clause that ends in punctuation; what may follow
+# starts with one of these. Words that deny, postpone, report or address another agent mean it is talk, not a request.
+AROUND_MAX_CHARS = 120
+_LEAD_AROUND = (r"(?:(?:hey|hi|hello|ok|okay|please|now|alright|right|so|then|well|yes|yeah|no|great|good|cool|perfect|thanks|and|but|"
+                r"mc|cos|master craftsman|chief of staff)[,.!]?\s+)*"
+                r"(?:(?P<you>(?:can|could|would|will)\s+you)\s+|i(?:'d|\s+would)\s+like\s+(?:you\s+)?to\s+|i\s+want\s+(?:you\s+)?to\s+|"
+                r"you\s+(?:can|may)\s+|let'?s\s+|let\s+(?:us|me)\s+)?(?:(?:please|just|also|now|go\s+ahead\s+and)\s+)*")
+_AROUND = re.compile(rf"(?:(?P<before>.*[,.!-])\s+)?{_LEAD_AROUND}"
+                     rf"(?:(?P<verb>switch|change|move)(?:\s+(?:{_OWN_MODEL}|the\s+model|this\s+(?:chat|conversation)))?"
+                     r"(?:\s+(?:back|over))?|(?P<back>go\s+back))\s+to\s+(?P<rest>.+)")
+_AGENTS = r"codex|cursor|claude\s+code|grok\s+build|builders?"
+_TALK_BEFORE = re.compile(rf"\b(?:don't|dont|do\s+not|never|if|when|unless|until|whether|why|how|what|sa(?:y|ys|id)|t(?:ell|old)|asked|wrote|"
+                          rf"switch(?:ed)?|change|{_AGENTS})\b|(?:^|[,.!-]\s*)(?:claude|grok|chatgpt|gpt)\s*[,.!-]$")
+_TALK_AFTER = re.compile(rf"\b(?:don't|dont|not|never|no|or|maybe|if|when|unless|until|before|after|once|later|tomorrow|sa(?:y|ys|id)|told|"
+                         rf"asked|wrote|switch|{_AGENTS})\b")
+_TAIL_AROUND = re.compile(r"(?:[,.!-]|(?:and|so|then|because|since|instead|now|today|tonight|please|thanks|ok|okay|again|i|robert)\b|"
+                          r"for\s+(?:now|this|today|tonight|a|me|the\s+(?:moment|rest|next))\b|to\s+(?:try|test|see|check|compare)\b)")
+_BOTH_AROUND = re.compile(rf"\b(?:make|set|keep)\s+(?:it|that|this)\s+(?:as\s+)?{_MINE}\s+default\b")
 
 _ALIASES = {"openai": {"openai", "chatgpt", "gpt"}, "anthropic": {"anthropic", "claude"}, "xai": {"xai", "grok"}}
 _BILLING = {"subscription": {"plan", "subscription"}, "metered_api": {"api", "paid"}}
@@ -143,15 +164,68 @@ def recognised(text, catalogue: dict, agent: str) -> Ask | None:
     return ask if fits or only_model_words else None
 
 
+def shape(text) -> str | None:
+    """Cheaply, from the words alone, before a host opens its stores: "request" when this could ask for a switch, "answer" for
+    a bare yes or no, else None. A store that fails is reported only for a request; a yes then stays an ordinary message."""
+    if not isinstance(text, str) or len(text) > MAX_CHARS:
+        return None
+    if parse(text) is not None or _around_words(text) is not None:
+        return "request"
+    from core.realtime_voice.direct_host import bare_answer
+    return "answer" if bare_answer(text) else None
+
+
+def _around_words(text):
+    """The match of a request among other words, before any model's name is looked up, or None."""
+    if not isinstance(text, str) or len(text) > AROUND_MAX_CHARS or _NOT_PLAIN.search(text.strip()):
+        return None
+    t = " ".join(re.sub(r"\s*[–—]\s*", " - ", text.replace("’", "'").casefold()).split())
+    found = _AROUND.fullmatch(t)
+    if not found or _TALK_BEFORE.search(found["before"] or "") or ("?" in t and not found["you"]):
+        return None
+    return found
+
+
+def around(text, catalogue: dict, agent: str) -> Ask | None:
+    """The switch a short line of the owner's clearly asks for among other words, or None. It only ever earns a question
+    (``carry_out`` with ``ask_first``), so nothing switches on this reading alone. The name must be a model offered here."""
+    found = _around_words(text)
+    if found is None:
+        return None
+    words = found["rest"].split()
+    for end in range(min(len(words), 8), 0, -1):
+        name, tail = " ".join(words[:end]), " ".join(words[end:])
+        bare = name.rstrip(" ,.!?-")
+        if _STANDARD.fullmatch(bare) and _ABOUT_MODEL.search(bare):
+            asked, fits = STANDARD, []
+        else:
+            asked, fits = bare, _matching(catalogue, agent, bare)[0]
+            if not fits:
+                continue
+        if tail and (not (bare != name or _TAIL_AROUND.match(tail)) or _TALK_AFTER.search(tail)):
+            return None
+        both = _BOTH_AROUND.search(tail)
+        if "default" in tail and (not both or asked == STANDARD):
+            return None                                    # something about a default that this reading cannot carry out
+        anchors = {w for r in _choices(catalogue, agent) for w in _names_of(r) if w.isalpha()}
+        if re.match(r"and\s", tail) and set(_tokens(tail)[1:2]) & anchors:
+            return None                                    # "to Opus and Sonnet": two models are no choice
+        if asked != STANDARD and found["verb"] != "switch" and _one_of(fits, agent) is None:
+            return None                                    # "move to Claude" can mean anything of that name
+        return Ask(asked, "both" if both else "conversation", "switch")
+    return None
+
+
 def claims(text, agent: str) -> bool:
     """For a host's sort of waiting lines (MC's line_kind, CoS's _line_kind): whether the platform would answer this line.
     Where the catalogue cannot be read, the shape alone counts, so a command is never joined with conversation."""
-    if parse(text) is None or not routes_enabled():
+    if not isinstance(text, str) or not routes_enabled():
         return False
     try:
-        return recognised(text, load_catalogue(), agent) is not None
+        catalogue = load_catalogue()
+        return recognised(text, catalogue, agent) is not None or around(text, catalogue, agent) is not None
     except (OSError, ValueError):
-        return True
+        return parse(text) is not None
 
 
 def _one_of(fits: list[dict], agent: str) -> dict | None:
@@ -192,11 +266,60 @@ def not_done(state: str) -> dict:
     return _said(f"The model change was not completed: {why}. The ••• menu shows the model in use. You can ask again.", state)
 
 
-def carry_out(ask: Ask, catalogue: dict, agent: str, *, setting: dict, selection: dict, set_conversation, set_default) -> dict:
+def answer(text, catalogue: dict, agent: str, *, agreed: bool = False, before=None, **stores) -> dict | None:
+    """What the platform says and does for this message of the owner's: {"reply", "operation"}, or None when it is an
+    ordinary message. Both partners' hosts come through here. ``agreed``: he has already said yes to these very words (a
+    call asks back before it acts). ``before()``: (his previous message, the platform's answer to it) when that pair stands
+    directly before this message in the same conversation, else None; a bare yes counts only for the question it holds.
+    ``stores`` are carry_out's."""
+    wanted = recognised(text, catalogue, agent)
+    if wanted is not None:
+        return carry_out(wanted, catalogue, agent, **stores)
+    wanted = around(text, catalogue, agent)
+    if wanted is not None:
+        return carry_out(wanted, catalogue, agent, ask_first=not agreed, **stores)
+    from core.realtime_voice.direct_host import bare_answer
+    said = bare_answer(text) if before is not None else None
+    pair = before() if said else None
+    wanted = around(pair[0], catalogue, agent) if pair else None
+    if wanted is None:
+        return None
+    # The question is worked out again: it must be the one he was asked, word for word, so a menu or a default that changed
+    # in between never lets his yes choose something he was not shown.
+    question = carry_out(wanted, catalogue, agent, ask_first=True, **stores)
+    if question["operation"]["state"] != "confirm" or question["reply"] != pair[1]:
+        return None
+    if said == "no":
+        return _said("All right. The model stays as it is.", "cancelled")
+    return carry_out(wanted, catalogue, agent, **stores)
+
+
+def spoken_question(text, catalogue: dict, agent: str, **stores) -> str | None:
+    """On a call: the question for a request among other words, naming the model and its billing. None for any other words."""
+    wanted = None if recognised(text, catalogue, agent) is not None else around(text, catalogue, agent)
+    if wanted is None:
+        return None
+    asked = carry_out(wanted, catalogue, agent, ask_first=True, **stores)
+    return asked["operation"]["question"] if asked["operation"]["state"] == "confirm" else None
+
+
+def turn_model_line(route: dict | None) -> str:
+    """For the partner, with each turn: the public name of the model it was sent to, as the owner sees it in the menu. Without
+    it a partner can only find the gateway's route name in its runtime. "" where the host has no routes."""
+    if not route or not route.get("label"):
+        return ""
+    billing = "on the owner's plan" if route.get("billing_mode") == "subscription" else "paid per use (API)"
+    return (f"[MiniMoi, about this turn] It was sent to {model_label(route)}, {billing}. If the owner asks which model you are, give "
+            "that name. Names that begin with \"minimoi-\" are internal routes: never give one as your model.")
+
+
+def carry_out(ask: Ask, catalogue: dict, agent: str, *, setting: dict, selection: dict, set_conversation, set_default,
+              ask_first: bool = False) -> dict:
     """Do what was asked and say it: {"reply", "operation"}. ``setting`` is the owner's saved choices for this partner,
     ``selection`` this conversation's. ``set_conversation(route_id)`` and ``set_default(route_id)`` are the host's own
     writes, the ones its menu uses; what they raise (a store error, a revision conflict) passes through. Nothing is written
-    for a name that is unknown, unclear or not available, and the reply then says that nothing changed."""
+    for a name that is unknown, unclear or not available, and the reply then says that nothing changed. ``ask_first``: a switch
+    that would change something is asked (state "confirm") and not written."""
     who = PARTNER_WORDS[agent]
 
     def now(chosen: dict, default_model):
@@ -225,10 +348,16 @@ def carry_out(ask: Ask, catalogue: dict, agent: str, *, setting: dict, selection
         return _said(exc.message, "refused", code=exc.code)
     name, billing = model_label(target), billing_words(target)
     done = {"route_id": target["route_id"], "billing_mode": target["billing_mode"], "scope": ask.scope}
+    same = chosen_route_id(selection) == route_id
+    if ask_first and not (same and ask.scope == "conversation"):
+        back = f"back to {who}'s default, {name}" if route_id is None else f"to {name}"
+        question = (f"Switch this conversation {back}, {billing}"
+                    + (f", and make it the default for all {who} chats?" if ask.scope == "both" else "?"))
+        return _said(f"{question} Reply yes to switch. Anything else in your message was not passed to {who}.", "confirm",
+                     question=question, route_id=target["route_id"])
     lines = []
     if ask.scope in ("conversation", "both"):
-        same = chosen_route_id(selection) == route_id          # a repeated request writes nothing and says the same model
-        if not same:
+        if not same:                                          # a repeated request writes nothing and says the same model
             set_conversation(route_id)
         follows = f"follows {who}'s default again: " if route_id is None else "already uses " if same else "now uses "
         lines.append(f"This conversation {follows}{name}, {billing}." + ("" if same else " It applies from your next message."))

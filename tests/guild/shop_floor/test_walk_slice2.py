@@ -204,8 +204,12 @@ def _window_closed(session, now):
 
 def _walk_says(session, text, ran, *, now=WHEN, store=None):
     from types import SimpleNamespace
-    from core.model_routes import ask
-    model = SimpleNamespace(claims=lambda t: ask.parse(t) is not None,
+    from pathlib import Path
+    from core.model_routes import ask, load_catalogue
+    cat = load_catalogue(Path(__file__).resolve().parents[3] / "scripts/operations/production_route_catalogue.json")
+    stores = dict(setting={}, selection={}, set_conversation=None, set_default=None)
+    model = SimpleNamespace(claims=lambda t: ask.shape(t) == "request",
+                            question=lambda t: ask.spoken_question(t, cat, "mc", **stores),
                             run=lambda t: ran.append(t) or {"reply": "This conversation now uses Grok 4.6, paid per use (API)."})
     return hear(session, text, hold_id="", principal="robert", notes_add=_notes, store=store, conversation=CONV, now=now, model=model)
 
@@ -220,6 +224,15 @@ def test_a_spoken_model_switch_is_asked_back_and_runs_only_on_his_yes(tmp_path):
     assert ran == ["Switch to Grok four point six."] and done["say"].startswith("This conversation now uses Grok 4.6")
     again = _walk_says(session, "Yes.", ran, now=WHEN + timedelta(seconds=12), store=store)
     assert len(ran) == 1 and not again.get("say")
+
+
+def test_words_around_a_spoken_request_get_the_question_that_names_the_model():
+    session, ran = "d" * 32, []
+    open_session(session, "robert")
+    asked = _walk_says(session, "Okay, let's switch to Grok 4.6 and try that out.", ran)
+    assert asked["say"] == "Switch this conversation to Grok 4.6, paid per use (API)?" and ran == []
+    _walk_says(session, "Yes.", ran, now=WHEN + timedelta(seconds=5))
+    assert ran == ["Okay, let's switch to Grok 4.6 and try that out."]
 
 
 def test_a_no_other_words_or_a_late_yes_switch_nothing():
@@ -249,7 +262,7 @@ def test_voice_confirmation_cannot_follow_a_change_of_conversation():
     for i, (chat, reply) in enumerate((("c-other", "Yes."), (None, "Something else."), (None, "Yes."))):
         session, ran = f"{i}f" * 16, []
         open_session(session, "owner")
-        model = SimpleNamespace(claims=lambda text: text == request,
+        model = SimpleNamespace(claims=lambda text: text == request, question=lambda text: None,
                                 run=lambda text: ran.append(text) or {"reply": "Changed."})
 
         def speak(conversation, text, seconds):

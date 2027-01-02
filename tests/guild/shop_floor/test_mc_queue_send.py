@@ -510,3 +510,32 @@ def test_the_switch_is_in_the_staging_file_and_in_no_production_file():
     assert f"{mqs.FLAG}=${{{mqs.FLAG}:-0}}" in (root / "docker-compose.staging.yml").read_text()
     for path in root.glob("docker-compose*.yml"):
         assert "prod" not in path.name or mqs.FLAG not in path.read_text()
+
+
+def test_a_held_request_among_other_words_is_asked_from_the_server_and_only_a_later_yes_answers_it(held, monkeypatch, tmp_path):
+    """Issue 1109. Waiting lines run with no page: the platform asks, and a yes kept before its question is not the answer."""
+    import json
+    from core.model_routes import CATALOGUE_VAR, load_catalogue
+    doc = load_catalogue()
+    next(r for r in doc["routes"] if r["route_id"] == "api-xai-mid")["offered"]["mc"] = "available"
+    (tmp_path / "routes.json").write_text(json.dumps(doc))
+    monkeypatch.setenv(CATALOGUE_VAR, str(tmp_path / "routes.json"))
+    _wait(held, "ok, let's switch to Grok 4.6 and try that out")
+    _wait(held, "yes")
+    s = held.sender()
+
+    def last():
+        return held.services.floor.list_notes(limit=1).data["notes"][0]["text"]
+    _look(held, s)
+    _look(held, s, mqs.GRACE_S)
+    assert last().startswith("Switch this conversation to Grok 4.6, paid per use (API)?") and held.runtime.sent == []
+    _look(held, s)
+    _look(held, s, mqs.GRACE_S)
+    assert _states(held) == ["answered", "answered"] and "now uses" not in last()          # an ordinary message to MC
+    _wait(held, "Switch to Grok 4.6 - Robert approves")
+    _look(held, s)
+    _look(held, s, mqs.GRACE_S)
+    _wait(held, "yes")
+    _look(held, s)
+    _look(held, s, mqs.GRACE_S)
+    assert "now uses Grok 4.6, paid per use (API)" in last()

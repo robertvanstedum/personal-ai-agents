@@ -33,8 +33,20 @@ that changes its model.
 - Where a name fits both a plan model and its API twin, the plan one is taken. A paid one is taken only when it is the only
   fit or he says "API".
 
-**Whose words count.** Only the owner's own typed or spoken message, and only when the request is the whole message: one line,
-at most 160 characters, no quotation marks, no file and no topic item with it. A request inside a longer text, a pasted mail or
+**A request among other words** (issue 1109, after the owner's first switch in production needed three tries). "ok, let's switch
+to Opus and try that out" is a short line that clearly asks, but not only that. The platform asks: "Switch this conversation to
+Claude Opus 5.5, paid per use (API)? Reply yes to switch." Nothing changes before his yes, and only a bare yes as the next
+message of the same conversation counts, for exactly the question he was shown. A yes he wrote before the question was asked,
+waiting in line, is not its answer. Such a line has at most 120 characters, names a model of the menu, and holds no word that
+denies, postpones, reports or speaks to another agent. So "should I switch to Opus?", "don't switch to Opus" and "we switched the
+build to Opus" stay ordinary messages. Where several models fit, the platform asks which one. On a call the question comes as for
+any spoken request. Nothing is kept for this: the question is worked out again from the two notes directly before his yes.
+
+**The partner knows its model's name.** Each of the owner's turns tells the partner the public name and billing of the model it
+was sent to, also when the turn moves to a fallback, and not to give a "minimoi-" route name as its model (`turn_model_line`).
+
+**Whose words count.** Only the owner's own typed or spoken message. It switches at once only when the request is the whole
+message: one line, at most 160 characters, no quotation marks, no file and no topic item with it. A request inside a longer text, a pasted mail or
 document, a tool result or another agent's message is never read for this. Words that reached Master Craftsman through Chief of
 Staff, and Telegram, do not change a model either. Private chats with Master Craftsman
 keep their own fixed model. In a voice call, the owner's own transcript counts as his message. The app recognises the same

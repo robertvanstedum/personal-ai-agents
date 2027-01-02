@@ -1,8 +1,8 @@
 """The production route catalogue template is a file to review, not a catalogue that is installed.
 
 MC and CoS default to Grok 4.7 (api-xai-strong) on the capped API key, each Grok tier falling over to Claude's at its
-level (#466). The OpenAI plan routes stay available to choose under Model, each with its own API failover. No failover
-ever lands on Grok.
+level (#466). The OpenAI plan routes, and for MC the Claude plan routes (#962), stay available to choose under Model, each
+with its own provider's API failover. No failover ever lands on Grok.
 """
 import json
 from pathlib import Path
@@ -16,6 +16,7 @@ OPENAI_FAILOVER = {
     "plan-openai-mid": "api-openai-mid",
     "plan-openai-low": "api-openai-low",
 }
+CLAUDE_FAILOVER = {f"plan-anthropic-{tier}": f"api-anthropic-{tier}" for tier in ("strong", "mid", "low")}
 BANNED = ("auth.json", "grok-cli", "sk-", "consumer", "subscription_adapter")
 
 
@@ -29,7 +30,7 @@ def _shipped():
 
 def test_the_template_loads_and_is_not_the_installed_catalogue():
     loaded = load_catalogue(TEMPLATE_PATH)
-    assert loaded["revision"] == "2026-11-14.2.production-template"
+    assert loaded["revision"] == "2027-01-02.1.production-template"
     assert TEMPLATE_PATH.resolve() != CATALOGUE_PATH.resolve()
     assert loaded["revision"] != _shipped()["revision"]
 
@@ -57,13 +58,14 @@ GROK_FAILOVER = {"api-xai-strong": "api-anthropic-strong", "api-xai-mid": "api-a
 LIGHT_FAILOVER = {"api-xai-strong-light": "api-anthropic-strong"}
 
 
-def test_failover_is_the_openai_plan_routes_and_grok_onto_claude():
+def test_failover_is_each_plan_onto_its_own_api_and_grok_onto_claude():
     catalogue = _template()
     declared = {route["route_id"]: route["failover"] for route in catalogue["routes"] if "failover" in route}
-    assert declared == {**OPENAI_FAILOVER, **GROK_FAILOVER, **LIGHT_FAILOVER}
+    assert declared == {**OPENAI_FAILOVER, **CLAUDE_FAILOVER, **GROK_FAILOVER, **LIGHT_FAILOVER}
     by_id = {route["route_id"]: route for route in catalogue["routes"]}
-    for plan, target in OPENAI_FAILOVER.items():
-        assert by_id[plan]["provider"] == "openai"
+    for plan, target in {**OPENAI_FAILOVER, **CLAUDE_FAILOVER}.items():
+        assert by_id[plan]["provider"] == ("openai" if plan in OPENAI_FAILOVER else "anthropic")
+        assert by_id[plan]["tier"] == by_id[target]["tier"]
         assert by_id[plan]["billing_mode"] == "subscription"
         assert by_id[target]["billing_mode"] == "metered_api"
         assert by_id[target]["provider"] == "minimoi-gateway"
@@ -74,17 +76,11 @@ def test_failover_is_the_openai_plan_routes_and_grok_onto_claude():
         assert "failover" not in by_id[target]
 
 
-def test_no_claude_route_fails_over_and_no_failover_names_grok():
+def test_no_paid_claude_route_fails_over_and_no_failover_names_grok():
     for route in _template()["routes"]:
         target = str(route.get("failover") or "")
         assert "xai" not in target.lower() and "grok" not in target.lower()
-        claude = (
-            route["provider"] == "anthropic"
-            or route["route_id"].startswith("plan-anthropic")
-            or route["route_id"].startswith("api-anthropic")
-            or "claude" in route["route_id"]
-        )
-        if claude:
+        if route["route_id"].startswith("api-anthropic"):
             assert "failover" not in route
 
 
@@ -99,15 +95,11 @@ def test_every_role_defaults_to_grok_strong():
         assert view(catalogue, agent, {})["selected_route_id"] == "api-xai-strong"
 
 
-def test_the_template_changes_only_revision_claude_failover_cos_plan_and_the_grok_routes():
+def test_the_template_changes_only_revision_cos_plan_and_the_grok_routes():
     template, shipped = _template(), _shipped()
     assert [route["route_id"] for route in template["routes"]] == [route["route_id"] for route in shipped["routes"]]
     for new, old in zip(template["routes"], shipped["routes"]):
-        if new["route_id"] in ("plan-anthropic-strong", "plan-anthropic-mid"):
-            assert "failover" in old and "failover" not in new
-            without = {key: value for key, value in old.items() if key != "failover"}
-            assert new == without
-        elif new["route_id"] in ("plan-openai-strong", "plan-openai-mid", "plan-openai-low"):
+        if new["route_id"] in ("plan-openai-strong", "plan-openai-mid", "plan-openai-low"):
             assert new["offered"]["cos"] == "available" and new["offered"]["mc"] == old["offered"]["mc"]
             assert {k: v for k, v in new.items() if k != "offered"} == {k: v for k, v in old.items() if k != "offered"}
         elif new["route_id"] in GROK_FAILOVER:
