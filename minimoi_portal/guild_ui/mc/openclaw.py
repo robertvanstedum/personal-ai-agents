@@ -267,6 +267,19 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
                               message="The turn is larger than 256 KB; nothing was sent")
         return payload
 
+    @staticmethod
+    def _told(payload: bytes, route: dict | None) -> bytes:
+        """The payload with the public name of the model this attempt goes to, just before the owner's message, which stays
+        last. Unchanged on a host without routes, and where it would pass the size cap: the turn matters more."""
+        from core.model_routes.ask import turn_model_line
+        line = turn_model_line(route)
+        if not line:
+            return payload
+        body = json.loads(payload)
+        body["messages"].insert(-1, {"role": "system", "content": line})
+        told = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        return told if len(told) <= MAX_REQUEST_BODY_BYTES else payload
+
     def _headers(self, req, route: dict | None = None) -> dict:
         headers = {**self._auth(), "Content-Type": "application/json"}
         if req.correlation_id:
@@ -325,7 +338,7 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
                          "input_tokens": None, "output_tokens": None, "served": None}
         req.route["attempts"] = [quick_attempt]
         try:
-            for event in self._stream(first, self._headers(req), cancel, req.in_flight_wait_s):
+            for event in self._stream(self._told(first, req.route), self._headers(req), cancel, req.in_flight_wait_s):
                 if isinstance(event, RunStarted):
                     run_id = event.run_id
                     quick_attempt["run_id"] = run_id
@@ -387,7 +400,7 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
         if deep_payload is None:
             yield Failure("request_too_large", "refused")
             return
-        for event in self._stream(deep_payload, self._headers(req, deep), cancel, req.in_flight_wait_s):
+        for event in self._stream(self._told(deep_payload, deep), self._headers(req, deep), cancel, req.in_flight_wait_s):
             if isinstance(event, RunStarted):
                 deep["attempts"][-1].update(run_id=event.run_id, outcome="started")
                 yield RunStarted(event.run_id, replaces=run_id, required=True)
@@ -413,7 +426,7 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
         route, last_run, moved = req.route or {}, None, False
         while True:
             answered, served, tail, down, unused = False, None, [], None, False
-            for event in self._stream(payload, self._headers(req, route), cancel, req.in_flight_wait_s):
+            for event in self._stream(self._told(payload, route), self._headers(req, route), cancel, req.in_flight_wait_s):
                 if isinstance(event, RunStarted):
                     yield RunStarted(event.run_id, replaces=last_run or event.run_id) if moved else event
                     last_run = event.run_id
@@ -593,7 +606,7 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
         payload = self._payload(req)
         if isinstance(payload, TurnResult):
             return payload
-        headers = self._headers(req, route)
+        headers, payload = self._headers(req, route), self._told(payload, route)
         try:
             response = self._post_completion(
                 f"{self.url}/chat/completions",

@@ -366,7 +366,8 @@ def _model_request(session: str, principal: str, text: str, when: datetime, mode
     _touch_window(session, principal, None)                    # his next yes answers this question, no earlier one
     with _LOCK:
         item["model_ask"] = {"conversation": conversation, "text": text, "until": when + timedelta(seconds=ANSWER_S)}
-    return f"I heard: {' '.join(text.split()).rstrip(' .!?')}. Shall I do that?"
+    # Words around the request: the question names the model and its billing, since his own words hold more than that.
+    return model.question(text) or f"I heard: {' '.join(text.split()).rstrip(' .!?')}. Shall I do that?"
 
 
 def _unsaved_message(text: str) -> bool:

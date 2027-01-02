@@ -1141,13 +1141,30 @@ def _owner_model_command(found):
     services, principal, conv, floor, note, note_id, request_id, attachment_ids = found
     if attachment_ids or getattr(g, "topic_context", None) or note.get("author_kind") != "owner":
         return None
-    result = model_by_asking(services, principal, conv["id"], _owner_words(note.get("text") or ""))
+    spoken = _voice_named_only()                  # a call asks back before it runs a request: these words have his yes
+    result = model_by_asking(services, principal, conv["id"], _owner_words(note.get("text") or ""), agreed=spoken,
+                             before=None if spoken else lambda: _asked_before(floor, note_id, principal))
     return None if result is None else PlatformOutcome(floor, "model-" + str(note_id) + "-reply", result, "Guild").respond()
 
 
-def model_by_asking(services, principal, cid, text):
+def _asked_before(floor, note_id, principal):
+    """(the owner's message, the platform's answer) when that answer is the note directly before this one, else None. A
+    message that waited in line was kept when he wrote it, so a yes written before the question was asked is not its answer."""
+    rows = floor.notes_before_snapshot(note_id, principal, 0, 1)
+    key = re.fullmatch(r"model-(.+)-reply", str((rows[-1] if rows else {}).get("request_id") or ""))
+    if key is None or rows[-1].get("who") != GUILD_PLATFORM.id:
+        return None
+    asked = floor.get_note(key[1])
+    if asked is None or asked.get("author_kind") != "owner" or asked.get("who") != principal:
+        return None
+    return asked.get("text"), rows[-1].get("text")
+
+
+def model_by_asking(services, principal, cid, text, *, agreed=False, before=None, question_only=False):
     """Carry out a model request in the owner's own words, typed or from his transcript on a call: {"reply", "operation"}, or
-    None when these words are not one. The caller has established that they are his and his whole message."""
+    None when these words are not one. The caller has established that they are his and his whole message. ``agreed``: he has
+    said yes to these words. ``before()``: the message and answer directly before this one (core.model_routes.ask.answer).
+    ``question_only``: write nothing and return the question a call asks for words around a request, or None."""
     agent = _route_agent(services)
     if agent is None:
         return None
@@ -1155,25 +1172,26 @@ def model_by_asking(services, principal, cid, text):
     from core.partner_settings import DefaultModelConflict
     from .conversations import ConversationStoreUnavailable, RouteRevisionConflict
     settings = _partner_settings(services)
-    if settings is None or ask.parse(text) is None:
+    shape = ask.shape(text) if settings is not None else None
+    if shape is None or (shape == "answer" and before is None):
         return None
     try:
         catalogue = load_catalogue()
-        wanted = ask.recognised(text, catalogue, agent)
-        if wanted is None:
-            return None
         setting = settings.get(principal)
         selection = selection_of(_conversations().get(cid, principal), agent)
-        return ask.carry_out(
-            wanted, catalogue, agent, setting=setting, selection=selection,
+        stores = dict(
+            setting=setting, selection=selection,
             set_conversation=lambda route_id: _conversations().set_route(
                 cid, principal, agent, route_id, int(selection.get("revision") or 0)),
             set_default=lambda route_id: settings.set_model(principal, route_id, int(setting.get("model_revision") or 0)))
+        if question_only:
+            return ask.spoken_question(text, catalogue, agent, **stores)
+        return ask.answer(text, catalogue, agent, agreed=agreed, before=before, **stores)
     except (RouteRevisionConflict, DefaultModelConflict):
         return ask.not_done("conflict")
-    except (ConversationStoreUnavailable, OSError, ValueError):
-        _mc_log().exception("model by asking: could not be saved")
-        return ask.not_done("unavailable")
+    except (ConversationStoreUnavailable, FloorStoreUnavailable, OSError, ValueError):
+        _mc_log().exception("model by asking: could not be read or saved")
+        return ask.not_done("unavailable") if shape == "request" and not question_only else None
 
 
 def _platform_command(found):
