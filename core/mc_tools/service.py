@@ -153,6 +153,7 @@ REFUSED_WORDS = {
     # The room shows these words under MC's reply too, so they speak to the owner as well as to MC.
     "tool_meeting_read_only": "Nothing is changed from a meeting, so nothing was done. Actions are asked for and confirmed "
                               "in the private chat with MC.",
+    "tool_assurance_read_only": "This turn may look up files and records only. Nothing was changed.",
     "tool_turn_stopped": "Robert stopped this turn, so no tool runs for it any more. Nothing was done.",
     "tool_runtime_replaced": "MiniMoi could not match this call's runtime process to the process bound to this turn "
                              "and currently registered. This call was blocked. This does not establish why the "
@@ -466,12 +467,18 @@ class ToolService:
     def _bind(self, conn, caller):
         """The admission pipeline's binding steps (spec §8.3): the exact live owner turn, then this call recorded
         against the policy's per-turn quota. The binding carries the policy version every context and grant uses."""
+        from . import read_only, card_reads
+        from domains.cos.assurance_chats import WORKER
         b = binding_mod.resolve(conn, session_key=caller.session_key, agent_id=caller.agent_id,
                                 run_id=caller.run_id, tool_call_id=caller.tool_call_id,
                                 instance_id=caller.instance_id,
                                 allowed_agents=self.allowed_agents,
-                                principal=self.principal, environment=self.environment)
-        from . import read_only, card_reads
+                                principal=self.principal, environment=self.environment,
+                                principals=(self.principal, WORKER))
+        if b.principal != self.principal and not (
+                b.principal == WORKER and read_only.marked(b.note_request_id)
+                and read_only.reason(b.note_request_id) == read_only.ASSURANCE):
+            raise NotBound("tool_session_invalid")
         if not card_reads.allowed(b, caller.tool) or not read_only.allowed(b.note_request_id, caller.tool):
             code = read_only.reason(getattr(b, "note_request_id", None))
             _log.info("mc tool %s refused: %s", caller.tool, code)
@@ -1042,11 +1049,17 @@ class ToolService:
             session_key=caller.session_key, agent_id=caller.agent_id,
             allowed_agents=self.allowed_agents, principal=self.principal, environment=self.environment,
             run_id=caller.run_id, tool_call_id=caller.tool_call_id, instance_id=caller.instance_id,
+            principals=(self.principal, "assurance-worker"), grant_principal=self.principal,
         )
         try:
+            from core.mc_tools import read_only
+            from domains.cos.assurance_chats import WORKER
             hits = mc_lookup(
                 planning_adapter(self.principal) if sealed_on else None, self._tx, sealed,
-                lambda b: b.principal == self.principal and b.environment == self.environment,
+                lambda b: b.environment == self.environment and (
+                    b.principal == self.principal or (
+                        b.principal == WORKER and read_only.marked(b.note_request_id)
+                        and read_only.reason(b.note_request_id) == read_only.ASSURANCE)),
                 caller.rule.max_operations_per_turn,
                 {key: args[key] for key in ("planning", "view", "find", "open", "offset") if key in args},
                 calls=planning_journal(), deliver=lambda _binding, result: result,
@@ -2814,10 +2827,14 @@ class ToolService:
 
     def _bind_again(self, conn, caller, b):
         """The same turn, still live and not revoked, inside the effect's own transaction (no second admission)."""
+        from domains.cos.assurance_chats import WORKER
         again = binding_mod.resolve(conn, session_key=caller.session_key, agent_id=caller.agent_id,
                                     run_id=caller.run_id, tool_call_id=caller.tool_call_id,
                                     instance_id=caller.instance_id, allowed_agents=self.allowed_agents,
-                                    principal=self.principal, environment=self.environment)
+                                    principal=self.principal, environment=self.environment,
+                                    principals=(self.principal, WORKER))
+        if again.principal != b.principal:
+            raise NotBound("tool_session_invalid")
         return dataclasses.replace(again, policy_version=b.policy_version)
 
     def _cant_start(self, actor) -> str:

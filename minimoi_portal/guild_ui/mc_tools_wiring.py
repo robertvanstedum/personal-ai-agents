@@ -150,12 +150,15 @@ def _stop_tutors(ledger_id, generation):
 
 
 def binder(services, ledger_turn, *, environ, principal, conversation_id, note_id, session_conversation_id,
-           outside_words=None):
+           outside_words=None, worker_lookup=False):
     """This turn's binding (``_TurnBinding``); a no-op when tools are off, the ledger is off or the backend is
-    not OpenClaw."""
+    not OpenClaw. A worker lookup binds the worker principal only when the caller already checked the labelled chat."""
     cfg = settings(environ)
     backend = getattr(services, "mc", None)
-    if (cfg is None or ledger_turn is None or principal != cfg["principal"]
+    from domains.cos.assurance_chats import WORKER
+    owner_turn = principal == cfg["principal"] if cfg is not None else False
+    worker_turn = worker_lookup is True and principal == WORKER
+    if (cfg is None or ledger_turn is None or not (owner_turn or worker_turn)
             or getattr(backend, "kind", "") != "openclaw" or not hasattr(backend, "session_user")):
         return NO_BINDING
     claim, connect = ledger_turn.claim, _connect(cfg["dsn"])

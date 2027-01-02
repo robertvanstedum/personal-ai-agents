@@ -971,9 +971,16 @@ def _tool_binder(services, ledger_turn, conv, principal, note_id, outside=None):
         if (not _owner_turn_bound() or not claim or getattr(g, "mc_card_reads", None) !=
                 (claim.ledger_id, claim.generation)):
             return NO_BINDING
+    from minimoi_portal import assurance_signin
+    from core.mc_tools import read_only
+    worker_lookup = (assurance_signin.is_worker(cfg()["current_user"]())
+                     and isinstance(conv.get("assurance_run"), str) and bool(conv.get("assurance_run")))
+    if worker_lookup:
+        read_only.mark(note_id, read_only.ASSURANCE)
     return binder(services, ledger_turn, environ=environ, principal=principal, conversation_id=conv["id"],
                   note_id=note_id, session_conversation_id=session_conversation_id(conv, principal),
-                  outside_words=None if outside is None else lambda: bool(outside))
+                  outside_words=None if outside is None else lambda: bool(outside),
+                  worker_lookup=worker_lookup)
 
 
 def _tools_own_actions(principal) -> bool:

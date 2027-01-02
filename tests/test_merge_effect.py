@@ -35,7 +35,9 @@ def test_a_full_release_names_all_nine_what_goes_with_them_and_why():
     effect = me.merge_effect(["README.md", "unexpected/runtime_file.py"])
     assert effect["release_class"] == "full" and effect["services"] == list(ALL_SERVICES)
     assert effect["full_because"] == ["unexpected/runtime_file.py"]
-    assert effect["companions"].count("assurance") == 1
+    assert "assurance" not in effect["companions"]
+    installed = me.merge_effect(["README.md", "unexpected/runtime_file.py"], assurance_installed=True)
+    assert installed["companions"].count("assurance") == 1
     assert {"cos-board", "partnership-worker", "supervisor"} <= set(effect["companions"])
     assert effect["guildhall"]
     note = me.render(reading(effect))
@@ -47,7 +49,8 @@ def test_a_full_release_names_all_nine_what_goes_with_them_and_why():
 
 def test_a_domain_release_names_only_its_services():
     effect = me.merge_effect(["domains/german/html_server.py"])
-    assert (effect["release_class"], effect["services"], effect["companions"]) == ("domain", ["german", "system-bot"], ["assurance"])
+    assert (effect["release_class"], effect["services"], effect["companions"]) == ("domain", ["german", "system-bot"], [])
+    assert me.merge_effect(["domains/german/html_server.py"], assurance_installed=True)["companions"] == ["assurance"]
     assert "2 of 9 services restart: german, system-bot" in me.render(reading(effect))
 
 

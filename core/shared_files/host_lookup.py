@@ -77,7 +77,7 @@ def _decision_sources(result, actor):
 
 
 def _working(working, actor, binding, chat, resolve, private_owner, admit, hold,
-             headers, limit, arguments, calls, deliver):
+             headers, limit, arguments, calls, deliver, grant_principal=None):
     """Find or open one of the owner's working files for a live owner turn (issue 977). Read only.
 
     Guarantees the same turn checks as the sealed lookup below: one claim per call, the owner's own private chat,
@@ -87,14 +87,16 @@ def _working(working, actor, binding, chat, resolve, private_owner, admit, hold,
     Refuses (PermissionError) any other caller, and (ValueError) any argument shape but find, or open with offset.
     Unlike the sealed lookup it runs on production too, where the host's own switch is the permission to exist.
     """
+    grant = grant_principal or binding.principal
+
     def permitted(bound):
-        return private_owner(bound) is True and working.allowed(actor, bound.principal) is True
+        return private_owner(bound) is True and working.allowed(actor, grant) is True
 
     if (working is None or binding.environment not in ('dev', 'prod') or type(chat) is not str
             or not chat.strip() or type(limit) is not int or limit < 1 or not permitted(binding)):
         raise PermissionError
     keys = set(arguments)
-    extra = working.extra(actor, binding.principal)
+    extra = working.extra(actor, grant)
     if keys == {'find'}:
         def run():
             return working.find(arguments['find'], extra)
@@ -110,7 +112,7 @@ def _working(working, actor, binding, chat, resolve, private_owner, admit, hold,
     result = run()
     with hold():
         if (resolve() != binding or not permitted(binding)
-                or extra == "yes" and working.extra(actor, binding.principal) != "yes"):
+                or extra == "yes" and working.extra(actor, grant) != "yes"):
             raise PermissionError
         # The normal permission recheck above also covers the citation hints. Search listings stay unchanged.
         if binding.environment == "dev" and "open" in arguments:
@@ -119,15 +121,17 @@ def _working(working, actor, binding, chat, resolve, private_owner, admit, hold,
 
 
 def _lookup(adapter, actor, binding, chat, resolve, private_owner, admit, hold,
-            headers, limit, arguments, calls, deliver, snapshots, clock, max_age, working=None):
+            headers, limit, arguments, calls, deliver, snapshots, clock, max_age, working=None,
+            grant_principal=None):
     if 'find' in arguments or 'open' in arguments:
         return _working(working, actor, binding, chat, resolve, private_owner, admit, hold,
-                        headers, limit, arguments, calls, deliver)
-    if (binding.environment != 'dev' or binding.principal != adapter.broker.owner
+                        headers, limit, arguments, calls, deliver, grant_principal)
+    grant = grant_principal or binding.principal
+    if (binding.environment != 'dev' or grant != adapter.broker.owner
             or type(chat) is not str or not chat.strip() or type(limit) is not int or limit < 1
             or private_owner(binding) is not True):
         raise PermissionError
-    turn = PrivateTurn(Context(actor, binding.principal, private=True, chat=chat))
+    turn = PrivateTurn(Context(actor, grant, private=True, chat=chat))
 
     def current():
         fresh = resolve()
@@ -167,7 +171,9 @@ def _cos_identity(store, sealed):
         receipt = str(UUID(source_turn[2:]))
     except ValueError:
         receipt = source_turn
-    if (bound.origin != 'owner' or bound.scope != 'owner' or receipt != bound.turn_id
+    owner_turn = bound.origin == 'owner' and bound.scope == 'owner'
+    worker_turn = (bound.origin == 'assurance' and bound.scope == 'owner' and bound.read_only is True)
+    if (not (owner_turn or worker_turn) or receipt != bound.turn_id
             or not chat or bound.audience != backend_session(chat)):
         raise PermissionError
 
@@ -198,7 +204,8 @@ def cos_record_lookup(store, sealed, limit, calls, read):
 
 
 def cos_lookup(adapter, store, sealed, private_owner, limit, arguments, *,
-               calls, deliver, snapshots=None, clock=None, max_age=None, working=None):
+               calls, deliver, snapshots=None, clock=None, max_age=None, working=None,
+               grant_principal=None):
     """Use the caller's bound private conversation for the existing file and snapshot grants."""
     bound, chat, resolve, identity = _cos_identity(store, sealed)
     headers = dict(sealed)
@@ -208,7 +215,7 @@ def cos_lookup(adapter, store, sealed, private_owner, limit, arguments, *,
 
     return _lookup(adapter, 'CoS', bound, chat, resolve, private_owner, admit,
                    lambda: store.hold_live(bound, **identity), headers, limit, arguments, calls, deliver,
-                   snapshots, clock, max_age, working)
+                   snapshots, clock, max_age, working, grant_principal)
 
 
 def mc_lookup(adapter, transaction, sealed, private_owner, limit, arguments, *,
@@ -216,16 +223,19 @@ def mc_lookup(adapter, transaction, sealed, private_owner, limit, arguments, *,
     if mc is None:
         raise PermissionError
     headers = dict(sealed)
+    grant = headers.pop("grant_principal", None)
+    principals = headers.pop("principals", None)
     if headers['agent_id'] not in ('mc-chat', 'mc-agent'):
         raise PermissionError
+    resolve_kw = {"principals": principals} if principals else {}
 
     with transaction() as conn:
-        bound = mc.resolve(conn, **headers, wait_s=0)
+        bound = mc.resolve(conn, **headers, wait_s=0, **resolve_kw)
 
     held = []
 
     def live(conn):
-        fresh = mc.resolve(conn, **headers, wait_s=0)
+        fresh = mc.resolve(conn, **headers, wait_s=0, **resolve_kw)
         # resolve verifies current lease expiry. A renewal alone preserves authority.
         if replace(fresh, lease_until=bound.lease_until) != bound:
             raise PermissionError
@@ -257,4 +267,5 @@ def mc_lookup(adapter, transaction, sealed, private_owner, limit, arguments, *,
                      policy_version=bound.policy_version, tool_call_id=headers['tool_call_id'])
 
     return _lookup(adapter, 'MC', bound, bound.conversation_id, resolve, private_owner, admit,
-                   hold, headers, limit, arguments, calls, deliver, snapshots, clock, max_age, working)
+                   hold, headers, limit, arguments, calls, deliver, snapshots, clock, max_age, working,
+                   grant if isinstance(grant, str) and grant else None)

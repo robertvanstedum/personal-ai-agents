@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 import time
@@ -69,6 +70,19 @@ READ_ONLY_REFUSAL = ("Robert asked by voice for a lookup only, so nothing was ch
 MEETING_READ_ONLY_REFUSAL = ("Nothing is changed from a meeting, so nothing was done. Say in one sentence that actions are "
                              "confirmed in Robert's private chat with you, and that he can ask for it there.")
 _log = logging.getLogger("cos_tools")
+
+
+def _assurance_chat(binding, history_reader) -> bool:
+    """A worker lookup may read only from the worker's own marked chat."""
+    ref = binding.source_ref if isinstance(getattr(binding, "source_ref", None), dict) else {}
+    cid = ref.get("conversation_id")
+    if history_reader is None or not isinstance(cid, str) or not cid:
+        return False
+    try:
+        chat = history_reader(cid)
+    except Exception:
+        return False
+    return isinstance(chat, dict) and chat.get("conversation_id") == cid and chat.get("uat") is True
 
 
 def _answer(status, code, message, data=None, http=200):
@@ -364,6 +378,9 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                 op = args.pop("operation", None)
             if not isinstance(op, str):
                 return _answer("refused", "arguments_invalid", "Name the operation, so nothing was done.")
+            if binding.origin == "assurance" and name != "cos_shared_lookup":
+                return _answer("refused", "read_only",
+                               "This turn may look up files and records only. Nothing was changed.")
             if (binding.read_only or binding.scope == "meeting") and op not in READ_OPERATIONS.get(name, ()):
                 _log.info("cos tool %s refused: read_only (%s)", name, op[:24])
                 return _answer("refused", "read_only",
@@ -392,7 +409,11 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             from core.occurrences.reading import Follow, Pending, parse as occurrence_reference
             wanted = occurrence_reference(args.get("open"))
             if wanted is not None:
-                if op != "lookup" or set(args) - {"operation", "open", "offset"} or getattr(binding, "origin", None) != "owner" or getattr(binding, "scope", None) != "owner":
+                worker_read = (getattr(binding, "origin", None) == "assurance" and binding.read_only
+                               and getattr(binding, "scope", None) == "owner")
+                if (op != "lookup" or set(args) - {"operation", "open", "offset"}
+                        or not ((getattr(binding, "origin", None) == "owner" and getattr(binding, "scope", None) == "owner")
+                                or worker_read)):
                     return _answer("refused", "lookup_denied", "The record was not read: this is for Robert's own turns, "
                                                                "with open and, for a long one, offset.")
                 offset = args.get("offset", 0)
@@ -429,18 +450,32 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                                                and chat.get("conversation_id") == cid and not chat.get("uat"))
                             except Exception:
                                 preview = True
+                        if binding.origin == "assurance":
+                            preview = True
+                            if not _assurance_chat(binding, history_reader):
+                                raise PermissionError
                         return _occurrence(wanted, offset, pending, preview=preview)
                     return cos_record_lookup(bindings, headers, LIMITS[name], planning_journal(), read_bound)
                 sealed_on = not wants_working
+                if binding.origin == "assurance" and not _assurance_chat(binding, history_reader):
+                    return _answer("refused", "lookup_denied", "The lookup was refused, so nothing was read.")
+                grant = binding.principal
+                if binding.origin == "assurance":
+                    grant = (os.environ.get("MINIMOI_ASSURANCE_OWNER") or "").strip()
+                    if not grant:
+                        return _answer("refused", "lookup_denied", "The lookup was refused, so nothing was read.")
                 hits = cos_lookup(
-                    planning_adapter(binding.principal) if sealed_on else None,
+                    planning_adapter(grant) if sealed_on else None,
                     bindings, headers,
-                    lambda b: getattr(b, "origin", None) == "owner" and getattr(b, "scope", None) == "owner",
+                    lambda b: getattr(b, "scope", None) == "owner" and (
+                        getattr(b, "origin", None) == "owner"
+                        or (getattr(b, "origin", None) == "assurance" and getattr(b, "read_only", False))),
                     LIMITS[name],
                     {key: args[key] for key in ("planning", "view", "find", "open", "offset") if key in args},
                     calls=planning_journal(),
                     deliver=lambda _binding, result: result,
                     working=working_files() if wants_working else None,
+                    grant_principal=grant,
                     **(planning_kwargs() if sealed_on else {}),
                 )
             except NotBound as exc:

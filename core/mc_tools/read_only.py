@@ -18,7 +18,12 @@ from .policy import HANDLERS
 
 _LOCK = threading.Lock()
 _MARKED: "OrderedDict[str, str]" = OrderedDict()
-LOOKUP, MEETING = "tool_read_only", "tool_meeting_read_only"
+LOOKUP, MEETING, ASSURANCE = "tool_read_only", "tool_meeting_read_only", "tool_assurance_read_only"
+# File and record reads the assurance worker may make. Recall and the Vault stay closed: they reach ordinary chats.
+ASSURANCE_TOOLS = frozenset({
+    "minimoi_shared_lookup", "minimoi_work_read", "minimoi_planning_read", "minimoi_initiative_read",
+    "minimoi_repository_read", "minimoi_agent_notes", "minimoi_actions_read",
+})
 _MAX = 10000
 
 # Tools that only read: tier 1 alone, with no read-back to verify (nothing is written). Clarify asks him a question on
@@ -54,4 +59,6 @@ def allowed(note_request_id, tool: str) -> bool:
     """Whether ``tool`` may run on the turn of this owner note."""
     if not marked(note_request_id):
         return True
+    if reason(note_request_id) == ASSURANCE:
+        return tool in ASSURANCE_TOOLS
     return tool in READ_TOOLS and not (reason(note_request_id) == MEETING and tool in NOT_IN_A_MEETING)

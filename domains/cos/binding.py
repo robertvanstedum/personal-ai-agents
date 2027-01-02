@@ -38,7 +38,7 @@ from domains.cos.store.actions_v2 import BoundCall
 SCOPES = ("owner", "meeting")
 # What this store serves. Membership of names.environments() is not enough.
 COS_BINDING_ENVIRONMENTS = frozenset(("dev", "staging", "prod"))
-ORIGINS = ("owner", "service:mc", "service:telegram", "meeting")
+ORIGINS = ("owner", "service:mc", "service:telegram", "meeting", "assurance")
 RUN_ID = re.compile(r"chatcmpl_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TOOL_CALL_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 INSTANCE_ID = re.compile(r"[0-9a-f]{32}")
@@ -669,7 +669,7 @@ class TurnBinder:
                         claim_id=binding.get("claim_id"), room_generation=binding.get("room_generation"),
                         trigger_seq=binding.get("trigger_seq"), approval_generation=binding.get("approval_generation"))
         else:
-            if origin not in ("owner", "service:mc", "service:telegram"):
+            if origin not in ("owner", "service:mc", "service:telegram", "assurance"):
                 return None
             args = dict(scope="owner", audience=str(conversation_id),
                         # Review S6: a newer turn supersedes only an older turn from the same origin in the same
@@ -679,9 +679,9 @@ class TurnBinder:
             live = self.store.record(turn_id, principal=principal, origin=origin, agent_entry=agent_entry,
                                      session_user=session_user, lifetime_s=self.lifetime_s,
                                      owner_request_id=binding.get("owner_request_id"),
-                                     source_ref=binding.get("history") if origin == "owner" else None,
+                                     source_ref=binding.get("history") if origin in ("owner", "assurance") else None,
                                      owner_words=binding.get("owner_words") if origin in ("service:telegram", "meeting") else None,
-                                     read_only=(meeting_scope == "workshop"
+                                     read_only=(meeting_scope == "workshop" or origin == "assurance"
                                                 or (meeting_scope is None and binding.get("read_only") is True)), **args)
         except NotBound:
             return None

@@ -361,7 +361,7 @@ def parse_session_key(session_key, agent_id, allowed_agents) -> str:
 
 def resolve(conn, *, session_key, agent_id, allowed_agents, principal: str, environment: str, run_id=None,
             tool_call_id=None, instance_id=None, wait_s: float = RUN_WAIT_S, clock=time.monotonic,
-            sleep=time.sleep) -> TurnBinding:
+            sleep=time.sleep, principals=None) -> TurnBinding:
     """The live owner turn of exactly this run, with ledger SHARE then turn NO KEY UPDATE, or NotBound.
 
     The run and call ids come from the plugin's host-sealed headers. A run not yet attached is waited for up
@@ -421,7 +421,8 @@ def resolve(conn, *, session_key, agent_id, allowed_agents, principal: str, envi
     (ledger_id, generation, conversation_id, note_id, runtime_user, bound_principal, state, live_generation,
      ledger_principal, ledger_conversation, ledger_note, lease_until, lease_live, revoked_at, runtime_agent,
      runtime_instance, revoked_reason, bound_epoch, stopped) = row
-    if (runtime_user != session_user or bound_principal != principal or ledger_principal != principal
+    accepted = tuple(principals) if principals else (principal,)
+    if (runtime_user != session_user or bound_principal not in accepted or ledger_principal != bound_principal
             or runtime_agent != agent_id
             or ledger_conversation != conversation_id or ledger_note != note_id):
         raise NotBound("tool_session_invalid")
@@ -438,5 +439,5 @@ def resolve(conn, *, session_key, agent_id, allowed_agents, principal: str, envi
         raise NotBound({"runtime_replaced": "tool_runtime_replaced", "policy_changed": "tool_policy_changed",
                         "portal_restarted": "tool_portal_restarted"}
                        .get(revoked_reason, "tool_turn_stopped"))
-    return TurnBinding(principal, environment, conversation_id, note_id, int(ledger_id), int(generation),
+    return TurnBinding(bound_principal, environment, conversation_id, note_id, int(ledger_id), int(generation),
                        lease_until)

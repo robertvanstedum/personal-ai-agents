@@ -52,8 +52,13 @@ RELEASE_RULE_FILES = frozenset({
 })
 
 
-def merge_effect(paths: list[str], compose_diff: Optional[Callable] = None, root: Path = ROOT) -> dict:
-    """The effect of releasing these changed paths. Pure apart from reading two repository files under ``root``."""
+def merge_effect(paths: list[str], compose_diff: Optional[Callable] = None, root: Path = ROOT,
+                 assurance_installed: bool = False) -> dict:
+    """The effect of releasing these changed paths. Pure apart from reading two repository files under ``root``.
+
+    ``assurance_installed`` is a host fact. The merge note cannot see the production host, so it stays false
+    unless the caller says the worker overlay is installed. The worker is then named only on that host.
+    """
     paths = [item.strip() for item in paths if item.strip()]
     release_class, services = rules.classify(paths, compose_diff)
     stacks = rules.guildhall(paths, services)
@@ -66,7 +71,7 @@ def merge_effect(paths: list[str], compose_diff: Optional[Callable] = None, root
         "release_class": release_class,
         "services": list(services),
         "companions": [name for service in services for name in COMPANIONS.get(service, ())]
-                      + (list(SHARED_COMPANIONS) if services else []),
+                      + (list(SHARED_COMPANIONS) if services and assurance_installed else []),
         "guildhall": stacks["guildhall"],
         "guildhall_reasons": stacks["reasons"],
         "rooms_worker_image": stacks["rooms_worker_image"],
