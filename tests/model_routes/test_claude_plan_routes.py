@@ -15,7 +15,7 @@ TIERS = ("strong", "mid", "low")
 
 @pytest.fixture
 def cat():
-    """Production's menu: Claude by API is offered to both partners, and his plan to Master Craftsman."""
+    """Production's menu: Claude by API is offered to both partners, and so is his plan."""
     cat = json.loads(json.dumps(load_catalogue(TEMPLATE)))
     for tier in TIERS:
         route_of(cat, f"api-anthropic-{tier}")["offered"] = {"mc": "available", "cos": "available"}
@@ -41,7 +41,9 @@ def test_the_api_is_chosen_only_when_he_says_so(cat):
     assert wrote == ["api-anthropic-strong"] and "paid per use (API)" in reply
 
 
-def test_cos_keeps_the_api_until_she_is_signed_in(cat):
+def test_cos_takes_the_plan_and_keeps_the_api_where_she_is_not_signed_in(cat):
+    assert _ask(cat, "cos", "switch to Opus")[1] == ["plan-anthropic-strong"]
+    route_of(cat, "plan-anthropic-strong")["offered"]["cos"] = "No sign-in on this host"
     assert _ask(cat, "cos", "switch to Opus")[1] == ["api-anthropic-strong"]
 
 

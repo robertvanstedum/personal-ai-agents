@@ -410,17 +410,28 @@ export function finalText(messages) {
   const text = last.content.filter(p => p && p.type === 'text' && typeof p.text === 'string').map(p => p.text).join('');
   return text.trim() && text.length <= 40000 ? text : null;
 }
+/** Who answered, for a turn on Claude's plan: OpenClaw calls no model_call_ended there, so servedHook never hears of it (issue 962).
+ *  From the run's last assistant message. Its model is the one OpenClaw started Claude Code with, not one Claude Code reported
+ *  back; MC's record of a Claude turn says no more. Its `api` is a fixed word, so it is left out. Any other provider is null. */
+const CLAUDE = new Set(['claude-cli', 'anthropic']);      // here, Claude runs through its own CLI only (plan-access.cjs)
+export function cliServed(messages) {
+  const last = Array.isArray(messages) ? [...messages].reverse().find(m => m && m.role === 'assistant') : null;
+  if (!CLAUDE.has(last?.provider) || typeof last.model !== 'string' || !SERVED_FIELD.test(last.model)) return null;
+  return {provider: last.provider, model: last.model};
+}
 export function answerHook({agents, url, token, instance = INSTANCE, fetchImpl = fetch}) {
   const allowed = new Set(agents);
   return (event, ctx) => {
     const sessionKey = ctx?.sessionKey ?? event?.sessionKey, runId = ctx?.runId ?? event?.runId;
     const agentId = ctx?.agentId ?? (typeof sessionKey === 'string' ? sessionKey.match(SESSION_AGENT)?.[1] : undefined);
     if (event?.success !== true || !allowed.has(agentId) || !url || typeof runId !== 'string' || !RUN_ID.test(runId)) return;
-    const text = finalText(event.messages);
-    if (!text) return;
-    fetchImpl(`${url.href}/answer`, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+    const post = (path, body, ms) => fetchImpl(`${url.href}/${path}`, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(ms),
       headers: headers(token, {sessionKey: sessionKey || '', agentId, run: runId, toolCallId: '', instance}),
-      body: JSON.stringify({text})}).then(r => r.body?.cancel().catch(() => {}), () => {});
+      body: JSON.stringify(body)}).then(r => r.body?.cancel().catch(() => {}), () => {});
+    const text = finalText(event.messages), served = cliServed(event.messages);
+    // The turn is closed once its answer is here, and its record is written then: so who answered goes first.
+    const answer = () => { if (text) post('answer', {text}, 5000); };
+    if (served) post('served', served, 1000).then(answer); else answer();
   };
 }
 

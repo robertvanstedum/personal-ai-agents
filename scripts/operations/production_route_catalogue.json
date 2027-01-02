@@ -1,5 +1,5 @@
 {
-  "revision": "2027-01-02.1.production-template",
+  "revision": "2027-01-02.2.production-template",
   "tiers": {
     "strong": {
       "letter": "A",
@@ -93,7 +93,7 @@
       ],
       "offered": {
         "mc": "available",
-        "cos": "CoS needs its own sign-in to this plan, then proof on CoS with real tools"
+        "cos": "available"
       }
     },
     {
@@ -114,7 +114,7 @@
       ],
       "offered": {
         "mc": "available",
-        "cos": "CoS needs its own sign-in to this plan, then proof on CoS with real tools"
+        "cos": "available"
       }
     },
     {
@@ -135,7 +135,7 @@
       ],
       "offered": {
         "mc": "available",
-        "cos": "CoS needs its own sign-in to this plan, then proof on CoS with real tools"
+        "cos": "available"
       }
     },
     {
