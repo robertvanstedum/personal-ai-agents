@@ -199,3 +199,32 @@ def test_no_incidental_release_match(question):
 ])
 def test_no_ambiguous_release_pair(question):
     assert initiative._release_pair_key(question) is None
+
+
+@pytest.mark.parametrize("role", ["mc", "cos"])
+def test_two_complete_historical_sources_need_no_file_reopen(role, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import Mock
+    record = Mock()
+    monkeypatch.setattr(occurrences, "record", lambda: record)
+    monkeypatch.setattr(occurrences, "enabled", lambda: True)
+    monkeypatch.setattr(occurrences, "recall_host", lambda **kw: True)
+    now = datetime.now(timezone.utc)
+    first = dict(path="history.md", no=8, author="team", words="### 4310 checked", whole=True,
+                 happened_at=now, part="4310", tie_count=1)
+    second = dict(first, no=6, words="### 4320 approved", happened_at=now-timedelta(hours=1), part="4320")
+    question = "Looking back at releases #4310 and #4320, what did those checks show?"
+    record._run.return_value = [first, second]
+    answer = initiative.briefing(role, question)
+    assert "already opened both complete entries" in answer and "history.md" not in answer
+    assert "o-8" in answer and "o-6" in answer
+    assert "verify any requested present state" in answer
+    assert not initiative.historical_scope(question)
+    for suffix in (" What is running now?", " Can we ship?", " Include links.", " Verify it.", " Any updates today?"):
+        mixed = initiative.briefing(role, question + suffix)
+        assert "history.md" in mixed and "already opened both" not in mixed
+    for change in (dict(whole=False), dict(words="a"*1201), dict(words="unsafe “quote”"),
+                   dict(happened_at=None), dict(happened_at=now), dict(tie_count=2)):
+        record._run.return_value = [first, dict(second, **change)]
+        incomplete = initiative.briefing(role, question)
+        assert "history.md" in incomplete and "already opened both" not in incomplete

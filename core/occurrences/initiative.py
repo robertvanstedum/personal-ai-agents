@@ -186,6 +186,10 @@ def _latest(record, reader, question):
 
 
 def _quote(row, label, limit):
+    return _render_quote(row, label, limit)[0]
+
+
+def _render_quote(row, label, limit):
     words, clipped = said(row["words"], limit)
     author = said(row["author"], 60)[0]
     date = row["happened_at"].isoformat(timespec="seconds") if row["happened_at"] else "date unknown"
@@ -198,10 +202,11 @@ def _quote(row, label, limit):
         safe = " ".join(row["words"].split()).replace("[", r"\u005b").replace("]", r"\u005d")
         if len(safe) <= limit and said(safe, limit) == (safe, False) and "\\" not in row["words"]:
             words, extent = safe, "complete text, whitespace normalized and brackets escaped"
+    complete = extent.startswith("complete text,")
     if label == "Handoff":
         # The producer caps a future heading at file modification time. Neither clock proves the event.
-        return f"{label} o-{row['no']} · record time {date} · {extent} · “{words}”"
-    return f"{label} o-{row['no']} · {date} · {extent} by “{author}” · “{words}”"
+        return f"{label} o-{row['no']} · record time {date} · {extent} · “{words}”", complete
+    return f"{label} o-{row['no']} · {date} · {extent} by “{author}” · “{words}”", complete
 
 
 # A date, a generic project word or an issue number alone must not open unrelated history.
@@ -283,7 +288,8 @@ def _release_rows(cur, reader, pair):
         WHERE o.source='handoff' AND %(reader)s=ANY(o.readers) AND position('?' in h.title)=0
           AND (h.title ~ %(left)s OR h.title ~ %(right)s)
     ), chosen AS (
-        SELECT *,row_number() OVER (PARTITION BY part ORDER BY happened_at DESC NULLS LAST,no DESC) AS rank
+        SELECT *,count(*) OVER (PARTITION BY part,happened_at) AS tie_count,
+               row_number() OVER (PARTITION BY part ORDER BY happened_at DESC NULLS LAST,no DESC) AS rank
         FROM matches WHERE part='both' OR NOT EXISTS (SELECT 1 FROM matches WHERE part='both')
     )
     SELECT * FROM chosen WHERE (SELECT count(DISTINCT path) FROM chosen)=1
@@ -304,7 +310,17 @@ def historical_scope(question):
     return bool(re.search(r"\b(?:historical|as of|at the time|at that point|back then|what did|what was)\b", question, re.I))
 
 
-def _handoffs(record, reader, key, *, historical=False):
+def _retrospective_pair(question):
+    """Identify requests about past checks, leaving live status and explicit verification on the normal path."""
+    if not re.search(r"\b(?:looking back|back then|at the time|historical(?:ly)?|what (?:did|was|were))\b",
+                     question, re.I):
+        return False
+    return not re.search(r"\b(?:now|today|current(?:ly)?|still|latest|since|later|updated?|superseded|"
+                         r"verify|recheck|double.check|links?|urls?|paths?|open the file|live status|"
+                         r"can (?:we|I) (?:use|ship|deploy)|is .{0,60}(?:live|running|deployed))\b", question, re.I)
+
+
+def _handoffs(record, reader, key, *, historical=False, retrospective=False):
     # Rank editions before matching. An edited entry with the identifier removed must not resurrect the old wording.
     def query(cur):
         cur.execute("SET LOCAL statement_timeout = '400ms'")
@@ -337,8 +353,21 @@ def _handoffs(record, reader, key, *, historical=False):
     if rows[0].get("part") not in (None, "both"):
         # Reserve enough space for both sources even when the newest one exceeds the entire budget.
         lines.append("Separate entries, one per change. Do not infer a shared deployment or timing from their order.")
-        for row in rows:
-            lines.append(f"For #{row['part']}: " + _quote(row, "Handoff", 1200))
+        quotes = [_render_quote(row, "Handoff", 1200) for row in rows]
+        lines.extend(f"For #{row['part']}: {quote}" for row, (quote, _) in zip(rows, quotes))
+        # A file path invites a first-page lookup far from the two passages already in the prompt.
+        if (retrospective and len(rows) == 2
+                and all(r["happened_at"] and r.get("tie_count") == 1 for r in rows)
+                and rows[0]["happened_at"] != rows[1]["happened_at"]
+                and all(complete for _, complete in quotes)):
+            lines = [line for line in lines if not line.startswith("Source file ")]
+            lines.append("[End of historical evidence. The platform has already opened both complete entries. "
+                         "These are the newest matches per change, not an exhaustive history. Answer from them, "
+                         "citing each heading time and o-number "
+                         "as plain text. Keep bare numbers as written. Separate what was tested from what was "
+                         "only reported or proposed. Do not reopen the same material. Check a missing or "
+                         "conflicting fact, and verify any requested present state separately. No authority to act.]")
+            return "\n".join(lines)
         lines.append("[End of handoff evidence. Cite the heading time and o-number as plain text, without "
                      "substituting links to the changes. Keep bare numbers as written unless the source explicitly "
                      "identifies an issue or pull request. Use the supplied facts directly. Omit unrelated work. "
@@ -353,8 +382,8 @@ def _handoffs(record, reader, key, *, historical=False):
         if remaining < 320:
             lines.append(f"Earlier or tied match o-{row['no']} omitted for space.")
             break
-        rendered = _quote(row, "Handoff", remaining)
-        complete = complete and " · complete text," in rendered.partition(" · “")[0]
+        rendered, intact = _render_quote(row, "Handoff", remaining)
+        complete = complete and intact
         lines.append(rendered)
         remaining -= len(row["words"])
         shown += 1
@@ -465,7 +494,8 @@ def briefing(reader, question):
                 return _resume(occurrences.record(), reader)
             key = _handoff_key(question) or _release_key(question) or _release_pair_key(question)
             if key:
-                evidence = _handoffs(occurrences.record(), reader, key, historical=historical_scope(question))
+                evidence = _handoffs(occurrences.record(), reader, key, historical=historical_scope(question),
+                                     retrospective=isinstance(key, tuple) and _retrospective_pair(question))
                 if evidence:
                     return evidence
         terms = [] if pattern else _terms(question)
