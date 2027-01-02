@@ -107,7 +107,10 @@ def test_production_never_builds_or_runs_mc():
     for name in ("Dockerfile.cos-agent-a",):
         # Instructions only: its comments may say that MC's image has the same OpenClaw pin.
         lines = (REPO / "docker" / name).read_text().splitlines()
-        assert "mc-agent" not in "\n".join(l for l in lines if not l.lstrip().startswith("#")), name
+        # One file of MC's is copied whole: its list of Claude's own tools to refuse, so both partners have one block (#962).
+        block = "COPY --chown=root:root docker/mc-agent-container/model-access.cjs /opt/minimoi/cos-agent-a/mc-model-access.cjs"
+        assert lines.count(block) == 1, name
+        assert "mc-agent" not in "\n".join(l for l in lines if l != block and not l.lstrip().startswith("#")), name
     # deploy.yml may read the tag MC's own container runs, to say "MC agent release needed" (#550); it never builds,
     # pulls or deploys MC's image.
     deploy = (REPO / ".github/workflows/deploy.yml").read_text()
