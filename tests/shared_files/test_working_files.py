@@ -298,6 +298,24 @@ def test_open_returns_the_verified_text_in_pieces(world):
             v.open(bad)
 
 
+def test_an_initiative_s_file_opens_by_the_path_people_write(world):
+    store, _, _ = world
+    short = DRAFT.removeprefix("initiatives/")
+    store.put("notes/only-here.md", "outside the initiatives\n")
+    store.put("initiatives/loose.md", "not in an initiative folder\n")
+    run(world)
+    v = view(world)
+    assert short != DRAFT and v.open(short)["reference"] == v.open(DRAFT)["reference"]
+    assert v.open("/" + short.lower())["path"] == DRAFT                 # the answer names the full path
+    for bad in ("loose.md", "INIT-2026-0099-harbor", "INIT-2026-0099-harbor/../notes/only-here.md",
+                "INIT-2026-0099-harbor/.hidden/secret.md"):
+        with pytest.raises(NotCurrent):
+            v.open(bad)
+    store.put(short, "the exact path\n")                                # an exact path always wins
+    run(world)
+    assert v.open(short)["text"] == "the exact path\n"
+
+
 @pytest.mark.parametrize("name", ["DESIGN.html", "DESIGN.htm"])
 def test_an_html_page_opens_as_its_text_not_its_pictures(world, name):
     """Issue 1062: base64 pictures used up the whole reply, so the words of a page were never reached."""
