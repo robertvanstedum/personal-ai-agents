@@ -36,6 +36,7 @@ TASK_ROLES = {"mc-conversation": "mc", "mc-private": "mc", "mc-rooms": "mc",
 PLAN_SIGNALS = {"rate_limit_error": "rate_limit", "insufficient_quota": "plan_exhausted", "authentication_error": "signin_expired"}
 SIGNAL_WORDS = {"rate_limit": "The plan hit its rate or usage limit", "plan_exhausted": "The plan's quota is used up",
                 "signin_expired": "The plan's sign-in has expired"}
+_CLAUDE_OUT_OF_CREDITS = re.compile(r"You['’]re out of usage credits(?![\w-])")
 _API_MODEL = re.compile(r"minimoi-(openai|anthropic)-(?:strong|mid|low)")
 _XAI_MODEL = re.compile(r"minimoi-xai-(?:strong|mid|low)(?:-light)?")   # -light: #593's short-turn route
 
@@ -101,8 +102,11 @@ def _xai_to_claude(route: dict, family) -> bool:
 
 
 def plan_signal(error) -> str | None:
-    """The declared signal in an error envelope from the runtime, or None. Exact type only, never the words."""
+    """The declared signal in an error envelope from the runtime, or None. Exact type only, never the words, but for the one
+    sentence of Claude Code's that OpenClaw can't name (docker/mc-agent/relay_v2.mjs CLAUDE_OUT_OF_CREDITS, the same rule)."""
     kind = error.get("type") if isinstance(error, dict) else None
+    if kind == "api_error" and _CLAUDE_OUT_OF_CREDITS.match(str(error.get("message") or "")):
+        return "plan_exhausted"
     return PLAN_SIGNALS.get(kind) if isinstance(kind, str) else None
 
 

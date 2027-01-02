@@ -39,6 +39,9 @@ mv -f "$tmp" "$dest"
 # A host that asks for its subscription gets it here, every start; anything wrong refuses rather than falling to the API.
 if [ "${COS_RUNTIME_MODEL_ACCESS:-gateway}" != gateway ]; then
   node /opt/minimoi/cos-agent-a/plan-access.cjs "$dest" || { echo "cos-agent-a: plan model access refused; refusing to start" >&2; exit 1; }
+  # Claude on the owner's plan, only where a host names a Claude route. Its sign-in is the owner's own and lives in this folder.
+  node /opt/minimoi/cos-agent-a/plan-access.cjs claude-settings "${CLAUDE_CONFIG_DIR:-/home/node/.claude}/settings.json" \
+    || { echo "cos-agent-a: the block on Claude's own tools could not be written; refusing to start" >&2; exit 1; }
 fi
 # A gateway host that names pay-per-use Grok tiers. Unset: this does nothing and the pinned config stands.
 if [ "${COS_RUNTIME_MODEL_ACCESS:-gateway}" = gateway ] && [ -n "${COS_METERED_ROUTES:-}" ]; then

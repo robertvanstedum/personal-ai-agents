@@ -61,7 +61,7 @@ class TestRuntimeConfig:
                 assert after.get(key) == entry.get(key), (name, key)
 
     @pytest.mark.parametrize("change", [{"COS_PLAN_AUTH_PROFILE": ""}, {"COS_PLAN_AUTH_PROFILE": "anthropic:x"},
-                                        {"COS_PLAN_MODEL": "minimoi-gateway/minimoi-cos-agent"}, {"COS_PLAN_ROUTES": "anthropic/claude-opus-5"},
+                                        {"COS_PLAN_MODEL": "minimoi-gateway/minimoi-cos-agent"}, {"COS_PLAN_MODEL": "anthropic/claude-opus-5-5"}, {"COS_PLAN_ROUTES": "xai/grok-4.7"},
                                         {"COS_RUNTIME_MODEL_ACCESS": "other"}])
     def test_anything_doubtful_refuses_to_start(self, tmp_path, change):
         run, config = _apply(tmp_path, {**PLAN_ENV, **change})

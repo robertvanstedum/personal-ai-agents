@@ -78,6 +78,8 @@ services:
     volumes:
       - {type: bind, source: "${MINIMOI_1_2_SECRETS:?existing production-only secrets folder required}/cos-bound", target: /run/secrets/cos-bound, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: "${MINIMOI_1_2_SECRETS:?}/cos-actions-token", target: /run/secrets/cos-actions-token, read_only: true, bind: {create_host_path: false}}
+      # Her own sign-in to Claude's plan (#962), made by the owner inside this container. Empty until then. Never a copy of MC's.
+      - {type: volume, source: cos-claude-home, target: /home/node/.claude}
 
   cos-scheduler:
     environment:
@@ -293,6 +295,9 @@ services:
       - {type: bind, source: "${MINIMOI_1_2_SECRETS:?}/helper-ea", target: /run/helper, read_only: true, bind: {create_host_path: false}}
       - {type: bind, source: "${MINIMOI_1_2_STATE:?}/helper-ea", target: /state, bind: {create_host_path: false}}
       - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/guild", target: /guild, read_only: true, bind: {create_host_path: false}}
+
+volumes:
+  cos-claude-home: {name: minimoi-cos-claude-home}
 
 networks:
   partnership:
