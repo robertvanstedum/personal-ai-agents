@@ -963,6 +963,10 @@ def api_send_to_telegram():
 
     if _de_is_guest():
         return jsonify({"ok": False, "error": "Telegram nicht verfügbar im Gast-Modus."}), 403
+    # The message goes to the owner's chat through the installation's bot, whoever asks, so only the owner may ask.
+    refused = _owner_required_response()
+    if refused:
+        return refused
 
     data = request.json or {}
     persona_name = data.get("persona_name", "")

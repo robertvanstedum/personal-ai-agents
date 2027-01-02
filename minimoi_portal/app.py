@@ -630,23 +630,27 @@ def dashboard():
 
 # ── Curator proxy (owner + family only; guests get deep dive HTML only) ───────
 
-# What a guest may open in Curator: the briefing, the library page, saved scans and static assets. Everything else
-# in the Curator backend is the owner's working data (library, notes, preferences, research), and that backend checks
-# no identity of its own, so the portal is the only gate. One list, used by every route that forwards to Curator.
-_CURATOR_GUEST_PATHS = ("briefing", "curator_briefing.html", "curator_library", "interests/", "static/")
+# What a guest may open in Curator: the briefing (under either of its two names), the library page, files under
+# interests/ and static assets. Everything else in the Curator backend is the owner's working data (library, notes,
+# preferences, research), and that backend checks no identity of its own, so the portal is the only gate. Both doors
+# below ask this one function. Pages are matched whole, so a longer name that merely begins like one is not let through.
+_CURATOR_GUEST_PAGES = frozenset({"briefing", "curator_briefing.html", "curator_library.html"})
+_CURATOR_GUEST_PREFIXES = ("interests/", "static/")
 
 
 def _curator_guest_path_allowed(path: str) -> bool:
-    """Whether a guest may be forwarded to this Curator backend path (no leading slash)."""
-    return path.startswith(_CURATOR_GUEST_PATHS)
+    """Whether a guest may be forwarded to this Curator backend path (no leading slash, no query)."""
+    return path in _CURATOR_GUEST_PAGES or path.startswith(_CURATOR_GUEST_PREFIXES)
 
 
 def _curator_passthrough(sub_path: str):
-    """Forward a top-level Curator URL to the backend under the same rule as /app/curator/<path>.
+    """Forward a top-level Curator URL to the backend, letting through what /app/curator/<path> lets through.
 
     Guarantees: the caller has Curator workspace access, and a guest gets only the guest paths.
-    Refuses with 403 otherwise. These URLs exist because Curator pages build some links in script
-    that the proxy cannot rewrite; they are a second door to the same backend, never a wider one.
+    Refuses with 403 otherwise (where /app/curator/<path> sends a guest back to the briefing: these
+    URLs are called from script, which needs an answer it can read, not a page). They exist because
+    Curator pages build some links in script that the proxy cannot rewrite; they are a second door
+    to the same backend, never a wider one.
     """
     user = _current_user()
     if not can_access_workspace(user, "curator"):
@@ -1008,10 +1012,11 @@ def german_proxy(path):
         return redirect(url_for("admin_guests"))
     if user["tier"] == "guest":
         _GUEST_ALLOWED = ("lesen", "schreiben", "woerter", "archiv", "gesprache", "static/", "api/")
-        # "api/" is open to guests because the practice pages call it. These three sit under it but reach the
-        # installation's own Google Drive, video room and tutor notes, so a guest never gets them. The German
-        # backend refuses them too (owner tier only); this is the first of two gates.
-        _GUEST_REFUSED = ("api/google/", "api/whereby-join", "api/tutor-brief/")
+        # "api/" is open to guests because the practice pages call it. These sit under it but reach the
+        # installation's own Google Drive, video room, tutor notes and Telegram chat, so a guest never gets them.
+        # The German backend also serves the ones that return or send anything to the owner only. It does not
+        # gate the Google sign-in routes (status, auth, callback): for those, this is the only gate.
+        _GUEST_REFUSED = ("api/google/", "api/whereby-join", "api/tutor-brief/", "api/send-to-telegram")
         if path.startswith(_GUEST_REFUSED):
             return jsonify({"ok": False, "error": "not available to guests"}), 403
         if path.startswith("admin"):
