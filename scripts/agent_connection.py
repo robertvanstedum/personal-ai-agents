@@ -97,6 +97,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--work-repo", help="the checkout they are cloned from (only read)")
     p.add_argument("--work-base", help="the revision new branches start from, such as origin/main")
     p.add_argument("--work-requests", help="relayed.json of the one sync whose requests may be work")
+    p.add_argument("--review-checkout", help="Grok Build: a checkout of the public code repository (only read). With --review-scratch it switches on review "
+                   "requests: each gets one fresh read-only run on an export of its commit (specs/grok-review-route.md). Without both, a review is turned away")
+    p.add_argument("--review-scratch", help="an absolute folder for the exports, outside the ledger and the checkout; emptied at start and after each run")
+    p.add_argument("--review-limits", help="a JSON file with other values for grok_review.ReviewLimits; without it the proposed defaults apply")
     p.add_argument("--print-argv", action="store_true")
     p.add_argument("--interval", type=float, default=1.0)
     sub = p.add_subparsers(dest="cmd")
@@ -187,6 +191,17 @@ def build_threads(a, identity: dict):
         raise ValueError("the work root must be outside the ledger")
     return T.ThreadSessions(session_maker(a), workspace=a.cwd, work=trees, make_work=work_maker(a, trees) if trees else None, on_demand=not given,
                             max_turns=a.max_session_turns, max_bytes=a.max_session_bytes, turn_timeout_s=a.turn_timeout, anchor=a.anchor_page), not given
+
+
+def build_reviews(a):
+    """The review runs of this connection, or None when the two review options are not given. ValueError when they are given for another agent, or half."""
+    if not (a.review_checkout or a.review_scratch or a.review_limits):
+        return None
+    if a.provider != "grok-build-session" or not (a.review_checkout and a.review_scratch) or not a.grok_build_bin_sha256:
+        raise ValueError("reviews go with the grok-build-session provider, its pinned program, --review-checkout and --review-scratch together")
+    from core.agent_requests.grok_review import GrokReviews, ReviewLimits
+    return GrokReviews(cli=a.grok_build_bin, binary_sha256=a.grok_build_bin_sha256, checkout=a.review_checkout, scratch=a.review_scratch,
+                       limits=ReviewLimits.from_file(a.review_limits))
 
 
 def build_provider(a, identity: dict):
@@ -293,7 +308,8 @@ def main(argv=None) -> int:
         identity = read_identity(root, a.agent)
         threads, on_demand = build_threads(a, identity)
         provider = T.OnDemand(threads.template) if on_demand else build_provider(a, identity)
-    except (ValueError, StateUnreadable) as exc:
+        reviews = build_reviews(a)
+    except (ValueError, OSError, StateUnreadable) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     if a.create and not (a.cmd == "run" and a.start):
@@ -332,7 +348,7 @@ def main(argv=None) -> int:
         if not a.no_telegram_backstop:
             from core.jobs.alert import send as alert                          # never raises; answers "sent" or "not_sent"
         manager = ConnectionManager(root, a.agent, provider, session_id=session_id, adopt_identity=a.adopt_identity, limits=getattr(a, "limits_obj", None),
-                                    census_dir=a.census_dir, alert=alert, relay_manifest=a.relay_manifest, held_ids=a.hold_id, threads=threads)
+                                    census_dir=a.census_dir, alert=alert, relay_manifest=a.relay_manifest, held_ids=a.hold_id, threads=threads, reviews=reviews)
 
         def start_or_resume():
             """(Re)start the child. A Claude session exists on disk only after its FIRST TURN, so until then a restart creates it again with the same id; after that every start

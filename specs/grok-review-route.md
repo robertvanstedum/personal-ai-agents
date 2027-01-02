@@ -1,0 +1,137 @@
+```
+Initiative:   INIT-2026-0024 · Agent communication and harness framework
+Serves:       DESIGN_NOTE_grok_review_route_v0.1_2027-01-01.md (planning repository, operations/OPS-2027-01-01-grok-review-route), option B
+Purpose:      A builder can ask Grok for a read-only review of one named commit over the request ledger and get a report the connection has stamped with that commit, so nobody runs Grok by hand or pastes text.
+Departs:      From Spec 60 v0.1, which leaves Grok's connections unchanged: the Grok Build connection now also serves review requests. The owner approved this for staging on 1 January 2027. One departure from the design note: a long report is kept beside the connection, not in the ledger's evidence folder (section 5).
+Supersedes:   None
+Status:       draft, built, not merged   Claude Code   1 January 2027
+```
+
+# Grok's read-only review of a named commit · build spec
+
+## 1. Intent
+
+**Why.** The owner wants a second reader on diffs, usually Grok, without pasting text between agents. On 1 January 2027 a
+review of a pull request had to be run by hand: the ledger had no way to give Grok the code, and the one Grok session it
+could reach is not held to reading and cannot vouch for which commit it read.
+
+**Goal.** One helper line asks; the answer comes back on the same request, with the commit and the diff's hash written
+by the connection, not by Grok.
+
+**How we know it worked.** On staging, a real review of a named commit returns with its head, the attack tests in
+section 6 pass, and the folder Grok read is unchanged after the run.
+
+## 2. What a builder does
+
+```bash
+python3 scripts/agent_requests.py review --from claude-code --to grok-build \
+    --commit "$(git rev-parse HEAD)" --base "$(git rev-parse origin/main)" --pr 1108 "What to look at."
+python3 scripts/agent_requests.py show <request id>
+```
+
+The commit and the base are full 40-character ids and must already be pushed. The result opens like this:
+
+```
+[Grok review · this head is written by the connection, not by Grok]
+repository: the public code repository · pull request 1108
+commit: <40 characters>
+base: <40 characters> · merge base: <40 characters>
+diff: sha256 <64 characters> · <n> bytes (git diff --text --no-renames <merge base> <commit>)
+export: <n> files, <n> bytes · left out: <n> links, <n> large, <n> binary, <n> other
+run: fresh, read-only (tools: read_file,grep,list_dir; no shell, edit, web or MCP; sandbox strict) · program sha256 <16 characters> · <n> turns
+folder after the run: unchanged
+Grok's words: sha256 <64 characters> · <n> bytes
+--- Grok's own words follow. Nothing below this line is the connection's. ---
+```
+
+To check a result is about your commit: run the `git diff` line yourself and compare the hash.
+
+A review that was not made comes back as one line that starts `[Not reviewed: <why>.` and says it is the connection's
+note. A review is a report, not a verification, and it changes no file and posts nothing to GitHub.
+
+## 3. What was built
+
+| Part | File | What it does |
+|---|---|---|
+| The request | `core/agent_requests/ledger.py` | A fourth kind, `review`, with `{repository, commit, base, pull_request?}` inside the request's content hash. Only `grok-build` can be asked. Only the repository `code` is accepted. |
+| The helper | `scripts/agent_requests.py` | `review` files the request; `show` prints what it is about. |
+| The run | `core/agent_requests/grok_review.py` (new) | Checks, export, diff, one Grok run, the stamped result, the limits. |
+| The connection | `core/agent_requests/connection.py`, `scripts/agent_connection.py` | A review is handed to the run, never to the standing session. Two options switch it on: `--review-checkout`, `--review-scratch`. Without them a review is turned away with a result that says so. |
+| The Mac | `scripts/mc_host/install_grok_review_staging.sh`, `scripts/mc_host/WORKSHOP.md` | Install, check and undo for staging, and the runbook row. |
+
+How one review goes:
+
+1. The connection records the pickup, then starts a worker thread. The manager keeps writing its status; the agent shows
+   as busy and nothing else is handed over until the run ends.
+2. The worker checks the pinned Grok program and the sign-in, that the disk has 1 GB free, and that the commit and the
+   base are each contained in a ref of the public remote (`refs/remotes/origin/*`) in the checkout it was given.
+3. It makes the diff from the merge base, and writes the commit's files into a new folder under the scratch folder:
+   `code/` (the files), `REVIEW_DIFF.patch`, `QUESTION.txt`, `EXPORT_NOTES.txt`, `PROMPT.txt`.
+4. It runs Grok once in that folder and removes the folder afterwards, whatever happened.
+5. The manager writes the result on its next pass.
+
+The repository is only read. Nothing is checked out or fetched, and no hook runs.
+
+## 4. Limits (proposed, not yet confirmed by the owner)
+
+All in `ReviewLimits` in `grok_review.py`. Other values go in a JSON file named with `--review-limits`; no code change.
+
+| Limit | Default |
+|---|---|
+| Reviews started in any hour (kept in a file, so a restart does not reset it) | 6 |
+| Time for one run | 15 minutes |
+| Grok's turns in one run | 40 |
+| Rest after a failed run | 5 minutes; 1 hour when the plan's limit or credit was the reason |
+| Largest file exported | 256 KB |
+| Largest diff (a larger one is refused whole) | 1.5 MB |
+| Grok's words in the ledger result | 14,000 bytes |
+
+Grok runs on the owner's plan. There is no paid API fallback: a spent plan is recorded as not reviewed.
+
+## 5. Decisions made in the build
+
+- **The commit must be on the public remote.** That is how "the public code repository only" is held in code: a commit
+  that exists only on the Mac was never published, so it is not sent to Grok. No fetch is made; the asker pushes first.
+- **Files are taken blob by blob, not with `git archive`,** and the diff is made with `--text`. Both otherwise obey
+  attributes in the commit itself, which a change could use to keep a file out of the review.
+- **The code sits in `code/`, one level below where Grok starts,** so no settings, rules or hook file of the reviewed
+  commit is loaded by the run.
+- **Departs from the design note: the long report.** A report over 14,000 bytes is cut in the ledger and kept whole in
+  `connection/grok-build/reviews/<request id>.txt` on the serving Mac, with its hash in the head. The evidence folder
+  is the portal's, with its own quota and manifest; using it needed more than this slice.
+- **An older connection reads a review as a plain ask** and would hand it to its standing session. The asker sees that:
+  the result has no head.
+- **The daily money ceiling does not count reviews.** The hourly limit does. Grok reports no cost on the plan.
+
+## 6. Hardening: each protection, its attack test, and what is not covered
+
+These lines are for `docs/HARDENING.md`. That file is protected, so they wait here for the owner's word.
+
+| Threat | What happens | The test that attacks it (`tests/agent_requests/test_grok_review.py`) | Not covered |
+|---|---|---|---|
+| A review of something that is not the public code | Refused when the request is written (repository name), and again before the run (commit not on the public remote) | `test_a_review_names_full_commit_ids…`, `test_a_commit_that_is_not_public_or_not_there…`, `test_the_base_must_be_public_too` | A remote ref on the Mac is as fresh as the last push or fetch there |
+| The request is changed after it was written | The commit is inside the content hash | `test_the_commit_is_inside_the_requests_hash` | |
+| A link in the commit pulls an outside file into the export | Links and submodules are never written | `test_probe_a_link_in_the_commit_is_not_followed_into_the_export` | |
+| The commit hides a file with its own attributes | No attribute of the commit is used | `test_probe_a_commit_cannot_hide_a_file…` | |
+| Text in the code tells Grok to act | Grok has read, search and list only; shell, edit, web and MCP are denied; `dontAsk` refuses the rest; the folder is hashed before and after | `test_the_command_offers_reading_only…`, `test_probe_a_run_that_writes_to_its_folder_is_reported_in_the_head`; on staging, section 7 | The program's sandbox on macOS does not block the network for a program that ignores proxy settings; no such program can be started without a shell |
+| Grok reads outside its folder | Sandbox `strict` (kernel): only the folder, system paths and Grok's own folder. Deny rules for its read tools on those others | On staging, section 7 | Grok cannot switch off its search of X. The prompt, the diff and what Grok reads go to the provider, as with any Grok session |
+| Grok's text passes for the connection's head | Lines that start like the two marks are set back with `| `; control characters are removed | `test_probe_groks_words_cannot_write_or_replace_the_head` | |
+| A request is run twice | Pickup before the run; an interrupted run is closed, not repeated | `test_a_request_is_run_once_and_a_run_cut_off_by_a_restart…` | |
+| Runs pile up or never end | Hourly limit in a file; time limit kills the process group; rest after failure | `test_the_hourly_limit…`, `test_a_run_over_its_time…`, `test_a_failed_run_is_recorded…` | |
+| Another program stands in for Grok | The pinned program's hash is checked before every run | `test_probe_a_changed_program_or_a_signed_out_mac_starts_no_run` | |
+| The standing session gets a review | Turned away or served by the run, never delivered | `test_one_fresh_run…`, `test_a_connection_that_makes_no_review_runs…` | |
+
+## 7. Proved on staging
+
+To be filled in by the staging run of this pull request: the real review, the three probes, what changed on the Mac
+and the way back.
+
+## 8. Not in this slice, and waiting for the owner
+
+- **The standing `grok-build` session's own permissions.** Grok's settings on the Mac approve every tool, and the
+  session is started with no sandbox option. This work neither tightens nor loosens it. Separate work, his decision.
+- **The limits in section 4** are proposed numbers.
+- **Private planning documents.** Not served. Whether Grok may review them is his decision; it needs its own rule for
+  what leaves the Mac.
+- **Production, posting to GitHub, Codex as reviewer, an API fallback.** Not built.
+- **`docs/HARDENING.md`.** The lines of section 6, on his word.

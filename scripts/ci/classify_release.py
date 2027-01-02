@@ -463,6 +463,7 @@ GUILD_LOCAL_TOOLS = frozenset({"scripts/agent_connection.py", "scripts/agent_req
 # to import one (specs/mm13-path2.md section 13).
 AGENT_CONNECTION_LOCAL_FILES = frozenset({"core/agent_requests/claude_stream.py", "core/agent_requests/codex_app_server.py",
                                           "core/agent_requests/grok_build_session.py",
+                                          "core/agent_requests/grok_review.py",
                                           "core/agent_requests/connection.py", "core/agent_requests/processes.py",
                                           "core/agent_requests/thread_sessions.py", "core/agent_requests/work_trees.py"})
 
