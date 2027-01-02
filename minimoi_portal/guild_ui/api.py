@@ -446,8 +446,12 @@ def _conversations():
 
 
 def _worker_run():
+    from flask import has_request_context
     from minimoi_portal import assurance_signin
     from domains.cos.assurance_chats import RUN_QUERY, valid_run
+    # The server sends a held owner message with no page request. That send is not a worker turn.
+    if not has_request_context():
+        return None, None
     if not assurance_signin.is_worker(cfg()["current_user"]()):
         return None, None
     run = request.args.get(RUN_QUERY)
@@ -1196,8 +1200,9 @@ def model_by_asking(services, principal, cid, text):
 def _platform_command(found):
     """The owner's deterministic commands, in their existing order; None for an ordinary message. With MC's tools on,
     the guest-rejection phrases are not parsed at all and lessons are adopted only through MC's offer (A15)."""
+    from flask import has_request_context
     from minimoi_portal import assurance_signin
-    if assurance_signin.is_worker(cfg()["current_user"]()):
+    if has_request_context() and assurance_signin.is_worker(cfg()["current_user"]()):
         text = ((found[4] or {}).get("text") if found and len(found) > 4 else "") or ""
         from core import assurance_commands as sa
         if not (sa.active() and sa.parse(text)):
