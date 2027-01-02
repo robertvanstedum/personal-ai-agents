@@ -23,6 +23,7 @@ def cat():
     cat = json.loads(json.dumps(load_catalogue(TEMPLATE)))
     for tier in ("strong", "mid", "low"):
         route_of(cat, f"api-anthropic-{tier}")["offered"] = {"mc": "available", "cos": "available"}
+        route_of(cat, f"plan-anthropic-{tier}")["offered"] = {}        # Claude by API only; its plan: test_claude_plan_routes.py
     return cat
 
 

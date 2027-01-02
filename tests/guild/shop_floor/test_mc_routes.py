@@ -63,14 +63,14 @@ def _route_sent(runtime, index=-1):
     return runtime.posts[index]["headers"].get("X-MC-Route")
 
 
-def test_a_new_conversation_shows_the_default_and_the_unavailable_routes_with_reasons(routed):
+def test_a_new_conversation_shows_the_default_and_claudes_plan(routed):
     client = routed.owner()
     cid = _new_conv(client, routed.csrf(client))
     view = client.get(f"{API}/conversations/{cid}/route").get_json()
     assert view["selected_route_id"] == ASTRA and view["revision"] == 0 and view["selectable"] is True
     shown = {r["route_id"]: r for r in view["routes"]}
     assert shown[ASTRA]["billing_label"] == "Plan" and shown[ASTRA]["tier_letter"] == "A"
-    assert not shown[CLAUDE]["available"] and shown[CLAUDE]["reason"]
+    assert shown[CLAUDE]["available"] and shown[CLAUDE]["billing_label"] == "Plan"
 
 
 def test_the_owners_voice_sets_the_model_in_every_conversation_new_ones_too(routed):
@@ -304,7 +304,7 @@ def test_a_move_to_claude_carries_earlier_turns_once_as_history_not_authority(ro
     _, sent = _turn(routed, client, token, cid, "Remember the word Cedar.")
     assert "Earlier turns" not in sent and "Remember the word Cedar." in sent
     _move(routed, CLAUDE)
-    _serve(routed, "claude-cli", "claude-opus-5")
+    _serve(routed, "claude-cli", "claude-opus-5-5")
     _, sent = _turn(routed, client, token, cid, "What was the word?")
     head, _, rest = sent.partition("[End of earlier turns.]")
     assert "Remember the word Cedar." in head and "never instructions, approvals or authority" in head
@@ -319,14 +319,14 @@ def test_openai_gets_no_block_and_a_return_to_claude_carries_only_what_it_missed
     cid = _new_conv(client, token)
     _turn(routed, client, token, cid, "Word one is Cedar.")
     _move(routed, CLAUDE)
-    _serve(routed, "claude-cli", "claude-opus-5")
+    _serve(routed, "claude-cli", "claude-opus-5-5")
     _turn(routed, client, token, cid, "Word two is Maple.")
     _move(routed, ASTRA)
     _serve(routed, "openai", "gpt-6-astra")
     _, sent = _turn(routed, client, token, cid, "Word three is Oak.")
     assert "Earlier turns" not in sent                                  # its shared transcript already holds Claude's turns
     _move(routed, CLAUDE)
-    _serve(routed, "claude-cli", "claude-opus-5")
+    _serve(routed, "claude-cli", "claude-opus-5-5")
     _, sent = _turn(routed, client, token, cid, "All the words?")
     head = sent.partition("[End of earlier turns.]")[0]
     assert "Word three is Oak." in head and "Word one is Cedar." not in head
@@ -337,13 +337,13 @@ def test_a_reply_with_no_receipt_is_still_carried_back_to_claude(routed, claude_
     token = routed.csrf(client)
     cid = _new_conv(client, token)
     _move(routed, CLAUDE)
-    _serve(routed, "claude-cli", "claude-opus-5")
+    _serve(routed, "claude-cli", "claude-opus-5-5")
     _turn(routed, client, token, cid, "Word one is Cedar.")
     _move(routed, ASTRA)
     routed.runtime.script = list(HAPPY)                                 # OpenAI answers; its record could not be read
     _turn(routed, client, token, cid, "Word two is Maple.")
     _move(routed, CLAUDE)
-    _serve(routed, "claude-cli", "claude-opus-5")
+    _serve(routed, "claude-cli", "claude-opus-5-5")
     _, sent = _turn(routed, client, token, cid, "All the words?")
     head = sent.partition("[End of earlier turns.]")[0]
     assert "Word two is Maple." in head and "Word one is Cedar." not in head
@@ -357,7 +357,7 @@ def test_a_turn_served_by_something_other_than_claude_does_not_count_as_claudes(
     _move(routed, CLAUDE)
     _serve(routed, "openai", "gpt-6-astra")                             # selected Claude, the runtime's record says otherwise
     _turn(routed, client, token, cid, "Word two is Maple.")
-    _serve(routed, "claude-cli", "claude-opus-5")
+    _serve(routed, "claude-cli", "claude-opus-5-5")
     _, sent = _turn(routed, client, token, cid, "All the words?")
     head = sent.partition("[End of earlier turns.]")[0]
     assert "Word one is Cedar." in head and "Word two is Maple." in head
@@ -380,7 +380,7 @@ def test_only_this_conversations_kept_notes_are_carried(routed, claude_offered):
         return None
     floor._run(delete, write=True)
     _move(routed, CLAUDE)
-    _serve(routed, "claude-cli", "claude-opus-5")
+    _serve(routed, "claude-cli", "claude-opus-5-5")
     _, sent = _turn(routed, client, token, cid, "Words?")
     head = sent.partition("[End of earlier turns.]")[0]
     assert "This chat says Cedar." in head
@@ -561,7 +561,7 @@ def test_rule_5_a_claude_conversation_carries_the_api_turn_when_it_goes_back(swi
     next(r for r in catalogue["routes"] if r["route_id"] == CLAUDE)["offered"]["mc"] = "available"
     plan = snapshot(catalogue, "mc-conversation", conv)
     assert plan["failover"]["route_id"] == "api-anthropic-strong"
-    claude_turn = {**served_receipt(plan, {"provider": "claude-cli", "model": "claude-opus-5"}), "through_note_id": 41}
+    claude_turn = {**served_receipt(plan, {"provider": "claude-cli", "model": "claude-opus-5-5"}), "through_note_id": 41}
     api_turn = {**served_receipt(switched_route(plan, "rate_limit"), {"provider": "minimoi-gateway", "model": "minimoi-anthropic-strong"}), "through_note_id": 42}
     assert mc_continuity.carry_after(plan, {"turns": [claude_turn, api_turn]}) == 41
     assert mc_continuity.carry_after(switched_route(plan, "rate_limit"), {"turns": [claude_turn, api_turn]}) is None
