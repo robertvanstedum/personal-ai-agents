@@ -14,6 +14,11 @@
 #   --check    says what it would do and changes nothing
 #   --remove   puts the saved launch file back and restarts the connection (the code copy stays; it is unused)
 #
+# The standing session's own program file (core/agent_requests/grok_build_session.py) is carried over from the installed
+# copy when it differs from this commit's: the installed connection runs a version of that one file that is another
+# lane's work and is not on main, and this change must leave the standing session exactly as it is. The script says so
+# when it does.
+#
 # It runs only while the connection is idle, because the restart ends whatever the standing session is doing.
 # Committed files only: the copy is made from HEAD, and the script refuses when the files it copies differ from HEAD.
 set -euo pipefail
@@ -76,6 +81,12 @@ mkdir -p "$BACKUPS" "$SCRATCH"
 if [ ! -d "$CODE" ]; then
   mkdir "$CODE.tmp.$$"
   git -C "$REPO" archive "$COMMIT" core scripts utils | tar -x -C "$CODE.tmp.$$"
+  SESSION_FILE=core/agent_requests/grok_build_session.py
+  INSTALLED="$(/usr/bin/python3 -c 'import plistlib,sys,os; print(os.path.dirname(os.path.dirname(plistlib.load(open(sys.argv[1],"rb"))["ProgramArguments"][1])))' "$PLIST")"
+  if [ -f "$INSTALLED/$SESSION_FILE" ] && ! cmp -s "$INSTALLED/$SESSION_FILE" "$CODE.tmp.$$/$SESSION_FILE"; then
+    cp -p "$INSTALLED/$SESSION_FILE" "$CODE.tmp.$$/$SESSION_FILE"
+    echo "kept the installed $SESSION_FILE (it differs from this commit's): the standing session is unchanged"
+  fi
   mv "$CODE.tmp.$$" "$CODE"
 fi
 [ -e "$SAVED" ] || cp -p "$PLIST" "$SAVED"           # the first install's launch file is the one to go back to
