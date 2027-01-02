@@ -154,7 +154,66 @@ def test_german_backend_leaves_google_sign_in_status_ungated(german, monkeypatch
     backend does not gate them and the portal is their only gate. If this starts failing, update the spec."""
     monkeypatch.setattr(html_server, "get_secret", lambda *args, **kwargs: None)
     r = german.get("/api/google/status", headers={"X-Minimoi-User-Tier": "guest"})
-    assert r.status_code != 403
+    assert r.status_code == 200
+    assert set(r.get_json()) == {"configured", "authed"}
+
+
+def test_german_family_is_still_forwarded_to_google_sign_in(portal_client, forwarded):
+    """The other half of the same stated gap: the portal refuses these to guests only."""
+    _as(portal_client, FAMILY)
+    assert portal_client.get("/app/german/api/google/auth").status_code == 200
+    assert [p for _, p in forwarded] == ["api/google/auth"]
+
+
+@pytest.mark.parametrize("method,path", [("post", "api/send-to-telegram"), ("post", "api/tutor-brief/generate"),
+                                         ("get", "api/tutor-brief/suggestion"), ("get", "api/whereby-join")])
+def test_german_owner_is_forwarded_for_every_owner_route(portal_client, forwarded, method, path):
+    _as(portal_client, OWNER)
+    assert getattr(portal_client, method)("/app/german/" + path).status_code == 200
+    assert [p for _, p in forwarded] == [path]
+
+
+@pytest.mark.parametrize("path", ["lesen", "api/personas", "api/send-to-telegram"])
+def test_link_user_reaches_nothing_in_german(portal_client, forwarded, path):
+    _as(portal_client, LINK_USER)
+    assert portal_client.get("/app/german/" + path).status_code == 403
+    assert forwarded == []
+
+
+PT_TELEGRAM = ["/api/pt/send-telegram", "/api/pt/send-prompt-telegram"]
+
+
+@pytest.fixture
+def portuguese(monkeypatch):
+    from domains.portuguese import html_server as pt
+
+    def unreachable(*args, **kwargs):
+        raise AssertionError("a refused request reached Telegram or the secret store")
+
+    import requests
+    monkeypatch.setattr(requests, "post", unreachable)
+    monkeypatch.setattr(pt, "get_secret", unreachable)
+    return pt.app.test_client()
+
+
+@pytest.mark.parametrize("path", PT_TELEGRAM)
+@pytest.mark.parametrize("tier", ["guest", "family", "admin", None])
+def test_portuguese_backend_sends_to_telegram_for_the_owner_only(portuguese, tier, path):
+    headers = {"X-Minimoi-User-Tier": tier} if tier else {}
+    r = portuguese.post(path, json={"prompt": "x", "feedback": {}}, headers=headers)
+    assert r.status_code == 403
+
+
+@pytest.mark.parametrize("path", PT_TELEGRAM)
+def test_portuguese_backend_lets_the_owner_send(monkeypatch, path):
+    from domains.portuguese import html_server as pt
+    import requests
+    sent = []
+    monkeypatch.setattr(pt, "get_secret", lambda *a, **k: "test-token")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: sent.append(1) or type("R", (), {"ok": True, "text": ""})())
+    r = pt.app.test_client().post(path, json={"prompt": "x", "feedback": {"overall_summary": "s"}},
+                                  headers={"X-Minimoi-User-Tier": "owner"})
+    assert r.status_code == 200 and sent == [1]
 
 
 @pytest.mark.parametrize("method,url", GERMAN_OWNER_ROUTES)
