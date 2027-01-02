@@ -237,7 +237,7 @@ def _safe_dir(path: str) -> None:
 
 class ConnectionManager:
     def __init__(self, root: str, agent: str, provider: Provider, *, session_id: str, clock=time.time, helper: str = DEFAULT_HELPER, python: str = sys.executable,
-                 adopt_identity: bool = False, limits=None, census_dir: str | None = None, alert=None, relay_manifest=None, held_ids=(), threads=None):
+                 adopt_identity: bool = False, limits=None, census_dir: str | None = None, alert=None, relay_manifest=None, held_ids=(), threads=None, reviews=None):
         if agent not in L.CONNECTED:
             raise L.Refused("invalid", "A connection is for claude-code, codex or grok-build.")
         if not isinstance(session_id, str) or not _SESSION_ID.fullmatch(session_id):
@@ -296,6 +296,9 @@ class ConnectionManager:
             self.threads = threads                                  # thread_sessions.ThreadSessions, or None: every request goes to the one session (as before)
             if threads is not None:
                 threads.attach(self)
+            self.reviews = reviews                                  # grok_review.GrokReviews, or None: a review request is turned away, never handed to the standing session
+            if reviews is not None:
+                reviews.attach(self)
         except Exception:
             self.close()
             raise
@@ -330,6 +333,8 @@ class ConnectionManager:
     def close(self) -> None:
         if getattr(self, "threads", None) is not None:          # its process never outlives the lease
             self.threads.close()
+        if getattr(self, "reviews", None) is not None:
+            self.reviews.close()
         if self._lock_fd is not None:
             try:
                 fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
@@ -1031,6 +1036,8 @@ class ConnectionManager:
 
     def _step(self) -> dict:
         serving = self.threads.tend() if self.threads is not None else None     # a thread session at work: the agent is busy, whichever session it is
+        if serving is None and self.reviews is not None:
+            serving = self.reviews.tend()                      # a review run at work counts the same; one that has ended gets its result written here
         try:
             probe = serving or self.provider.probe()
             state = probe.state if probe.state in PROBE_STATES else "unknown"
@@ -1122,7 +1129,17 @@ class ConnectionManager:
             if verdict != "send":
                 summary["held"][rid] = why
                 continue
-            if L.kind_of(doc["request"]) == "work":
+            review = L.is_review(doc["request"])                # by the hashed field too: a copy that lost its kind is still not a plain ask
+            if review:
+                # A review is served by a fresh read-only run on the named commit (specs/grok-review-route.md), never by the standing session: that session has
+                # no copy of the code and is not held to reading, so its answer could not be stamped with the commit.
+                why = "reviews_not_enabled" if self.reviews is None else self.reviews.waiting_reason()
+                if why:
+                    summary["held"][rid] = why
+                    if self.reviews is None:
+                        self.turn_away(rid, why)
+                    continue
+            elif L.kind_of(doc["request"]) == "work":
                 why = self.threads.work_refusal(doc["request"]) if self.threads is not None else "work_sessions_not_enabled"
                 if why:
                     summary["held"][rid] = why
@@ -1134,7 +1151,7 @@ class ConnectionManager:
                 summary["held"][rid] = "work_mark_missing"
                 self.turn_away(rid, "work_mark_missing")
                 continue
-            own = self.threads is not None and self.threads.takes(doc["request"])
+            own = not review and self.threads is not None and self.threads.takes(doc["request"])
             if own:
                 why = self.threads.refusal(doc["request"])
                 if why:                                         # nothing was started: it waits, named, and goes on when the reason is gone
@@ -1145,12 +1162,12 @@ class ConnectionManager:
                     break                                       # its old session was closed on this pass; the request goes on the next
             attempt_id = f"a-{uuid.uuid4().hex[:12]}"
             correlation = rid                                   # stable across attempts: a provider that can deduplicate uses it
-            notice = None if own else self.notice_for(doc["request"], self.session_id)
+            notice = None if own or review else self.notice_for(doc["request"], self.session_id)
             thread = L.thread_of(doc["request"])
-            served = {**({"thread": thread} if thread else {}), **({"own_session": True} if own else {})}
+            served = {**({"thread": thread} if thread else {}), **({"own_session": True} if own or review else {})}
             self._append_attempt({"request_id": rid, "attempt_id": attempt_id, "at": self.clock(), "status": "dispatching", **served})   # if this cannot be written, nothing is delivered
             try:
-                got = self.threads.serve(doc["request"]) if own else self.provider.deliver(notice, correlation)
+                got = self.reviews.start(doc["request"]) if review else self.threads.serve(doc["request"]) if own else self.provider.deliver(notice, correlation)
                 status = got.status if got.status in ("accepted", "refused", "failed", "unknown") else "unknown"
                 native, reason = got.native_ref, got.reason
             except Exception as exc:                            # the provider blew up: we cannot tell whether it was taken
@@ -1160,10 +1177,10 @@ class ConnectionManager:
             except OSError:
                 pass                                            # the intent is on disk: the next pass reads it as an unknown outcome and never resends it
             try:
-                L.record_delivery(self.root, rid, adapter=self.provider.name, state=status, attempt_id=attempt_id, native_ref=native, reason=reason)
+                L.record_delivery(self.root, rid, adapter="grok-review" if review else self.provider.name, state=status, attempt_id=attempt_id, native_ref=native, reason=reason)
             except L.Refused:
                 pass
-            summary["delivered"] = {"request_id": rid, "status": status, **({"own_session": True} if own else {})}
+            summary["delivered"] = {"request_id": rid, "status": status, **({"own_session": True} if own or review else {})}
             break                                               # one notice per pass: the session is busy from here on
         return summary
 
@@ -1171,7 +1188,8 @@ class ConnectionManager:
         """Close a request this connection never starts, with the reason as its result, so that it is on the request and comes back to the thread. No process was
         started; the text says that it is the manager's, not the agent's."""
         words = {"work_mark_missing": "it reads as work but carries no work mark, so the sync on this Mac is older than the portal and must be updated",
-                 "work_sessions_not_enabled": "work sessions are switched off on this connection", "work_needs_a_thread": "work needs a work thread",
+                 "work_sessions_not_enabled": "work sessions are switched off on this connection",
+                 "reviews_not_enabled": "this connection makes no review runs, and a review is never handed to a standing session", "work_needs_a_thread": "work needs a work thread",
                  "work_not_from_the_allowed_installation": "this connection does work for another installation only"}[why]
         self.act_as({"session_id": "connection-manager", "request_id": rid})
         try:

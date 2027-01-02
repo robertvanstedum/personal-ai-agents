@@ -15,10 +15,17 @@ with the time each was last heard from. A program registers by calling in; nothi
 | Codex connection (`ai.minimoi.connection.codex.dev`) | Asks to Codex wait | Installed by the agent installer | `launchctl bootout` with its label |
 | Claude Code connection (`ai.minimoi.connection.claude-code`) | Asks to Claude Code wait | Installed by the agent installer | `launchctl bootout` with its label |
 | Grok connection (`ai.minimoi.grok-responder.dev`) | Asks to Grok wait | `bash scripts/mc_host/install_grok_responder_dev.sh` | the same script with `--remove` |
+| Grok's reviews (part of `ai.minimoi.connection.grok-build`; `specs/grok-review-route.md`) | A `review` request waits, or comes back "reviews_not_enabled" | `bash scripts/mc_host/install_grok_review_staging.sh` (`--check` first; only while the connection is idle) | the same script with `--remove`: the launch file from before is put back |
 | Merge runner (`ai.minimoi.merge-runner.dev`) | Approve is disabled | `bash scripts/mc_host/install_merge_runner_dev.sh` | the same script with `--remove` |
 
 Logs: `~/.minimoi/supervision-dev/sync.log`, `~/minimoi-runtime/grok-dev/grok.log`,
 `~/minimoi-runtime/merge-runner-dev/runner.log`.
+
+Grok's reviews: the connection's state is `~/minimoi-staging/data/guild/agent_requests/connection/grok-build/status.json`
+and its log `manager.log` beside it. `review-runs.jsonl` there is the hourly count; exports are made in
+`~/minimoi-staging/review-scratch/` and removed after each run, so that folder is empty between reviews. After the
+desktop app updates the Grok program the pin no longer matches and each review comes back "the Grok program is not the
+pinned one": give the launch file the new `--grok-build-bin-sha256` and restart.
 
 Nothing sends an alert when the Mac sleeps or the sync stops. The thread page is where it shows.
 

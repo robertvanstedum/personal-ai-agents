@@ -64,7 +64,12 @@ _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _THREAD = re.compile(r"T-[0-9a-f]{8}")                               # a work thread's own reference, made in the database (specs/mm13-path2.md section 2)
 _THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
-KINDS = ("ask", "brief", "work")         # what a request asks for (specs/mm13-path2.md sections 6 and 8); one that does not say is an ask
+KINDS = ("ask", "brief", "work", "review")     # what a request asks for (specs/mm13-path2.md sections 6 and 8; review: specs/grok-review-route.md); one that does not say is an ask
+# A review request names one commit of one repository, and only a connection that makes a fresh read-only run for it may be asked (specs/grok-review-route.md
+# section 3). "code" is the public code repository. No other repository is served: whether private planning documents may be reviewed is the owner's open decision.
+REVIEWERS = ("grok-build",)
+REVIEW_REPOSITORIES = ("code",)
+_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 WORK_SWITCH = "MINIMOI_THREAD_WORK"      # "1" switches on work requests (section 8.3). Read on the server, which makes them, and on the Mac, which runs them: both must say so
 WORK_WORDS = "Work only in the worktree and branch this session was started in."      # how the portal's text for a work request sets its bounds
 HANDOFF_HEAD = "Closing handoff"         # how the first line of a progress report starts when it is a session's closing handoff (section 7); the portal puts it on the thread
@@ -123,8 +128,42 @@ def thread_of(request) -> str | None:
     return field if valid_thread(field) and named in (None, field) else None
 
 
+def clean_review(review) -> dict:
+    """What a review request is about, or Refused: ``{"repository", "commit", "base"}`` and an optional ``pull_request`` number. Both commits are full 40-character
+    ids, never a branch name: a name can move after the request is written, and the result must be about exactly what was asked. It checks the shape only; whether the
+    commits exist and are public is the serving connection's check (core/agent_requests/grok_review.py)."""
+    if not isinstance(review, dict) or set(review) - {"pull_request"} != {"repository", "commit", "base"}:
+        raise Refused("invalid", "A review names a repository, a commit and a base commit.")
+    if review["repository"] not in REVIEW_REPOSITORIES:
+        raise Refused("invalid", "Only the public code repository can be reviewed. Nothing was sent.")
+    if not all(isinstance(review[k], str) and _COMMIT.fullmatch(review[k]) for k in ("commit", "base")) or review["commit"] == review["base"]:
+        raise Refused("invalid", "A review names its commit and its base by their full 40-character ids, and they differ.")
+    pr = review.get("pull_request")
+    if pr is not None and (type(pr) is not int or not 0 < pr < 10 ** 7):
+        raise Refused("invalid", "A pull request is named by its number.")
+    return {"repository": review["repository"], "commit": review["commit"], "base": review["base"], **({"pull_request": pr} if pr is not None else {})}
+
+
+def is_review(request) -> bool:
+    """True when the request is a review by its kind OR carries a ``review`` field. The kind lies beside the content hash and the field inside it, so a copy
+    that lost its kind is still a review: a connection must serve or refuse it as one, and never hand it to a standing session as a plain ask."""
+    return isinstance(request, dict) and (kind_of(request) == "review" or "review" in request)
+
+
+def review_of(request) -> dict | None:
+    """The commit a review request is about (``clean_review``'s fields), or None when the request is not a valid review. It reads the hashed ``review`` field
+    and does not need the kind (see ``is_review``). A caller must not run a review from anything else in the request: the words are the asker's question, not
+    the subject."""
+    if not is_review(request):
+        return None
+    try:
+        return clean_review(request.get("review"))
+    except Refused:
+        return None
+
+
 def kind_of(request) -> str | None:
-    """``ask``, ``brief`` or ``work``; ``ask`` when the request does not say, None when what it says is not one of them (it is then started by nobody)."""
+    """``ask``, ``brief``, ``work`` or ``review``; ``ask`` when the request does not say, None when what it says is not one of them (it is then started by nobody)."""
     kind = request.get("kind", "ask") if isinstance(request, dict) else None
     return kind if isinstance(kind, str) and kind in KINDS else None
 
@@ -378,14 +417,16 @@ def review_time(text: str, now: float | None = None) -> str | None:
 def create_request(root: str, *, request_id: str, frm: str, to: str, action: str, conversation_id: str | None = None,
                    topic_id: str | None = None, pointer: dict | None = None, origin: str = "agent",
                    envelope: dict | None = None, attachment: dict | None = None, thread: str | None = None, kind: str | None = None,
-                   review_by: str | None = None) -> tuple[dict, bool]:
+                   review_by: str | None = None, review: dict | None = None) -> tuple[dict, bool]:
     """(request, created). The same id with the same content is ``created=False`` and changes nothing; the same id with different content is refused.
     ``attachment`` (``{"name", "text"}``, #756) is kept in its own file, written before the request, and bound to it by its SHA-256.
     ``thread`` is the reference of the work thread the request comes from; it must agree with a thread attachment's name. It is kept beside the content hash, not
     inside it: a Mac sync older than the field rebuilds the hashed content without it, and would otherwise refuse every thread request.
     ``kind`` (KINDS) is kept beside the hash for the same reason: a side that does not know it reads an ask, which has the fewest rights. ``work`` belongs to a
     work thread and is Master Craftsman's to send; recording it here starts nothing and grants nothing (the connection decides).
-    ``review_by`` (``review_time``) is when the sender wants proof by. Beside the hash too. It stops and reminds nobody by itself."""
+    ``review_by`` (``review_time``) is when the sender wants proof by. Beside the hash too. It stops and reminds nobody by itself.
+    ``review`` (``clean_review``) goes with kind ``review`` and with no other. Unlike the three above it is INSIDE the content hash: the commit is what the result
+    is stamped with, so it must not be changeable after the request is written. No sync rebuilds these requests: they are written on the Mac that serves them."""
     if not valid_request_id(request_id):
         raise Refused("invalid", "Bad request id.")
     from .release import refusal
@@ -415,6 +456,12 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
             "conversation_id": conversation_id, "topic_id": topic_id, "pointer": ptr, "origin": origin,
             **({"envelope": clean_envelope(envelope)} if envelope is not None else {}),
             **({"attachment": meta} if meta is not None else {})}
+    if (kind == "review") != (review is not None):
+        raise Refused("invalid", "A review request names its commit, and only a review request does.")
+    if review is not None:
+        if to not in REVIEWERS:
+            raise Refused("invalid", "A review can be asked of " + " or ".join(REVIEWERS) + " only. Nothing was sent.")
+        body["review"] = clean_review(review)
     digest = _digest(body)
     request = {**body, "created_at": _now(), "content_sha256": digest}
     if thread is not None:
@@ -423,7 +470,7 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
             raise Refused("invalid", "Bad work thread reference.")
     if kind is not None:
         if kind not in KINDS:
-            raise Refused("invalid", "A request is an ask, a brief or work.")
+            raise Refused("invalid", "A request is an ask, a brief, work or a review.")
         if kind == "work" and (thread is None or frm != "mc"):
             raise Refused("invalid", "Work is asked for by Master Craftsman, on a work thread.")
         if kind == "work" and not work_on():
