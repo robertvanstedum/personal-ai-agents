@@ -21,7 +21,7 @@ import logging
 import os
 import sqlite3
 
-from flask import request
+from flask import has_request_context, request
 
 from core import portal_assertion as PA
 
@@ -148,7 +148,9 @@ def verified_subject(environ=None, *, max_body=MAX_BODY):
     """The subject ("owner:<id>" or "service:<name>") of the portal's signed assertion for THIS request, or None.
     Checked once per request (the nonce is spent on the first check; later checks in the same request reuse the
     answer, cached on the request itself, never on an app context that could outlive it). Every failure refuses; none
-    is a 500."""
+    is a 500. A held owner line sent with no page request has no assertion, and is not a worker turn."""
+    if not has_request_context():
+        return None
     cache = request.environ
     if _CACHE in cache:
         return cache[_CACHE]
