@@ -630,6 +630,32 @@ def dashboard():
 
 # ── Curator proxy (owner + family only; guests get deep dive HTML only) ───────
 
+# What a guest may open in Curator: the briefing, the library page, saved scans and static assets. Everything else
+# in the Curator backend is the owner's working data (library, notes, preferences, research), and that backend checks
+# no identity of its own, so the portal is the only gate. One list, used by every route that forwards to Curator.
+_CURATOR_GUEST_PATHS = ("briefing", "curator_briefing.html", "curator_library", "interests/", "static/")
+
+
+def _curator_guest_path_allowed(path: str) -> bool:
+    """Whether a guest may be forwarded to this Curator backend path (no leading slash)."""
+    return path.startswith(_CURATOR_GUEST_PATHS)
+
+
+def _curator_passthrough(sub_path: str):
+    """Forward a top-level Curator URL to the backend under the same rule as /app/curator/<path>.
+
+    Guarantees: the caller has Curator workspace access, and a guest gets only the guest paths.
+    Refuses with 403 otherwise. These URLs exist because Curator pages build some links in script
+    that the proxy cannot rewrite; they are a second door to the same backend, never a wider one.
+    """
+    user = _current_user()
+    if not can_access_workspace(user, "curator"):
+        return render_template("access_denied.html", user=user), 403
+    if user["tier"] == "guest" and not _curator_guest_path_allowed(sub_path):
+        return jsonify({"ok": False, "error": "not available to guests"}), 403
+    return _proxy.proxy_to(_cfg.CURATOR_BACKEND, sub_path, "/app/curator", user=user)
+
+
 @app.route("/app/curator")
 @app.route("/app/curator/")
 @_require_login
@@ -656,8 +682,7 @@ def curator_proxy(path):
     if not can_access_workspace(user, "curator"):
         return render_template("access_denied.html", user=user), 403
     if user["tier"] == "guest":
-        # Allow briefing page, library, static assets and saved scans
-        if path.startswith(("briefing", "curator_library", "interests/", "static/")):
+        if _curator_guest_path_allowed(path):
             return _proxy.proxy_to(_cfg.CURATOR_BACKEND, path, "/app/curator", user=user)
         return redirect(url_for("curator_root"))
     return _proxy.proxy_to(_cfg.CURATOR_BACKEND, path, "/app/curator", user=user)
@@ -671,8 +696,7 @@ def curator_proxy(path):
 @app.route("/interests/<path:path>")
 @_require_login
 def interests_passthrough(path):
-    user = _current_user()
-    return _proxy.proxy_to(_cfg.CURATOR_BACKEND, "interests/" + path, "/app/curator", user=user)
+    return _curator_passthrough("interests/" + path)
 
 # /research/* and /api/research/* — linked from JS-generated HTML in the
 # briefing (Topics strip hrefs, Leanings links) which the proxy can't rewrite.
@@ -681,9 +705,7 @@ def interests_passthrough(path):
 @app.route("/research/<path:path>", methods=["GET", "POST", "DELETE", "PATCH"])
 @_require_login
 def research_passthrough(path=""):
-    user = _current_user()
-    sub = ("research/" + path) if path else "research"
-    return _proxy.proxy_to(_cfg.CURATOR_BACKEND, sub, "/app/curator", user=user)
+    return _curator_passthrough(("research/" + path) if path else "research")
 
 # /feedback and /api/* — JS builds these as variable URLs so the proxy
 # regex can't rewrite them; forward them straight to the Curator backend.
@@ -691,14 +713,12 @@ def research_passthrough(path=""):
 @app.route("/feedback", methods=["GET", "POST"])
 @_require_login
 def feedback_passthrough():
-    user = _current_user()
-    return _proxy.proxy_to(_cfg.CURATOR_BACKEND, "feedback", "/app/curator", user=user)
+    return _curator_passthrough("feedback")
 
 @app.route("/api/<path:path>", methods=["GET", "POST", "DELETE", "PATCH"])
 @_require_login
 def api_passthrough(path):
-    user = _current_user()
-    return _proxy.proxy_to(_cfg.CURATOR_BACKEND, "api/" + path, "/app/curator", user=user)
+    return _curator_passthrough("api/" + path)
 
 # curator_priorities.html, curator_library.html, curator_intelligence.html,
 # curator_index.html — linked directly from within Curator pages
@@ -723,8 +743,7 @@ _push.install(app, os.environ, base_url=_cfg.BASE_URL, require_owner=_require_ow
 @_require_login
 def curator_static_passthrough(filename):
     if filename in _CURATOR_TOP_LEVEL:
-        user = _current_user()
-        return _proxy.proxy_to(_cfg.CURATOR_BACKEND, filename, "/app/curator", user=user)
+        return _curator_passthrough(filename)
     from flask import abort
     abort(404)
 
@@ -989,6 +1008,12 @@ def german_proxy(path):
         return redirect(url_for("admin_guests"))
     if user["tier"] == "guest":
         _GUEST_ALLOWED = ("lesen", "schreiben", "woerter", "archiv", "gesprache", "static/", "api/")
+        # "api/" is open to guests because the practice pages call it. These three sit under it but reach the
+        # installation's own Google Drive, video room and tutor notes, so a guest never gets them. The German
+        # backend refuses them too (owner tier only); this is the first of two gates.
+        _GUEST_REFUSED = ("api/google/", "api/whereby-join", "api/tutor-brief/")
+        if path.startswith(_GUEST_REFUSED):
+            return jsonify({"ok": False, "error": "not available to guests"}), 403
         if path.startswith("admin"):
             return render_template("guest_restricted.html", section="Admin")
         if not any(path.startswith(p) for p in _GUEST_ALLOWED):
