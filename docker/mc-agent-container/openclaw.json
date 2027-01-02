@@ -208,15 +208,20 @@
     "ownership": "explicit",
     "defaults": {
       "model": {
-        "primary": "anthropic/claude-opus-5"
+        "primary": "anthropic/claude-opus-5-5"
       },
       "models": {
-        "anthropic/claude-opus-5": {
+        "anthropic/claude-opus-5-5": {
           "agentRuntime": {
             "id": "claude-cli"
           }
         },
-        "anthropic/claude-sonnet-4-6": {
+        "anthropic/claude-sonnet-5-5": {
+          "agentRuntime": {
+            "id": "claude-cli"
+          }
+        },
+        "anthropic/claude-haiku-5-5": {
           "agentRuntime": {
             "id": "claude-cli"
           }
@@ -224,8 +229,9 @@
       },
       "modelPolicy": {
         "allow": [
-          "anthropic/claude-opus-5",
-          "anthropic/claude-sonnet-4-6"
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-5",
+          "anthropic/claude-haiku-5-5"
         ]
       },
       "skipBootstrap": true,
@@ -250,7 +256,7 @@
         "workspace": "/home/node/.openclaw/workspace-mc",
         "agentDir": "/home/node/.openclaw/agents/mc-agent",
         "model": {
-          "primary": "anthropic/claude-opus-5",
+          "primary": "anthropic/claude-opus-5-5",
           "fallbacks": []
         },
         "memory": {
@@ -297,7 +303,7 @@
         "workspace": "/home/node/.openclaw/workspace-mc",
         "agentDir": "/home/node/.openclaw/agents/mc-chat",
         "model": {
-          "primary": "anthropic/claude-opus-5",
+          "primary": "anthropic/claude-opus-5-5",
           "fallbacks": []
         },
         "memory": {

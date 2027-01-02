@@ -206,11 +206,11 @@ def test_a_gateway_fallback_reaches_the_turn_receipt_and_the_last_answer_line(ho
     from core.model_routes.last_answer import line
     history, cid, path = host
     route = model_route.for_turn(history, cid)
-    receipt = {"served_provider": "anthropic", "served_model": "anthropic/claude-sonnet-4-6", "fallback_position": 2}
+    receipt = {"served_provider": "anthropic", "served_model": "anthropic/claude-sonnet-5-5", "fallback_position": 2}
     served = model_route.with_gateway_fallback({"provider": "openai", "model": "gpt-6-astra"}, receipt)
     model_route.record(history, cid, route, served)
     assert model_route.last_turn(history, cid)["served"]["fallback_position"] == 2
-    assert line(json.loads(path.read_text()), model_route.last_turn(history, cid)) == "Last answer: Claude Sonnet 4.6 (fallback)"
+    assert line(json.loads(path.read_text()), model_route.last_turn(history, cid)) == "Last answer: Claude Sonnet 5.5 (fallback)"
     assert model_route.with_gateway_fallback({"provider": "x"}, {"fallback_position": 0}) == {"provider": "x"}
 
 

@@ -42,7 +42,8 @@ COS_KEY = "sk-cos-existing-key-0000000000"
 MASTER = "sk-master-key-of-the-gateway-000"
 TOOLS = "t" * 40
 RELAY_START = {"plan-openai-strong": "openai/gpt-6-astra", "plan-openai-mid": "openai/gpt-6-sol", "plan-openai-low": "openai/gpt-6-luna",
-               "plan-anthropic-strong": "anthropic/claude-opus-5", "plan-anthropic-mid": "anthropic/claude-sonnet-4-6"}
+               "plan-anthropic-strong": "anthropic/claude-opus-5-5", "plan-anthropic-mid": "anthropic/claude-sonnet-5-5",
+               "plan-anthropic-low": "anthropic/claude-haiku-5-5"}
 
 
 def dev_catalogue():
