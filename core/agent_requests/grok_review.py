@@ -71,6 +71,7 @@ class ReviewLimits:
     file_max_bytes: int = 256 * 1024  # a larger file is left out of the export
     export_max_bytes: int = 150 * 1024 ** 2
     export_max_files: int = 20000
+    export_seconds: int = 1200        # the export is stopped after this long (the connection runs at background priority, where it is slow)
     diff_max_bytes: int = 1536 * 1024  # a larger diff is refused whole: a cut diff would not be the named change
     words_max_bytes: int = 14000      # Grok's words in the ledger result; the whole report is kept beside the connection when it is longer
     free_bytes: int = 1024 ** 3       # the scratch disk must have this much free before an export is made
@@ -99,7 +100,7 @@ def _git(repo: str, args: list[str], *, limit: int = 64 * 1024 ** 2, timeout: fl
     the git command and how it failed, never its output: without that a failure on the serving Mac cannot be told from a wrong commit."""
     step = args[0]
     env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": os.path.expanduser("~"), "GIT_DIR": repo, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0",
-           "GIT_ATTR_NOSYSTEM": "1", "LC_ALL": "C"}
+           "GIT_ATTR_NOSYSTEM": "1", "GIT_NO_REPLACE_OBJECTS": "1", "LC_ALL": "C"}      # no replace refs: the named id must be the object that is read
     try:
         done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.attributesFile=/dev/null", *args],
                               capture_output=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
@@ -158,10 +159,11 @@ def make_diff(repo: str, base: str, commit: str, limits: ReviewLimits) -> tuple[
     return diff, merge_base
 
 
-def export_commit(repo: str, commit: str, into: str, limits: ReviewLimits) -> dict:
+def export_commit(repo: str, commit: str, into: str, limits: ReviewLimits, started=None) -> dict:
     """Write the commit's regular text files under ``into`` and answer the counts. Files are taken blob by blob from the commit's tree, not with ``git archive``:
     archive obeys the commit's own export rules, which a change could use to hide a file. A symbolic link or a submodule is never written (a link could point
-    outside the folder), nor is a file over the size limit or one with a NUL byte in its first 8 KB. Refusal when the export would pass the total limits."""
+    outside the folder), nor is a file over the size limit or one with a NUL byte in its first 8 KB. Refusal when the export would pass the total limits or
+    its time limit: a git process that hangs is killed, so a review can never hold the connection for ever. ``started`` is given that process once."""
     kept, skipped, total = [], {"links": 0, "large": 0, "binary": 0, "other": 0}, 0
     for row in _git(repo, ["ls-tree", "-r", "-z", "-l", commit]).split(b"\0"):
         if not row:
@@ -183,7 +185,12 @@ def export_commit(repo: str, commit: str, into: str, limits: ReviewLimits) -> di
     if not kept:
         raise Refusal("the commit has no files to review")
     proc = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "GIT_DIR": repo, "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"})
+                            env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "GIT_DIR": repo, "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1", "LC_ALL": "C"})
+    if started is not None:
+        started(proc)
+    timer = threading.Timer(limits.export_seconds, proc.kill)      # a killed git ends the reads below, which then refuse
+    timer.daemon = True
+    timer.start()
     written = 0
     try:
         feeder = threading.Thread(target=lambda: (proc.stdin.write(b"".join(b.encode() + b"\n" for b, _ in kept)), proc.stdin.close()), daemon=True)
@@ -208,6 +215,7 @@ def export_commit(repo: str, commit: str, into: str, limits: ReviewLimits) -> di
     except (OSError, ValueError) as exc:
         raise Refusal(f"the export could not be written ({type(exc).__name__} after {written} files)") from None
     finally:
+        timer.cancel()
         proc.kill()
         proc.wait()
     return {"files": written, "bytes": total, "skipped": skipped}
@@ -333,7 +341,7 @@ class GrokReviews:
         for proc in self._running:
             if proc.poll() is None:
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
+                    os.killpg(proc.pid, signal.SIGKILL) if os.getpgid(proc.pid) == proc.pid else proc.kill()     # Grok is its own group; the export's git is not
                 except OSError:
                     pass
 
@@ -381,7 +389,7 @@ class GrokReviews:
         """A review picked up by an earlier process that never finished: say so. It is never run again."""
         for rid in L._all_ids(self.m.root):
             doc = L.load(self.m.root, rid)
-            if doc and doc["request"]["to"] == self.m.agent and doc["closed"] is None and doc["stage"] != "queued" and L.kind_of(doc["request"]) == "review":
+            if doc and doc["request"]["to"] == self.m.agent and doc["closed"] is None and doc["stage"] != "queued" and L.is_review(doc["request"]):
                 about = L.review_of(doc["request"]) or {}
                 self._settle(rid, NOT_REVIEWED.format(why="the connection restarted during the run", commit=about.get("commit", "the commit")))
 
@@ -465,7 +473,7 @@ class GrokReviews:
         folder = tempfile.mkdtemp(prefix=request["request_id"] + "-", dir=self.scratch)
         try:
             # The code sits one level down so that no settings, rules or hook file in the reviewed commit is at the folder Grok starts in, where it would be loaded.
-            counts = export_commit(self.repo, commit, os.path.join(folder, "code"), lim)
+            counts = export_commit(self.repo, commit, os.path.join(folder, "code"), lim, self._running.append)
             skipped = counts["skipped"]
             files = {"REVIEW_DIFF.patch": diff,
                      "QUESTION.txt": request["action"].encode("utf-8"),
@@ -498,7 +506,7 @@ class GrokReviews:
         turns = doc.get("num_turns")
         head = "\n".join([
             HEAD_MARK,
-            "repository: the public code repository" + (f" · pull request {about['pull_request']}" if about.get("pull_request") else ""),
+            "repository: the public code repository" + (f" · pull request {about['pull_request']} (the asker's label; not checked against the commit)" if about.get("pull_request") else ""),
             f"commit: {commit}",
             f"base: {base} · merge base: {merge_base}",
             f"diff: sha256 {hashlib.sha256(diff).hexdigest()} · {len(diff)} bytes (git diff --text --no-renames <merge base> <commit>)",

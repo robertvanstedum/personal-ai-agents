@@ -119,11 +119,20 @@ These lines are for `docs/HARDENING.md`. That file is protected, so they wait he
 | A request is run twice | Pickup before the run; an interrupted run is closed, not repeated | `test_a_request_is_run_once_and_a_run_cut_off_by_a_restart…` | |
 | Runs pile up or never end | Hourly limit in a file; time limit kills the process group; rest after failure | `test_the_hourly_limit…`, `test_a_run_over_its_time…`, `test_a_failed_run_is_recorded…` | |
 | Another program stands in for Grok | The pinned program's hash is checked before every run | `test_probe_a_changed_program_or_a_signed_out_mac_starts_no_run` | |
-| The standing session gets a review | Turned away or served by the run, never delivered | `test_one_fresh_run…`, `test_a_connection_that_makes_no_review_runs…` | |
+| The standing session gets a review | Turned away or served by the run, never delivered. A request is a review by its hashed field as well as its kind | `test_one_fresh_run…`, `test_a_connection_that_makes_no_review_runs…`, `test_probe_a_review_that_lost_its_kind…` | A connection older than this change hands it over as a plain ask |
+| Another object is put under the named commit | Git's replace refs are off for every read | `test_probe_a_replace_ref_cannot_put_another_object…` | The checkout is trusted otherwise: a session that can write its git data could change remote refs |
+| The export hangs and holds the connection | The export's git process is killed at its time limit | `test_probe_an_export_that_hangs_is_stopped…` | |
+
+Known gaps, written down as open:
+
+- Under `strict`, Grok can still list names in its own folder and in `~/Library`; their contents are denied to its read tools.
+- A connection killed without warning leaves a running Grok process behind. Its request is closed as not reviewed and is not run again, but that run still uses the plan until it ends.
+- The rest after a failed run is kept in memory, so a restart ends it early. The hourly limit is in a file and holds.
+- The pull request number in the head is the asker's label. It is not checked against the commit; the head says so.
 
 ## 7. Proved, and not yet proved (1 January 2027)
 
-Run on the staging Mac with the real, pinned Grok program and this branch's code. Three plan runs and one lock test.
+Run on the staging Mac with the real, pinned Grok program and this branch's code. Four plan runs on a throw-away ledger and two requests on the installed route.
 
 **Proved**
 
@@ -155,21 +164,38 @@ Run on the staging Mac with the real, pinned Grok program and this branch's code
   Grok listed its tools as `read_file`, `list_dir`, `grep` and two MCP gateway tools (`search_tool`, `use_tool`). The
   program adds those two whatever `--tools` says; every call through them is denied by the MCP rule, as the table shows.
 
+**The installed route (the owner's word in the building session, 1 January 2027).**
+`install_grok_review_staging.sh` was run on the Mac's `ai.minimoi.connection.grok-build`; the connection came back
+healthy each time.
+
+- **First request:** picked up in one second, never handed to the standing session, and closed after 160 seconds as
+  not reviewed: "the repository could not be read". Cause: the job runs at background priority, and the check that a
+  commit is public walked history from all 708 remote branches. That takes 0.1 seconds in a shell and over two minutes
+  there. Fixed: a pushed branch tip and the main line are asked first, and a repository failure now names its step.
+- **Second request:** a review of this pull request's own head (`c5d2146b2…`) came back with its head and eight
+  findings, 14 minutes after it was filed. About eight of those minutes were the export of 6,127 files, which takes
+  five seconds in a shell. The folder was unchanged and removed.
+- **What that review found, and what was done.** Fixed, each with an attack test: a hung export could hold the
+  connection for ever; a request that lost its kind could be handed to the standing session; a replace ref in the
+  checkout could put another object under the named commit. Written down as open (section 6): listing names outside
+  the folder, a run orphaned by a hard kill, the rest not surviving a restart, the unchecked pull request label.
+  One finding was wrong: a question with braces does not break the prompt (`test_a_question_with_braces…`).
+
 **Not yet proved**
 
-- **The installed route.** These runs went through this branch's connection manager and review code on a throw-away
-  ledger, not through the Mac's `ai.minimoi.connection.grok-build` job. `install_grok_review_staging.sh --check` passes;
-  the install itself was not run, because the session that built this was not permitted to change a launch job
-  without the owner's direct word. Until it is run, a `review` request on the staging ledger is not served.
-- **The installer's restart and its `--remove`.** Not run for the same reason.
-- **The hourly limit and the time limit against the real program.** Proved with stand-ins only (section 6).
+- **Speed on the installed route.** A review takes minutes before Grok starts, because the job runs at background
+  priority and the Mac was heavily loaded. The job's priority is not this change's to alter.
+- **The installer's `--remove`.** Not run.
+- **The hourly limit and the time limits against the real program.** Proved with stand-ins only (section 6).
 
 **Found on the way.** The installed connection runs a version of `core/agent_requests/grok_build_session.py` that is
 not on main (one Grok process for each request, started with every tool approved). The installer carries that file
 over unchanged, so the standing session behaves as it does today.
 
-**Changed on the Mac: nothing.** Test folders were removed. The way back after an install is the installer's
-`--remove`.
+**Changed on the Mac.** The connection's launch file now runs `~/minimoi-staging/agent-code-grok-review-<commit>/`
+with `--review-checkout` and `--review-scratch`; `~/minimoi-staging/review-scratch/` exists and is empty between
+runs. The launch file from before is `~/minimoi-staging/backups/ai.minimoi.connection.grok-build.plist.before-grok-review`.
+The way back: `bash scripts/mc_host/install_grok_review_staging.sh --remove`.
 
 ## 8. Not in this slice, and waiting for the owner
 

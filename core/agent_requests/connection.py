@@ -1129,7 +1129,7 @@ class ConnectionManager:
             if verdict != "send":
                 summary["held"][rid] = why
                 continue
-            review = L.kind_of(doc["request"]) == "review"
+            review = L.is_review(doc["request"])                # by the hashed field too: a copy that lost its kind is still not a plain ask
             if review:
                 # A review is served by a fresh read-only run on the named commit (specs/grok-review-route.md), never by the standing session: that session has
                 # no copy of the code and is not held to reading, so its answer could not be stamped with the commit.

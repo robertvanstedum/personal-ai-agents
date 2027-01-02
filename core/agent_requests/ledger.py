@@ -144,10 +144,17 @@ def clean_review(review) -> dict:
     return {"repository": review["repository"], "commit": review["commit"], "base": review["base"], **({"pull_request": pr} if pr is not None else {})}
 
 
+def is_review(request) -> bool:
+    """True when the request is a review by its kind OR carries a ``review`` field. The kind lies beside the content hash and the field inside it, so a copy
+    that lost its kind is still a review: a connection must serve or refuse it as one, and never hand it to a standing session as a plain ask."""
+    return isinstance(request, dict) and (kind_of(request) == "review" or "review" in request)
+
+
 def review_of(request) -> dict | None:
-    """The commit a review request is about (``clean_review``'s fields), or None when the request is not a valid review. A caller must not run a review from
-    anything else in the request: the words are the asker's question, not the subject."""
-    if kind_of(request) != "review":
+    """The commit a review request is about (``clean_review``'s fields), or None when the request is not a valid review. It reads the hashed ``review`` field
+    and does not need the kind (see ``is_review``). A caller must not run a review from anything else in the request: the words are the asker's question, not
+    the subject."""
+    if not is_review(request):
         return None
     try:
         return clean_review(request.get("review"))

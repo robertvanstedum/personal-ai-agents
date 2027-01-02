@@ -189,7 +189,7 @@ def test_one_fresh_run_on_the_named_commit_and_the_connection_stamps_the_result(
     lines = text.split("\n")
     diff = w.seen[0]["REVIEW_DIFF.patch"]
     assert doc["closed"] == "result" and lines[0] == gr.HEAD_MARK
-    assert f"commit: {w.commit}" in lines and f"base: {w.base} · merge base: {w.base}" in lines and "pull request 1108" in lines[1]
+    assert f"commit: {w.commit}" in lines and f"base: {w.base} · merge base: {w.base}" in lines and "pull request 1108 (the asker's label; not checked" in lines[1]
     assert f"diff: sha256 {hashlib.sha256(diff).hexdigest()} · {len(diff)} bytes" in text and "folder after the run: unchanged" in lines
     assert lines[lines.index(gr.WORDS_MARK) + 1] == "Finding 1: app.py line 2 subtracts."
     assert standing.delivered == [], "a review must never reach the standing session"
@@ -322,6 +322,52 @@ def test_the_command_offers_reading_only_and_the_plans_limit_is_named_without_th
 
 
 # ── probes: a deliberate attack on each protection ──
+
+def test_probe_a_review_that_lost_its_kind_still_never_reaches_the_standing_session(world):
+    w = world
+    manager, rv, standing = _serve(w)
+    rid = _ask(w)
+    path = os.path.join(w.root, "requests", rid, "request.json")
+    doc = json.load(open(path))
+    del doc["kind"]                                            # the kind is beside the content hash, so the hash still matches
+    json.dump(doc, open(path, "w"))
+    _finish(manager, rv)
+    assert standing.delivered == [] and _result(w, rid)[1].startswith(gr.HEAD_MARK)
+    manager.close()
+
+
+def test_probe_a_replace_ref_cannot_put_another_object_under_the_named_commit(world):
+    w = world
+    _git(w.repo, "replace", w.commit, w.local)                 # as a session with write access to the checkout could do
+    manager, rv, _ = _serve(w)
+    _ask(w)
+    _finish(manager, rv)
+    assert "code/local.py" not in w.seen[0] and b"never pushed" not in w.seen[0]["REVIEW_DIFF.patch"]
+    manager.close()
+
+
+def test_probe_an_export_that_hangs_is_stopped_and_the_connection_is_free_again(world, monkeypatch):
+    w = world
+    real = subprocess.Popen
+
+    def hanging(args, **kw):
+        return real([sys.executable, "-c", "import time; time.sleep(60)"], **kw) if args[:3] == ["git", "cat-file", "--batch"] else real(args, **kw)
+    monkeypatch.setattr(gr.subprocess, "Popen", hanging)
+    manager, rv, _ = _serve(w, limits=gr.ReviewLimits(export_seconds=1, file_max_bytes=4096))
+    rid = _ask(w)
+    _finish(manager, rv)
+    assert _result(w, rid)[1].startswith("[Not reviewed: the repository could not be read") and w.seen == [] and os.listdir(w.scratch) == []
+    assert manager.step()["state"] == "idle"
+    manager.close()
+
+
+def test_a_question_with_braces_is_passed_on_as_it_is(world):
+    w = world
+    manager, rv, _ = _serve(w)
+    rid = _ask(w, text="Is {this} right? {0} {question!r}")
+    _finish(manager, rv)
+    assert _result(w, rid)[1].startswith(gr.HEAD_MARK) and b"Is {this} right? {0} {question!r}" in w.seen[0]["PROMPT.txt"]
+    manager.close()
 
 def test_probe_a_link_in_the_commit_is_not_followed_into_the_export(world):
     w = world
