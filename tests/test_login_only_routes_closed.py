@@ -40,6 +40,14 @@ def forwarded(monkeypatch):
     return calls
 
 
+@pytest.fixture(autouse=True)
+def _signed_out_afterwards(portal_client):
+    """The portal client is shared by the whole run: leave it signed out, as the next test file expects."""
+    yield
+    with portal_client.session_transaction() as sess:
+        sess.clear()
+
+
 def _as(client, user):
     with client.session_transaction() as sess:
         sess["user"] = dict(user)
