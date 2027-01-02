@@ -275,14 +275,15 @@ def test_rule_4_the_words_claim_only_what_the_evidence_shows():
     assert "was sent to the API route minimoi-openai-strong" in unseen and "was not read" in unseen and "ran on" not in unseen
 
 
-@pytest.mark.parametrize("error,signal", [({"type": "rate_limit_error"}, "rate_limit"), ({"type": "insufficient_quota"}, "plan_exhausted"),
+@pytest.mark.parametrize("error,signal", [({"type": "api_error", "message": "You're out of usage credits"}, "plan_exhausted"),
+                                          ({"type": "rate_limit_error"}, "rate_limit"), ({"type": "insufficient_quota"}, "plan_exhausted"),
                                           ({"type": "authentication_error"}, "signin_expired")])
 def test_rule_1_the_three_declared_signals(error, signal):
     assert plan_signal(error) == signal
 
 
 @pytest.mark.parametrize("error", [{"type": "api_error", "message": "rate limit reached"}, {"type": "permission_error"}, {"type": "invalid_request_error"},
-                                   {"message": "insufficient_quota"}, {"type": "unauthorized"}, {"type": None}, {"type": 429}, {}, None, "rate_limit_error"])
+                                   {"message": "insufficient_quota"}, {"type": "api_error", "message": "I said You're out of usage credits"}, {"type": "unauthorized"}, {"type": None}, {"type": 429}, {}, None, "rate_limit_error"])
 def test_rule_1_anything_else_is_no_signal_whatever_its_words_say(error):
     assert plan_signal(error) is None
 

@@ -269,8 +269,13 @@ export function routeHeaders(value, routes = ROUTES) {
 // OpenClaw's error type for a plan that cannot serve (core/model_routes PLAN_SIGNALS; openai-compat-errors, 2026.9.6). The
 // exact type only: an api_error that says "rate limit" in its words is no signal.
 const PLAN_SIGNALS = new Map([["rate_limit_error", "rate_limit"], ["insufficient_quota", "plan_exhausted"], ["authentication_error", "signin_expired"]]);
+// One sentence of Claude Code's own (2.1.308) that OpenClaw 2026.12.16 can't name, so it arrives as a plain api_error: the
+// plan's limit is reached and its usage credits are used up. Its whole opening, never a word in passing. Streamed turns
+// only: on a buffered one OpenClaw says just "internal error".
+const CLAUDE_OUT_OF_CREDITS = /^You['’]re out of usage credits(?![\w-])/;
 export function planSignal(error) {
-  return error && typeof error === "object" && typeof error.type === "string" ? PLAN_SIGNALS.get(error.type) || null : null;
+  if (!error || typeof error !== "object" || typeof error.type !== "string") return null;
+  return PLAN_SIGNALS.get(error.type) || (error.type === "api_error" && CLAUDE_OUT_OF_CREDITS.test(String(error.message ?? "")) ? "plan_exhausted" : null);
 }
 // May a tool have begun since this turn started? MC's before_tool_call hook (minimoi-tools) marks every tool call in this
 // folder, before the tool runs. No folder setting, no ".ready" from the hook, or anything unreadable: "unknown", never "none".
