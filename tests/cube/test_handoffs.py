@@ -312,6 +312,47 @@ class Found(PostgresFixture, unittest.TestCase):
             put(PATH.replace("0099", "0055"), "g", "Deployment for 4501 and 4723", "Other project", 2)
             self.assertFalse(initiative.briefing("cos", q))
 
+    def test_separate_release_entries_need_two_visible_latest_headings_in_one_file(self):
+        import os
+        from unittest.mock import patch
+        from core.occurrences import initiative
+
+        def put(number, title, body, rev="1", path=PATH):
+            self.record.ingest("handoff", path + f"#{number:016x}", rev, "handoff entry",
+                               happened_at=NOW-timedelta(minutes=20-number),
+                               body=f"### Team · 1 January 2027 · {title}\n{body}")
+
+        q = "Looking back at releases #4501 and #4723, what was actually checked?"
+        put(1, "4501 checked", "old report")
+        put(2, "#4501 checked in production", "synthetic input only")
+        put(3, "Other request", q)
+        put(4, "47230", "wrong number")
+        put(5, "Release #4723?", "copied question")
+        with patch.dict(os.environ, MINIMOI_ENV="prod", MINIMOI_ROLE="production", MINIMOI_P2_RECALL="1"), \
+                patch.object(initiative.occurrences, "enabled", return_value=True), \
+                patch.object(initiative.occurrences, "record", return_value=self.record):
+            self.assertFalse(initiative.briefing("mc", q))
+            put(6, "Production 4723 checked", "user trial " + "a"*2600)
+            for role in ("mc", "cos"):
+                text = initiative.briefing(role, q)
+                self.assertIn("Separate entries", text)
+                self.assertIn("For #4501: Handoff o-", text)
+                self.assertIn("For #4723: Handoff o-", text)
+                self.assertIn("synthetic input only", text)
+                self.assertIn("user trial", text)
+                self.assertIn("excerpt, open before relying", text)
+                self.assertNotIn("old report", text)
+                self.assertNotIn("wrong number", text)
+                self.assertNotIn("copied question", text)
+                self.assertNotIn(q, text)
+                self.assertFalse(initiative.historical_scope(q))
+            self.record.readers_of("handoff", ["cos"])
+            self.assertFalse(initiative.briefing("mc", q))
+            put(6, "Correction", "withdrawn", rev="2")
+            self.assertFalse(initiative.briefing("cos", q))
+            put(7, "4723 checked", "different project", path=PATH.replace("0099", "0055"))
+            self.assertFalse(initiative.briefing("cos", q))
+
     def test_record_clock_does_not_replace_the_heading_or_imply_an_author(self):
         from core.occurrences import initiative
         written = datetime(2027, 1, 1, 3, 42, 9, tzinfo=timezone.utc)
