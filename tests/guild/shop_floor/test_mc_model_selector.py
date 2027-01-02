@@ -29,6 +29,11 @@ def host(routed):
     return routed
 
 
+def _withdraw(host, route_id):
+    """A model this host lists but does not offer to MC."""
+    next(r for r in host.extra["catalogue"]["routes"] if r["route_id"] == route_id)["offered"]["mc"] = "Not set up"
+
+
 def _menu(host, cid):
     return host.browser.get(f"{API}/mc/partner-settings?conversation={cid}").get_json()
 
@@ -74,6 +79,7 @@ def test_other_conversations_and_the_voice_are_untouched(host):
 
 def test_refusals_change_nothing(host):
     cid = _new_conv(host.browser, host.token)
+    _withdraw(host, CLAUDE)
     for model, status, error in ((CLAUDE, 409, "route_unavailable"), ("no-such", 409, "route_unknown"),
                                  ("anthropic/x", 409, "route_unknown"), (7, 422, "invalid")):
         r = _model(host, cid, model, 0)
@@ -174,6 +180,7 @@ def test_the_owners_default_serves_old_and_new_conversations_but_not_one_with_it
 
 def test_default_refusals_change_nothing(host):
     cid = _new_conv(host.browser, host.token)
+    _withdraw(host, CLAUDE)
     for model, status, error in ((CLAUDE, 409, "route_unavailable"), ("no-such", 409, "route_unknown"), (7, 422, "invalid")):
         r = _default(host, model, 0, cid)
         assert (r.status_code, r.get_json()["error"]) == (status, error), model
