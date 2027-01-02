@@ -321,3 +321,38 @@ def test_a_switch_works_while_the_current_model_is_down(host):
         raise ConnectionError("down")
     host.extra["services"].mc._post = down
     assert "now uses Grok 4.7" in _say(host, "switch to Grok 4.7", 1, cid)[0]["message"]
+
+
+# ── A request among other words (issue 1109) ──
+
+def test_words_around_a_request_earn_a_question_and_only_the_next_yes_switches(host):
+    cid, other = _new_conv(host.browser, host.token), _new_conv(host.browser, host.token)
+    said, turns = _say(host, "ok, let's switch to Grok 4.6 and try that out", 1, cid)
+    assert turns == 0 and said["message"].startswith("Switch this conversation to Grok 4.6, paid per use (API)?")
+    assert _menu(host, cid)["model_revision"] == 0
+    assert _say(host, "yes", 2, other)[1] == 1 and _menu(host, other)["model_revision"] == 0      # another conversation
+    said, turns = _say(host, "Yes", 3, cid)
+    assert turns == 0 and "now uses Grok 4.6, paid per use (API)" in said["message"] and _menu(host, cid)["model"]["route_id"] == GROK_46
+    assert _say(host, "Switch to GPT-6 Sol - Robert approves", 4, cid)[1] == 0
+    assert _say(host, "how is the build?", 5, cid)[1] == 1                                          # other words: it is over
+    assert _say(host, "yes", 6, cid)[1] == 1 and _menu(host, cid)["model"]["route_id"] == GROK_46
+
+
+def test_a_yes_written_before_the_question_was_asked_does_not_answer_it(host):
+    cid = _new_conv(host.browser, host.token)
+    asks = _keep(host.browser, host.token, "ok, let's switch to Grok 4.6 and try that out", conversation_id=cid)
+    yes = _keep(host.browser, host.token, "yes", conversation_id=cid)                               # both waited in line
+    for n, note in enumerate((asks, yes)):
+        host.runtime.script = list(HAPPY)
+        _stream(host.browser, host.token, note["request_id"], request_id=f"held-{n}" + "d" * 20, conversation_id=cid).get_data()
+    assert _menu(host, cid)["model_revision"] == 0
+
+
+def test_master_craftsman_is_told_the_public_name_of_his_model(host):
+    cid = _new_conv(host.browser, host.token)
+    _say(host, "switch to Grok 4.6", 1, cid)
+    _say(host, "which model are you?", 2, cid)
+    sent = [p for p in host.runtime.posts if p["url"].endswith("/chat/completions")][-1]
+    body = sent["body"]
+    assert [m["role"] for m in body["messages"]] == ["system", "user"]
+    assert "sent to Grok 4.6, paid per use (API)" in body["messages"][0]["content"]

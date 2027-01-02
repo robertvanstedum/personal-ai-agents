@@ -543,7 +543,10 @@ def test_rule_4_no_evidence_is_said_as_no_evidence_and_still_never_plan(switchin
 def test_rule_5_the_same_session_is_kept_the_choice_stays_and_the_next_turn_tries_the_plan(switching):
     _, sent, view, client, token = _run(switching, plan_down(), API_ANSWER)
     posts = [p for p in switching.runtime.posts if p["url"].endswith("/chat/completions")]
-    assert posts[0]["body"]["user"] == posts[1]["body"]["user"] and posts[0]["body"]["messages"] == posts[1]["body"]["messages"]
+    told = "[MiniMoi, about this turn]"                                      # each attempt names its own model and billing
+    said = [[m for m in p["body"]["messages"] if told not in m["content"]] for p in posts]
+    assert posts[0]["body"]["user"] == posts[1]["body"]["user"] and said[0] == said[1]
+    assert "on the owner's plan" in posts[0]["body"]["messages"][0]["content"] and "(API)" in posts[1]["body"]["messages"][0]["content"]
     assert view["selected_route_id"] == ASTRA and view["revision"] == 0
     switching.runtime.script = list(HAPPY)
     switching.extra["services"].mc._post = switching.runtime.post

@@ -2332,7 +2332,8 @@ def _ui_turn_inner(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                 return _with_history(kept, payload, channel, owner_text, attachment_names)
             if kept and not immediate and not joined and not attachments and body.get("context_ref") is None:
                 # Only the owner's own signed request: not MC's lane, not Telegram, and not words joined from several lines.
-                asked = (model_route.by_asking(_history, kept["conversation_id"], owner_text, body.get("_owner"))
+                asked = (model_route.by_asking(_history, kept["conversation_id"], owner_text, body.get("_owner"), turn_id=kept["turn_id"],
+                                               held_at=(held_item or {}).get("queued_at"))
                          if (binding or {}).get("origin") == "owner" else None)
                 if asked is not None:
                     payload = dict(asked, turn_id=_receipt_turn_id(kept["turn_id"]), conversation_id=kept["conversation_id"])
@@ -2494,7 +2495,8 @@ def _voice_owner_turn(text: str, *, conversation: str, request_id: str, on_dispa
     model_token = route_token = routed = route_state = None
     staged = None
     try:
-        asked = (model_route.by_asking(_history, kept["conversation_id"], text, binding.get("principal"))
+        # A call asks back before it runs a request, so these words already have his yes.
+        asked = (model_route.by_asking(_history, kept["conversation_id"], text, binding.get("principal"), agreed=True)
                  if kept and binding.get("origin") == "owner" else None)
         if asked is not None:
             return _platform_voice_answer(kept, text, asked)

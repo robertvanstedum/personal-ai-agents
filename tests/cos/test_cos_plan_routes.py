@@ -977,7 +977,10 @@ def test_rule_4_with_no_evidence_it_says_sent_not_ran(failover):
 def test_rule_5_the_same_session_and_messages_go_to_the_api_route(failover):
     f = failover(_Sse(RUN_A, _error("rate_limit_error")), _ok())
     f.turn()
-    assert f.posts[0]["user"] == f.posts[1]["user"] and f.posts[0]["messages"] == f.posts[1]["messages"]
+    said = [[m for m in p["messages"] if "[MiniMoi, about this turn]" not in m["content"]] for p in f.posts]
+    assert f.posts[0]["user"] == f.posts[1]["user"] and said[0] == said[1]
+    told = [m["content"] for p in f.posts for m in p["messages"] if "[MiniMoi, about this turn]" in m["content"]]
+    assert "on the owner's plan" in told[0] and "paid per use (API)" in told[1]        # each attempt names its own model
 
 
 def test_rule_5_the_choice_stays_the_receipt_says_api_and_the_next_turn_tries_the_plan(page):
@@ -1191,3 +1194,44 @@ def test_a_spoken_request_switches_and_is_answered_without_a_model(page):
 def test_a_waiting_switch_goes_alone(page):
     cos = page[0]
     assert cos._line_kind("switch to GPT-6 Sol") == "command" and cos._line_kind("switch to German") == "conversation"
+
+
+# ── A request among other words (issue 1109) ──
+
+def test_words_around_a_request_earn_a_question_and_only_the_next_yes_switches(page):
+    cos, seen, _ = page
+    cid = cos._history.ensure_default()["conversation_id"]
+    payload, _ = _say(cos, "ok, let's switch to Sol and try that out", 1)
+    assert seen == [] and payload["reply"].startswith("Switch this conversation to GPT-6 Sol, on your plan, not paid per use?")
+    assert not model_route.selection(cos._history, cid).get("chosen")
+    other = cos._history.create("Other")["conversation_id"]
+    _say(cos, "yes", 2, cid=other)
+    assert seen == ["openai/gpt-6-astra"] and not model_route.selection(cos._history, other).get("chosen")
+    assert "now uses GPT-6 Sol" in _say(cos, "Yes", 3)[0]["reply"] and len(seen) == 1
+    assert _say(cos, "Switch to Astra - Robert approves", 4)[0]["operation"]["state"] == "confirm"
+    _say(cos, "how is the week?", 5)
+    _say(cos, "yes", 6)
+    assert len(seen) == 3 and model_route.for_turn(cos._history, cid, owner="robert")["route_id"] == SOL
+
+
+def test_a_spoken_request_among_other_words_has_his_yes_already(page):
+    cos, seen, _ = page
+    cid = cos._history.ensure_default()["conversation_id"]
+    result = cos._voice_owner_turn("Okay, let's switch to GPT six Sol and try that out.", conversation=cid, request_id="f" * 32,
+                                   on_dispatch=None, binding={"origin": "owner", "principal": "robert"})
+    assert seen == [] and result.operation["state"] == "verified"
+    assert cos._line_kind("ok, let's switch to Sol and try that out") == "command"
+
+
+def test_chief_of_staff_is_told_the_public_name_of_her_model():
+    sent = []
+    route = next(r for r in load_catalogue()["routes"] if r["route_id"] == "api-anthropic-strong")
+    backend = _backend(lambda url, **kw: sent.append(kw["json"]["messages"]) or _reply())
+    token = openclaw_backend.turn_route.set({"route": route})
+    try:
+        backend._post_turn(messages=[{"role": "user", "content": "x"}], conversation_id="owner")
+        backend._post_turn(messages=[{"role": "user", "content": "x"}], conversation_id="owner", agent_id="cos-meeting")
+    finally:
+        openclaw_backend.turn_route.reset(token)
+    assert [m["role"] for m in sent[0]] == ["system", "user"] and "Claude Opus 5.5, paid per use (API)" in sent[0][0]["content"]
+    assert len(sent[1]) == 1
