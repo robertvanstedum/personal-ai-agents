@@ -244,6 +244,28 @@ def _release_key(question):
     return r"(?<![a-z0-9_-])" + key + r"(?![a-z0-9_-]|\.[a-z0-9])"
 
 
+_RELEASE_PAIR = re.compile(r"(?<![\w#/-])#([1-9][0-9]{2,5})(?![\w-]|\.[0-9])")
+_DEPLOYMENT = re.compile(r"\b(?:deploy(?:ment|ed|s)?|rollout|release(?:d)?)\b", re.I)
+
+
+def _release_pair_key(question):
+    """Require both explicit numbers in the same dated heading. A quoted question in the body is not evidence."""
+    if len(question) > 1000 or "?" not in question or question.count("#") != 2 or not _DEPLOYMENT.search(question):
+        return None
+    numbers = _RELEASE_PAIR.findall(question)
+    if len(set(numbers)) != 2 or _MIGRATION.search(question) or _COMMIT.search(question):
+        return None
+    # No names or free text enter the SQL pattern. Restrict matching to the first Markdown heading.
+    def token(n):
+        # A year in the dated heading cannot supply one of the requested changes.
+        if 1900 <= int(n) <= 2099:
+            return rf"#{n}(?![a-z0-9_-]|\.[0-9])"
+        return rf"(?<![a-z0-9_.:/-]){n}(?![a-z0-9_-]|\.[0-9])"
+
+    left, right = map(token, numbers)
+    return rf"^###[^\r\n]*({left}[^\r\n]*{right}|{right}[^\r\n]*{left})"
+
+
 def historical_scope(question):
     """Recognize a dated handoff question only. Never use this hint to grant access or suppress live checks."""
     if not isinstance(question, str) or not _handoff_key(question):
@@ -400,7 +422,7 @@ def briefing(reader, question):
         if not pattern and occurrences.recall_host(handoffs=True):
             if len(question) < 160 and _RESUME.fullmatch(question.strip()):
                 return _resume(occurrences.record(), reader)
-            key = _handoff_key(question) or _release_key(question)
+            key = _handoff_key(question) or _release_key(question) or _release_pair_key(question)
             if key:
                 evidence = _handoffs(occurrences.record(), reader, key, historical=historical_scope(question))
                 if evidence:

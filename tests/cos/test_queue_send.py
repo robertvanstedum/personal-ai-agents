@@ -647,3 +647,29 @@ def test_the_switch_is_in_the_staging_file_and_in_no_production_file():
     text = (REPO / "docker-compose.staging.yml").read_text()
     service = text.split("\n  cos-scheduler:\n")[1].split("\n  vault-ask:\n")[0]
     assert "- COS_QUEUE_SEND=${COS_QUEUE_SEND:-0}" in service and text.count("COS_QUEUE_SEND=") == 1
+
+
+def test_a_held_request_among_other_words_is_asked_from_the_server_and_only_a_later_yes_answers_it(h, monkeypatch):
+    """Issue 1109. Held lines run with no page: the question is the platform's, and a yes held before it was asked is not its answer."""
+    from core.model_routes import CATALOGUE_VAR, load_catalogue
+    from domains.cos import model_route
+    catalogue = load_catalogue()
+    for route in catalogue["routes"]:
+        if route["route_id"] in ("plan-openai-strong", "plan-openai-mid"):
+            route["offered"]["cos"] = "available"
+    catalogue["roles"]["cos-conversation"]["route"] = "plan-openai-strong"
+    (h.folder.parent / "routes.json").write_text(json.dumps(catalogue))
+    monkeypatch.setenv(CATALOGUE_VAR, str(h.folder.parent / "routes.json"))
+    _hold(h, 1, "ok, let's switch to Sol and try that out")
+    _hold(h, 2, "yes")
+    s = h.sender()
+    assert _go(h, s) == "sending" and _turns(h)[0]["reply_text"].startswith("Switch this conversation to GPT-6 Sol")
+    assert h.cos._test_sent == []
+    assert _go(h, s) == "sending" and h.cos._test_sent[-1][0] == "yes"            # written before the question: ordinary words
+    assert not model_route.selection(h.hist, h.cid).get("chosen")
+    _hold(h, 3, "Switch to Sol - Robert approves")
+    assert _go(h, s) == "sending"
+    time.sleep(1.1)                                                               # the record's stamps are whole seconds
+    _hold(h, 4, "yes")
+    assert _go(h, s) == "sending" and "now uses GPT-6 Sol" in _turns(h)[-1]["reply_text"]
+    assert model_route.selection(h.hist, h.cid)["route_id"] == "plan-openai-mid"

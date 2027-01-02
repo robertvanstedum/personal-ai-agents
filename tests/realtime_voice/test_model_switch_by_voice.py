@@ -44,3 +44,12 @@ def test_both_partners_hear_the_same_words(name):
     hears = lambda words: is_platform_command(adapter.__new__(adapter), words)     # noqa: E731
     assert hears("Switch to Grok 4.6") and hears("Switch back to your default")
     assert not hears("Make a note that the menu works") and not hears("Yes")
+
+
+def test_words_around_the_request_wait_for_his_yes_too(ready):
+    def never(body):
+        raise AssertionError("the understanding call was asked")
+    ready.cos.intent = never
+    sid = gate.mc.start(ready)["voice_session_id"]
+    got = gate.mc.utter(ready, sid, "t1", "Okay, let's switch to Grok 4.6 and try that out.").get_json()
+    assert (got["decision"], got["kind"]) == ("ask", "consult") and ready.turns == []

@@ -133,7 +133,7 @@ def test_restore_gives_back_the_original_bytes(cat, checker):
 def test_restore_refuses_a_backup_the_services_would_refuse(cat, checker, tmp_path):
     bad = tmp_path / "bad.json"
     doc = json.loads(TEMPLATE.read_text())
-    doc["roles"]["mc-private"]["route"] = "plan-anthropic-strong"
+    doc["roles"]["cos-conversation"]["route"] = "plan-anthropic-strong"      # CoS is not signed in to it
     for raw in (json.dumps(doc).encode(), b"{", b"\xff", b"[]"):
         bad.write_bytes(raw)
         assert run("restore", cat, bad) == 2
@@ -193,7 +193,7 @@ def _set(doc, path, value):
     (("routes", 0, "failover"), "api-xai-strong"),
     (("routes", 0, "failover"), "missing"),
     (("routes", 1, "route_id"), "plan-openai-strong"),
-    (("routes", 12, "offered"), None),                            # api-xai-strong, which every role reads
+    (("routes", 13, "offered"), None),                            # api-xai-strong, which every role reads
     (("roles",), [])])
 def test_the_builtin_check_agrees_with_the_repositorys(tmp_path, edit):
     doc = json.loads(TEMPLATE.read_text())

@@ -1,5 +1,5 @@
 {
-  "revision": "2026-11-14.2.production-template",
+  "revision": "2027-01-02.1.production-template",
   "tiers": {
     "strong": {
       "letter": "A",
@@ -79,19 +79,20 @@
       "route_id": "plan-anthropic-strong",
       "tier": "strong",
       "provider": "anthropic",
-      "model": "claude-opus-5",
-      "label": "Claude Opus 5",
+      "model": "claude-opus-5-5",
+      "label": "Claude Opus 5.5",
       "reasoning_effort": "high",
       "billing_mode": "subscription",
       "runtime": "claude-cli",
       "session_history": "own",
       "auth_profile_ref": "claude-max-plan",
+      "failover": "api-anthropic-strong",
       "capabilities": [
         "chat",
         "tools"
       ],
       "offered": {
-        "mc": "Passed its swap test on Dev; waiting for independent review of the repairs",
+        "mc": "available",
         "cos": "CoS needs its own sign-in to this plan, then proof on CoS with real tools"
       }
     },
@@ -99,19 +100,42 @@
       "route_id": "plan-anthropic-mid",
       "tier": "mid",
       "provider": "anthropic",
-      "model": "claude-sonnet-4-6",
-      "label": "Claude Sonnet 4.6",
+      "model": "claude-sonnet-5-5",
+      "label": "Claude Sonnet 5.5",
       "reasoning_effort": "high",
       "billing_mode": "subscription",
       "runtime": "claude-cli",
       "session_history": "own",
       "auth_profile_ref": "claude-max-plan",
+      "failover": "api-anthropic-mid",
       "capabilities": [
         "chat",
         "tools"
       ],
       "offered": {
-        "mc": "Waiting for its swap test with real tools"
+        "mc": "available",
+        "cos": "CoS needs its own sign-in to this plan, then proof on CoS with real tools"
+      }
+    },
+    {
+      "route_id": "plan-anthropic-low",
+      "tier": "low",
+      "provider": "anthropic",
+      "model": "claude-haiku-5-5",
+      "label": "Claude Haiku 5.5",
+      "reasoning_effort": "high",
+      "billing_mode": "subscription",
+      "runtime": "claude-cli",
+      "session_history": "own",
+      "auth_profile_ref": "claude-max-plan",
+      "failover": "api-anthropic-low",
+      "capabilities": [
+        "chat",
+        "tools"
+      ],
+      "offered": {
+        "mc": "available",
+        "cos": "CoS needs its own sign-in to this plan, then proof on CoS with real tools"
       }
     },
     {

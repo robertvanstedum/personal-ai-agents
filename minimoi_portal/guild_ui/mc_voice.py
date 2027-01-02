@@ -340,7 +340,8 @@ def _walk_model(conversation):
     from core.model_routes import ask
     services, principal = cfg()["services"], _principal()
     return SimpleNamespace(claims=lambda text: ask.claims(text, agent),
-                           run=lambda text: model_by_asking(services, principal, conversation, text))
+                           question=lambda text: model_by_asking(services, principal, conversation, text, question_only=True),
+                           run=lambda text: model_by_asking(services, principal, conversation, text, agreed=True))
 
 
 def walk_note():

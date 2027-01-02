@@ -109,31 +109,47 @@ def choose(history, conversation_id: str, route_id: str | None, revision: int) -
     return stored
 
 
-def by_asking(history, conversation_id: str, text: str, owner) -> dict | None:
+def _asked_before(history, conversation_id: str, turn_id: str | None, held_at: str | None):
+    """() -> (the owner's message, the answer) of the turn directly before ``turn_id``, or None. ``held_at``: when this
+    message was put in line; words written before the question was asked do not answer it."""
+    def before():
+        from domains.cos.history import _instant
+        turns = history.all_turns(conversation_id)
+        seq = (turns.get(turn_id) or {}).get("seq")
+        last = next((t for t in turns.values() if seq is not None and t["seq"] == seq - 1), None)
+        if last is None or last["status"] != "answered" or not last.get("answered_at"):
+            return None
+        if held_at and _instant(held_at) <= _instant(last["answered_at"]):
+            return None
+        return last["user_text"], last["reply_text"]
+    return before
+
+
+def by_asking(history, conversation_id: str, text: str, owner, *, turn_id: str | None = None, held_at: str | None = None,
+              agreed: bool = False) -> dict | None:
     """Switch CoS's model by asking (core.model_routes.ask): this chat's, the owner's default for CoS, or both, with the
     menu's own check and writes. None for any other message and where routes are off. The caller has established that the
-    words are the owner's own whole message, with no file, and that the chat is his to write to."""
+    words are the owner's own whole message, with no file, and that the chat is his to write to. ``turn_id`` is the message's
+    own turn, so a typed yes can be read against the question directly before it; ``agreed``: he said yes to these words on a call."""
     from core.model_routes import ask
     from core.partner_settings import DefaultModelConflict
-    if not enabled() or not owner or ask.parse(text) is None:
+    shape = ask.shape(text) if enabled() and owner else None
+    if shape is None or (shape == "answer" and not turn_id):
         return None
     try:
-        catalogue = load_catalogue()
-        wanted = ask.recognised(text, catalogue, AGENT)
-        if wanted is None:
-            return None
-        store = settings(history)
+        catalogue, store = load_catalogue(), settings(history)
         setting, chosen = store.get(owner), selection(history, conversation_id)
-        return ask.carry_out(
-            wanted, catalogue, AGENT, setting=setting, selection=chosen,
+        return ask.answer(
+            text, catalogue, AGENT, agreed=agreed, before=_asked_before(history, conversation_id, turn_id, held_at) if turn_id else None,
+            setting=setting, selection=chosen,
             set_conversation=lambda route_id: choose(history, conversation_id, route_id, int(chosen.get("revision") or 0)),
             set_default=lambda route_id: store.set_model(owner, route_id, int(setting.get("model_revision") or 0)))
     except (ModelRevisionConflict, DefaultModelConflict):
         return ask.not_done("conflict")
     except (OSError, ValueError):
         import logging
-        logging.getLogger("cos_routes").exception("cos model by asking: could not be saved")
-        return ask.not_done("unavailable")
+        logging.getLogger("cos_routes").exception("cos model by asking: could not be read or saved")
+        return ask.not_done("unavailable") if shape == "request" else None
 
 
 def last_turn(history, conversation_id: str | None) -> dict | None:

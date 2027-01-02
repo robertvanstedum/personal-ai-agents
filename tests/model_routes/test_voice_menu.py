@@ -176,14 +176,14 @@ def test_grok_failover_to_claude_is_shown(prod):
 
 def test_gateway_receipt_fallback(prod):
     turn = {"route_id": "gateway-cos-role", "provider": "gateway", "model": "minimoi-cos-agent",
-            "served": {"provider": "anthropic", "model": "anthropic/claude-sonnet-4-6", "fallback_position": 2}}
-    assert line(prod, turn) == "Last answer: Claude Sonnet 4.6 (fallback)"
+            "served": {"provider": "anthropic", "model": "anthropic/claude-sonnet-5-5", "fallback_position": 2}}
+    assert line(prod, turn) == "Last answer: Claude Sonnet 5.5 (fallback)"
 
 
 def test_runtime_record_of_another_family(prod):
     turn = {"route_id": "plan-openai-strong", "provider": "openai", "model": "gpt-6-astra",
-            "served": {"provider": "claude-cli", "model": "claude-opus-5"}, "served_matches": False}
-    assert line(prod, turn) == "Last answer: Claude Opus 5 (fallback)"
+            "served": {"provider": "claude-cli", "model": "claude-opus-5-5"}, "served_matches": False}
+    assert line(prod, turn) == "Last answer: Claude Opus 5.5 (fallback)"
 
 
 def test_labels(prod):
