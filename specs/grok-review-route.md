@@ -190,8 +190,9 @@ healthy each time.
 
 **Not yet proved**
 
-- **The last fix on the installed copy.** The Mac runs commit `3f1f6fc93`; the cut-short fix came after it and is not
-  installed, because the Mac's disk was at about 350 MB free and the reinstall was held.
+- **The last fix under a real review.** The Mac runs commit `3879a92f2`, which has the cut-short fix; it was
+  reinstalled once the disk had room and the connection came back healthy. No review has been run on that copy: the
+  fix is proved by its test only.
 - **Speed on the installed route.** A review takes minutes before Grok starts, because the job runs at background
   priority and the Mac was heavily loaded. The job's priority is not this change's to alter.
 - **The installer's `--remove`.** Not run.
