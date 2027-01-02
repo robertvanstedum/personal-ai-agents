@@ -20,6 +20,10 @@ def test_mc_both_installed_catalogues_offer_recovery_on_each_read_route():
         tools = {tool["name"]: tool["description"] for tool in json.loads((ROOT / file).read_text())["tools"]}
         for name in ("minimoi_shared_lookup", "minimoi_planning_read"):
             _check(tools[name])
+        assert "Never combine find and open" in tools["minimoi_shared_lookup"]
+        for name in ("minimoi_host_read", "minimoi_host_list"):
+            assert "next_offset as offset" in tools[name]
+            assert "sha256 from the first page" in tools[name]
         assert "if minimoi_shared_lookup is among your tools" in tools["minimoi_planning_read"]
 
 
@@ -30,5 +34,7 @@ def test_cos_each_read_route_offers_recovery_and_keeps_the_lookup_limit():
         if name == "cos_tasks":
             words = words.split("planning_read:", 1)[1].split("planning_create:", 1)[0]
         else:
-            assert "At most five lookups per message" in words
+            from domains.cos.tool_listener import LIMITS
+            assert f"At most {LIMITS['cos_shared_lookup']} lookups per message" in words
+            assert "Never combine find and open" in words
         _check(words)
