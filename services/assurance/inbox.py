@@ -13,9 +13,8 @@ from .constants import (
     INBOX_DIRNAME,
     MAX_INBOX_OPEN,
     REQUEST_SCHEMA,
-    SCENARIO_EDITION,
-    SCENARIO_ID,
     WORKER_VERSION,
+    admitted_digest,
 )
 from .durable import read_doc, write_doc
 from .errors import ConflictError, OverloadError, RejectedInput, ResumeError
@@ -66,10 +65,8 @@ def _validate_submit(body):
     request_id = body.get("request_id")
     if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
         raise RejectedInput("bad_request_id", "request_id is missing or illegal")
-    if body.get("scenario") != SCENARIO_ID:
-        raise RejectedInput("unsupported_scenario", "only SA-001 is admitted")
-    if body.get("edition") != SCENARIO_EDITION:
-        raise RejectedInput("unsupported_edition", "only edition 2 is admitted")
+    if admitted_digest(body.get("scenario"), body.get("edition")) is None:
+        raise RejectedInput("unsupported_scenario", "scenario edition is not admitted")
     if not isinstance(body.get("fixture_id"), str):
         raise RejectedInput("missing_fixture_id", "approved fixture_id is required")
     if body.get("origin") not in ALLOWED_ORIGINS:
@@ -124,7 +121,7 @@ def admit(state_dir, body):
     directory = Path(state_dir)
     directory.mkdir(parents=True, exist_ok=True)
     inbox_dir(state_dir).mkdir(parents=True, exist_ok=True)
-    handle = store.acquire_lock(str(directory / "_inbox_lock"))
+    handle = store.acquire_lock(str(directory / "_inbox_lock"), wait=True)
     try:
         path = item_path(state_dir, request_id)
         existing = read_doc(path)

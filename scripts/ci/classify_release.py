@@ -368,6 +368,8 @@ PORTAL_COS_FILES = frozenset({
     "domains/cos/owner_words.py",
     "domains/cos/claim_truth.py",
     "domains/cos/reminders.py",
+    # The portal reads the worker run label before a Chief of Staff chat call (INIT-2026-0039).
+    "domains/cos/assurance_chats.py",
 })
 VAULT_COS_FILES = frozenset({"core/memory_ask/consumer.py", "core/memory_ask/context.py", "core/memory_ask/citation.py"})
 # The production Vault Ask service (vault-ask, behind the compose `vault` profile) runs the portal image, so every module

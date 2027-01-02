@@ -172,6 +172,11 @@ model_list:
     litellm_params: {<<: *xai-strong, timeout: 120}
     model_info: {id: mc-guildhall-discussion, mode: chat, supports_function_calling: true}
 
+  # SA39 judge role. Loaded only when the production assurance overlay is approved.
+  - model_name: minimoi-assurance-judge
+    litellm_params: {<<: *anthropic-mid, timeout: 55}
+    model_info: {id: assurance-judge, mode: chat, supports_function_calling: false}
+
 router_settings:
   fallbacks:
     - minimoi-cos-agent:

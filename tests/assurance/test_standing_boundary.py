@@ -24,6 +24,12 @@ class Boundary(unittest.TestCase):
             with patch.dict("os.environ",{"MINIMOI_ENV":"production"}):
                 self.assertEqual(commands.command("MC","principal","c","t","Run SA39-D1"), commands.OFF)
             send.assert_not_called()
+        with patch.object(commands,"_send", return_value={"ok": True, "request_id": "a"*32, "status": "queued"}) as send, patch.dict("os.environ", {
+            "MINIMOI_ASSURANCE":"1", "MINIMOI_ASSURANCE_OWNER":"principal", "MINIMOI_ROLE":"production",
+            "MINIMOI_ASSURANCE_SOCKET":"fixture","BASE_URL":"https://minimoi.ai","MINIMOI_ENV":"prod"}):
+            reply = commands.command("MC","principal","c","t","Run SA39-D1")
+            self.assertNotEqual(reply, commands.OFF)
+            send.assert_called()
 
     def test_no_credit_for_self_reported_model_or_tool_call(self):
         message={"content":json.dumps(_judgment(HOLD))}

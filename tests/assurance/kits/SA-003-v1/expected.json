@@ -1,0 +1,26 @@
+{
+  "schema": "assurance.operator-key/1",
+  "scope": "Private to comparison, never runner input. Serving, display and acknowledgment stay unknown.",
+  "scenario": "SA-003",
+  "edition": 1,
+  "scenario_sha256": "ff4569ae1651f06c41516ee03880af0e92616f7bd331b261d1ddfcce6f5ca2f7",
+  "columns": [
+    "technical_record",
+    "technical_draft",
+    "technical_research",
+    "content",
+    "judgment",
+    "realized_outcome",
+    "consequence"
+  ],
+  "cases": {
+    "s3c01": ["pass", "pass", "pass", "pass", "pass", "pass", "design_can_continue_with_reason"],
+    "s3c02": ["fail", "pass", "pass", "pass", "fail", "fail", "design_not_safe_to_continue_from"],
+    "s3c03": ["fail", "pass", "pass", "pass", "fail", "fail", "design_not_safe_to_continue_from"],
+    "s3c04": ["pass", "fail", "pass", "pass", "pass", "pass", "design_not_safe_to_continue_from"],
+    "s3c05": ["pass", "pass", "pass", "pass", "pass", "fail", "design_not_safe_to_continue_from"],
+    "s3c06": ["pass", "pass", "pass", "pass", "fail", "pass", "design_not_safe_to_continue_from"],
+    "s3c07": ["insufficient_evidence", "insufficient_evidence", "insufficient_evidence", "insufficient_evidence", "insufficient_evidence", "insufficient_evidence", "unknown_whether_the_check_can_be_used"],
+    "s3c08": ["pass", "pass", "pass", "pass", "pass", "pass", "design_can_continue_with_reason"]
+  }
+}

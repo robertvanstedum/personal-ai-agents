@@ -82,9 +82,10 @@ def _init_sentry():
         # Guild Shop floor API bodies (notes, post-its) never go to Sentry.
         from minimoi_portal.guild_mounts import sentry_before_send as _guild_before_send
         from minimoi_portal.uat_signin import scrub_sentry_event as _uat_scrub
+        from minimoi_portal.assurance_signin import scrub_sentry_event as _assurance_scrub
 
-        def sentry_before_send(event, hint):          # the UAT token header never reaches Sentry, on any path
-            event = _uat_scrub(event)
+        def sentry_before_send(event, hint):          # the UAT and assurance token headers never reach Sentry
+            event = _assurance_scrub(_uat_scrub(event))
             return _guild_before_send(event, hint) if event is not None else None
         sentry_sdk.init(
             dsn=dsn,
@@ -285,6 +286,8 @@ def requires_domain(domain: str):
 
 from minimoi_portal import uat_signin as _uat_signin  # noqa: E402
 _uat_signin.install(app, session)  # staging-only UAT door; 404 everywhere else (SPEC_AUTOMATIC_UAT §2)
+from minimoi_portal import assurance_signin as _assurance_signin  # noqa: E402
+_assurance_signin.install(app, session)  # production worker door; 404 everywhere else
 
 
 @app.route("/preview/")
@@ -874,8 +877,22 @@ def cos_root():
                            head_tags=_cos_progress.tags(_push.head_tags()))
 
 
+def _require_owner_or_assurance_chat(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        user = _current_user()
+        path = kwargs.get("path") or ""
+        if _assurance_signin.is_worker(user) and _assurance_signin.cos_chat_allowed(path, request.method):
+            from domains.cos.assurance_chats import RUN_QUERY, valid_run
+            if path.strip("/") != "ui/confer" and not valid_run(request.args.get(RUN_QUERY)):
+                return _private((jsonify(error="not_allowed"), 403))
+            return f(*args, **kwargs)
+        return _require_owner(f)(*args, **kwargs)
+    return decorated
+
+
 @app.route("/app/cos/<path:path>", methods=["GET", "POST"])
-@_require_owner
+@_require_owner_or_assurance_chat
 def cos_proxy(path):
     user = _current_user()
     if path.startswith("internal/cos/v1/native-review/"):
@@ -894,7 +911,8 @@ def cos_proxy(path):
         answer = _proxy.proxy_to(_cfg.COS_BACKEND, path, "/app/cos", user=user, verified_cos_voice_write=True)
         return _private(answer) if direct_voice else answer
     answer = _proxy.proxy_to(_cfg.COS_BACKEND, path, "/app/cos", user=user, head_meta=_cos_page_meta(),
-                             head_tags=_cos_progress.tags(_push.head_tags()))
+                             head_tags=_cos_progress.tags(_push.head_tags()),
+                             verified_cos_voice_write=_assurance_signin.is_worker(user))
     return _private(answer) if direct_voice else answer
 
 

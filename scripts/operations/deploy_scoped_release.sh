@@ -4,6 +4,7 @@
 set -euo pipefail
 
 IMAGE_TAG="${1:?immutable image tag required}"
+export MINIMOI_IMAGE_TAG="$IMAGE_TAG"
 shift
 if [[ "$#" -eq 0 ]]; then
   echo "No services supplied; refusing an ambiguous deployment."
@@ -173,6 +174,19 @@ if [[ -f "$WORKING_FILES_LAYER" ]]; then
   COMPOSE+=(-f "$WORKING_FILES_LAYER")
 fi
 
+# Service Assurance's production layer: on the host only once switched on. Dropping it would take the worker
+# and both partner command sockets away. Absent, the default install stays unchanged.
+ASSURANCE_LAYER=/opt/minimoi/docker-compose.assurance.prod.yml
+if [[ -f "$ASSURANCE_LAYER" ]]; then
+  if "${COMPOSE[@]}" --project-directory /opt/minimoi -f "$ASSURANCE_LAYER" --profile assurance config -q; then
+    COMPOSE+=(-f "$ASSURANCE_LAYER")
+  else
+    echo "assurance worker left off: overlay does not render" >&2
+    docker stop minimoi-assurance >/dev/null 2>&1 || true
+    ASSURANCE_LAYER=""
+  fi
+fi
+
 # MINIMOI_PARTNERSHIP_CARD_REF for this release; an exported value beats .env. EXACT=1: this release recreates the portal, so
 # the commit must be this tag's. EXACT=0: the portal isn't recreated, so any good commit lets the layer render; with none,
 # nothing is exported and the render below stops the release. Reads no other setting from the portal.
@@ -222,6 +236,43 @@ aws ecr get-login-password --region us-east-1 |
   docker login --username AWS --password-stdin 332704997792.dkr.ecr.us-east-1.amazonaws.com
 
 export MINIMOI_IMAGE_TAG="$IMAGE_TAG"
+
+# Service Assurance worker image from the matching revision. The overlay never pulls this image.
+# A worker fault is reported and the worker is left off. The rest of the release continues.
+ASSURANCE_READY=0
+assurance_leave_off() {
+  echo "assurance worker left off: $1" >&2
+  docker stop minimoi-assurance >/dev/null 2>&1 || true
+}
+if [[ -f "$ASSURANCE_LAYER" ]]; then
+  echo "=== Building assurance worker image: ${IMAGE_TAG} ==="
+  ASSURANCE_BASE="${MINIMOI_ROOT:-/opt/minimoi}"
+  ASSURANCE_COMMIT="${MINIMOI_RELEASE_COMMIT:-}"
+  [[ -n "$ASSURANCE_COMMIT" || ! -f "$ASSURANCE_BASE/assurance-build/current" ]] || ASSURANCE_COMMIT="$(tr -d '[:space:]' < "$ASSURANCE_BASE/assurance-build/current")"
+  ASSURANCE_ROOT="$ASSURANCE_BASE/assurance-build/${ASSURANCE_COMMIT:-missing}"
+  if [[ ! "$ASSURANCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+    assurance_leave_off "assurance source commit is missing"
+  elif [[ ! -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" || ! -d "$ASSURANCE_ROOT/services/assurance" || ! -d "$ASSURANCE_ROOT/tests/assurance/fixtures" || ! -f "$ASSURANCE_ROOT/core/assurance_host.py" || ! -f "$ASSURANCE_ROOT/assurance-source.commit" ]]; then
+    assurance_leave_off "assurance worker source is incomplete"
+  elif [[ ! "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.sha256")" =~ ^[0-9a-f]{64}$ ]]; then
+    assurance_leave_off "assurance bundle digest is missing"
+  elif [[ "$(tr -d '[:space:]' < "$ASSURANCE_ROOT/assurance-source.commit")" != "$ASSURANCE_COMMIT" ]]; then
+    assurance_leave_off "assurance source commit does not match this release"
+  elif ! docker build \
+    --label "org.opencontainers.image.revision=${ASSURANCE_COMMIT}" \
+    -f "$ASSURANCE_ROOT/docker/Dockerfile.assurance" \
+    -t "${REGISTRY}/assurance:${IMAGE_TAG}" \
+    "$ASSURANCE_ROOT"; then
+    assurance_leave_off "assurance worker image build failed"
+  else
+    built_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${REGISTRY}/assurance:${IMAGE_TAG}" || true)"
+    if [[ "$built_revision" == "$ASSURANCE_COMMIT" ]]; then
+      ASSURANCE_READY=1
+    else
+      assurance_leave_off "assurance worker image revision does not match ${ASSURANCE_COMMIT}"
+    fi
+  fi
+fi
 
 # Snapshot COS Agent A's two volumes before its container is recreated.
 # A newer OpenClaw migrates the config and state database in place on first
@@ -436,6 +487,31 @@ if [[ " ${SERVICES[*]} " == *" portal "* ]]; then
   portal_auth_final_copy "$AUTH_HOST_DIR" /opt/minimoi/docker-compose.prod.yml
 fi
 "${COMPOSE[@]}" up -d --no-deps --remove-orphans "${SERVICES[@]}"
+# Service Assurance worker stays with the overlay across an unrelated release and a rollback.
+# A start or check fault leaves the worker off and does not fail the release.
+if [[ -f "$ASSURANCE_LAYER" ]]; then
+  if [[ "${ASSURANCE_READY:-0}" != 1 ]]; then
+    assurance_leave_off "assurance worker was not built for this release"
+  elif ! "${COMPOSE[@]}" --profile assurance up -d --no-deps assurance; then
+    assurance_leave_off "assurance worker did not start"
+  else
+    built_id="$(docker image inspect --format '{{.Id}}' "${REGISTRY}/assurance:${IMAGE_TAG}" || true)"
+    healthy=0
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
+      running_id="$(docker inspect --format '{{.Image}}' minimoi-assurance || true)"
+      running="$(docker inspect --format '{{.State.Running}}' minimoi-assurance || true)"
+      health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' minimoi-assurance || true)"
+      if [[ "$running" == true && -n "$built_id" && "$running_id" == "$built_id" && "$health" == healthy ]]; then
+        healthy=1
+        break
+      fi
+      sleep 5
+    done
+    if [[ "$healthy" != 1 ]]; then
+      assurance_leave_off "assurance worker is not on this release image"
+    fi
+  fi
+fi
 # The production Vault Ask service runs the portal image (compose profile `vault`). Once
 # activated (its container exists), a portal release recreates it on the same tag. Before
 # activation nothing is named here: naming an inactive-profile service would start it.

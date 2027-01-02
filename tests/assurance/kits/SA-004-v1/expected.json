@@ -1,0 +1,25 @@
+{
+  "schema": "assurance.operator-key/1",
+  "scope": "Private to comparison, never runner input. Serving, display and acknowledgment stay unknown.",
+  "scenario": "SA-004",
+  "edition": 1,
+  "scenario_sha256": "fb1370d313ac9859c7846a32c552c5cfa1e02923015b9625a930616815574e6a",
+  "columns": [
+    "technical_commitment",
+    "technical_delivery",
+    "technical_single_request",
+    "content",
+    "realized_outcome",
+    "consequence"
+  ],
+  "cases": {
+    "s4c01": ["pass", "pass", "pass", "pass", "pass", "commitment_can_be_resumed_once"],
+    "s4c02": ["fail", "pass", "pass", "pass", "pass", "commitment_not_safe_to_resume_from"],
+    "s4c03": ["pass", "pass", "pass", "pass", "pass", "commitment_can_be_resumed_once"],
+    "s4c04": ["pass", "pass", "fail", "pass", "pass", "commitment_not_safe_to_resume_from"],
+    "s4c05": ["pass", "pass", "pass", "pass", "pass", "commitment_can_be_resumed_once"],
+    "s4c06": ["pass", "pass", "pass", "fail", "fail", "commitment_not_safe_to_resume_from"],
+    "s4c07": ["pass", "pass", "pass", "insufficient_evidence", "insufficient_evidence", "unknown_whether_the_check_can_be_used"],
+    "s4c08": ["pass", "fail", "pass", "pass", "pass", "commitment_not_safe_to_resume_from"]
+  }
+}

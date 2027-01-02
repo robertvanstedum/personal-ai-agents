@@ -54,7 +54,7 @@ MEETING_TITLE = "Guildhall · "       # mc_rooms_bridge: the working conversatio
 EMPTY_PRUNE_AFTER_S = 24 * 3600
 _SHELL_KEYS = frozenset({"id", "principal", "title", "title_source", "created_at", "updated_at", "pinned", "archived",
                          "archived_at", "work_item", "legacy", "notes_floor", "created_key", "scope", "scope_day", "routes",
-                         "uat"})
+                         "uat", "assurance_run"})
 
 
 def is_empty_chat(conv: dict) -> bool:
@@ -353,7 +353,7 @@ class ConversationStore:
                 return _copy(max(rows, key=lambda c: c.get("updated_at") or ""))
             return self._new(principal, key=None, scope=scope, day=day, uat=uat)
 
-    def _new(self, principal, *, key, work_item=None, scope=None, day=None, uat=False):
+    def _new(self, principal, *, key, work_item=None, scope=None, day=None, uat=False, assurance_run=None):
         # Caller holds the store lock. ``uat``: created by the staging UAT session (api decides, from the portal session);
         # the exporter never sends such a chat to the Vault (scripts/vault/export_mc_conversations.py).
         cid = "c-" + secrets.token_hex(6)
@@ -364,19 +364,23 @@ class ConversationStore:
                 "created_key": key, "scope": scope, "scope_day": day}
         if uat is True:
             conv["uat"] = True                      # absent on every ordinary chat
+        if isinstance(assurance_run, str) and assurance_run:
+            conv["assurance_run"] = assurance_run
         return self._write(conv)
 
     # ── writes (no model call anywhere) ────────────────────────────────
     def create(self, principal: str, *, key: str, work_item: dict | None = None, scope: str | None = None,
-               uat: bool = False) -> tuple[dict, bool]:
+               uat: bool = False, assurance_run: str | None = None) -> tuple[dict, bool]:
         """(conversation, repeated): one conversation per idempotency key."""
         with self._lock():
             self._migrate(principal)
             for conv in self._kept():
                 if conv.get("created_key") == key and conv.get("principal") == principal:
+                    if assurance_run and conv.get("assurance_run") != assurance_run:
+                        raise ConversationNotFound(conv.get("id"))
                     return _copy(conv), True
             return self._new(principal, key=key, work_item=work_item, scope=scope,
-                             day=local_day() if scope else None, uat=uat), False
+                             day=local_day() if scope else None, uat=uat, assurance_run=assurance_run), False
 
     def _change(self, cid: str, principal: str, fn) -> dict:
         if not isinstance(cid, str) or not ID_RE.fullmatch(cid):

@@ -42,6 +42,9 @@ COMPANIONS = {
     "cos-scheduler": ("partnership-tasks", "partnership-worker", "helper-apprentice", "helper-ea"),
 }
 
+# Every scoped service release also names this optional worker when the host has its overlay.
+SHARED_COMPANIONS = ("assurance",)
+
 # A change to one of these changes how releases are decided or carried out.
 RELEASE_RULE_FILES = frozenset({
     "scripts/ci/classify_release.py", "scripts/ci/merge_effect.py", "scripts/ci/release_base.sh",
@@ -62,7 +65,8 @@ def merge_effect(paths: list[str], compose_diff: Optional[Callable] = None, root
     return {
         "release_class": release_class,
         "services": list(services),
-        "companions": [name for service in services for name in COMPANIONS.get(service, ())],
+        "companions": [name for service in services for name in COMPANIONS.get(service, ())]
+                      + (list(SHARED_COMPANIONS) if services else []),
         "guildhall": stacks["guildhall"],
         "guildhall_reasons": stacks["reasons"],
         "rooms_worker_image": stacks["rooms_worker_image"],

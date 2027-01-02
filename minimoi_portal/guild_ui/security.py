@@ -48,6 +48,10 @@ def json_guard(owner_guard, current_user):
 
         @functools.wraps(view)
         def wrapped(*args, **kwargs):
+            user = current_user()
+            from minimoi_portal import assurance_signin
+            if assurance_signin.is_worker(user) and assurance_signin.mc_chat_allowed(request.path, request.method):
+                return view(*args, **kwargs)
             response = current_app.make_response(guarded(*args, **kwargs))
             if response.status_code in REDIRECTS:
                 if current_user():

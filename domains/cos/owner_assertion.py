@@ -21,20 +21,43 @@ import logging
 import os
 import sqlite3
 
-from flask import request
+from flask import has_request_context, request
 
 from core import portal_assertion as PA
 
 AUDIENCE = "cos-owner"
 HEADER = "X-Portal-Owner-Assertion"
 SUBJECT_PREFIX = "owner:"
+ASSURANCE_PREFIX = "assurance:"
 SERVICE_PREFIX = "service:"
 EVENT_SUBJECT = "service:design-dev"             # Guild's Design/Dev agent (domains/guild/agents/dev_agent.py)
 MC_REPLY_PATH = "/internal/cos/v1/mc-reply"      # MC's answer to a send through CoS (domains/cos/mc_send.py)
 
 
+_ASSURANCE_PATHS = (
+    "/ui/history/conversations",
+    "/ui/send",
+)
+
+
+def _assurance_path(path):
+    cleaned = (path or "").rstrip("/") or "/"
+    if cleaned in _ASSURANCE_PATHS:
+        return True
+    if cleaned == "/ui/confer" and request.method in ("GET", "HEAD"):
+        return True
+    if cleaned.startswith("/ui/history/conversations/") and cleaned.endswith("/turns"):
+        return True
+    if cleaned.startswith("/ui/turn/"):
+        return True
+    return False
+
+
 def _portal_may(subject, path):
+    if subject == SUBJECT_PREFIX + "assurance-worker":
+        return False
     return (subject.startswith(SUBJECT_PREFIX) and len(subject) > len(SUBJECT_PREFIX)) or \
+        (subject.startswith(ASSURANCE_PREFIX) and len(subject) > len(ASSURANCE_PREFIX) and _assurance_path(path)) or \
         (subject == "service:mc" and path in ("/chat", MC_REPLY_PATH))
 
 
@@ -89,13 +112,34 @@ def verified_owner_write(environ=None, *, max_body=MAX_BODY):
     return None
 
 
+def verified_assurance(environ=None, *, max_body=MAX_BODY):
+    """The worker principal from a signed assurance subject, or None. Never an owner."""
+    subject = verified_subject(environ, max_body=max_body)
+    if subject and subject.startswith(ASSURANCE_PREFIX) and len(subject) > len(ASSURANCE_PREFIX):
+        return subject[len(ASSURANCE_PREFIX):]
+    return None
+
+
+def verified_assurance_run(environ=None, *, max_body=MAX_BODY):
+    """The run id bound into this signed worker request, or None."""
+    from domains.cos.assurance_chats import RUN_QUERY, valid_run
+    if verified_assurance(environ, max_body=max_body) is None:
+        return None
+    run = request.args.get(RUN_QUERY)
+    return run if valid_run(run) else None
+
+
 def verified_uat(environ=None, *, max_body=MAX_BODY) -> bool:
-    """True when THIS request is an owner write the portal signed for its staging UAT session (the ``uat`` claim, which
-    only minimoi_portal/uat_signin.py's door leads to), and this CoS is the staging standby itself. A conversation
-    created by such a request is marked ``uat`` and never reaches Vault search. A header, a body field or an unsigned
-    request can never say so, and outside staging the claim is ignored."""
+    """True when THIS request is a write the portal signed with the ``uat`` claim. Staging accepts that claim only
+    from the UAT door on the standby host. Production accepts it only from the restricted assurance worker door.
+    A conversation created by such a request is marked ``uat`` and never reaches Vault search. A header, a body
+    field or an unsigned request can never say so."""
     env = os.environ if environ is None else environ
-    if (env.get("MINIMOI_ENV") or "").strip() != "staging" or (env.get("MINIMOI_ROLE") or "").strip() != "standby":
+    env_name = (env.get("MINIMOI_ENV") or "").strip()
+    role = (env.get("MINIMOI_ROLE") or "").strip()
+    staging = env_name == "staging" and role == "standby"
+    production = env_name in {"prod", "production"} and role == "production"
+    if not (staging or production):
         return False
     return verified_subject(environ, max_body=max_body) is not None and request.environ.get(_UAT_CACHE) is True
 
@@ -104,7 +148,9 @@ def verified_subject(environ=None, *, max_body=MAX_BODY):
     """The subject ("owner:<id>" or "service:<name>") of the portal's signed assertion for THIS request, or None.
     Checked once per request (the nonce is spent on the first check; later checks in the same request reuse the
     answer, cached on the request itself, never on an app context that could outlive it). Every failure refuses; none
-    is a 500."""
+    is a 500. A held owner line sent with no page request has no assertion, and is not a worker turn."""
+    if not has_request_context():
+        return None
     cache = request.environ
     if _CACHE in cache:
         return cache[_CACHE]
@@ -136,7 +182,10 @@ def verified_subject(environ=None, *, max_body=MAX_BODY):
         return None
     if may(subject, request.path):                   # this key may sign this subject for this path (server-side map)
         cache[_CACHE] = subject
-        cache[_UAT_CACHE] = subject.startswith(SUBJECT_PREFIX) and PA.claimed_uat(header)
+        cache[_UAT_CACHE] = (
+            (subject.startswith(SUBJECT_PREFIX) or subject.startswith(ASSURANCE_PREFIX))
+            and PA.claimed_uat(header)
+        )
     else:
         _log.warning("cos signed write refused: key %s may not sign %s for %s", key[0], subject, request.path)
     return cache[_CACHE]

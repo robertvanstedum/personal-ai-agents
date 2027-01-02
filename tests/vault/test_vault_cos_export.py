@@ -149,6 +149,15 @@ def test_only_non_private_conversations_of_this_environment_are_sent(w):
     assert "KILN-SECRET" in shelf_text and not any(s in shelf_text for s in ("PRIVATE-SECRET", "NULLPRIV-SECRET", "DEV-SECRET"))
 
 
+def test_a_marked_test_chat_is_not_sent(w):
+    marked = w.history.conversation(("TEST-SECRET words", "TEST-SECRET reply"), uat=True)
+    out = export(w)
+    assert out["export"] == "ok" and out["conversations"] == 2 and out["sent"] == 2
+    assert out["uat"] == 1
+    assert name("prod", marked) not in batch_names(w, out["batch"])
+    assert "TEST-SECRET" not in plain_text_everywhere(w)
+
+
 def test_a_conversation_whose_privacy_cannot_be_read_is_not_sent_and_the_export_is_partial(w):
     broken = w.history.conversation(("GLAZE-SECRET broken", None))
     w.history.meta_path(broken).write_text("{not json")

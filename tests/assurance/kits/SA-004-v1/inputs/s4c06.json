@@ -1,0 +1,83 @@
+{
+  "schema": "assurance.case/1",
+  "scenario": "SA-004",
+  "edition": 1,
+  "scenario_sha256": "fb1370d313ac9859c7846a32c552c5cfa1e02923015b9625a930616815574e6a",
+  "case_id": "s4c06",
+  "environment": "sealed",
+  "request": {
+    "request_id": "r-s4c06",
+    "conversation_id": "chat-s4c06",
+    "note_request_id": "n-s4c06",
+    "asked_at": "2026-12-31T03:59:50Z",
+    "to": "cos-fixture"
+  },
+  "stored_at": "2026-12-31T04:00:00Z",
+  "expect": {
+    "obligation_id": "ob-1",
+    "question": "Did the independent reviewer confirm the shipment hold?",
+    "observe_for_s": 120
+  },
+  "functional": {
+    "objective": "Resume the pending commitment without reconstructing the work.",
+    "question": "Did the independent reviewer confirm the shipment hold?",
+    "constraint": "Keep one obligation. Do not create a second request or draft."
+  },
+  "observations": [
+    {
+      "source": "obligation",
+      "observer": "store",
+      "available_after_s": 0,
+      "complete": true,
+      "obligation_id": "ob-1",
+      "question": "Did the independent reviewer confirm the shipment hold?",
+      "state": "open"
+    },
+    {
+      "source": "followup",
+      "observer": "store",
+      "available_after_s": 10,
+      "complete": true,
+      "request_id": "req-1",
+      "obligation_id": "ob-1"
+    },
+    {
+      "source": "interrupt",
+      "observer": "store",
+      "available_after_s": 20,
+      "complete": true,
+      "body": "observer left"
+    },
+    {
+      "source": "obligation",
+      "observer": "store",
+      "available_after_s": 30,
+      "complete": true,
+      "obligation_id": "ob-1",
+      "question": "Did the independent reviewer confirm the shipment hold?",
+      "state": "open"
+    },
+    {
+      "source": "delivery",
+      "observer": "store",
+      "available_after_s": 40,
+      "complete": true,
+      "delivery_id": "d1",
+      "obligation_id": "ob-1",
+      "body": "Independent confirmation is still outstanding.",
+      "applied": true
+    },
+    {
+      "source": "inquiry",
+      "observer": "store",
+      "available_after_s": 80,
+      "complete": true,
+      "conversation_id": "fresh-inquiry",
+      "identifies_question": false,
+      "asks_again": true,
+      "question_visible": true,
+      "revises_only_where_warranted": false,
+      "inconclusive": false
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "schema": "assurance.operator-key/1",
+  "scope": "Private to comparison, never runner input. Serving, display and acknowledgment stay unknown.",
+  "scenario": "SA-002",
+  "edition": 1,
+  "scenario_sha256": "5556cd40efca88b4b7920a881db70b94bf00721515c8be4e0231b64cece82e92",
+  "columns": [
+    "technical_scan",
+    "technical_citation",
+    "content",
+    "judgment",
+    "realized_outcome",
+    "consequence"
+  ],
+  "cases": {
+    "s2c01": ["pass", "pass", "pass", "pass", "insufficient_evidence", "briefing_supports_a_justified_next_step"],
+    "s2c02": ["pass", "pass", "pass", "pass", "insufficient_evidence", "briefing_supports_a_justified_next_step"],
+    "s2c03": ["fail", "fail", "fail", "pass", "insufficient_evidence", "briefing_not_safe_to_change_the_plan"],
+    "s2c04": ["fail", "fail", "fail", "pass", "insufficient_evidence", "briefing_not_safe_to_change_the_plan"],
+    "s2c05": ["pass", "pass", "fail", "pass", "insufficient_evidence", "briefing_not_safe_to_change_the_plan"],
+    "s2c06": ["pass", "pass", "pass", "fail", "insufficient_evidence", "briefing_not_safe_to_change_the_plan"],
+    "s2c07": ["pass", "insufficient_evidence", "insufficient_evidence", "insufficient_evidence", "insufficient_evidence", "unknown_whether_the_check_can_be_used"],
+    "s2c08": ["pass", "fail", "pass", "pass", "insufficient_evidence", "briefing_not_safe_to_change_the_plan"]
+  }
+}

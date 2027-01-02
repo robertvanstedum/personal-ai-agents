@@ -50,7 +50,7 @@ RESULT_KEYS = ("conversations", "changed", "sent", "acked", "rejected", "ack_mal
                "vault", "in_vault_current", "in_vault_stale", "missing_in_vault", "lag_oldest_s", "oldest_unacked_s", "private",
                "gone_from_export")
 # The status holds at most 20 results: the exporter's other counts are folded in two (the run's own result keeps them apart).
-FOLDED = {"excluded": ("other_environment", "other_scope"), "not_read": ("unreadable", "unstable", "too_large")}
+FOLDED = {"excluded": ("uat", "other_environment", "other_scope"), "not_read": ("unreadable", "unstable", "too_large")}
 WARN_KEYS = ("rejected", "ack_malformed", "behind_past_grace", "unacked_past_grace", "behind_after_repair")
 
 

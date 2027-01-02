@@ -1,0 +1,57 @@
+# Optional production layer for INIT-0039. Add only after approval of the reviewed diff.
+# Default production compose stays unchanged until this overlay is loaded.
+# The staging UAT door stays closed. This file does not configure UAT sign-in
+# and does not give the worker an owner login.
+services:
+  assurance:
+    profiles: [assurance]
+    container_name: minimoi-assurance
+    image: 332704997792.dkr.ecr.us-east-1.amazonaws.com/minimoi/assurance:${MINIMOI_IMAGE_TAG:?set MINIMOI_IMAGE_TAG}
+    pull_policy: never
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; raise SystemExit(0 if os.path.exists('/run/sa-mc/owner.sock') and os.path.exists('/run/sa-cos/owner.sock') else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    environment:
+      MINIMOI_ENV: prod
+      MINIMOI_ROLE: production
+      MINIMOI_ASSURANCE: "1"
+      BASE_URL: https://minimoi.ai
+      MINIMOI_MODEL_GATEWAY_URL: http://model-gateway:4000/v1
+    env_file: ${MINIMOI_ROOT:-/opt/minimoi}/config/assurance.env
+    volumes:
+      - ${MINIMOI_ROOT:-/opt/minimoi}/config/assurance-signin-token:/run/assurance_token:ro
+      - assurance-records:/var/lib/assurance
+      - assurance-mc:/run/sa-mc
+      - assurance-cos:/run/sa-cos
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  portal:
+    environment:
+      MINIMOI_ASSURANCE: "1"
+      MINIMOI_ENV: prod
+      MINIMOI_ROLE: production
+      BASE_URL: https://minimoi.ai
+      MINIMOI_ASSURANCE_SIGNIN_SHA256: ${MINIMOI_ASSURANCE_SIGNIN_SHA256:?}
+      MINIMOI_ASSURANCE_OWNER: ${ASSURANCE_MC_OWNER:?}
+      MINIMOI_ASSURANCE_SOCKET: /run/sa-mc/owner.sock
+    volumes:
+      - assurance-mc:/run/sa-mc:ro
+  cos-scheduler:
+    environment:
+      MINIMOI_ASSURANCE: "1"
+      MINIMOI_ENV: prod
+      MINIMOI_ROLE: production
+      BASE_URL: https://minimoi.ai
+      MINIMOI_ASSURANCE_OWNER: ${ASSURANCE_COS_OWNER:?}
+      MINIMOI_ASSURANCE_SOCKET: /run/sa-cos/owner.sock
+    volumes:
+      - assurance-cos:/run/sa-cos:ro
+volumes:
+  assurance-records: {}
+  assurance-mc: {}
+  assurance-cos: {}

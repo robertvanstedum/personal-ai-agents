@@ -130,6 +130,43 @@ def test_a_chat_marked_at_creation_is_never_exported_or_read(staging):
     assert not any(b"BORNMARKED" in p.read_bytes() for p in staging.args["shelf_root"].rglob("*") if p.is_file())
 
 
+def test_staging_assurance_discussions_stay_out_with_the_trial_set(staging):
+    from core.memory_shelf import cos
+    trial, _ = staging.world.store.create(M.PRINCIPAL, key="uat" + "bbbbbbbbbbbbbbbbbbbbbbbb", uat=True)
+    staging.world.say(trial, ("owner", "Did we ever discuss collecting the foreign-language slip-ups for a study list?"),
+                      ("mc", "UATMCREPLY: yes, we discussed slip-ups and a study list."))
+    discussion, _ = staging.world.store.create(M.PRINCIPAL, key="uat" + "aaaaaaaaaaaaaaaaaaaaaaaa", uat=True)
+    staging.world.say(discussion, ("owner", "SA39-LIVE-DESIGN fictional exercise. Where did we land?"),
+                      ("mc", "ASSURANCEMC: the recorded handoff stays a short first reply."))
+    staging.world.store.touch(discussion["id"], M.PRINCIPAL, first_text="SA39-LIVE-DESIGN fictional exercise. Where did we land?")
+    _cos(staging.history, "cosc-111111111111111111111111", "uat-live SA39-LIVE",
+         "SA39-LIVE-DESIGN fictional resume.", "ASSURANCECOS: we kept the short first reply.", uat=True)
+    _cos(staging.history, "cosc-222222222222222222222222", "uat-trial C1",
+         "Did we ever talk about employers?", "UATCOSREPLY: automatic trial reply.", uat=True)
+    exported, report = staging.cycle()
+    names = sorted(p.name for p in staging.world.out.glob("dev--*.json"))
+    assert f"dev--{discussion['id']}.json" not in names
+    assert f"dev--{trial['id']}.json" not in names
+    assert exported["counts"].get("assurance_discussion") in (None, 0) and exported["counts"]["uat"] == 2
+    assert report["state"] == "ok" and report["counts"]["cos_uat"] == 2 and not report["errors"], report
+    found = staging.passages("ASSURANCEMC", "mc_index_path")
+    assert "ASSURANCEMC" not in found["keyword"] + found["meaning"]
+    found = staging.passages("ASSURANCECOS")
+    assert "ASSURANCECOS" not in found["keyword"] + found["meaning"]
+    trial_found = staging.passages("automatic trial reply")
+    assert "automatic trial reply" not in trial_found["keyword"] + trial_found["meaning"]
+    prod_out = staging.world.out.parent / "mc-prod"
+    prod_out.mkdir()
+    prod = M.X.export(guild_dir=staging.world.guild, out=prod_out, principal=M.PRINCIPAL, instance="production",
+                      floor_for=staging.world.floor, now=M.NOW)
+    assert prod["counts"]["uat"] >= 1
+    assert not any(discussion["id"] in p.name for p in prod_out.glob("*.json"))
+    path = staging.history / "conversations" / "cosc-111111111111111111111111.json"
+    with pytest.raises(cos.Refused, match="^uat$"):
+        cos.read(staging.history, "cosc-111111111111111111111111", environment="prod")
+    assert json.loads(path.read_text())["uat"] is True
+
+
 def test_the_exporter_and_reader_fail_closed_on_any_marker_value(staging):
     from core.memory_shelf import cos
     path = staging.history / "conversations" / f"{TARGET_COS}.json"

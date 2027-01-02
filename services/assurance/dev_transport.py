@@ -1,7 +1,8 @@
-"""SA39-D1 dev-only MiniMoi API binding. Use the same marked session as staging UAT."""
-import requests, uuid, time, re, json
+"""SA39 MiniMoi API binding. Staging uses the marked UAT session. Production uses the restricted worker door."""
+import os, requests, uuid, time, re, json
 from html.parser import HTMLParser
 from pathlib import Path
+from core.assurance_host import PRODUCTION_BASE, STAGING_BASE, host_kind
 BASE='https://dev.minimoi.ai'
 MC='/guild-next/api/v1'
 COS='/app/cos/ui'
@@ -15,13 +16,30 @@ class Meta(HTMLParser):
 class Transport:
     """One bounded run with two conversations. Sign-in material stays in process."""
     def __init__(self):
+        kind=host_kind() or ('staging' if os.getenv('MINIMOI_ENV') in (None, '', 'staging') else None)
+        if kind not in ('staging', 'production'):
+            raise RuntimeError('assurance host disabled')
+        self.kind=kind
+        self.base=STAGING_BASE if kind=='staging' else PRODUCTION_BASE
         self.session=requests.Session()
         self.session.trust_env=False
-        self.session.headers.update({'Origin':BASE})
-        secret=Path("/run/uat_token").read_text().strip()
-        if not secret:raise RuntimeError('missing staging test identity')
-        auth=self.session.post(BASE+'/uat/sign-in',headers={'X-MiniMoi-UAT-Token':secret},data='',timeout=20,allow_redirects=False)
-        if auth.status_code!=200 or auth.json().get('uat') is not True:raise RuntimeError('staging sign-in refused '+str(auth.status_code))
+        self.session.headers.update({'Origin':self.base})
+        if kind=='staging':
+            secret=Path("/run/uat_token").read_text().strip()
+            if not secret:raise RuntimeError('missing staging test identity')
+            auth=self.session.post(self.base+'/uat/sign-in',headers={'X-MiniMoi-UAT-Token':secret},data='',timeout=20,allow_redirects=False)
+            if auth.status_code!=200 or auth.json().get('uat') is not True:raise RuntimeError('staging sign-in refused '+str(auth.status_code))
+        else:
+            if Path("/run/uat_token").is_file() or Path("/run/assurance_owner").is_file():
+                raise RuntimeError('production refuses the staging test identity and any owner identity file')
+            secret=Path("/run/assurance_token").read_text().strip()
+            if not secret:raise RuntimeError('missing production worker identity')
+            auth=self.session.post(self.base+'/assurance/sign-in',headers={'X-MiniMoi-Assurance-Token':secret},data='',timeout=20,allow_redirects=False)
+            secret=None
+            body=auth.json() if auth.headers.get('content-type','').startswith('application/json') else {}
+            if auth.status_code!=200 or body.get('uat') is not True or body.get('tier')!='assurance':
+                raise RuntimeError('production sign-in refused '+str(auth.status_code))
+        self.run=uid()
         self.csrf={}
         self.csrf[MC]=self.call(MC,'/session')['csrf_token']
         tag=Meta()
@@ -33,13 +51,18 @@ class Transport:
         self.seen={}
     def call(self,service,path,data=None,html=False):
         headers={} if data is None else {'X-CSRF-Token':self.csrf[service],'X-Record-Mode':'on_record'}
-        r=self.session.request('GET' if data is None else 'POST',BASE+service+path,json=data,headers=headers,timeout=(10,210),allow_redirects=False)
+        join='&' if '?' in path else '?'
+        bound=path if path.endswith('/session') or path=='/session' else path+join+'assurance_run='+self.run
+        r=self.session.request('GET' if data is None else 'POST',self.base+service+bound,json=data,headers=headers,timeout=(10,210),allow_redirects=False)
         if r.status_code not in (200,201,202):
             raise RuntimeError(f'{service}{path.split("?")[0]} refused HTTP {r.status_code}')
         return r.text if html else r.json()
 class Trial(Transport):
     """Use real application message IDs and verify replies independently through history."""
     base_url=BASE
+    @property
+    def origin(self):
+        return getattr(self, 'base', BASE)
     def __init__(self,folder):
         super().__init__()
         self.folder=Path(folder)
@@ -67,9 +90,13 @@ class Trial(Transport):
                 # MC public() omits the flag. New chats inherit the verified staging session.
                 if not re.fullmatch('c-[0-9a-f]{12}',cid):raise ValueError('bad MC id')
             else:
-                conv=self.call(COS,'/history/conversations',{'title':'uat-'+key+' SA39-D1'})
+                title='uat-'+key+' SA39-D1'
+                conv=self.call(COS,'/history/conversations',{'title': title})
                 cid=conv['conversation_id']
-                if conv.get('uat') is not True or not re.fullmatch('cosc-[0-9a-f]{12,32}',cid):raise ValueError('CoS not marked')
+                marked = conv.get('uat') is True
+                if not marked:
+                    raise ValueError('CoS not marked')
+                if not re.fullmatch('cosc-[0-9a-f]{12,32}',cid):raise ValueError('CoS not marked')
             self.ids[role]=cid
         cid=self.ids[role]
         entry=self.folder/('send-'+key+'.json')

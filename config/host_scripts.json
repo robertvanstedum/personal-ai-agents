@@ -11,6 +11,7 @@
     {"host": "/opt/minimoi/scripts/mc_repo_refresh.sh", "repo": "scripts/operations/mc_repo_refresh.sh", "ship": true, "mode": "0755"},
     {"host": "/opt/minimoi/scripts/planning_mirror.sh", "repo": "scripts/operations/planning_mirror.sh", "ship": true, "mode": "0755"},
     {"host": "/opt/minimoi/scripts/working_files_worker.sh", "repo": "scripts/operations/working_files_worker.sh", "ship": true, "mode": "0755"},
+    {"host": "/opt/minimoi/scripts/assurance_source_install.sh", "repo": "scripts/operations/assurance_source_install.sh", "ship": true, "mode": "0755"},
     {"host": "/opt/minimoi/scripts/vault_mc_index.sh", "repo": "scripts/operations/vault_mc_index.sh", "ship": true, "mode": "0755"},
     {"host": "/opt/minimoi/scripts/career_filter.default.json", "repo": "config/vault/career_filter.default.json", "ship": true, "mode": "0644"},
     {"host": "/opt/minimoi/scripts/guildhall_prod.sh", "repo": "scripts/operations/guildhall_prod.sh", "ship": true, "mode": "0755"},

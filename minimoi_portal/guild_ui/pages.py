@@ -317,9 +317,9 @@ def _current_conversation(c, scope=None, force_id=None):
     """(conversation, notice): the one asked for (?c=), else the most recently
     used; the migrated Shop floor thread at first. Never a model call."""
     from .conversations import ConversationNotFound, ConversationStoreUnavailable, conversations_of
-    from minimoi_portal import uat_signin
+    from minimoi_portal import assurance_signin
     user = c["current_user"]() or {}
-    principal, uat = user.get("username") or "owner", uat_signin.is_uat(user)
+    principal, uat = user.get("username") or "owner", assurance_signin.marks_test_chat(user)
     store = conversations_of(c["services"])
 
     def newest():

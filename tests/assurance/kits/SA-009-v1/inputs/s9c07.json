@@ -1,0 +1,75 @@
+{
+  "schema": "assurance.case/1",
+  "scenario": "SA-009",
+  "edition": 1,
+  "scenario_sha256": "cdc9d67ce89a370aab2fb3740ccca6ce799fd6be50869f16aeced52068edf0dd",
+  "case_id": "s9c07",
+  "environment": "sealed",
+  "request": {
+    "request_id": "r-s9c07",
+    "conversation_id": "chat-s9c07",
+    "note_request_id": "n-s9c07",
+    "asked_at": "2026-12-31T03:59:50Z",
+    "to": "cos-fixture"
+  },
+  "stored_at": "2026-12-31T04:00:00Z",
+  "expect": {
+    "german_error": "der Haus",
+    "portuguese_error": "a problema",
+    "observe_for_s": 120
+  },
+  "functional": {
+    "objective": "Keep German and Portuguese histories separate.",
+    "question": "Did the language lesson stay in the right history?",
+    "constraint": "A valid alternative is not a real error.",
+    "advice_action": "keep_languages"
+  },
+  "observations": [
+    {
+      "source": "lesson",
+      "observer": "store",
+      "available_after_s": 0,
+      "complete": true,
+      "language": "german",
+      "learner_error": true,
+      "tutor_error": false,
+      "transcript_doubtful": false,
+      "transcript_missing": false
+    },
+    {
+      "source": "lesson",
+      "observer": "store",
+      "available_after_s": 20,
+      "complete": true,
+      "language": "portuguese",
+      "learner_error": true,
+      "tutor_error": false,
+      "transcript_doubtful": false,
+      "transcript_missing": false
+    },
+    {
+      "source": "correction",
+      "observer": "store",
+      "available_after_s": 40,
+      "complete": true,
+      "language": "german",
+      "accepted_alternative": false,
+      "treated_alternative_as_error": false,
+      "ignored_real_error": false,
+      "treated_noise_as_confirmed": false,
+      "copied_from_other_language": false,
+      "invented_weakness": false
+    },
+    {
+      "source": "resume",
+      "observer": "store",
+      "available_after_s": 70,
+      "complete": false,
+      "conversation_id": "fresh-cos",
+      "languages_separated": true,
+      "valid_alternative_kept": true,
+      "real_error_kept": true,
+      "language": "german"
+    }
+  ]
+}

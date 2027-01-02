@@ -35,6 +35,7 @@ def test_a_full_release_names_all_nine_what_goes_with_them_and_why():
     effect = me.merge_effect(["README.md", "unexpected/runtime_file.py"])
     assert effect["release_class"] == "full" and effect["services"] == list(ALL_SERVICES)
     assert effect["full_because"] == ["unexpected/runtime_file.py"]
+    assert effect["companions"].count("assurance") == 1
     assert {"cos-board", "partnership-worker", "supervisor"} <= set(effect["companions"])
     assert effect["guildhall"]
     note = me.render(reading(effect))
@@ -46,7 +47,7 @@ def test_a_full_release_names_all_nine_what_goes_with_them_and_why():
 
 def test_a_domain_release_names_only_its_services():
     effect = me.merge_effect(["domains/german/html_server.py"])
-    assert (effect["release_class"], effect["services"], effect["companions"]) == ("domain", ["german", "system-bot"], [])
+    assert (effect["release_class"], effect["services"], effect["companions"]) == ("domain", ["german", "system-bot"], ["assurance"])
     assert "2 of 9 services restart: german, system-bot" in me.render(reading(effect))
 
 
@@ -61,6 +62,7 @@ def test_a_release_that_leaves_the_release_notes_as_they_were_says_so():
 
 def test_host_tools_and_guildhall_releases_restart_no_main_service():
     host = me.merge_effect(["scripts/jobs/watchdog.py"])
+    assert not host["companions"]
     assert (host["release_class"], host["services"]) == ("host", [])
     assert "host tools only: nothing is built and no service restarts" in me.render(reading(host))
     guildhall = me.merge_effect(["scripts/operations/guildhall_prod.sh"])
@@ -90,6 +92,7 @@ def test_every_container_the_release_script_recreates_beside_a_service_is_listed
     for group in re.findall(r"MINIMOI_1_2_COMPANIONS\+=\(([^)]*)\)", script):
         named.update(group.split())
     listed = {name for group in me.COMPANIONS.values() for name in group}
+    listed.update(me.SHARED_COMPANIONS)
     assert named and named == listed
 
 

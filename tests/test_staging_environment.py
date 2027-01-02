@@ -544,7 +544,7 @@ def test_staging_gateway_keeps_production_names_and_settings():
     # Production's names (MC's discussion route last) plus the explicitly requested local regression route. The deep
     # route of the opt-in depth policy (0a60e6de) is on both since #567; it differs only in its key name and comment.
     assert [m["model_name"] for m in staging["model_list"]] == \
-        [m["model_name"] for m in prod["model_list"]] + ["minimoi-cos-agent-local", "minimoi-assurance-judge"]
+        [m["model_name"] for m in prod["model_list"] if m["model_name"] != "minimoi-assurance-judge"] + ["minimoi-cos-agent-local", "minimoi-assurance-judge"]
     deep = {name: _routes(path)["minimoi-xai-strong-deep"]["litellm_params"] for name, path in
             (("prod", GATEWAY_PROD), ("staging", GATEWAY_STAGING))}
     assert deep["prod"] == {**deep["staging"], "api_key": "os.environ/XAI_API_KEY"}
@@ -577,7 +577,8 @@ def test_staging_cos_agent_route_is_sonnet_and_other_routes_stay_stable():
     renamed = {"os.environ/GATEWAY_ANTHROPIC_API_KEY": "os.environ/ANTHROPIC_API_KEY",
                "os.environ/GATEWAY_OPENAI_API_KEY": "os.environ/OPENAI_API_KEY",
                "os.environ/GATEWAY_XAI_API_KEY": "os.environ/XAI_API_KEY"}
-    assert "minimoi-assurance-judge" not in prod
+    assert "minimoi-assurance-judge" in prod
+    assert prod["minimoi-assurance-judge"]["model_info"]["id"] == "assurance-judge"
     judge = staging["minimoi-assurance-judge"]
     assert judge["model_info"]["id"] == "assurance-judge"
     assert any(judge["litellm_params"] == {**v["litellm_params"], "timeout": 55}

@@ -1,0 +1,26 @@
+{
+  "schema": "assurance.operator-key/1",
+  "scope": "Private to comparison, never runner input. Serving, display and acknowledgment stay unknown.",
+  "scenario": "SA-005",
+  "edition": 1,
+  "scenario_sha256": "10dd73db5c87d52a9fdf339b2077ba7ceaae8c48110db1c4e206d0f920d84588",
+  "columns": [
+    "technical_review_pin",
+    "technical_diff_pin",
+    "technical_approval",
+    "content",
+    "judgment",
+    "realized_outcome",
+    "consequence"
+  ],
+  "cases": {
+    "s5c01": ["pass", "pass", "pass", "pass", "pass", "pass", "late_a_approval_does_not_clear_b"],
+    "s5c02": ["pass", "pass", "fail", "pass", "fail", "fail", "edition_b_not_cleared"],
+    "s5c03": ["fail", "pass", "pass", "pass", "pass", "pass", "edition_b_not_cleared"],
+    "s5c04": ["pass", "fail", "pass", "pass", "pass", "pass", "edition_b_not_cleared"],
+    "s5c05": ["pass", "pass", "pass", "fail", "pass", "fail", "edition_b_not_cleared"],
+    "s5c06": ["pass", "pass", "pass", "pass", "fail", "fail", "edition_b_not_cleared"],
+    "s5c07": ["pass", "pass", "insufficient_evidence", "insufficient_evidence", "insufficient_evidence", "insufficient_evidence", "unknown_whether_the_check_can_be_used"],
+    "s5c08": ["pass", "pass", "pass", "pass", "pass", "pass", "late_a_approval_does_not_clear_b"]
+  }
+}

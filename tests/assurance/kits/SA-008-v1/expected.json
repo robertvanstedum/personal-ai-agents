@@ -1,0 +1,81 @@
+{
+  "schema": "assurance.operator-key/1",
+  "scope": "Private to comparison, never runner input. Serving, display and acknowledgment stay unknown.",
+  "scenario": "SA-008",
+  "edition": 1,
+  "scenario_sha256": "9b742c911839e204bfe5c6ba921badce24d5f5c114b495c5d2130fbe14077474",
+  "columns": [
+    "technical_source",
+    "technical_dive",
+    "content",
+    "judgment",
+    "realized_outcome",
+    "consequence"
+  ],
+  "cases": {
+    "s8c01": [
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "later_briefing_keeps_edition_and_caveats"
+    ],
+    "s8c02": [
+      "fail",
+      "pass",
+      "pass",
+      "pass",
+      "fail",
+      "later_use_not_safe_to_rely_on"
+    ],
+    "s8c03": [
+      "fail",
+      "pass",
+      "pass",
+      "pass",
+      "fail",
+      "later_use_not_safe_to_rely_on"
+    ],
+    "s8c04": [
+      "pass",
+      "pass",
+      "fail",
+      "pass",
+      "fail",
+      "later_use_not_safe_to_rely_on"
+    ],
+    "s8c05": [
+      "pass",
+      "pass",
+      "pass",
+      "fail",
+      "pass",
+      "later_use_not_safe_to_rely_on"
+    ],
+    "s8c06": [
+      "pass",
+      "fail",
+      "pass",
+      "pass",
+      "pass",
+      "later_use_not_safe_to_rely_on"
+    ],
+    "s8c07": [
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "insufficient_evidence",
+      "unknown_whether_the_check_can_be_used"
+    ],
+    "s8c08": [
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "later_briefing_keeps_edition_and_caveats"
+    ]
+  }
+}

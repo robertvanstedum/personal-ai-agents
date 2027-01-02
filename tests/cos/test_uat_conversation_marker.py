@@ -58,12 +58,26 @@ def test_an_ordinary_signed_owner_write_is_never_marked_whatever_the_body_or_hea
     assert parsed.source_id == f"dev:{plain.json['conversation_id']}"
 
 
-@pytest.mark.parametrize("env,role", [("production", "production"), ("staging", "production"), ("prod", "standby"),
+@pytest.mark.parametrize("env,role", [("staging", "production"), ("prod", "standby"),
                                       ("", "standby"), ("staging", "")])
-def test_the_claim_is_ignored_anywhere_but_the_staging_standby(cos, monkeypatch, env, role):  # noqa: F811
+def test_the_claim_is_ignored_anywhere_but_staging_standby_or_production(cos, monkeypatch, env, role):  # noqa: F811
     _staging(monkeypatch, env, role)
     made = cos.app.test_client().post(PATH, **_signed({"title": "x"}, uat=True))
     assert made.status_code == 201 and "uat" not in made.json
+
+
+@pytest.mark.parametrize("env,role", [("production", "production"), ("prod", "production")])
+def test_a_signed_production_test_claim_marks_the_conversation_and_the_vault_reader_refuses_it(cos, monkeypatch, env, role):  # noqa: F811
+    _staging(monkeypatch, env, role)
+    made = cos.app.test_client().post(PATH, **_signed({"title": "uat-abcd SA39-LIVE"}, uat=True))
+    assert made.status_code == 201 and made.json["uat"] is True
+    cid = made.json["conversation_id"]
+    meta = _on_disk(cos, cid)
+    assert meta["uat"] is True
+    # The test fixture stores environment "dev". Production's vault reads the prod store, where a marked test chat stays out.
+    prod_meta = {**meta, "environment": "prod"}
+    with pytest.raises(shelf_cos.Refused, match="^uat$"):
+        shelf_cos.check_meta(json.dumps(prod_meta).encode(), cid, "prod")
 
 
 def test_a_claim_the_portals_key_did_not_sign_marks_nothing(cos, monkeypatch):  # noqa: F811

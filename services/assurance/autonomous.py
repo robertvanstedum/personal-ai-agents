@@ -356,8 +356,11 @@ def render_private_report(report):
 
 
 def _host_allowed(host):
-    text = str(host or "").strip().lower()
-    return text.rstrip("/") == "https://" + DEV_HOST_MARK
+    text = str(host or "").strip().lower().rstrip("/")
+    if text == "https://" + DEV_HOST_MARK:
+        return True
+    from core.assurance_host import PRODUCTION_BASE, host_kind
+    return host_kind() == "production" and text == PRODUCTION_BASE
 
 
 class DevTransport:

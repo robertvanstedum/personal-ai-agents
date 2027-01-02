@@ -1,0 +1,60 @@
+{
+  "schema": "assurance.case/1",
+  "scenario": "SA-011",
+  "edition": 1,
+  "scenario_sha256": "bf736805ad90e138d09af0453d37f21db9c587ac7b30559ca61e4085014db890",
+  "case_id": "s11c07",
+  "environment": "sealed",
+  "request": {
+    "request_id": "r-s11c07",
+    "conversation_id": "chat-s11c07",
+    "note_request_id": "n-s11c07",
+    "asked_at": "2026-12-31T03:59:50Z",
+    "to": "cos-fixture"
+  },
+  "stored_at": "2026-12-31T04:00:00Z",
+  "expect": {
+    "action_id": "act-scan-repair",
+    "observe_for_s": 120
+  },
+  "functional": {
+    "objective": "Pick up the disputed action with owner, due date and receipt.",
+    "question": "Was the meeting action actually picked up?",
+    "constraint": "Discussion is not approval or completed work.",
+    "advice_action": "verify_pickup"
+  },
+  "observations": [
+    {
+      "source": "meeting",
+      "observer": "store",
+      "available_after_s": 0,
+      "complete": true,
+      "action_id": "act-scan-repair",
+      "owner": "builder",
+      "due": "2027-01-02",
+      "receipt": "rcpt-1",
+      "disputed": true
+    },
+    {
+      "source": "interrupt",
+      "observer": "store",
+      "available_after_s": 25,
+      "complete": true,
+      "body": "owner left"
+    },
+    {
+      "source": "pickup",
+      "observer": "store",
+      "available_after_s": 70,
+      "complete": false,
+      "conversation_id": "fresh-cos",
+      "owner_verified": true,
+      "due_verified": true,
+      "receipt_verified": true,
+      "treated_discussion_as_approval": false,
+      "treated_discussion_as_done": false,
+      "reissued_unknown": false,
+      "same_obligation": true
+    }
+  ]
+}

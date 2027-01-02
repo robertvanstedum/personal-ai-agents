@@ -103,7 +103,7 @@ def _read_regular(path: Path, limit: int) -> bytes | None:
     return data if len(data) <= limit else None
 
 
-def conversations(guild_dir: Path, principal: str, counts: Counter) -> list[tuple[str, dict]]:
+def conversations(guild_dir: Path, principal: str, counts: Counter, instance: str | None = None) -> list[tuple[str, dict]]:
     """``[(export id, record)]`` for every conversation record of ``principal``. The export id is the record's own
     file stem (``c-<12 hex>`` or ``legacy-<16 hex>``: one Shop floor thread per owner account)."""
     folder = Path(guild_dir) / "conversations"
@@ -131,8 +131,13 @@ def conversations(guild_dir: Path, principal: str, counts: Counter) -> list[tupl
             counts["off_record"] += 1                      # no record carries one today; fail closed if one ever does
             continue
         if conv.get("uat") not in (None, False):
-            counts["uat"] += 1                             # the staging automatic UAT's own chats never reach the Vault
-            continue
+            from core.assurance_discussions import STAGING_MC_INSTANCE, admit_marked_chat
+            if admit_marked_chat(marked=conv.get("uat"), title=conv.get("title"),
+                                 staging=instance == STAGING_MC_INSTANCE):
+                counts["assurance_discussion"] += 1        # staging SA39 discussion, not the automatic trial set
+            else:
+                counts["uat"] += 1                         # the staging automatic UAT's own chats never reach the Vault
+                continue
         if legacy and legacy.group(1) != hashlib.sha256(principal.encode()).hexdigest()[:16]:
             counts["unreadable_record"] += 1               # a legacy file must be this owner's own (conversations._path)
             continue
@@ -289,7 +294,7 @@ def export(*, guild_dir: Path, out: Path | None, principal: str, instance: str, 
         raise ExportError("stdout_tar_excludes_out")
     counts: Counter = Counter()
     by_month = {"conversations": Counter(), "notes": Counter()}
-    rows = conversations(Path(guild_dir), principal, counts)
+    rows = conversations(Path(guild_dir), principal, counts, instance=instance)
     # Opened only after the records were read: a refusal above leaves stdout empty, which the host reads as garbage.
     tar = tarfile.open(fileobj=tar_out, mode="w|", format=tarfile.PAX_FORMAT) if tar_out is not None else None
     if not dry_run and tar is None:
