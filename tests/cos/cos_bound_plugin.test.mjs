@@ -496,6 +496,34 @@ test('the answer report goes for a successful run of an allowed agent only', () 
   assert.equal(calls.length, 1);
 });
 
+// Production, 1 January 2027: a turn on Claude's plan kept its answer, and its record did not say who answered (#962).
+test('a turn on Claude\'s own CLI also says who answered, before its answer; any other turn leaves that to model_call_ended', async () => {
+  const calls = [];
+  const fetchImpl = async (url, options) => { calls.push([String(url).split('/').pop(), JSON.parse(options.body)]); return {body: null}; };
+  const report = answerHook({agents: ['cos-agent-a'], url: new URL(ENDPOINT), token: TOKEN, fetchImpl});
+  const ctx = {sessionKey: SESSION, runId: RUN};
+  const turn = more => ({success: true, messages: [{role: 'assistant', stopReason: 'stop', content: [{type: 'text', text: 'Final.'}], ...more}]});
+  const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+  for (const provider of ['claude-cli', 'anthropic']) {
+    report(turn({provider, model: 'claude-opus-5-5', api: 'responses'}), ctx); await settle();
+    assert.deepEqual(calls.splice(0), [['served', {provider, model: 'claude-opus-5-5'}], ['answer', {text: 'Final.'}]]);
+  }
+  for (const other of [{provider: 'openai', model: 'gpt-6-astra'}, {provider: 'claude-cli'}, {provider: 'claude-cli', model: 'two words'}, {}]) {
+    report(turn(other), ctx); await settle();
+    assert.deepEqual(calls.splice(0), [['answer', {text: 'Final.'}]], JSON.stringify(other));
+  }
+});
+
+test('a model report that fails does not cost the answer', async () => {
+  const sent = [];
+  const fetchImpl = async url => { sent.push(String(url).split('/').pop()); if (sent.length === 1) throw Error('down'); return {body: null}; };
+  answerHook({agents: ['cos-agent-a'], url: new URL(ENDPOINT), token: TOKEN, fetchImpl})(
+    {success: true, messages: [{role: 'assistant', provider: 'claude-cli', model: 'claude-opus-5-5', stopReason: 'stop', content: [{type: 'text', text: 'Final.'}]}]},
+    {sessionKey: SESSION, runId: RUN});
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(sent, ['served', 'answer']);
+});
+
 
 test('the served report carries the runtime trace id, the same id the gateway records for the call (#507)', () => {
   const calls = [];
