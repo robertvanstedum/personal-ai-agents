@@ -6,6 +6,22 @@ FROM ghcr.io/openclaw/openclaw:2026.12.16@sha256:66683153cbaeca24ef0ffcacffd189b
 # Never self-update inside the container; releases move only through this pin.
 ENV OPENCLAW_NO_AUTO_UPDATE=1
 
+# Claude Code, the pin MC's image has (docker/mc-agent-container/Dockerfile; tests/cos/test_cos_claude_plan.py holds the two
+# together). OpenClaw's claude-cli runtime runs it on the owner's plan. Its sign-in lives only on the volume mounted at
+# CLAUDE_CONFIG_DIR, never in the image.
+ARG CLAUDE_CODE_VERSION=2.1.308
+USER root
+RUN npm install -g --no-audit --no-fund --include=optional "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+ && (claude --version || node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs") \
+ && claude --version \
+ && npm cache clean --force \
+ && mkdir -p /home/node/.claude && chown node:node /home/node/.claude && chmod 0700 /home/node/.claude
+USER node
+ENV DISABLE_AUTOUPDATER=1 \
+    ENABLE_TOOL_SEARCH=false \
+    CLAUDE_CONFIG_DIR=/home/node/.claude \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+
 # Without this, the first reply after about a minute's quiet waits about 4 to 5 seconds for OpenClaw's helpers to restart.
 # It runs as the base image's user, node, which owns /app/dist.
 COPY --chown=root:root docker/cos-agent-a/keep-helpers-warm.mjs /opt/minimoi/cos-agent-a/keep-helpers-warm.mjs
@@ -20,6 +36,8 @@ RUN node /opt/minimoi/cos-agent-a/keep-helpers-warm.mjs /app/dist
 COPY --chown=root:root docker/cos-agent-a/openclaw.json /opt/minimoi/cos-agent-a/openclaw.json
 COPY --chown=root:root docker/cos-agent-a/apply-config.sh /opt/minimoi/cos-agent-a/apply-config.sh
 COPY --chown=root:root docker/cos-agent-a/plan-access.cjs /opt/minimoi/cos-agent-a/plan-access.cjs
+# MC's file, for its one list of Claude's own tools to refuse.
+COPY --chown=root:root docker/mc-agent-container/model-access.cjs /opt/minimoi/cos-agent-a/mc-model-access.cjs
 COPY --chown=root:root docker/cos-agent-a/AGENTS.md /opt/minimoi/cos-agent-a/AGENTS.md
 COPY --chown=root:root docker/cos-agent-a/COS_AGENTS.md /opt/minimoi/cos-agent-a/COS_AGENTS.md
 COPY --chown=root:root docker/cos-agent-a/build-mc-soul.mjs /opt/minimoi/cos-agent-a/build-mc-soul.mjs

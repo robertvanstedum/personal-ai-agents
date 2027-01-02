@@ -255,7 +255,17 @@ def test_rule_1_each_declared_type_is_reported_with_no_retry(relay, tmp_path, ki
     assert len(env.gateway.seen) == 1
 
 
+@pytest.mark.parametrize("words", ["You're out of usage credits", "You’re out of usage credits · resets 3pm"])
+def test_claudes_own_out_of_credits_sentence_is_a_used_up_plan(relay, tmp_path, words):
+    """OpenClaw passes this sentence on as an unnamed api_error (staging, 1 January 2027)."""
+    env = _failing(relay, tmp_path, {"type": "api_error", "message": words}, folder=_marks(tmp_path))
+    _, _, text = post(env, chat("openclaw/mc-chat", user=USER, stream=True), **{"X-MC-Route": "plan-openai-strong"})
+    assert _lines(text)[-1] == {"t": "error", "class": "upstream", "signal": "plan_exhausted", "tools": "none"}
+
+
 @pytest.mark.parametrize("error", [{"type": "api_error", "message": "rate limit reached"}, {"type": "permission_error"},
+                                   {"type": "api_error", "message": "He said: You're out of usage credits"},
+                                   {"type": "permission_error", "message": "You're out of usage credits"},
                                    {"type": "invalid_request_error", "message": "insufficient_quota"}, {"message": "internal error"}])
 def test_rule_1_an_ambiguous_error_carries_no_signal_whatever_it_says(relay, tmp_path, error):
     env = _failing(relay, tmp_path, error, folder=_marks(tmp_path))

@@ -16,9 +16,12 @@
  * over the file the start replaces. Both live here because every way CoS's files reach a host already carries this file. */
 'use strict';
 const fs = require('node:fs');
-const REF = /^openai\/[a-zA-Z0-9._-]+$/;      // Claude needs its CLI in this image and its own limits first
+const PRIMARY = /^openai\/[a-zA-Z0-9._-]+$/;
+const REF = /^(?:openai|anthropic)\/[a-zA-Z0-9._-]+$/;   // Claude (#962) only beside the default, and only through its own CLI
+const isClaude = ref => ref.startsWith('anthropic/');
 const METERED = /^minimoi-gateway\/minimoi-xai-(?:strong|strong-deep|strong-light|mid|low)$/;
 const GATEWAY = 'minimoi-gateway';
+const CLAUDE_KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'];
 
 function meteredRoutes(env) {
   const refs = String(env.COS_METERED_ROUTES || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -70,7 +73,9 @@ function routes(env) {
   const primary = env.COS_PLAN_MODEL;
   const refs = [primary, ...String(env.COS_PLAN_ROUTES || '').split(',').map(s => s.trim()).filter(Boolean)];
   const unique = [...new Set(refs)];
-  if (unique.some(r => !REF.test(String(r)))) throw Error('COS plan routes must be subscription OpenAI models');
+  if (!PRIMARY.test(String(primary)) || unique.some(r => !REF.test(String(r)))) throw Error('COS plan routes must be subscription models, the default one of OpenAI\'s');
+  // Claude Code would use a key before the plan's sign-in, and spend on it without a word.
+  if (unique.some(isClaude) && CLAUDE_KEYS.some(k => env[k])) throw Error('No Anthropic key may sit beside the Claude plan');
   return unique;
 }
 
@@ -89,7 +94,7 @@ function apply(config, env) {
   const profile = env.COS_PLAN_AUTH_PROFILE;
   if (!profile || !profile.startsWith('openai:')) throw Error('Explicit OpenAI OAuth profile required');
   const refs = routes(env), model = {primary: primaryRef(env, offered), fallbacks: []}, modelPolicy = {allow: [...refs, ...metered]};
-  const models = Object.fromEntries([...refs, ...metered].map(r => [r, {agentRuntime: {id: 'openclaw'}}]));
+  const models = Object.fromEntries([...refs, ...metered].map(r => [r, {agentRuntime: {id: isClaude(r) ? 'claude-cli' : 'openclaw'}}]));
   const out = JSON.parse(JSON.stringify(config));
   delete out.models;
   if (metered.length) out.models = {providers: {[GATEWAY]: gatewayProvider(metered)}};
@@ -108,7 +113,18 @@ function validate(config, env) {
     if (a.model?.primary !== primaryRef(env, offeredRoutes(env)) || (a.model.fallbacks || []).length || JSON.stringify(a.modelPolicy?.allow) !== JSON.stringify(allow))
       throw Error('Unexpected plan model route or fallback');
   }
+  for (const [ref, m] of Object.entries(config.agents.defaults.models || {})) if (isClaude(ref) && m.agentRuntime?.id !== 'claude-cli') throw Error('Claude may only run through its own CLI');
   for (const p of Object.values(config.auth?.profiles || {})) if (p.mode !== 'oauth') throw Error('Only a signed-in plan profile is allowed');
+}
+
+/** Claude's own tools are refused for CoS exactly as for MC: MC's list and hook, from MC's own file, which this image carries.
+ *  Null where no Claude route is named. apply-config.sh writes it beside the sign-in. */
+function claudeSettings(env, mc = process.env.COS_MC_MODEL_ACCESS || '/opt/minimoi/cos-agent-a/mc-model-access.cjs') {
+  const ref = env.COS_RUNTIME_MODEL_ACCESS === 'plan' && routes(env).find(isClaude);
+  if (!ref) return null;
+  const s = require(mc).claudeSettings({MC_RUNTIME_MODEL_ACCESS: 'plan', MC_PLAN_MODEL: ref});
+  if (!s?.permissions?.deny?.length || !s.hooks?.PreToolUse?.length) throw Error("The block on Claude's own tools is missing");
+  return JSON.parse(JSON.stringify(s).replaceAll('outside MC governed tools. Use the mcp__openclaw__minimoi_ tools.', 'outside CoS governed tools. Use the mcp__openclaw__ tools.'));
 }
 
 // OpenClaw's bundled plugin that looks back on a conversation and learns skills. Its default, "auto", writes and archives them by
@@ -217,6 +233,13 @@ const COMMANDS = {
     if (jobs.length) throw Error('scheduled jobs are enabled: ' + jobs.join(', '));
     console.log('Skill Workshop: ' + workshop + '; no heartbeat, no scheduled jobs; code mode engine ' + engine);
   },
+  // claude-settings <file>: the block on Claude's own tools, where a host names a Claude route; otherwise nothing
+  'claude-settings'([file]) {
+    const s = claudeSettings(process.env);
+    if (!s) return;
+    fs.writeFileSync(file, JSON.stringify(s, null, 2) + '\n', {mode: 0o600});
+    console.error('cos-agent-a: Claude on the plan is offered; its own tools are refused');
+  },
   // keep-deny <live config> <the image's copy that will replace it>
   'keep-deny'([live, copy]) {
     const image = readConfig(copy), out = keepDeny(image, readConfig(live));
@@ -230,4 +253,4 @@ if (require.main === module) {
     try { COMMANDS[verb](rest); } catch (e) { console.error('cos-agent-a: ' + e.message); process.exit(1); }
   } else writeConfig(verb, apply(JSON.parse(fs.readFileSync(verb, 'utf8')), process.env));
 }
-module.exports = {WORKSHOP_MODE, CODE_ENGINE, codeEngine, workshopState, scheduleOff, enabledJobs, keepDeny, apply, validate, routes, meteredRoutes, offeredRoutes, failoverRoutes};
+module.exports = {claudeSettings, WORKSHOP_MODE, CODE_ENGINE, codeEngine, workshopState, scheduleOff, enabledJobs, keepDeny, apply, validate, routes, meteredRoutes, offeredRoutes, failoverRoutes};
