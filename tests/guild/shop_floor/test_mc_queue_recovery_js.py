@@ -12,7 +12,7 @@ def run(tmp_path, scenario):
     (tmp_path / "queue.mjs").write_text(src.replace("'./dom.js'", "'./seams.mjs'").replace("'./api.js'", "'./seams.mjs'").replace("'./state.js'", "'./seams.mjs'").replace("'./mc_queue_words.js'", "'./words.mjs'"))
     (tmp_path / "words.mjs").write_text((ROOT / "minimoi_portal/guild_ui/static/js/mc_queue_words.js").read_text())
     (tmp_path / "seams.mjs").write_text("""
-export const $ = () => null, el = () => {throw Error('unexpected DOM mutation')}, announce = () => {};
+export const $ = key => globalThis.controls?.[key] ?? null, el = () => {throw Error('unexpected DOM mutation')}, announce = () => {};
 export const live = {known:true,off:false};
 export const onChange = () => {};
 export const calls=[];
@@ -156,3 +156,50 @@ setViews([view(),paused,paused]);
 const q=boot();await flush();q.queued({});await flush();
 console.log(JSON.stringify([dispatches,calls.length]));
 """) == [0, 3]
+
+
+@pytest.mark.parametrize("change, expected", [
+    ("", 1), ("body.ledger_id=8", 2), ("body.request_id='other'", 2),
+    ("body.note_request_id='other'", 2), ("head.conversation_id='c2'", 2),
+    ("head.outcome={send_now:true}", 2), ("head.outcome={first:true}", 2),
+    ("waiting.queued.push({...head,id:8,conversation_id:'c2'})", 2),
+])
+def test_only_the_just_saved_ready_head_can_defer_recovery(tmp_path, change, expected):
+    """P2 startup. A second notes fetch must never hold the local ready turn or disappear after it."""
+    assert run(tmp_path, """
+const head={id:7,conversation_id:'c1',note_request_id:'n7',request_id:'r7'};
+const body={status:'queued',ledger_id:7,request_id:'r7',note_request_id:'n7'};
+const waiting={...view(),queued:[head],running_chats:[],ready_id:7};
+CHANGE
+setViews([view(),waiting,view()]);
+const before=[];
+const q=initQueue({page:{conversation:{id:'c1'}},thread,readBack:async()=>{readbacks++;return true},
+  dispatch:async item=>{before.push([item.id,calls.length,readbacks]);return {}}});
+await flush();q.queued(body);await flush();
+console.log(JSON.stringify([before,calls.length,readbacks,timers.length]));
+""".replace("CHANGE", change)) == [[[7, 2, expected]], 3, expected+1, 0]
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_acknowledgement_removes_only_its_own_waiting_label(tmp_path, count):
+    """The display follows confirmed receipt without changing which head the ledger names."""
+    assert run(tmp_path, """
+const bar={dataset:{}}, text={};
+globalThis.controls={'[data-mc-queue-bar]':bar,'[data-mc-queue-text]':text,
+ '[data-mc-queue-continue]':{dataset:{},addEventListener(){}}};
+const queued=Array.from({length:COUNT},(_,i)=>({id:i+1,conversation_id:'c1',note_request_id:'n'+i}));
+setViews([{...view(),queued},view()]);
+let done;
+const q=initQueue({page:{conversation:{id:'c1'}},thread,dispatch:()=>new Promise(resolve=>{done=resolve})});
+await flush();
+const before=text.textContent;
+q.acknowledged(1,'wrong','c1');
+const unrelated=text.textContent;
+q.acknowledged(1,'n0','c1');
+const after=[bar.hidden,text.textContent,q.view.queued.length];
+done({});await flush();
+console.log(JSON.stringify([before,unrelated,after,bar.hidden]));
+""".replace("COUNT", str(count))) == [
+        "1 message waiting" if count == 1 else "2 messages waiting",
+        "1 message waiting" if count == 1 else "2 messages waiting",
+        [count == 1, "" if count == 1 else "1 message waiting", count], True]

@@ -1,3 +1,4 @@
+// Partner startup (specs/partner-startup-p2.md). The server alone authorizes dispatch.
 // Waiting messages (issue #346 P3). While the turn ledger is on, a kept message is queued on the server
 // (POST /mc/turns with queue: true) and sent later, strictly in the owner's order, one at a time. This module
 // reads the server's view (GET /mc/turns/ledger), shows what waits (a chip on each waiting message with Cancel,
@@ -50,6 +51,14 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
   // again itself (SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 6).
   const retry = $('[data-mc-queue-retry]');
   let pumping = false;
+  let streaming = null;
+
+  // An acknowledgement proves the head is in flight. Other lines may still be waiting.
+  // Only adjust the display. The pump and recovery always use the complete server snapshot.
+  function displayed(v) {
+    return streaming ? { ...v, queued: v.queued.filter(e => e.id !== streaming.id ||
+      e.note_request_id !== streaming.note || e.conversation_id !== streaming.chat) } : v;
+  }
   let timer = null;
   let delay = 0;
   let view = null;
@@ -107,9 +116,10 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
   }
 
   function render(v) {
-    showActivity(v);
     view = v;
     onView(v);
+    v = displayed(v);
+    showActivity(v);
     const live = new Set();
     for (const e of v.queued) {
       const row = noteRow(e.note_request_id);
@@ -191,7 +201,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
   }
 
   let authGeneration = 0;
-  async function read() {
+  async function read(justQueued) {
     const generation = authGeneration;
     const chat = here();
     const r = await apiGet(chat ? `/mc/turns/ledger?conversation_id=${encodeURIComponent(chat)}` : '/mc/turns/ledger');
@@ -219,6 +229,18 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       r.body.running = r.body.running_chats.find(e => e.conversation_id === here()) ?? null;
     }
     render(r.body);
+    // The sender already holds this saved note. Only defer recovery for its exact, ready,
+    // solitary head. The ordinary pump reads back after dispatch, including a lost race.
+    const head = r.body.queued[0];
+    if (!pumping && !needsReadback && !r.body.pause && !r.body.running && r.body.queued.length === 1
+        && justQueued?.status === 'queued' && !justQueued.paused && Number.isSafeInteger(head.id) && head.id === justQueued.ledger_id
+        && head.request_id && head.request_id === justQueued.request_id && head.note_request_id
+        && head.note_request_id === justQueued.note_request_id && chat && chat === here()
+        && head.conversation_id === chat && !head.outcome?.send_now && !head.outcome?.first
+        && !headWaits(r.body) && may()) {
+      needsReadback = true;
+      return r.body;
+    }
     const saved = await readBack();
     if (generation !== authGeneration) return { signedOut: true };
     needsReadback = !saved;
@@ -273,7 +295,8 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
         const going = dispatch(v.queued[0], here(), rest);
         // Soon after it goes, read what the server took: a line now part of this turn loses its "Held" chip.
         if (rest.length) window.setTimeout(() => { void read(); }, 1500);
-        const out = await going;
+        let out;
+        try { out = await going; } finally { streaming = null; }
         const error = out ? out.error : 'unreadable';
         if (!error) { delay = 0; continue; }                             // it went; send the next one
         if (MAY_PASS.includes(error)) { delay = nextDelay(delay); later(delay); await read(); return; }
@@ -329,7 +352,20 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       if (!view) view = { queued: [], recent: [], running: null, pause: null };
       if (follow) follow();
       announce(body.paused ? 'Kept and waiting · sending is paused.' : body.message || 'Kept and waiting to send.');
-      read().then(v => { if (!v?.signedOut) pump(v); });                                       // shown at once, even while an earlier answer is still arriving
+      read(body).then(v => { if (!v?.signedOut) pump(v); });                                       // shown at once, even while an earlier answer is still arriving
+    },
+    // Only a server stream receipt can retire a waiting label. Never claim or settle a turn here.
+    acknowledged(id, note, chat) {
+      if (!pumping || !view || chat !== here() || !note || !Number.isSafeInteger(id)) return;
+      streaming = { id, note, chat };
+      const visible = displayed(view);
+      if (visible.queued.length === view.queued.length) return;
+      showActivity(visible);
+      if (!bar) return;
+      const line = barWords(visible, chat);
+      bar.hidden = !line;
+      bar.dataset.state = visible.pause ? 'paused' : visible.queued.length ? 'waiting' : 'idle';
+      text.textContent = line;
     },
     pump,
     get view() { return view; },

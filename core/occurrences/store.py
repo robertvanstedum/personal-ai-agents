@@ -1,5 +1,6 @@
 """The occurrences record in Postgres: what arrives, what each partner was handed, what it opened.
 
+Startup connection lifetime follows specs/partner-startup-p2.md.
 Recall follows specs/partner-recall-p2.md. Related exchanges follow specs/partner-request-evidence-p2.md.
 Guarantees:
 * An occurrence is written once. The same thing arriving twice (same source, id and revision) is one row.
@@ -37,18 +38,23 @@ class Occurrences:
 
     def _run(self, fn, *, serves=False):
         """One transaction. ``serves``: what it reads goes to a partner, so a restored database must first be trusted."""
-        from psycopg2.extras import RealDictCursor
         conn = self.connect()
-        conn.autocommit = False
         try:
-            with conn:
-                with conn.cursor(cursor_factory=RealDictCursor) as cur:
-                    if serves:
-                        from core import restore
-                        restore.require(cur)
-                    return fn(cur)
+            return self._transaction(conn, fn, serves)
         finally:
             conn.close()
+
+    @staticmethod
+    def _transaction(conn, fn, serves):
+        # Each briefing read must independently check restore state even on a reused connection.
+        from psycopg2.extras import RealDictCursor
+        conn.autocommit = False
+        with conn:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                if serves:
+                    from core import restore
+                    restore.require(cur)
+                return fn(cur)
 
     def ready(self) -> bool:
         """True once migration 001 is applied here. Before that every caller does nothing."""

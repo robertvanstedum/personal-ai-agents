@@ -943,6 +943,8 @@ async function streamMasterCraftsman(t, via) {
     if (!onScreen()) return;
     if (ev.mirror_warning) addPlatform('Guild platform', ev.mirror_warning);
     if (ev.t === 'ack' && typeof ev.turn_id === 'string') {
+      // specs/partner-startup-p2.md. An unanswered dispatch is not proof the queue moved.
+      if (!acked && ev.turn_id && t.queued) queue?.acknowledged?.(t.queued, note.request_id, t.conversationId);
       acked = true;
       li.turnId = ev.turn_id;
       // Receipt of this turn is confirmed; its intended scope comes from MC, not the transport.

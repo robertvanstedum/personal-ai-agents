@@ -1,6 +1,7 @@
 """How things stand, at the start of a partner's turn (contracts section 3): is the installation well, what is owed, and
 what happened since this partner last read. One answer for both partners, made without a model.
 
+Startup reuse follows specs/partner-startup-p2.md.
 It never raises. A part that cannot be read is named as not read: unknown is never shown as nothing. A row the reader may
 not see is left out whole. The partner's place moves only when an answered turn settles it; a preview never moves it.
 
@@ -16,6 +17,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from core.occurrences import told
+from core.occurrences.store import Occurrences
 from . import judgments, status
 
 WHERE = "MINIMOI_CUBE_WHERE"
@@ -213,6 +215,32 @@ def listed(record, reader, start=1, now=None) -> tuple[list[str], dict]:
     return lines, {"open": due["total"], "overdue": due["overdue"], "listed": [r["ask_ref"] for r in due["rows"]]}
 
 
+class _Briefing(Occurrences):
+    """One private connection for the sequential parts of a single briefing. No transaction spans parts."""
+
+    def __init__(self, connect):
+        super().__init__(connect)
+        self._connection = None
+
+    def _run(self, fn, *, serves=False):
+        if self._connection is None:
+            self._connection = self.connect()
+        try:
+            return self._transaction(self._connection, fn, serves)
+        except Exception:
+            # A lost connection or failed rollback must not poison the remaining independent parts.
+            self._release()
+            raise
+
+    def _release(self):
+        conn, self._connection = self._connection, None
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception as exc:
+                _log.warning("where: briefing close failed (%s)", type(exc).__name__)
+
+
 def turn(reader, *, environ=None, notes_root=None, working_root=None, now=None, open_record=None, owner_words=None):
     """The answer for the turn that is starting. With the record out of reach it still says so: silence would read as
     all well. The one other answer is None, where the record's tables were never made here."""
@@ -226,4 +254,13 @@ def turn(reader, *, environ=None, notes_root=None, working_root=None, now=None, 
         at = now or datetime.now(timezone.utc)
         return told.Told(None, reader, HEAD.format(at=told.clock(at)) + "\nThe platform's record could not be read just now: whether "
                          "this installation is well, what is owed and what happened are unknown, not nothing.", [])
-    return where(reader, record, now, owner_words=owner_words)
+    if type(record) is not Occurrences:
+        return where(reader, record, now, owner_words=owner_words)
+    # Keep the original record for settlement. Never hold an idle connection during generation.
+    startup = _Briefing(record.connect)
+    try:
+        result = where(reader, startup, now, owner_words=owner_words)
+        result._record = record
+        return result
+    finally:
+        startup._release()
