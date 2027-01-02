@@ -30,7 +30,7 @@ def test_production_worker_chat_is_marked_and_queue_stays_closed(floored, monkey
     client = floored.client()
     signed = client.post("/assurance/sign-in", headers={assurance_signin.HEADER: TOKEN})
     assert signed.status_code == 200
-    created = client.post(f"{API}/conversations", json=keyed(), headers=write_headers(floored.csrf(client)))
+    created = client.post(f"{API}/conversations?assurance_run=run-20270101", json=keyed(), headers=write_headers(floored.csrf(client)))
     assert created.status_code == 200, created.get_json()
     cid = created.get_json()["conversation"]["id"]
     record = json.loads((floored.queue_path.parent / "conversations" / f"{cid}.json").read_text())
