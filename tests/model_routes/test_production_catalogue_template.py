@@ -30,7 +30,7 @@ def _shipped():
 
 def test_the_template_loads_and_is_not_the_installed_catalogue():
     loaded = load_catalogue(TEMPLATE_PATH)
-    assert loaded["revision"] == "2027-01-02.1.production-template"
+    assert loaded["revision"] == "2027-01-02.2.production-template"
     assert TEMPLATE_PATH.resolve() != CATALOGUE_PATH.resolve()
     assert loaded["revision"] != _shipped()["revision"]
 
@@ -99,7 +99,7 @@ def test_the_template_changes_only_revision_cos_plan_and_the_grok_routes():
     template, shipped = _template(), _shipped()
     assert [route["route_id"] for route in template["routes"]] == [route["route_id"] for route in shipped["routes"]]
     for new, old in zip(template["routes"], shipped["routes"]):
-        if new["route_id"] in ("plan-openai-strong", "plan-openai-mid", "plan-openai-low"):
+        if new["route_id"].startswith("plan-"):     # she is signed in to both plans on production
             assert new["offered"]["cos"] == "available" and new["offered"]["mc"] == old["offered"]["mc"]
             assert {k: v for k, v in new.items() if k != "offered"} == {k: v for k, v in old.items() if k != "offered"}
         elif new["route_id"] in GROK_FAILOVER:

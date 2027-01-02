@@ -57,6 +57,10 @@ services:
       - {type: bind, source: "${MINIMOI_1_2_STATE:?}/usage/cos-bot", target: /app/data/usage/cos-bot, bind: {create_host_path: false}}
 
   cos-agent-a:
+    # Each conversation on Claude's plan keeps one Claude Code process (110 to 135 MB) for about ten minutes after its last turn,
+    # up to 16 at once; OpenClaw closes one sooner only when the HOST is low on memory. Four took her to 1.72 GB of the base
+    # file's 2048m (measured 1 January 2027).
+    mem_limit: 3072m
     environment:
       COS_AGENT_ROLE: cos
       COS_RUNTIME_MODEL_ACCESS: plan
