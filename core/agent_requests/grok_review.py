@@ -61,7 +61,7 @@ The asker's question:
 
 @dataclass(frozen=True)
 class ReviewLimits:
-    """Every limit of a review run, in one place. These are the PROPOSED defaults (design note of 1 January 2027); the owner has not confirmed the numbers.
+    """Every limit of a review run, in one place. The owner confirmed these as the initial values on 1 January 2027 (specs/grok-review-route.md section 4).
     ``from_file`` reads other values from a JSON file of the same names, so a change is a setting, not a code change."""
     per_hour: int = 6                 # review runs started in any 60 minutes
     run_seconds: int = 900            # a run is stopped after this long
@@ -199,7 +199,10 @@ def export_commit(repo: str, commit: str, into: str, limits: ReviewLimits, start
             head = proc.stdout.readline().split()
             if len(head) != 3 or head[0].decode() != blob or head[1] != b"blob":
                 raise Refusal(f"the repository could not be read (file {written + 1} of the export did not come back)")
-            data = proc.stdout.read(int(head[2]) + 1)[:-1]
+            data = proc.stdout.read(int(head[2]) + 1)
+            if len(data) != int(head[2]) + 1:                  # git ended in the middle of a file (the time limit killed it): a cut file is never exported as whole
+                raise Refusal(f"the repository could not be read (file {written + 1} of the export was cut short)")
+            data = data[:-1]
             if b"\0" in data[:8192]:
                 skipped["binary"] += 1
                 continue

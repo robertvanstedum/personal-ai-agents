@@ -72,7 +72,7 @@ How one review goes:
 
 The repository is only read. Nothing is checked out or fetched, and no hook runs.
 
-## 4. Limits (proposed, not yet confirmed by the owner)
+## 4. Limits (confirmed by the owner on 1 January 2027 as the initial values)
 
 All in `ReviewLimits` in `grok_review.py`. Other values go in a JSON file named with `--review-limits`; no code change.
 
@@ -84,6 +84,8 @@ All in `ReviewLimits` in `grok_review.py`. Other values go in a JSON file named 
 | Rest after a failed run | 5 minutes; 1 hour when the plan's limit or credit was the reason |
 | Largest file exported | 256 KB |
 | Largest diff (a larger one is refused whole) | 1.5 MB |
+| Time for the export | 20 minutes |
+| Free disk needed before an export | 1 GB |
 | Grok's words in the ledger result | 14,000 bytes |
 
 Grok runs on the owner's plan. There is no paid API fallback: a spent plan is recorded as not reviewed.
@@ -120,8 +122,8 @@ These lines are for `docs/HARDENING.md`. That file is protected, so they wait he
 | Runs pile up or never end | Hourly limit in a file; time limit kills the process group; rest after failure | `test_the_hourly_limit…`, `test_a_run_over_its_time…`, `test_a_failed_run_is_recorded…` | |
 | Another program stands in for Grok | The pinned program's hash is checked before every run | `test_probe_a_changed_program_or_a_signed_out_mac_starts_no_run` | |
 | The standing session gets a review | Turned away or served by the run, never delivered. A request is a review by its hashed field as well as its kind | `test_one_fresh_run…`, `test_a_connection_that_makes_no_review_runs…`, `test_probe_a_review_that_lost_its_kind…` | A connection older than this change hands it over as a plain ask |
-| Another object is put under the named commit | Git's replace refs are off for every read | `test_probe_a_replace_ref_cannot_put_another_object…` | The checkout is trusted otherwise: a session that can write its git data could change remote refs |
-| The export hangs and holds the connection | The export's git process is killed at its time limit | `test_probe_an_export_that_hangs_is_stopped…` | |
+| Another object is put under the named commit | Git's replace refs are off for every read | `test_probe_a_replace_ref_cannot_put_another_object…`, `test_probe_a_replace_ref_on_a_file…` | The checkout is trusted otherwise: a session that can write its git data could change remote refs |
+| The export hangs and holds the connection | The export's git process is killed at its time limit, and a file cut short is never exported as whole | `test_probe_an_export_that_hangs_is_stopped…`, `test_probe_an_export_cut_off_in_the_middle_of_a_file…` | |
 
 Known gaps, written down as open:
 
@@ -181,8 +183,15 @@ healthy each time.
   the folder, a run orphaned by a hard kill, the rest not surviving a restart, the unchecked pull request label.
   One finding was wrong: a question with braces does not break the prompt (`test_a_question_with_braces…`).
 
+- **Third request, on the reinstalled copy:** a second look at the three fixes (`3f1f6fc93…`) came back in 7 minutes
+  with its head; the public-commit check no longer delays it. It found one more real fault, fixed with a test: an
+  export cut off in the middle of a file by the time limit could be reviewed as whole. It also showed the replace-ref
+  test did not attack the file-by-file read; a second test now does.
+
 **Not yet proved**
 
+- **The last fix on the installed copy.** The Mac runs commit `3f1f6fc93`; the cut-short fix came after it and is not
+  installed, because the Mac's disk was at about 350 MB free and the reinstall was held.
 - **Speed on the installed route.** A review takes minutes before Grok starts, because the job runs at background
   priority and the Mac was heavily loaded. The job's priority is not this change's to alter.
 - **The installer's `--remove`.** Not run.
@@ -201,7 +210,6 @@ The way back: `bash scripts/mc_host/install_grok_review_staging.sh --remove`.
 
 - **The standing `grok-build` session's own permissions.** Grok's settings on the Mac approve every tool, and the
   session is started with no sandbox option. This work neither tightens nor loosens it. Separate work, his decision.
-- **The limits in section 4** are proposed numbers.
 - **Private planning documents.** Not served. Whether Grok may review them is his decision; it needs its own rule for
   what leaves the Mac.
 - **Production, posting to GitHub, Codex as reviewer, an API fallback.** Not built.

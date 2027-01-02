@@ -109,7 +109,7 @@ def _serve(w, run=None, limits=None, standing=None, reviews=True):
                 seen[os.path.relpath(path, folder)] = "LINK" if os.path.islink(path) else open(path, "rb").read()
         w.seen.append(seen)
         return inner(cli, folder, lim, started)
-    rv = gr.GrokReviews(cli=w.cli, binary_sha256=w.pin, checkout=w.repo, scratch=w.scratch, limits=limits or gr.ReviewLimits(file_max_bytes=4096),
+    rv = gr.GrokReviews(cli=w.cli, binary_sha256=w.pin, checkout=w.repo, scratch=w.scratch, limits=limits or gr.ReviewLimits(file_max_bytes=4096, free_bytes=1),
                         run=recording) if reviews else None
     standing = standing or Standing()
     return ConnectionManager(w.root, "grok-build", standing, session_id=SID, helper=HELPER, reviews=rv), rv, standing
@@ -252,14 +252,14 @@ def test_the_base_must_be_public_too(world):
 
 def test_the_hourly_limit_holds_the_next_request_and_survives_a_restart(world):
     w = world
-    manager, rv, _ = _serve(w, limits=gr.ReviewLimits(per_hour=2, file_max_bytes=4096))
+    manager, rv, _ = _serve(w, limits=gr.ReviewLimits(per_hour=2, file_max_bytes=4096, free_bytes=1))
     ids = [_ask(w, text=f"question {i}") for i in range(3)]
     _finish(manager, rv)
     _finish(manager, rv)
     out = manager.step()
     assert out["held"] == {ids[2]: "review_hourly_limit"} and len(w.seen) == 2 and ar.load(w.root, ids[2])["stage"] == "queued"
     manager.close()
-    manager, rv, _ = _serve(w, limits=gr.ReviewLimits(per_hour=2, file_max_bytes=4096))
+    manager, rv, _ = _serve(w, limits=gr.ReviewLimits(per_hour=2, file_max_bytes=4096, free_bytes=1))
     assert manager.step()["held"] == {ids[2]: "review_hourly_limit"} and len(w.seen) == 2
     manager.close()
 
@@ -285,7 +285,7 @@ def _program(w, body):
 def test_a_run_over_its_time_is_stopped_and_recorded(world):
     w = world
     w.pin = _program(w, "import time\ntime.sleep(60)\n")
-    rv = gr.GrokReviews(cli=w.cli, binary_sha256=w.pin, checkout=w.repo, scratch=w.scratch, limits=gr.ReviewLimits(run_seconds=1, file_max_bytes=4096))
+    rv = gr.GrokReviews(cli=w.cli, binary_sha256=w.pin, checkout=w.repo, scratch=w.scratch, limits=gr.ReviewLimits(run_seconds=1, file_max_bytes=4096, free_bytes=1))
     manager = ConnectionManager(w.root, "grok-build", Standing(), session_id=SID, helper=HELPER, reviews=rv)
     rid = _ask(w)
     _finish(manager, rv)
@@ -302,7 +302,7 @@ def test_the_command_offers_reading_only_and_the_plans_limit_is_named_without_th
         sys.stderr.write("Error: You have hit your limit. account someone@example.invalid\\n")
         sys.exit(1)
         """)
-    rv = gr.GrokReviews(cli=w.cli, binary_sha256=w.pin, checkout=w.repo, scratch=w.scratch, limits=gr.ReviewLimits(file_max_bytes=4096))
+    rv = gr.GrokReviews(cli=w.cli, binary_sha256=w.pin, checkout=w.repo, scratch=w.scratch, limits=gr.ReviewLimits(file_max_bytes=4096, free_bytes=1))
     manager = ConnectionManager(w.root, "grok-build", Standing(), session_id=SID, helper=HELPER, reviews=rv)
     rid = _ask(w)
     _finish(manager, rv)
@@ -346,6 +346,35 @@ def test_probe_a_replace_ref_cannot_put_another_object_under_the_named_commit(wo
     manager.close()
 
 
+def test_probe_a_replace_ref_on_a_file_cannot_change_what_is_exported(world):
+    w = world
+    real = _git(w.repo, "rev-parse", w.commit + ":app.py")
+    other = _git(w.repo, "rev-parse", w.local + ":local.py")
+    _git(w.repo, "replace", real, other)                       # only the file-by-file read (git cat-file) would follow this one
+    manager, rv, _ = _serve(w)
+    _ask(w)
+    _finish(manager, rv)
+    assert b"return a - b" in w.seen[0]["code/app.py"] and b"never pushed" not in w.seen[0]["code/app.py"]
+    manager.close()
+
+
+def test_probe_an_export_cut_off_in_the_middle_of_a_file_is_not_reviewed_as_whole(world, monkeypatch):
+    w = world
+    real = subprocess.Popen
+    blob = _git(w.repo, "rev-parse", w.commit + ":.claude/settings.json")      # the first file of the export, by name order
+    cut = f"import sys, time; sys.stdout.write('{blob} blob 500\\nhalf a file'); sys.stdout.flush(); time.sleep(60)"
+
+    def cutting(args, **kw):
+        return real([sys.executable, "-c", cut], **kw) if args[:3] == ["git", "cat-file", "--batch"] else real(args, **kw)
+    monkeypatch.setattr(gr.subprocess, "Popen", cutting)
+    manager, rv, _ = _serve(w, limits=gr.ReviewLimits(export_seconds=1, file_max_bytes=4096, free_bytes=1))
+    rid = _ask(w)
+    began = time.time()
+    _finish(manager, rv)
+    assert "was cut short" in _result(w, rid)[1] and w.seen == [] and time.time() - began < 10
+    manager.close()
+
+
 def test_probe_an_export_that_hangs_is_stopped_and_the_connection_is_free_again(world, monkeypatch):
     w = world
     real = subprocess.Popen
@@ -353,7 +382,7 @@ def test_probe_an_export_that_hangs_is_stopped_and_the_connection_is_free_again(
     def hanging(args, **kw):
         return real([sys.executable, "-c", "import time; time.sleep(60)"], **kw) if args[:3] == ["git", "cat-file", "--batch"] else real(args, **kw)
     monkeypatch.setattr(gr.subprocess, "Popen", hanging)
-    manager, rv, _ = _serve(w, limits=gr.ReviewLimits(export_seconds=1, file_max_bytes=4096))
+    manager, rv, _ = _serve(w, limits=gr.ReviewLimits(export_seconds=1, file_max_bytes=4096, free_bytes=1))
     rid = _ask(w)
     _finish(manager, rv)
     assert _result(w, rid)[1].startswith("[Not reviewed: the repository could not be read") and w.seen == [] and os.listdir(w.scratch) == []
@@ -438,7 +467,7 @@ def test_probe_a_changed_program_or_a_signed_out_mac_starts_no_run(world):
 
 def test_a_long_report_is_cut_in_the_ledger_and_kept_whole_beside_the_connection(world):
     w = world
-    manager, rv, _ = _serve(w, run=_answer("finding\n" * 5000), limits=gr.ReviewLimits(words_max_bytes=2000, file_max_bytes=4096))
+    manager, rv, _ = _serve(w, run=_answer("finding\n" * 5000), limits=gr.ReviewLimits(words_max_bytes=2000, file_max_bytes=4096, free_bytes=1))
     rid = _ask(w)
     _finish(manager, rv)
     text = _result(w, rid)[1]
